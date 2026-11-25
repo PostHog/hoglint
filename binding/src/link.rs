@@ -874,6 +874,7 @@ pub(crate) fn link_blobs(
         keys: strings(&spec, "watch_keys"),
         hooks: strings(&spec, "watch_hooks"),
         aliased: strings(&spec, "watch_aliased"),
+        mentions: strings(&spec, "watch_mentions"),
     };
     let (full, lite) = configs(
         strings(&spec, "first_party"),

@@ -437,6 +437,28 @@ def wire():
 }
 
 #[test]
+fn a_mention_name_away_from_a_callee_gets_a_mentions_row() {
+    let source = r#"app.discover()
+Celery("x").discover(force=True)
+run = app.discover
+partial(app.discover, force=True)()
+getattr(app, "discover")()
+app.discover = None
+
+def later():
+    return discover
+"#;
+    let mentions = config().watching_mentions(strings(&["discover"]));
+    assert_eq!(
+        line_with(source, &mentions)["mentions"].to_string(),
+        r#"[[-1,-1,3,6,0,"discover"],[-1,-1,4,8,0,"discover"],[-1,-1,5,13,0,"discover"],[-1,-1,6,0,0,"discover"],[0,-1,9,11,4,"discover"]]"#
+    );
+    // Without the watch, the record has no mentions and keeps its `cfg`.
+    assert!(line_with(source, &config()).get("mentions").is_none());
+    assert_ne!(mentions.config_id(), config().config_id());
+}
+
+#[test]
 fn a_loop_over_a_literal_sequence_gives_one_call_row_per_value() {
     let source = r#"LABELS = ("app.Thing", "app.Other")
 GROWN = ["app.Thing"]
@@ -558,7 +580,8 @@ def load():
     return x.first()
 "#;
     let full = line_with(source, &config());
-    assert_eq!(full["cfg"], "0456280f");
+    // Every kind, `mentions` included, names this `cfg`.
+    assert_eq!(full["cfg"], "ca8f517c");
     assert_eq!(
         kinds_of(&full),
         // `escapes`: `x = Thing.objects` binds a value that may be a module (`!` rows, round 9).

@@ -172,6 +172,7 @@ impl<'s, 'c> FileFacts<'s, 'c> {
             derived,
             imports: walk.imports,
             listed: listed_rows(walk.loads, walk.listed),
+            mentions: walk.mentions,
             names: counts(walk.names),
             refs: walk.refs,
             strs: walk.strs,

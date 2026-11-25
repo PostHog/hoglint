@@ -497,6 +497,7 @@ pub struct Walk {
     pub tags: Vec<Tag>,
     pub watched: Vec<WatchedKey>,
     pub escapes: Vec<Tag>,
+    pub mentions: Vec<Tag>,
     pub branches: Vec<Branch>,
     pub uses: Counts<UseKey>,
     pub callees: Counts<TextKey>,
@@ -3252,6 +3253,7 @@ impl<'a, 'w> Walker<'a, 'w> {
     }
 
     fn walk_expr(&mut self, expr: &'a Expr, at: At) {
+        self.emit_mention(expr, at);
         self.emit_module_reads(expr, at);
         self.emit_computed_value(expr, at);
         self.emit_store(expr, at);
@@ -5701,6 +5703,30 @@ impl<'a, 'w> Walker<'a, 'w> {
         self.out.escapes.push(Tag {
             site: at.site(pos),
             name: format!("@{dotted}.{attribute}"),
+        });
+    }
+
+    /// A `mentions` row for a mention name (`watch_mentions`) that stands anywhere but as a call's
+    /// callee: an attribute of that name or a bare name, in any context, and a string literal
+    /// that is the name. The `calls` rows hold the calls that name it at the call site.
+    fn emit_mention(&mut self, expr: &'a Expr, at: At) {
+        if !self.wants(Kind::Mentions) || self.config.watch_mentions.is_empty() {
+            return;
+        }
+        let called = matches!(self.path.last(), Some(Frame::CallFunc(_)));
+        let name = match expr {
+            Expr::Attribute(attribute) if !called => attribute.attr.as_str(),
+            Expr::Name(name) if !called => name.id.as_str(),
+            Expr::StringLiteral(literal) => literal.value.to_str(),
+            _ => return,
+        };
+        if !self.config.is_mention(name) {
+            return;
+        }
+        let pos = self.lines.pos(expr.range().start());
+        self.out.mentions.push(Tag {
+            site: at.site(pos),
+            name: name.to_string(),
         });
     }
 
