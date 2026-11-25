@@ -23,11 +23,15 @@ INSTALLED_APPS = "INSTALLED_APPS"
 
 @dataclass(frozen=True)
 class InstalledApp:
+    """One INSTALLED_APPS entry. `name_read` is False when its AppConfig class sets `name` by a
+    value hoglint cannot read: `name` then holds the entry, which need not be the app's package."""
+
     entry: str
     name: str
     label: str
     config: str | None
     known: bool
+    name_read: bool
 
 
 @dataclass(frozen=False)
@@ -207,11 +211,19 @@ class AppReader:
         return AppRegistry(settings_modules, settings, apps, self.reader.tracer)
 
     def config_attrs(self, ref: EntityId) -> dict[str, object]:
+        """The class attributes the MRO binds to a constant. A name a class body binds to any
+        other value hides what its bases gave it: the pack cannot read it."""
         attrs: dict[str, object] = {}
         for cls in reversed(self.reader.classes.mro(ref)):
             found = self.reader.classes.located(cls)
-            if found is not None:
-                attrs.update(self.reader.bodies(found[0]).constants(found[1]))
+            if found is None:
+                continue
+            bodies = self.reader.bodies(found[0])
+            for row in bodies.assigns(found[1]):
+                for target in row["t"]:
+                    if isinstance(target, str):
+                        attrs.pop(target, None)
+            attrs.update(bodies.constants(found[1]))
         return attrs
 
     def is_app_config(self, ref: EntityId) -> bool:
@@ -241,8 +253,10 @@ class AppReader:
         elif found is not None and found.kind == "module":
             config = self.default_config(entry)
         if config is None:
-            return InstalledApp(entry, entry, entry.rpartition(".")[2], None, found is not None)
+            return InstalledApp(entry, entry, entry.rpartition(".")[2], None, found is not None, True)
         attrs = self.config_attrs(config)
-        name = str(attrs.get("name", entry))
+        # Django reads the app's package from the class's `name`, and refuses a class without one.
+        found_name = attrs.get("name")
+        name = found_name if isinstance(found_name, str) else entry
         label = str(attrs.get("label") or name.rpartition(".")[2])
-        return InstalledApp(entry, name, label, str(config), True)
+        return InstalledApp(entry, name, label, str(config), True, isinstance(found_name, str))

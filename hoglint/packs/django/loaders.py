@@ -25,6 +25,7 @@ AUTODISCOVER = "django.utils.module_loading.autodiscover_modules"
 ADMIN_APP = "django.contrib.admin"
 TASKS = "tasks"
 AUTODISCOVER_TASKS = "autodiscover_tasks"
+MENTIONS = "mentions"
 CELERY_AUTODISCOVER = "celery.app.base.Celery.autodiscover_tasks"
 PROD = frozenset({Context.PROD})
 
@@ -81,10 +82,14 @@ class TaskLoads:
     None or "" imports the app's package itself. An app without that module is skipped, as Celery
     skips it, and so is a namespace package, whose import runs no code.
 
-    A package list, or a related_name that is not a literal, makes one unresolved edge: which
-    modules the call loads is unknown, never none. A call's facts keep no string inside a list, so
-    even a literal package list is unknown. Every first-party file is read, since the module that
-    makes the Celery app is often no installed app (`proj/celery.py`)."""
+    A package list, a related_name that is not one literal module name, or an installed app whose
+    name hoglint cannot read makes one unresolved edge: which modules the call loads is unknown,
+    never none. A call's facts keep no string inside a list, so even a literal package list is
+    unknown. A dotted related_name is unknown too: Celery runs each package on the way to it.
+    So is the method named anywhere but as a call's callee (`f = app.autodiscover_tasks`,
+    `getattr(app, "autodiscover_tasks")`, `partial(app.autodiscover_tasks)`): the call it makes
+    is out of sight. Every first-party file is read, since the module that makes the Celery app
+    is often no installed app (`proj/celery.py`)."""
 
     def __init__(self, reader: PackReader, apps: AppRegistry) -> None:
         self.reader = reader
@@ -112,22 +117,24 @@ class TaskLoads:
 
     def packages(self, args: list, kws: list) -> list[str] | None:
         """The installed apps' names when the call leaves the packages to the Django fix-up, else
-        None: hoglint cannot read a package list."""
+        None: hoglint cannot read a package list, or the name of an installed app."""
         given, value = self.argument(args, kws, 0, "packages")
         if given and value is not None:
+            return None
+        if not all(app.name_read for app in self.apps.apps):
             return None
         return [app.name for app in self.apps.apps]
 
     def related_name(self, args: list, kws: list) -> str | None:
         """The module name to import under each package, "" for the package itself; None when the
-        call does not say it literally."""
+        call does not say it as one literal module name."""
         given, value = self.argument(args, kws, 1, "related_name")
         if not given:
             return TASKS
         found = const_of(value)
         if found is None:
             return ""
-        return found if isinstance(found, str) else None
+        return found if isinstance(found, str) and "." not in found else None
 
     def module(self, package: str, related_name: str) -> str | None:
         """The module Celery imports for one package, when it has a file."""
@@ -150,9 +157,22 @@ class TaskLoads:
             attrs=(("loader", CELERY_AUTODISCOVER),),
         )
 
-    def produce(self) -> list[Edge]:
+    def mentions(self, files: list[FileScope]) -> list[Edge]:
+        """The unread edge of each place the method is named anywhere but as a call's callee."""
         out: list[Edge] = []
-        for scope, rows in self.reader.calls_named(self.files(), "calls", (AUTODISCOVER_TASKS,)):
+        for scope in files:
+            if not self.reader.has_rows(scope, MENTIONS):
+                continue
+            for at_scope, _, line, column, flags, name in self.reader.rows(scope, MENTIONS):
+                if name == AUTODISCOVER_TASKS:
+                    site = scope.site(at_scope, line, column)
+                    out.append(self.edge(site, scope.contexts(flags, at_scope), name, None))
+        return out
+
+    def produce(self) -> list[Edge]:
+        files = self.files()
+        out = self.mentions(files)
+        for scope, rows in self.reader.calls_named(files, "calls", (AUTODISCOVER_TASKS,)):
             for at_scope, _, line, column, flags, callee, args, kws in rows:
                 site = scope.site(at_scope, line, column)
                 contexts = scope.contexts(flags, at_scope)

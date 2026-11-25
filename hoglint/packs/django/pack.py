@@ -54,8 +54,9 @@ MODEL_KINDS = frozenset({"relation", "reverse-accessor", "model-label", "referen
 USES_KINDS = frozenset({"reference"})
 EDGE_KINDS = frozenset({*MODEL_KINDS, "migration-parent", "installs", "loads"})
 FACT_NEEDS = FactNeeds(
-    kinds=frozenset({"imports", "defs", "assigns", "refs", "derived", "uses", "calls", "callees"}),
+    kinds=frozenset({"imports", "defs", "assigns", "refs", "derived", "uses", "calls", "callees", "mentions"}),
     watch_callees=frozenset({"get_model", "setdefault", "append", "connect", "autodiscover_tasks"}),
+    watch_mentions=frozenset({"autodiscover_tasks"}),
 )
 
 
@@ -209,16 +210,26 @@ class DjangoRun:
         return InstallsItems(producer, signals, self.files)
 
     def load_edges(self) -> list[Edge]:
-        """The loads of Django and Celery. A Celery autodiscovery hoglint cannot read fails the
-        producer: its edge has no target, and a failure is what reaches every rule and group."""
+        """The loads of Django and Celery. What hoglint cannot read fails the producer, since a
+        failure is what reaches every rule and group: an installed app whose name it cannot read
+        (its models, admin and task modules are unknown), and a Celery autodiscovery it cannot
+        read (its edge has no target)."""
         assert self.apps is not None
         tasks = TaskLoads(self.reader, self.apps).produce()
         self.task_modules = {str(edge.target) for edge in tasks if edge.target is not None}
+        reasons: list[str] = []
+        unnamed = [app.entry for app in self.apps.apps if not app.name_read]
+        if unnamed:
+            reasons.append(f"{len(unnamed)} installed apps have a name hoglint cannot read, first {unnamed[0]}")
         unread = [edge.site for edge in tasks if not edge.targets]
         if unread:
             first = f"{unread[0].path}:{unread[0].line}"
-            reason = f"{len(unread)} autodiscover_tasks calls name their packages or related_name by a value hoglint cannot read, first {first}"
-            self.sink.fail(LOADS_PRODUCER, ProducerFailure(reason, frozenset({"loads"})))
+            reasons.append(
+                f"{len(unread)} autodiscover_tasks uses hoglint cannot read (a package list, a related_name that"
+                f" is not one literal module name, the method named off a call, or an app name), first {first}"
+            )
+        if reasons:
+            self.sink.fail(LOADS_PRODUCER, ProducerFailure("; ".join(reasons), frozenset({"loads"})))
         return [*AppLoads(self.reader, self.apps).produce(), *tasks]
 
     def setting_names(self) -> list[Refinement]:

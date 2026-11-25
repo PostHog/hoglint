@@ -11,7 +11,7 @@ from core.support import (
     func_def,
     import_row as import_from,
 )
-from django_facts import FIRST_PARTY, FactRepo
+from django_facts import APPS, FIRST_PARTY, FactRepo
 from hoglint.core.config import CoreConfig
 from hoglint.core.symbols import FUNC
 from hoglint.ledger.cache import RunStores
@@ -379,22 +379,38 @@ def test_celery_autodiscovery_loads_each_task_module_and_marks_its_module_level_
 
 
 @pytest.mark.parametrize(
-    ("args", "kws"),
+    "record",
     [
-        ([{"o": "List"}], []),
-        (["discovered"], []),
-        ([{"o": "Lambda"}], []),
-        ([], [["related_name", "name"]]),
-        ([], [[None, "options"]]),
+        {"calls": [autodiscover_call(4, [{"o": "List"}], [])]},
+        {"calls": [autodiscover_call(4, ["discovered"], [])]},
+        {"calls": [autodiscover_call(4, [{"o": "Lambda"}], [])]},
+        {"calls": [autodiscover_call(4, [], [["related_name", "name"]])]},
+        {"calls": [autodiscover_call(4, [], [[None, "options"]])]},
+        # Celery runs `jobs/__init__.py` on the way to `jobs.periodic`.
+        {"calls": [autodiscover_call(4, [], [["related_name", {"s": "jobs.periodic"}]])]},
+        # `discover = app.autodiscover_tasks`, `getattr(app, "autodiscover_tasks")`: no call row names it.
+        {"mentions": [[-1, -1, 4, 11, 0, "autodiscover_tasks"]]},
     ],
 )
-def test_a_celery_autodiscovery_hoglint_cannot_read_fails_the_loads(args: list, kws: list) -> None:
-    graph = FactRepo({"proj/celery.py": {"calls": [autodiscover_call(4, args, kws)]}}).graph()
+def test_a_celery_autodiscovery_hoglint_cannot_read_fails_the_loads(record: dict) -> None:
+    graph = FactRepo({"proj/celery.py": record}).graph()
 
     unread = [e for e in graph.by_kind("loads") if e.shape == "tasks"]
 
-    assert [(e.surface, e.resolution) for e in unread] == [("app.autodiscover_tasks", Resolution.UNRESOLVED)]
+    assert [(e.site.line, e.resolution) for e in unread] == [(4, Resolution.UNRESOLVED)]
     assert "proj/celery.py:4" in graph.failed_producers["django.loaders@1"].reason
+
+
+def test_an_app_name_hoglint_cannot_read_fails_the_loads() -> None:
+    """Celery and the admin app import `<app name>.tasks` and `<app name>.admin`; with `name` set by
+    a call, the entry `shop` need not be the app's package."""
+    computed = {**APPS["shop/apps.py"], "assigns": [assign("name", {"call": "package_name"}, 3, scope=0, flags=8)]}
+    graph = FactRepo({"shop/apps.py": computed}, TASK_APPS).graph()
+
+    reason = graph.failed_producers["django.loaders@1"].reason
+
+    assert "1 installed apps have a name hoglint cannot read, first shop" in reason
+    assert "proj/celery.py:4" in reason
 
 
 DICT_OF_FAMILIES = {"i": {"tuple": ["str", "Family"]}, "sub": "dict"}

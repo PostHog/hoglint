@@ -10,6 +10,7 @@ import io
 import json
 import contextlib
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -325,24 +326,76 @@ def test_a_connect_that_hands_no_receiver_is_no_unknown(call: str, passes: bool,
     assert any("self.reader" in reason for reason in depot["reasons"]) is not passes, depot["reasons"]
 
 
-def test_a_task_module_celery_autodiscovers_is_watched_with_its_imports(
-    derived: tuple[dict[str, Any], Path], tmp_path: Path
-) -> None:
+def test_a_task_module_celery_autodiscovers_is_watched_with_its_imports(derived: tuple[dict[str, Any], Path]) -> None:
     """CE01: `app.autodiscover_tasks()` imports the `tasks` module of each installed app, which no
     import names, so the module and what it imports at module level are watched; an import inside
-    its function is not. In a copy, a package list hoglint cannot read leaves the answer incomplete."""
+    its function is not."""
     catalog = derived[0]["groups"]["catalog"]["watched"]
     assert "Celery imports this module" in catalog["products/catalog/backend/digests/tasks.py"]
     assert "task module of the product" in catalog["products/catalog/backend/logic/digest_lines.py"]
     assert "products/catalog/backend/logic/digest_format.py" not in catalog
+
+
+def replace_in(repo: Path, path: str, old: str, new: str) -> None:
+    file = repo / path
+    text = file.read_text()
+    assert old in text, (path, old)
+    file.write_text(text.replace(old, new))
+
+
+def name_the_digests_app_by_a_computed_value(repo: Path) -> None:
+    """The sub-app is installed by its AppConfig class, whose `name` a call computes."""
+    (repo / "products/catalog/backend/digests/apps.py").write_text(
+        "from django.apps import AppConfig\n\n"
+        'NAME = ".".join(["products", "catalog", "backend", "digests"])\n\n\n'
+        "class DigestsConfig(AppConfig):\n"
+        "    name = NAME\n"
+        '    label = "digests"\n'
+    )
+    replace_in(
+        repo,
+        "posthog/settings/web.py",
+        '"products.catalog.backend.digests",',
+        '"products.catalog.backend.digests.apps.DigestsConfig",',
+    )
+
+
+def call_autodiscovery_as(call: str) -> Callable[[Path], None]:
+    return lambda repo: replace_in(repo, "posthog/celery.py", "app.autodiscover_tasks()", call)
+
+
+@pytest.mark.parametrize(
+    ("change", "problem"),
+    [
+        pytest.param(
+            call_autodiscovery_as("app.autodiscover_tasks(lambda: TASK_APPS)"), "celery.py:5", id="package-list"
+        ),
+        pytest.param(
+            call_autodiscovery_as('app.autodiscover_tasks(related_name="jobs.periodic")'), "celery.py:5", id="dotted"
+        ),
+        pytest.param(call_autodiscovery_as("discover = app.autodiscover_tasks\ndiscover()"), "celery.py:5", id="alias"),
+        pytest.param(call_autodiscovery_as('getattr(app, "autodiscover_tasks")()'), "celery.py:5", id="getattr"),
+        pytest.param(
+            call_autodiscovery_as("import functools\nfunctools.partial(app.autodiscover_tasks, force=True)()"),
+            "celery.py:6",
+            id="partial",
+        ),
+        pytest.param(name_the_digests_app_by_a_computed_value, "products.catalog.backend.digests.apps", id="app-name"),
+    ],
+)
+def test_a_celery_autodiscovery_hoglint_cannot_read_leaves_the_answer_incomplete(
+    change: Callable[[Path], None], problem: str, tmp_path: Path
+) -> None:
+    """CE03: in a copy, an autodiscovery whose task modules hoglint cannot name fails the Django
+    pack's loads producer, so `digests/tasks.py` is never silently left out."""
     repo = tmp_path / "repo"
     copy_tree(repo)
-    celery = repo / "posthog/celery.py"
-    celery.write_text(celery.read_text().replace("autodiscover_tasks()", "autodiscover_tasks(lambda: TASK_APPS)"))
+    change(repo)
     lay_derived(repo)
     answer, _ = watched(repo, tmp_path / "run")
     assert not answer["complete"]
-    assert any("autodiscover_tasks" in problem for problem in answer["problems"]), answer["problems"]
+    loads = [p for p in answer["problems"] if "django.loaders@1" in p]
+    assert loads and problem in loads[0], answer["problems"]
 
 
 def test_the_same_tree_gives_the_same_bytes(derived: tuple[dict[str, Any], Path], tmp_path: Path) -> None:
