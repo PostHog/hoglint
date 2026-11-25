@@ -8,6 +8,7 @@ INSTALLED_APPS = [
     "products.notifications.backend.apps.NotificationsConfig",
     "products.inventory.backend.apps.InventoryConfig",
     "products.catalog.backend.apps.CatalogConfig",
+    "products.catalog.backend.digests",
     "products.legacy.backend.apps.LegacyConfig",
     "products.reports.backend.apps.ReportsConfig",
     "products.gatekeeper.backend.apps.GatekeeperConfig",

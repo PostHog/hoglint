@@ -337,6 +337,66 @@ def test_imports_at_module_level_of_an_autodiscovered_admin_module_are_marked_an
     ]
 
 
+def autodiscover_call(line: int, args: list, kws: list) -> list:
+    return [-1, -1, line, 0, 0, "app.autodiscover_tasks", args, kws]
+
+
+TASK_APPS = {
+    "proj/celery.py": {"calls": [autodiscover_call(4, [], [])]},
+    "proj/worker.py": {
+        "calls": [
+            autodiscover_call(1, [], [["related_name", {"s": "jobs"}]]),
+            autodiscover_call(2, [None], [["related_name", None]]),
+        ]
+    },
+    "shop/tasks.py": {
+        "imports": [
+            import_from("shop.models", "Order"),
+            import_from("billing.models", "Invoice", scope=0, flags=FUNC, line=4),
+        ],
+        "defs": [func_def("later", 3)],
+    },
+    "billing/jobs.py": {},
+}
+
+
+def test_celery_autodiscovery_loads_each_task_module_and_marks_its_module_level_imports() -> None:
+    graph = FactRepo(TASK_APPS).graph()
+
+    loads = sorted((e.site.path, e.site.line, str(e.target)) for e in graph.by_kind("loads") if e.shape == "tasks")
+    marked = sorted((e.site.path, e.surface) for e in graph.by_kind("import") if e.attr("autodiscovered") == "tasks")
+
+    # Each installed app's module that exists (`ghost` has none); `related_name=None` imports the
+    # app's package itself.
+    assert loads == [
+        ("proj/celery.py", 4, "shop.tasks"),
+        ("proj/worker.py", 1, "billing.jobs"),
+        ("proj/worker.py", 2, "billing"),
+        ("proj/worker.py", 2, "shop"),
+    ]
+    assert marked == [("shop/tasks.py", "shop.models.Order")]
+    assert graph.failed_producers == {}
+
+
+@pytest.mark.parametrize(
+    ("args", "kws"),
+    [
+        ([{"o": "List"}], []),
+        (["discovered"], []),
+        ([{"o": "Lambda"}], []),
+        ([], [["related_name", "name"]]),
+        ([], [[None, "options"]]),
+    ],
+)
+def test_a_celery_autodiscovery_hoglint_cannot_read_fails_the_loads(args: list, kws: list) -> None:
+    graph = FactRepo({"proj/celery.py": {"calls": [autodiscover_call(4, args, kws)]}}).graph()
+
+    unread = [e for e in graph.by_kind("loads") if e.shape == "tasks"]
+
+    assert [(e.surface, e.resolution) for e in unread] == [("app.autodiscover_tasks", Resolution.UNRESOLVED)]
+    assert "proj/celery.py:4" in graph.failed_producers["django.loaders@1"].reason
+
+
 DICT_OF_FAMILIES = {"i": {"tuple": ["str", "Family"]}, "sub": "dict"}
 
 

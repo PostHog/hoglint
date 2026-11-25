@@ -325,6 +325,26 @@ def test_a_connect_that_hands_no_receiver_is_no_unknown(call: str, passes: bool,
     assert any("self.reader" in reason for reason in depot["reasons"]) is not passes, depot["reasons"]
 
 
+def test_a_task_module_celery_autodiscovers_is_watched_with_its_imports(
+    derived: tuple[dict[str, Any], Path], tmp_path: Path
+) -> None:
+    """CE01: `app.autodiscover_tasks()` imports the `tasks` module of each installed app, which no
+    import names, so the module and what it imports at module level are watched; an import inside
+    its function is not. In a copy, a package list hoglint cannot read leaves the answer incomplete."""
+    catalog = derived[0]["groups"]["catalog"]["watched"]
+    assert "Celery imports this module" in catalog["products/catalog/backend/digests/tasks.py"]
+    assert "task module of the product" in catalog["products/catalog/backend/logic/digest_lines.py"]
+    assert "products/catalog/backend/logic/digest_format.py" not in catalog
+    repo = tmp_path / "repo"
+    copy_tree(repo)
+    celery = repo / "posthog/celery.py"
+    celery.write_text(celery.read_text().replace("autodiscover_tasks()", "autodiscover_tasks(lambda: TASK_APPS)"))
+    lay_derived(repo)
+    answer, _ = watched(repo, tmp_path / "run")
+    assert not answer["complete"]
+    assert any("autodiscover_tasks" in problem for problem in answer["problems"]), answer["problems"]
+
+
 def test_the_same_tree_gives_the_same_bytes(derived: tuple[dict[str, Any], Path], tmp_path: Path) -> None:
     answer, repo = derived
     again, _ = watched(repo, tmp_path / "again")

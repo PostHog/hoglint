@@ -1280,6 +1280,16 @@ text = "products/catalog/turbo.json does not watch products/catalog/backend/cons
 
 [[finding]]
 rule = "wiring-watched"
+identity = ["products/catalog/backend/digests/__init__.py"]
+text = "products/catalog/turbo.json does not watch products/catalog/backend/digests/__init__.py: Django settings name this module"
+
+[[finding]]
+rule = "wiring-watched"
+identity = ["products/catalog/backend/digests/tasks.py"]
+text = "products/catalog/turbo.json does not watch products/catalog/backend/digests/tasks.py: the task autodiscovery of Celery imports this module"
+
+[[finding]]
+rule = "wiring-watched"
 identity = ["products/catalog/backend/events.py"]
 text = "products/catalog/turbo.json does not watch products/catalog/backend/events.py: the AppConfig module of the product imports this module at setup"
 
@@ -1287,6 +1297,11 @@ text = "products/catalog/turbo.json does not watch products/catalog/backend/even
 rule = "wiring-watched"
 identity = ["products/catalog/backend/hogql_queries/__init__.py"]
 text = "products/catalog/turbo.json does not watch products/catalog/backend/hogql_queries/__init__.py: a test outside the product runs this wiring"
+
+[[finding]]
+rule = "wiring-watched"
+identity = ["products/catalog/backend/logic/digest_lines.py"]
+text = "products/catalog/turbo.json does not watch products/catalog/backend/logic/digest_lines.py: the task module of the product imports this module"
 
 [[finding]]
 rule = "wiring-watched"
@@ -1472,6 +1487,11 @@ text = "products/reports/turbo.json watches no file in products/reports/backend/
 rule = "reached-watched"
 identity = ["products/catalog/backend/apps.py"]
 text = "products/catalog/turbo.json does not watch products/catalog/backend/apps.py: code outside the product imports this file past the facade"
+
+[[finding]]
+rule = "reached-watched"
+identity = ["products/catalog/backend/digests/__init__.py"]
+text = "products/catalog/turbo.json does not watch products/catalog/backend/digests/__init__.py: code outside the product imports this file past the facade"
 
 [[finding]]
 rule = "reached-watched"

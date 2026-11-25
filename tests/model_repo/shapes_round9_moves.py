@@ -1069,6 +1069,21 @@ MOVES11: dict[str, dict[str, Any]] = {
 }
 
 
+# The Django pack reads Celery's `autodiscover_tasks()`: a call with a package list, which a call's
+# facts never hold as strings, fails its `loads` producer instead of passing as limit 8. A failed
+# producer is every group's unknown, so the row runs alone.
+MOVES_CELERY: dict[str, dict[str, Any]] = {
+    "r5_h_celery_autodiscover": {
+        "moved_celery": "the Django pack reads Celery's autodiscovery; a package list fails its loads producer",
+        "alone": True,
+        "reason": "r5_h_celery_autodiscover.py:4",
+    },
+}
+
+
 def moved(rows: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """The rows with the moves of rounds 9, 10 and 11 laid over them."""
-    return {p: {**row, **MOVES.get(p, {}), **MOVES10.get(p, {}), **MOVES11.get(p, {})} for p, row in rows.items()}
+    """The rows with the moves of rounds 9, 10 and 11, and of Celery's autodiscovery, laid over them."""
+    return {
+        p: {**row, **MOVES.get(p, {}), **MOVES10.get(p, {}), **MOVES11.get(p, {}), **MOVES_CELERY.get(p, {})}
+        for p, row in rows.items()
+    }

@@ -18,7 +18,13 @@ from hoglint.packs.django.app_setup import APP_SETUP_PRODUCER, AppSetupImports
 from hoglint.packs.django.apps import AppReader, AppRegistry
 from hoglint.packs.django.config import ALLOWED_KEYS, SECTION, DjangoPackConfig, hook_problems
 from hoglint.packs.django.installs import INSTALLS_PRODUCER, InstallsItems, InstallsProducer
-from hoglint.packs.django.loaders import AUTODISCOVERED_PRODUCER, LOADS_PRODUCER, AdminImports, AppLoads
+from hoglint.packs.django.loaders import (
+    AUTODISCOVERED_PRODUCER,
+    LOADS_PRODUCER,
+    AppLoads,
+    AutodiscoveredImports,
+    TaskLoads,
+)
 from hoglint.packs.django.migrations import (
     MIGRATION_PRODUCER,
     AliasProjection,
@@ -49,7 +55,7 @@ USES_KINDS = frozenset({"reference"})
 EDGE_KINDS = frozenset({*MODEL_KINDS, "migration-parent", "installs", "loads"})
 FACT_NEEDS = FactNeeds(
     kinds=frozenset({"imports", "defs", "assigns", "refs", "derived", "uses", "calls", "callees"}),
-    watch_callees=frozenset({"get_model", "setdefault", "append", "connect"}),
+    watch_callees=frozenset({"get_model", "setdefault", "append", "connect", "autodiscover_tasks"}),
 )
 
 
@@ -141,6 +147,7 @@ class DjangoRun:
         self.apps: AppRegistry | None = None
         self.registry: ModelRegistry | None = None
         self.aliases: dict[str, frozenset[str]] | None = None
+        self.task_modules: set[str] = set()
 
     def scan_roots(self, apps: AppRegistry) -> tuple[str, ...]:
         """The configured roots, else the top-level packages of the first-party installed apps."""
@@ -202,8 +209,17 @@ class DjangoRun:
         return InstallsItems(producer, signals, self.files)
 
     def load_edges(self) -> list[Edge]:
+        """The loads of Django and Celery. A Celery autodiscovery hoglint cannot read fails the
+        producer: its edge has no target, and a failure is what reaches every rule and group."""
         assert self.apps is not None
-        return AppLoads(self.reader, self.apps).produce()
+        tasks = TaskLoads(self.reader, self.apps).produce()
+        self.task_modules = {str(edge.target) for edge in tasks if edge.target is not None}
+        unread = [edge.site for edge in tasks if not edge.targets]
+        if unread:
+            first = f"{unread[0].path}:{unread[0].line}"
+            reason = f"{len(unread)} autodiscover_tasks calls name their packages or related_name by a value hoglint cannot read, first {first}"
+            self.sink.fail(LOADS_PRODUCER, ProducerFailure(reason, frozenset({"loads"})))
+        return [*AppLoads(self.reader, self.apps).produce(), *tasks]
 
     def setting_names(self) -> list[Refinement]:
         assert self.apps is not None
@@ -213,9 +229,9 @@ class DjangoRun:
         assert self.apps is not None
         return AppSetupImports(self.reader, self.apps).produce()
 
-    def admin_imports(self) -> list[Refinement]:
+    def autodiscovered_imports(self) -> list[Refinement]:
         assert self.apps is not None
-        return AdminImports(self.reader, self.apps).produce()
+        return AutodiscoveredImports(self.reader, self.apps, self.task_modules).produce()
 
     def symbols(self) -> list[Edge]:
         """Model and app symbols. Rules on model edges read them through `dst.kind`, so a failure
@@ -269,7 +285,12 @@ class DjangoRun:
                 ProducerStep(LOADS_PRODUCER, frozenset({"loads"}), self.load_edges, (APPS_PRODUCER,)),
                 ProducerStep(SETTINGS_PRODUCER, frozenset({"dotted-path"}), self.setting_names, (APPS_PRODUCER,)),
                 ProducerStep(APP_SETUP_PRODUCER, frozenset({"import"}), self.app_setup_imports, (APPS_PRODUCER,)),
-                ProducerStep(AUTODISCOVERED_PRODUCER, frozenset({"import"}), self.admin_imports, (APPS_PRODUCER,)),
+                ProducerStep(
+                    AUTODISCOVERED_PRODUCER,
+                    frozenset({"import"}),
+                    self.autodiscovered_imports,
+                    (APPS_PRODUCER, LOADS_PRODUCER),
+                ),
                 ProducerStep(SYMBOLS_PRODUCER, MODEL_KINDS, self.symbols, (MODELS_PRODUCER, MIGRATION_PRODUCER)),
             ]
         )
