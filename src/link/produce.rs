@@ -22,6 +22,7 @@ use serde::Deserialize;
 use serde_json::Value as J;
 use serde_json::value::RawValue;
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -1172,12 +1173,49 @@ const MAX_REGISTRABLE_DEPTH: usize = 16;
 
 /// A file's assignment rows as the extractor wrote them: the record's JSON text split into rows
 /// on first use, and a row's value parsed when it is asked for. Most rows of a file are never
-/// read, so no value tree is built for them.
+/// read, so no value tree is built for them. The split rows come from `AssignRows`, which every
+/// `AssignText` of a run shares.
 struct AssignText {
     facts: Arc<FactSet>,
     file: usize,
-    rows: Option<Option<Vec<Box<RawValue>>>>,
+    shared: Rc<RefCell<AssignRows>>,
+    rows: Option<SplitRows>,
     values: FxHashMap<usize, Option<J>>,
+}
+
+/// The rows of one file's assignment list, each as its JSON text; None when the text cannot be
+/// read.
+type SplitRows = Rc<Option<Vec<Box<RawValue>>>>;
+
+/// How many files' split rows `AssignRows` keeps.
+const ASSIGN_ROWS_KEPT: usize = 16;
+
+/// The split assignment rows of the files read last. A reading follows a name into another file
+/// and back, so a file's rows are split once, not once per `AssignText`.
+#[derive(Default)]
+pub struct AssignRows {
+    /// (file, rows), the most recently used last.
+    recent: Vec<(usize, SplitRows)>,
+}
+
+impl AssignRows {
+    fn rows(&mut self, facts: &FactSet, file: usize) -> SplitRows {
+        if let Some(at) = self.recent.iter().position(|(kept, _)| *kept == file) {
+            let entry = self.recent.remove(at);
+            let rows = entry.1.clone();
+            self.recent.push(entry);
+            return rows;
+        }
+        let rows: SplitRows = Rc::new(match facts.raw(file, "assigns") {
+            Ok(Some(text)) => serde_json::from_slice::<Vec<Box<RawValue>>>(&text).ok(),
+            _ => None,
+        });
+        if self.recent.len() == ASSIGN_ROWS_KEPT {
+            self.recent.remove(0);
+        }
+        self.recent.push((file, rows.clone()));
+        rows
+    }
 }
 
 /// The value of one assignment row; the other keys are skipped.
@@ -1187,26 +1225,12 @@ struct AssignValue {
 }
 
 impl AssignText {
-    fn new(facts: Arc<FactSet>, file: usize) -> AssignText {
-        AssignText {
-            facts,
-            file,
-            rows: None,
-            values: FxHashMap::default(),
-        }
-    }
-
     /// The value of assignment row `at`; None when the text cannot be read.
     fn value(&mut self, at: usize) -> Option<&J> {
         if !self.values.contains_key(&at) {
-            let (facts, file) = (&self.facts, self.file);
-            let rows = self
-                .rows
-                .get_or_insert_with(|| match facts.raw(file, "assigns") {
-                    Ok(Some(text)) => serde_json::from_slice::<Vec<Box<RawValue>>>(&text).ok(),
-                    _ => None,
-                });
-            let value = (rows.as_ref())
+            let (facts, file, shared) = (&self.facts, self.file, &self.shared);
+            let rows = (self.rows).get_or_insert_with(|| shared.borrow_mut().rows(facts, file));
+            let value = (rows.as_ref().as_ref())
                 .and_then(|rows| rows.get(at))
                 .and_then(|row| serde_json::from_str::<AssignValue>(row.get()).ok())
                 .and_then(|row| row.v);
@@ -1283,6 +1307,18 @@ struct Link {
 /// The rows that touch each name a file binds, by the key `sequences` stores the name under,
 /// with the bare name.
 type Touches<'r> = FxHashMap<Sid, (Sid, Vec<Touching<'r>>)>;
+
+/// The keys of `out` under each dotted prefix of their text: `A.B.c` is under `A` and `A.B`.
+fn keys_under(it: &Interner, out: &Touches) -> FxHashMap<String, Vec<Sid>> {
+    let mut under: FxHashMap<String, Vec<Sid>> = FxHashMap::default();
+    for &key in out.keys() {
+        let text = it.s(key);
+        for (at, _) in text.match_indices('.') {
+            under.entry(text[..at].to_string()).or_default().push(key);
+        }
+    }
+    under
+}
 
 /// The arguments of a call as the extractor wrote it: positional (`*x` too), then each keyword's
 /// value (`**x` too).
@@ -1424,6 +1460,8 @@ pub struct Producers<'p> {
     pub patched_builtins: FxHashSet<String>,
     /// Whether some first-party file defines `monkeypatch` (`monkeypatch_defined`), once read.
     pub monkeypatch: Option<bool>,
+    /// The split assignment rows every `AssignText` of the run reads (`assign_text`).
+    pub assign_rows: Rc<RefCell<AssignRows>>,
 }
 
 /// A value a `!` row names, as the reading file resolves it (`Producers::values`).
@@ -1605,6 +1643,17 @@ impl Producers<'_> {
             }
         }
         false
+    }
+
+    /// The assignment rows of `file`, split through the run's shared `AssignRows`.
+    fn assign_text(&self, file: usize) -> AssignText {
+        AssignText {
+            facts: self.core.facts.clone(),
+            file,
+            shared: self.assign_rows.clone(),
+            rows: None,
+            values: FxHashMap::default(),
+        }
     }
 
     /// Runs one producer for every analyzed file, each file's reads going to its own trace.
@@ -2017,6 +2066,9 @@ impl Producers<'_> {
     ) -> (Vec<Link>, Vec<(i32, u32, String)>) {
         let mut links = Vec::new();
         let mut relied_rows = Vec::new();
+        // The keys under each dotted prefix of their text (`A` and `A.B` for `A.B.c`), built on
+        // the first `Class.*` escape. The loop below adds no key to `out`, only rows.
+        let mut under: Option<FxHashMap<String, Vec<Sid>>> = None;
         for escape in &record.escapes {
             let text = self.core.it.s(escape.name).to_string();
             let scope = escape.scope;
@@ -2047,10 +2099,11 @@ impl Producers<'_> {
                 }
                 continue;
             } else if let Some(class) = text.strip_suffix(".*") {
-                let prefix = format!("{class}.");
-                let keys = (out.keys().copied())
-                    .filter(|key| scope == -1 && self.core.it.s(*key).starts_with(&prefix))
-                    .collect();
+                if scope != -1 {
+                    continue;
+                }
+                let under = under.get_or_insert_with(|| keys_under(&self.core.it, out));
+                let keys = under.get(class).cloned().unwrap_or_default();
                 (keys, Touch::Escaped)
             } else if let Some((name, targets)) = text.split_once(['~', '^']) {
                 let same = text.as_bytes()[name.len()] == b'~';
@@ -2129,6 +2182,8 @@ impl Producers<'_> {
         out: &mut Touches,
     ) -> bool {
         let mut escaped = false;
+        let file = self.scopes[owner].file as usize;
+        let mut assigns = self.assign_text(file);
         for (scope, line, text) in rows {
             let Some((name, relied)) = text.split_once('?') else {
                 continue;
@@ -2163,10 +2218,8 @@ impl Producers<'_> {
                 .map(|dep| if dep.is_empty() { name } else { dep })
                 .collect();
             if !rebound && !items.is_empty() {
-                let file = self.scopes[owner].file as usize;
-                let mut text = AssignText::new(self.core.facts.clone(), file);
                 rebound = !(items.into_iter())
-                    .all(|held| self.inert_items(owner, scope, held, out, &mut text, 0));
+                    .all(|held| self.inert_items(owner, scope, held, out, &mut assigns, 0));
             }
             for operand in relied.split(',').filter_map(|dep| dep.strip_prefix('&')) {
                 let operand = V::Chain(self.core.it.intern(operand));
@@ -2475,7 +2528,7 @@ impl Producers<'_> {
         if defines_hook || assigns_hook {
             return false;
         }
-        let mut text = AssignText::new(facts.clone(), file);
+        let mut text = self.assign_text(file);
         let defaults: Vec<usize> = (record.assigns.iter().enumerate())
             .filter(|(_, row)| row.s == idx as i32 && row.value.is_some())
             .map(|(at, _)| at)
@@ -3086,8 +3139,22 @@ impl Producers<'_> {
     /// Whether a change through a module value may have replaced any of the module's names
     /// (`module_change` with `*`): every read that may depend on it is unread.
     fn module_poisoned(&self, module: Sid) -> bool {
-        self.poison_all
-            || (self.poisoned_modules.iter()).any(|poisoned| self.within(*poisoned, module))
+        self.poison_all || self.any_within(&self.poisoned_modules, module)
+    }
+
+    /// Whether `module` is one of `modules` or inside one (`within`), by a lookup of the module
+    /// and of each package it is in.
+    fn any_within(&self, modules: &FxHashSet<Sid>, module: Sid) -> bool {
+        if modules.is_empty() {
+            return false;
+        }
+        if modules.contains(&module) {
+            return true;
+        }
+        let text = self.core.it.s(module);
+        (text.match_indices('.'))
+            .filter_map(|(at, _)| self.core.it.get(&text[..at]))
+            .any(|package| modules.contains(&package))
     }
 
     /// Whether some file uses the class where no entry accounts for it (`values`): a `!` row
@@ -3122,7 +3189,7 @@ impl Producers<'_> {
     /// Whether some first-party file uses a value that may be `module` where no entry accounts
     /// for it (`touched_modules`): the module itself or a package of it.
     fn module_touched(&self, module: Sid) -> bool {
-        (self.touched_modules.iter()).any(|touched| self.within(*touched, module))
+        self.any_within(&self.touched_modules, module)
     }
 
     /// Part B (round 9): a record's callee is trusted only on positive evidence in the reading
@@ -3437,14 +3504,33 @@ impl Producers<'_> {
             } else {
                 Some(vec![bound])
             };
+            let bound_before = |rows: &[Touching]| {
+                (rows.iter())
+                    .any(|touching| touching.touch == Touch::Bind && touching.row.l < row.line)
+            };
+            if let Some(mut names) = names {
+                // Only the keys the import binds: no other key can take a row.
+                names.sort_unstable();
+                names.dedup();
+                for key in names {
+                    let Some((_, rows)) = out.get_mut(&key) else {
+                        continue;
+                    };
+                    if !self.core.it.s(key).contains('.') && bound_before(rows) {
+                        rows.push(Touching {
+                            at: usize::MAX,
+                            row: &REBOUND,
+                            touch: Touch::Other,
+                        });
+                    }
+                }
+                continue;
+            }
             for (key, (_, rows)) in out.iter_mut() {
                 if !itself && self.core.it.s(*key).contains('.') {
                     continue;
                 }
-                let bound_before = (rows.iter())
-                    .any(|touching| touching.touch == Touch::Bind && touching.row.l < row.line);
-                let binds = names.as_ref().is_none_or(|names| names.contains(key));
-                if (itself || bound_before) && binds {
+                if itself || bound_before(rows) {
                     let row = if itself { &ESCAPED } else { &REBOUND };
                     rows.push(Touching {
                         at: usize::MAX,
@@ -3773,7 +3859,7 @@ impl Producers<'_> {
             }
         }
         self.rebound_imports(owner, record, &touches);
-        let mut text = AssignText::new(facts.clone(), file);
+        let mut text = self.assign_text(file);
         let mut keys: Vec<Sid> = touches.keys().copied().collect();
         keys.sort_unstable();
         for key in keys {
@@ -4313,7 +4399,7 @@ impl Producers<'_> {
         }
         let mut touches = self.touches(owner, record, true);
         let (name, rows) = touches.remove(&target.s)?;
-        let mut text = AssignText::new(facts.clone(), file as usize);
+        let mut text = self.assign_text(file as usize);
         let items = self.name_items(owner, target.m, name, &rows, reading, &mut text, seen);
         Some(items)
     }
