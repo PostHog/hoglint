@@ -499,6 +499,7 @@ impl Link {
             poison_all: false,
             patched_builtins: FxHashSet::default(),
             monkeypatch: None,
+            assign_rows: std::rc::Rc::default(),
         };
         producers.run();
         let mut edges = std::mem::take(&mut producers.edges);
