@@ -108,7 +108,8 @@ impl Binding<'_> {
 }
 
 /// Bound name -> binding; a name bound twice ORs both flags and keeps the first origin.
-/// Shadowing is ignored.
+/// Shadowing is ignored here: a use site asks whether an import binds the name in its scope
+/// (`Walker::import_visible`).
 pub type Bound<'a> = HashMap<&'a str, Binding<'a>>;
 
 fn skip_back_blank(src: &[u8], mut at: usize) -> usize {

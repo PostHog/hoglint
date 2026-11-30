@@ -189,6 +189,101 @@ def view():
 }
 
 #[test]
+fn a_local_assignment_shadows_an_import_of_another_function() {
+    let source = "\
+from app.models import Thing
+
+def sweep():
+    BATCH_SIZE = 500
+    return Thing.objects.all()[:BATCH_SIZE]
+
+def refresh():
+    from app.constants import BATCH_SIZE
+    return BATCH_SIZE
+";
+    assert_eq!(
+        facts(source, "refs"),
+        r#"[[0,-1,5,11,4,"Thing",".objects.all()[]","return"],[1,-1,9,11,4,"BATCH_SIZE","","return"]]"#
+    );
+}
+
+#[test]
+fn a_parameter_shadows_an_imported_name() {
+    let source = "\
+from app import config
+
+def run(config):
+    return config.load()
+
+def other():
+    return config.load()
+";
+    assert_eq!(facts(source, "uses"), r#"[[1,-1,"config",".load",1,7,11]]"#);
+}
+
+#[test]
+fn a_function_local_import_binds_in_its_function_and_its_closures() {
+    let source = "\
+def pick(flag):
+    if flag:
+        from app.one import Config as config
+    else:
+        from app.two import Config as config
+
+    def inner():
+        return config.load()
+
+    return config.load(), inner
+";
+    assert_eq!(
+        facts(source, "refs"),
+        r#"[[1,-1,8,15,4,"config",".load()","return"],[0,-1,10,11,4,"config",".load()","elt:tuple return"]]"#
+    );
+}
+
+#[test]
+fn a_module_import_reaches_functions_that_do_not_bind_the_name() {
+    let source = "\
+from app.models import Thing
+
+def read():
+    return Thing
+
+def reset():
+    global Thing
+    Thing = None
+    return Thing
+
+class Box:
+    kind = Thing
+    Thing = 1
+
+    def size(self):
+        return Thing
+";
+    assert_eq!(
+        facts(source, "refs"),
+        r#"[[0,-1,4,11,4,"Thing","","return"],[1,-1,8,4,4,"Thing","","assign-target"],[1,-1,9,11,4,"Thing","","return"],[2,-1,12,11,8,"Thing","","assign:kind"],[2,-1,13,4,8,"Thing","","assign-target"],[3,-1,16,15,12,"Thing","","return"]]"#
+    );
+}
+
+#[test]
+fn an_import_under_global_binds_the_module_name() {
+    let source = "\
+def load():
+    global Thing
+    from app.models import Thing
+
+def read():
+    return Thing
+";
+    assert_eq!(
+        facts(source, "refs"),
+        r#"[[1,-1,6,11,4,"Thing","","return"]]"#
+    );
+}
+
+#[test]
 fn calls_keep_watched_callees_with_shallow_arguments() {
     let source = r#"import importlib
 

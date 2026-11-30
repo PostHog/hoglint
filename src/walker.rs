@@ -641,6 +641,8 @@ pub struct Walker<'a, 'w> {
     values_seen: HashSet<(i64, String)>,
     /// The names each function declares `global`, by its scope (`emit_global`).
     globals: HashMap<i64, HashSet<String>>,
+    /// What each scope binds of the names an import binds (`import_visible`).
+    scopes: Scopes<'a>,
     config: &'w ExtractConfig,
     /// Whether any requested kind needs the expression walk.
     exprs: bool,
@@ -696,6 +698,7 @@ impl<'a, 'w> Walker<'a, 'w> {
             for_stmt: None,
             values_seen: HashSet::new(),
             globals: HashMap::new(),
+            scopes: Scopes::default(),
             config,
             exprs: config.kinds.any(&EXPRESSION_KINDS),
             enc: Encoder::default(),
@@ -712,6 +715,9 @@ impl<'a, 'w> Walker<'a, 'w> {
         }
         if self.wants_any(&[Kind::Escapes, Kind::Computed]) {
             self.survey(suite);
+        }
+        if self.wants_any(&[Kind::Refs, Kind::Derived, Kind::Uses, Kind::Listed]) {
+            self.scope_names(suite);
         }
         let module = At {
             scope: -1,
@@ -6107,6 +6113,74 @@ impl<'a, 'w> Walker<'a, 'w> {
         });
     }
 
+    /// What the module and each def bind of the names an import binds (`Scopes`).
+    fn scope_names(&mut self, suite: &'a [Stmt]) {
+        let module = ScopeNames::of(suite, None, self.bound);
+        let defs: Vec<ScopeNames<'a>> = (self.defs.entries.iter())
+            .map(|entry| match entry.node {
+                DefNode::Func(f) => ScopeNames::of(&f.body, Some(&f.parameters), self.bound),
+                DefNode::Class(c) => ScopeNames::of(&c.body, None, self.bound),
+            })
+            .collect();
+        let escaping = (defs.iter())
+            .flat_map(|names| {
+                names
+                    .imports
+                    .iter()
+                    .copied()
+                    .filter(|id| names.declares(id))
+            })
+            .collect();
+        self.scopes = Scopes {
+            module,
+            defs,
+            escaping,
+        };
+    }
+
+    /// Whether `id`, read or stored in `scope`, is the name an import binds, by Python's
+    /// scoping: the first function scope out from `scope` that binds `id` decides, and a class
+    /// body only where the use sits in it; else the module. A function that binds `id` by any
+    /// other form (a parameter, an assignment, a `for`) holds a local, and so does an enclosing
+    /// one. A class body's other bindings decide nothing, since a read there falls back to the
+    /// module's name. An import under `global` or `nonlocal` binds outside its own scope, so
+    /// such a name counts as bound everywhere, as does a name an import binds in a scope this
+    /// walk has no table for.
+    fn import_visible(&self, id: &str, scope: i64) -> bool {
+        let Scopes {
+            module,
+            defs,
+            escaping,
+        } = &self.scopes;
+        if escaping.contains(id) {
+            return true;
+        }
+        let mut at = scope;
+        let mut first = true;
+        while at != -1 {
+            let Some(names) = defs.get(at as usize) else {
+                return true;
+            };
+            let class = self.defs.is_class(at);
+            if first || !class {
+                if names.global.contains(id) {
+                    return module.imports.contains(id);
+                }
+                if !names.nonlocal.contains(id) {
+                    if names.imports.contains(id) {
+                        return true;
+                    }
+                    if !class && names.others.contains(id) {
+                        return false;
+                    }
+                }
+            }
+            at = self.defs.entries[at as usize].parent;
+            first = false;
+        }
+        module.imports.contains(id)
+    }
+
     /// An import-bound name is a `refs` row when it is first-party and class-like, else a
     /// `uses` count. Another load may be a derived local: it becomes a candidate. `derived`
     /// needs the `refs` rows too: they seed the derivation.
@@ -6118,7 +6192,8 @@ impl<'a, 'w> Walker<'a, 'w> {
         }
         let id = name.id.as_str();
         let (l, c) = self.lines.pos(name.range.start());
-        let Some(binding) = self.bound.get(id).copied() else {
+        let binding = self.bound.get(id).copied();
+        let Some(binding) = binding.filter(|_| self.import_visible(id, at.scope)) else {
             if name.ctx == ExprContext::Load
                 && self.wants(Kind::Derived)
                 && self.stored.contains(id)
@@ -6426,6 +6501,58 @@ fn declared_nonlocal(body: &[Stmt]) -> HashSet<&str> {
         }
     }
     out
+}
+
+/// What the module and each def (by def index) bind of the names an import binds, and the names
+/// an import binds under `global` or `nonlocal`, outside its own scope (`escaping`).
+#[derive(Default)]
+struct Scopes<'a> {
+    module: ScopeNames<'a>,
+    defs: Vec<ScopeNames<'a>>,
+    escaping: HashSet<&'a str>,
+}
+
+/// What one scope (the module, a function or a class body) binds of the names an import binds
+/// somewhere in the file, in its own statements and blocks (`statement_bindings`): by an import
+/// (`imports`), by any other form or as a parameter (`others`); and the names it declares
+/// `global` or `nonlocal`.
+#[derive(Default)]
+struct ScopeNames<'a> {
+    imports: HashSet<&'a str>,
+    others: HashSet<&'a str>,
+    global: HashSet<&'a str>,
+    nonlocal: HashSet<&'a str>,
+}
+
+impl<'a> ScopeNames<'a> {
+    fn of(body: &'a [Stmt], parameters: Option<&'a ast::Parameters>, bound: &Bound<'a>) -> Self {
+        let mut out = ScopeNames {
+            global: declared_global(body),
+            nonlocal: declared_nonlocal(body),
+            ..ScopeNames::default()
+        };
+        let parameters = parameters.into_iter().flat_map(|p| p.iter());
+        out.others.extend(parameters.map(|p| p.name().as_str()));
+        let mut stack = vec![body];
+        while let Some(suite) = stack.pop() {
+            for stmt in suite {
+                let mut names = Vec::new();
+                statement_bindings(stmt, &mut names);
+                let names = names.into_iter().filter(|name| bound.contains_key(name));
+                if matches!(stmt, Stmt::Import(_) | Stmt::ImportFrom(_)) {
+                    out.imports.extend(names);
+                } else {
+                    out.others.extend(names);
+                }
+                stack.extend(nested_bodies(stmt));
+            }
+        }
+        out
+    }
+
+    fn declares(&self, id: &str) -> bool {
+        self.global.contains(id) || self.nonlocal.contains(id)
+    }
 }
 
 /// Every name one statement binds in its own scope, by every form the language has, not
