@@ -291,6 +291,40 @@ def test_a_connect_on_a_computed_signal_is_its_groups_unknown(
     assert any("<expression>" in reason for reason in depot["reasons"]), depot["reasons"]
 
 
+STREAM_JOB = """from products.depot.backend.dispatch import route_change
+
+
+class StreamJob:
+    def __init__(self, reader, handlers):
+        self.reader = reader
+        self.handlers = handlers
+
+    def run(self):
+        self.reader.{call}
+        return route_change(self.reader)
+"""
+
+
+@pytest.mark.parametrize(
+    ("call", "passes"),
+    [("connect()", True), ("connect(timeout=5)", True), ("connect(*self.handlers)", False)],
+)
+def test_a_connect_that_hands_no_receiver_is_no_unknown(call: str, passes: bool, tmp_path: Path) -> None:
+    """A file that imports a module named `dispatch` may connect signals, but `Signal.connect`
+    takes a receiver: a `.connect` that hands none is a client's, and `depot` still passes. One
+    that may hand a receiver through `*` stays the group's unknown."""
+    repo = tmp_path / "repo"
+    copy_tree(repo)
+    (repo / DEPOT / "backend/dispatch.py").write_text("def route_change(reader):\n    return reader\n")
+    (repo / DEPOT / "backend/stream_job.py").write_text(STREAM_JOB.format(call=call))
+    lay_derived(repo)
+    answer, _ = watched(repo, tmp_path / "run")
+    assert answer["complete"], answer["problems"]
+    depot = answer["groups"]["depot"]
+    assert depot["passes"] is passes, depot["reasons"]
+    assert any("self.reader" in reason for reason in depot["reasons"]) is not passes, depot["reasons"]
+
+
 def test_the_same_tree_gives_the_same_bytes(derived: tuple[dict[str, Any], Path], tmp_path: Path) -> None:
     answer, repo = derived
     again, _ = watched(repo, tmp_path / "again")

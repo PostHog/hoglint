@@ -74,6 +74,12 @@ def handing_hook(scope: FileScope, at_scope: int, args: list, kws: list) -> str:
     return f"{scope.module}.{scope.qualnames[at_scope]}"
 
 
+def hands_receiver(args: list, kws: list) -> bool:
+    """Whether a call's arguments can fill the `receiver` that `Signal.connect` requires: a
+    positional argument (a `*` one too), `receiver=`, or `**`."""
+    return bool(args) or any(key is None or key == "receiver" for key, _ in kws)
+
+
 # The reasons a sender is no literal name: hoglint does not follow the value.
 NOT_LITERAL_SENDERS = frozenset({"sender-kwargs", "no-sender", "variable-sender"})
 
@@ -302,12 +308,18 @@ class SignalProducer(SignalValues):
 
         In a file that imports signals, a `.connect` on what names no signal the facts can tell
         (`unknown_connect`) is an unresolved edge: it may be a signal's. Elsewhere it is taken for
-        another library's `connect` (a database driver, a client), as before."""
+        another library's `connect` (a database driver, a client), as before, and so is one whose
+        call row hands no receiver (`hands_receiver`): `Signal.connect` would raise on it. A
+        `.connect` with no call row may hand one, so it stays unresolved."""
         out: list[Edge] = []
         with_args: set[tuple[int, str]] = set()
         signals_imported = bool(calls or callees) and self.imports_signals(scope)
         for at_scope, _, line, column, flags, callee, args, kws in calls:
             signal = self.connected_signal(scope, callee, at_scope, line)
+            if signal is None and not hands_receiver(args, kws):
+                # Its call row tells it is no signal's, so no callee row stands for it either.
+                with_args.add((at_scope, callee))
+                continue
             if signal is None:
                 connected = self.unknown_connect(scope, callee, at_scope, line) if signals_imported else None
                 if connected is None:

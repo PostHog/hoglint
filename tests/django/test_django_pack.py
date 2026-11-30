@@ -153,6 +153,61 @@ def test_a_connect_on_what_may_be_a_signal_but_names_none_is_unresolved() -> Non
     assert graph.failed_producers == {}
 
 
+def call_row(line: int, callee: str, args: list, kws: list) -> list:
+    return [-1, -1, line, 0, 0, callee, args, kws]
+
+
+RECEIVERLESS = {
+    "shop/jobs.py": {
+        "imports": [
+            import_from("shop.dispatch", "route"),
+            import_from("django.db.models.signals", "post_save", line=2),
+            import_from("shop.models", "Order", line=3),
+        ],
+        "defs": [func_def("on_order", 4)],
+        "calls": [
+            call_row(6, "self.reader.connect", [], []),
+            call_row(7, "self.reader.connect", [], [["sender", "Order"]]),
+            call_row(8, "self.handlers.connect", [{"o": "Starred"}], []),
+            call_row(9, "self.options.connect", [], [[None, "options"]]),
+            call_row(10, "self.hub.connect", [], [["receiver", "on_order"]]),
+            call_row(11, "post_save.connect", ["on_order"], []),
+            call_row(12, "post_save.connect", [], [["receiver", "on_order"]]),
+        ],
+        "callees": [
+            [-1, -1, "self.reader.connect", 2, 6, 0],
+            [-1, -1, "self.handlers.connect", 1, 8, 0],
+            [-1, -1, "self.options.connect", 1, 9, 0],
+            [-1, -1, "self.hub.connect", 1, 10, 0],
+            [-1, -1, "post_save.connect", 2, 11, 0],
+            [-1, -1, "self.client.connect", 1, 13, 0],  # no call facts: its arguments are unknown
+        ],
+    },
+}
+
+
+def test_a_connect_that_hands_no_receiver_is_no_signal_connect() -> None:
+    """`Signal.connect` takes a receiver, so a `.connect` with no positional argument, no
+    `receiver=` and no `*`/`**` is another library's, even in a file that imports a `dispatch`
+    module. One that may hand a receiver, or whose arguments are unknown, stays unresolved."""
+    graph = FactRepo(RECEIVERLESS).graph()
+
+    edges = sorted(
+        (e.site.line, e.attr("signal"), e.surface, e.resolution, e.attr("reason")) for e in graph.by_kind("signal")
+    )
+
+    post_save = "django.db.models.signals.post_save"
+    assert edges == [
+        (8, "?", "self.handlers", Resolution.UNRESOLVED, "unknown-signal"),
+        (9, "?", "self.options", Resolution.UNRESOLVED, "unknown-signal"),
+        (10, "?", "self.hub", Resolution.UNRESOLVED, "unknown-signal"),
+        (11, post_save, post_save, Resolution.EXTERNAL, "no-sender"),
+        (12, post_save, post_save, Resolution.EXTERNAL, "no-sender"),
+        (13, "?", "self.client", Resolution.UNRESOLVED, "unknown-signal"),
+    ]
+    assert graph.failed_producers == {}
+
+
 def setting_string(line: int, value: str, up: str) -> list:
     return [-1, -1, line, 0, 0, value, "", up]
 
