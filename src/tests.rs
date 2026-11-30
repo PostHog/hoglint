@@ -284,6 +284,77 @@ def read():
 }
 
 #[test]
+fn a_class_body_reads_the_module_import_before_it_binds_the_name() {
+    let source = "\
+from app.models import Thing
+
+def f(Thing):
+    class C:
+        seen = Thing
+        Thing = 1
+    return C.seen
+";
+    assert_eq!(
+        facts(source, "refs"),
+        r#"[[1,-1,5,15,12,"Thing","","assign:seen"],[1,-1,6,8,12,"Thing","","assign-target"]]"#
+    );
+}
+
+#[test]
+fn a_lambda_and_a_comprehension_in_a_class_skip_its_global() {
+    let source = "\
+def f():
+    from app.models import Thing
+
+    class C:
+        global Thing
+        get = lambda: Thing
+        items = [Thing for _ in (0,)]
+
+    return C
+";
+    assert_eq!(
+        facts(source, "refs"),
+        r#"[[1,-1,6,22,12,"Thing","","lambda assign:get"],[1,-1,7,17,12,"Thing","","comp:elt assign:items"]]"#
+    );
+}
+
+#[test]
+fn a_module_star_import_may_bind_the_name() {
+    let source = "\
+from app.models import *
+
+def load():
+    from app.models import Thing
+    return Thing
+
+Thing.objects.all()
+";
+    assert_eq!(
+        facts(source, "refs"),
+        r#"[[0,-1,5,11,4,"Thing","","return"],[-1,-1,7,0,0,"Thing",".objects.all()","expr"]]"#
+    );
+}
+
+#[test]
+fn a_private_name_is_mangled_by_the_class_around_it() {
+    let source = "\
+from app.models import Thing as __Thing
+
+class C:
+    def f(self, __Thing):
+        class _:
+            def g(self):
+                return __Thing
+        return _
+";
+    assert_eq!(
+        facts(source, "refs"),
+        r#"[[3,-1,7,23,12,"__Thing","","return"]]"#
+    );
+}
+
+#[test]
 fn calls_keep_watched_callees_with_shallow_arguments() {
     let source = r#"import importlib
 

@@ -6138,47 +6138,46 @@ impl<'a, 'w> Walker<'a, 'w> {
         };
     }
 
-    /// Whether `id`, read or stored in `scope`, is the name an import binds, by Python's
-    /// scoping: the first function scope out from `scope` that binds `id` decides, and a class
-    /// body only where the use sits in it; else the module. A function that binds `id` by any
-    /// other form (a parameter, an assignment, a `for`) holds a local, and so does an enclosing
-    /// one. A class body's other bindings decide nothing, since a read there falls back to the
-    /// module's name. An import under `global` or `nonlocal` binds outside its own scope, so
-    /// such a name counts as bound everywhere, as does a name an import binds in a scope this
-    /// walk has no table for.
+    /// Whether `id`, read or stored in `scope`, may be the name an import binds, by Python's
+    /// scoping: the first function scope out from `scope` that binds `id` decides, skipping the
+    /// class bodies on the way as Python does; else the module. A function that binds `id` by
+    /// any other form (a parameter, an assignment, a `for`) holds a local. Where this reading may
+    /// be wrong the answer is yes, so a read is kept, never dropped: a use in a class body (its
+    /// lambdas and comprehensions too, which have scopes of their own this walk does not track),
+    /// a private name a class around it may mangle, an import under `global` or `nonlocal`
+    /// (it binds outside its own scope), a module with a star import, and a scope this walk has
+    /// no table for.
     fn import_visible(&self, id: &str, scope: i64) -> bool {
         let Scopes {
             module,
             defs,
             escaping,
         } = &self.scopes;
-        if escaping.contains(id) {
+        let private = id.starts_with("__") && !id.ends_with("__");
+        if private || escaping.contains(id) || self.defs.is_class(scope) {
             return true;
         }
         let mut at = scope;
-        let mut first = true;
         while at != -1 {
             let Some(names) = defs.get(at as usize) else {
                 return true;
             };
-            let class = self.defs.is_class(at);
-            if first || !class {
+            if !self.defs.is_class(at) {
                 if names.global.contains(id) {
-                    return module.imports.contains(id);
+                    break;
                 }
                 if !names.nonlocal.contains(id) {
                     if names.imports.contains(id) {
                         return true;
                     }
-                    if !class && names.others.contains(id) {
+                    if names.others.contains(id) {
                         return false;
                     }
                 }
             }
             at = self.defs.entries[at as usize].parent;
-            first = false;
         }
-        module.imports.contains(id)
+        module.star || module.imports.contains(id)
     }
 
     /// An import-bound name is a `refs` row when it is first-party and class-like, else a
@@ -6514,14 +6513,15 @@ struct Scopes<'a> {
 
 /// What one scope (the module, a function or a class body) binds of the names an import binds
 /// somewhere in the file, in its own statements and blocks (`statement_bindings`): by an import
-/// (`imports`), by any other form or as a parameter (`others`); and the names it declares
-/// `global` or `nonlocal`.
+/// (`imports`), by any other form or as a parameter (`others`); the names it declares `global`
+/// or `nonlocal`; and whether it star-imports, which may bind any name (`star`).
 #[derive(Default)]
 struct ScopeNames<'a> {
     imports: HashSet<&'a str>,
     others: HashSet<&'a str>,
     global: HashSet<&'a str>,
     nonlocal: HashSet<&'a str>,
+    star: bool,
 }
 
 impl<'a> ScopeNames<'a> {
@@ -6539,6 +6539,9 @@ impl<'a> ScopeNames<'a> {
                 let mut names = Vec::new();
                 statement_bindings(stmt, &mut names);
                 let names = names.into_iter().filter(|name| bound.contains_key(name));
+                if let Stmt::ImportFrom(i) = stmt {
+                    out.star |= i.names.iter().any(|alias| alias.name.as_str() == "*");
+                }
                 if matches!(stmt, Stmt::Import(_) | Stmt::ImportFrom(_)) {
                     out.imports.extend(names);
                 } else {
