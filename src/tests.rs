@@ -355,6 +355,40 @@ class C:
 }
 
 #[test]
+fn a_global_of_a_private_name_declares_its_mangled_spelling() {
+    let source = "\
+from app.models import Thing as _C__A
+
+class C:
+    def f(self, _C__A):
+        def read():
+            global __A
+            return _C__A
+        return read()
+";
+    assert_eq!(
+        facts(source, "refs"),
+        r#"[[2,-1,7,19,12,"_C__A","","return"]]"#
+    );
+}
+
+#[test]
+fn an_import_of_a_private_name_binds_its_mangled_spelling() {
+    let source = "\
+from app.models import Thing as _C__A
+
+class C:
+    def f(self, _C__A):
+        from app.models import Other as __A
+        return _C__A
+";
+    assert_eq!(
+        facts(source, "refs"),
+        r#"[[1,-1,6,15,12,"_C__A","","return"]]"#
+    );
+}
+
+#[test]
 fn calls_keep_watched_callees_with_shallow_arguments() {
     let source = r#"import importlib
 

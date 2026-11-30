@@ -6144,7 +6144,7 @@ impl<'a, 'w> Walker<'a, 'w> {
     /// any other form (a parameter, an assignment, a `for`) holds a local. Where this reading may
     /// be wrong the answer is yes, so a read is kept, never dropped: a use in a class body (its
     /// lambdas and comprehensions too, which have scopes of their own this walk does not track),
-    /// a private name a class around it may mangle, an import under `global` or `nonlocal`
+    /// a name with `__` in it, an import under `global` or `nonlocal`
     /// (it binds outside its own scope), a module with a star import, and a scope this walk has
     /// no table for.
     fn import_visible(&self, id: &str, scope: i64) -> bool {
@@ -6153,8 +6153,11 @@ impl<'a, 'w> Walker<'a, 'w> {
             defs,
             escaping,
         } = &self.scopes;
-        let private = id.starts_with("__") && !id.ends_with("__");
-        if private || escaping.contains(id) || self.defs.is_class(scope) {
+        // In a class, `__x` is compiled as `_Class__x`, in bindings, declarations and reads
+        // alike, while these tables hold the written spelling. Both forms contain `__`, and a
+        // name without it is never mangled, so its written spelling is exact.
+        let mangled = id.contains("__");
+        if mangled || escaping.contains(id) || self.defs.is_class(scope) {
             return true;
         }
         let mut at = scope;
