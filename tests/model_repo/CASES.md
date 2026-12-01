@@ -418,6 +418,8 @@ Every kind the triage of the rules found on the monorepo, and the case that show
 | public-surface | A product reuses another product's serializers or views | `PS17`, `PS18` |
 | public-surface | Product code uses another product's non-model internals | `PS07` |
 | public-surface | Core production code uses product non-model internals | `PS01` |
+| core-internals | Core names a product object, at its origin: the same rows as public-surface's from core sources | `PS01`, `PS09`, `PS14`, `PS15`, `PS25`, `PS26`, `DP03`, `IN02`, `LE03`, `WW08` (unknown) |
+| core-internals | Core names a product internal through a core re-export | none here; `tests/rules/test_locks_cli.py` holds the re-export, its respelling and a new use of it |
 | export-shape | A house frozen dataclass or a pydantic frozen dataclass | `ES10` (house decorator); pydantic dataclass: none |
 | export-shape | A private import read as an export | `ES10` (`frozen` in a contract module) |
 | export-shape | A signature finding repeated | `ES02` |

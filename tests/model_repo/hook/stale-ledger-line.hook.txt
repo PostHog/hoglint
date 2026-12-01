@@ -1,6 +1,10 @@
 exit 1
-hoglint: this commit is blocked: 1 other problem.
+hoglint: this commit is blocked: 2 other problems.
 Fix each finding, or stop and tell the person. Do not edit hoglint.ledger, hoglint.exceptions.toml, hoglint.toml or a preset to make this check pass.
+
+lock C, removal records the ledger must keep (fails):
+  core-internals products.legacy.backend.logic.widgets.widget_total import core
+  fix (safe): run `hoglint check --write-ledger`, then stage hoglint.ledger. It adds the removal records and never drops one. On a branch whose commits already removed the use, add `--base <the branch's base>`.
 
 hoglint.ledger records 2 findings that the code no longer has.
   stale  public-surface products.legacy.backend.logic.widgets posthog.api.widget_report import  1 -> 0
@@ -8,5 +12,5 @@ hoglint.ledger records 2 findings that the code no longer has.
   why: the ledger must equal the scan, so a fixed finding leaves the ledger.
   fix (safe): run `hoglint ledger shrink`, then stage hoglint.ledger. It removes stale lines and never adds one.
 
-Not shown: 24 advisory rows, 7 advisory unknowns, 115 old unknowns, 227 old findings in the ledger. Show every row: hoglint check --index --all. Show one rule: hoglint check --index --rule <rule>.
+Not shown: 37 advisory rows, 10 advisory unknowns, 115 old unknowns, 227 old findings in the ledger. Show every row: hoglint check --index --all. Show one rule: hoglint check --index --rule <rule>.
 What the hook checks and what to do: hoglint help hook.

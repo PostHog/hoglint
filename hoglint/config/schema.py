@@ -497,9 +497,16 @@ class SchemaBuilder:
         engine = self.read_engine()
         roles = self.read_roles(rules)
         locks = self.read_locks(rules, roles)
+        # Offers for lock A's rules, and for the crossings rules that judge a name (entrypoint):
+        # there an offered object is no internal. A use-shape rule judges what is done with the
+        # object, which no export changes, so exporting a model is no fix for a query on it.
+        offered = {
+            name
+            for name in locks.crossings
+            if name in locks.bypass or (name in rules and rules[name].primitive == "entrypoint")
+        }
         rules = {
-            name: dataclasses.replace(rule, offers=True) if name in locks.bypass else rule
-            for name, rule in rules.items()
+            name: dataclasses.replace(rule, offers=True) if name in offered else rule for name, rule in rules.items()
         }
         outputs = self.read_outputs()
         self.read_discovery()
@@ -1370,7 +1377,8 @@ class SchemaBuilder:
     def read_locks(self, rules: dict[str, RuleSpec], roles: Roles) -> LockSpec:
         """`[locks]`. A crossings rule names the target and the source module in its identity
         (`dst.symbol`, `src.module`), and the source's group in its growth key, so each lock can
-        read its rows; `bypass` is a part of `crossings`; `core` names declared fields."""
+        read its rows; `bypass` is a part of `crossings`; `core` names declared fields, and lock D
+        needs a crossings rule judged at the origin to judge."""
         table = self.raw.get("locks", {})
         if not isinstance(table, dict):
             self.fail("locks", "must be a table")
@@ -1399,6 +1407,11 @@ class SchemaBuilder:
         for name in core:
             if name not in self.fields:
                 self.fail("locks.core", f"{name!r} is not a declared field{suggest(str(name), self.fields)}")
+        at_origin = [name for name in crossings if name in rules and rules[name].endpoint == "origin"]
+        if core and not at_origin:
+            self.fail(
+                "locks.core", 'lock D judges the crossings rules with `endpoint = "origin"`; `crossings` names none'
+            )
         pairs = tuple(sorted((str(name), str(value)) for name, value in core.items()))
         return LockSpec(crossings, bypass, pairs)
 

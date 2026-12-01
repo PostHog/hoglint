@@ -96,6 +96,43 @@ def test_compare_blocks_core_taking_a_product_internal(tmp_path: Path) -> None:
     assert "lock D" in out
 
 
+REEXPORT = {
+    "core/__init__.py": "",
+    "core/models.py": "from products.billing.logic import secret as secret\n",
+    "core/api.py": "from core.models import secret\n",
+}
+
+
+@needs_extractor
+def test_a_core_re_export_respelled_to_the_product_path_is_the_same_coupling(tmp_path: Path) -> None:
+    # Replay, Nov (PostHog #128210): core imported a product model through `posthog.models`, then
+    # from the product's own path. Judged at the origin, nothing new was taken.
+    repo = committed(tmp_path, {**FILES, **REEXPORT})
+    change(repo, {"core/api.py": "from products.billing.logic import secret\n"})
+    code, out = compare(repo)
+    assert code == 0, out
+    assert "lock D" not in out
+
+
+@needs_extractor
+def test_a_new_use_of_a_core_re_export_of_a_product_internal_blocks(tmp_path: Path) -> None:
+    repo = committed(tmp_path, {**FILES, **REEXPORT})
+    change(repo, {"core/views.py": "from core.models import secret\n"})
+    code, out = compare(repo)
+    assert code == 1, out
+    assert "lock D" in out and "core/views.py:1 uses products.billing.logic.secret" in out
+
+
+@needs_extractor
+def test_a_new_use_of_a_core_re_export_of_an_exported_object_passes(tmp_path: Path) -> None:
+    # The facade hands `charge` to core, so it is no internal, whatever module core names.
+    files = {**FILES, **REEXPORT, "core/models.py": "from products.billing.facade import charge as charge\n"}
+    repo = committed(tmp_path, {**files, "core/api.py": "X = 1\n"})
+    change(repo, {"core/views.py": "from core.models import charge\n"})
+    code, out = compare(repo)
+    assert code == 0, out
+
+
 @needs_extractor
 def test_won_ground_needs_its_record_and_keeps_it(tmp_path: Path) -> None:
     repo = committed(tmp_path, FILES)

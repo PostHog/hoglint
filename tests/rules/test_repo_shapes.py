@@ -586,3 +586,11 @@ def test_posthog_preset_leaves_receivers_in_tests_out_of_receiver_direction(tmp_
     )
     result = run_shape(tmp_path, "posthog", graph)
     assert found(result, "receiver-direction") == [(tile, "core", "posthog.models.remote_config")]
+
+
+def test_posthog_preset_offers_only_the_lock_rules_that_judge_a_name(tmp_path: Path) -> None:
+    # An offered row counts for no lock outside lock A's rules. A query on a model the facade
+    # exports is still a coupling, so the use-shape rules get no offers.
+    config = shape_config(tmp_path, "posthog")
+    offered = {name for name in config.locks.crossings if config.rules[name].offers}
+    assert offered == {"public-surface", "core-internals"}

@@ -301,6 +301,13 @@ ledger = false
         ),
         (OTHER_RULE + 'ways = "fix it"\n', "rules.other.ways: must be a list of { safety, text } tables"),
         (OTHER_RULE + 'example = { finding = "a" }\n', "rules.other.example: must be a table with exactly the keys"),
+        # lock D reads only the crossings rules judged at the origin; none would leave it judging nothing
+        (
+            OTHER_RULE + "endpoint = 'surface'\nidentity = ['dst.symbol', 'src.module']\n"
+            "growth_key = ['dst.symbol', 'src.package']\n[roles]\ngroup = 'package'\n"
+            "[locks]\ncrossings = ['other']\ncore = { tier = 'core' }\n",
+            "locks.core: lock D judges the crossings rules with",
+        ),
     ],
 )
 def test_config_errors_before_any_run(tmp_path: Path, root: str, problem: str) -> None:

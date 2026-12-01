@@ -21,21 +21,22 @@ from hoglint.rules.engine import RunResult
 @dataclass(frozen=True, slots=True)
 class LockRule:
     """A crossings rule as the locks read it: its identity and growth key columns by name,
-    whether it keeps a ledger (lock C records only the rules that do not), and whether lock A
-    judges it (`[locks] bypass`)."""
+    whether it keeps a ledger (lock C records only the rules that do not), whether lock A judges
+    it (`[locks] bypass`), and whether it is judged at the origin (lock D judges only those)."""
 
     identity: tuple[str, ...]
     key: tuple[str, ...]
     ledger: bool
     bypass: bool = False
+    origin: bool = False
 
     def to_json(self) -> list[Any]:
-        return [list(self.identity), list(self.key), self.ledger, self.bypass]
+        return [list(self.identity), list(self.key), self.ledger, self.bypass, self.origin]
 
     @staticmethod
     def from_json(data: list[Any]) -> LockRule:
-        identity, key, ledger, bypass = data
-        return LockRule(tuple(identity), tuple(key), bool(ledger), bool(bypass))
+        identity, key, ledger, bypass, origin = data
+        return LockRule(tuple(identity), tuple(key), bool(ledger), bool(bypass), bool(origin))
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,7 +130,7 @@ class LockScan:
 
 
 def lock_rule(spec: RuleSpec, bypass: bool) -> LockRule:
-    return LockRule(spec.identity, spec.growth_key, spec.ledger, bypass)
+    return LockRule(spec.identity, spec.growth_key, spec.ledger, bypass, spec.endpoint == "origin")
 
 
 class LockRows:
@@ -200,7 +201,7 @@ def lock_scan(result: RunResult, graph: Graph, findings: StoredFindings) -> Lock
         count = len(table)
         rule = rules.get(name)
         if rule is not None:
-            offers = table.offers() if rule.bypass else [""] * count
+            offers = table.offers()
             for at in range(count):
                 stored = findings.rows[position + at]
                 if stored[StoredFindings.RULE] != name:

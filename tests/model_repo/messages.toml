@@ -224,6 +224,81 @@ identity = ["products.inventory.backend.logic.stock", "products.reports.backend.
 text = "products.reports.backend.stock_names names products.inventory.backend.logic.stock, which is not exported to it"
 
 [[finding]]
+rule = "core-internals"
+identity = ["products.legacy.backend.models.Widget", "ee.api.widgets", "import"]
+text = "ee.api.widgets names products.legacy.backend.models.Widget, which is not exported to it"
+
+[[finding]]
+rule = "core-internals"
+identity = ["products.legacy.backend.api.widgets.WidgetViewSet", "posthog.api", "import"]
+text = "posthog.api names products.legacy.backend.api.widgets.WidgetViewSet, which is not exported to it"
+
+[[finding]]
+rule = "core-internals"
+identity = ["products.shelf.backend.logic.labels.label_for", "posthog.api.shelf_labels", "import"]
+text = "posthog.api.shelf_labels names products.shelf.backend.logic.labels.label_for, which is not exported to it"
+
+[[finding]]
+rule = "core-internals"
+identity = ["products.legacy.backend.logic.widgets", "posthog.api.widget_report", "import"]
+text = "posthog.api.widget_report names products.legacy.backend.logic.widgets, which is not exported to it"
+
+[[finding]]
+rule = "core-internals"
+identity = ["products.legacy.backend.logic.widgets.widget_total", "posthog.api.widget_report", "import"]
+text = "posthog.api.widget_report names products.legacy.backend.logic.widgets.widget_total, which is not exported to it"
+
+[[finding]]
+rule = "core-internals"
+identity = ["products.catalog.backend.sql.ENTRY_TABLE_SQL", "posthog.clickhouse.schema", "import"]
+text = "posthog.clickhouse.schema names products.catalog.backend.sql.ENTRY_TABLE_SQL, which is not exported to it"
+
+[[finding]]
+rule = "core-internals"
+identity = ["products.batch_exports.backend.sql.EXPORT_TABLE_SQL", "posthog.clickhouse.test.test_schema", "import"]
+text = "posthog.clickhouse.test.test_schema names products.batch_exports.backend.sql.EXPORT_TABLE_SQL, which is not exported to it"
+
+[[finding]]
+rule = "core-internals"
+identity = ["products.catalog.backend.models.CatalogEntry", "posthog.models.resource_transfer.visitors", "import"]
+text = "posthog.models.resource_transfer.visitors names products.catalog.backend.models.CatalogEntry, which is not exported to it"
+
+[[finding]]
+rule = "core-internals"
+identity = ["products.inventory.backend.models.StockItem", "posthog.models.resource_transfer.visitors", "import"]
+text = "posthog.models.resource_transfer.visitors names products.inventory.backend.models.StockItem, which is not exported to it"
+
+[[finding]]
+rule = "core-internals"
+identity = ["products.legacy.backend.models.Widget", "posthog.models.resource_transfer.visitors", "import"]
+text = "posthog.models.resource_transfer.visitors names products.legacy.backend.models.Widget, which is not exported to it"
+
+[[finding]]
+rule = "core-internals"
+identity = ["products.gatekeeper.backend.facade.trail", "posthog.request_log", "import"]
+text = "posthog.request_log imports 'products.gatekeeper.backend.facade.trail', which hoglint cannot find"
+
+[[finding]]
+rule = "core-internals"
+identity = ["products.access_control.backend.models.AccessRule", "posthog.test.test_auth", "import"]
+text = "posthog.test.test_auth names products.access_control.backend.models.AccessRule, which is not exported to it"
+
+[[finding]]
+rule = "core-internals"
+identity = ["products.legacy.backend.api.widgets.WidgetViewSet", "posthog.urls", "import"]
+text = "posthog.urls names products.legacy.backend.api.widgets.WidgetViewSet, which is not exported to it"
+
+[[finding]]
+rule = "core-internals"
+identity = ["products.legacy.backend.models.Widget", "posthog.models.resource_transfer.registered_models", "reference"]
+text = "posthog.models.resource_transfer.registered_models names products.legacy.backend.models.Widget, which is not exported to it"
+
+[[finding]]
+rule = "core-internals"
+identity = ["products.inventory.backend.models.StockItem", "posthog.models.team.team", "dotted-path"]
+text = "posthog.models.team.team names products.inventory.backend.models.StockItem, which is not exported to it"
+
+[[finding]]
 rule = "export-shape"
 identity = ["products.catalog.backend.logic.handouts.HandoutBox", "products.catalog.backend.facade.alias_listed", "export-shape(class)"]
 text = "products.catalog.backend.facade.alias_listed exports products.catalog.backend.logic.handouts.HandoutBox, a class that its shape policy does not allow"

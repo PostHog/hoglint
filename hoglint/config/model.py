@@ -254,7 +254,7 @@ class RuleSpec:
     exports: tuple[str, ...] = ()
     unknown_types: tuple[str, ...] = ()
     uses_at_import: bool = False  # entrypoint: a later use of an imported name is judged at its import
-    offers: bool = False  # set by `[locks] bypass`: each row names the export that offers its origin
+    offers: bool = False  # set by `[locks]`: each row names the export that offers its origin
     through_denied: bool = False  # reach: the search goes on through a denied target and reports what lies past it
 
     slots_reported_by: tuple[str, ...] = ()  # export: the signature rules it leaves a slot to where they read its row
@@ -305,10 +305,11 @@ class LedgerSpec:
 class LockSpec:
     """`[locks]`: the rules whose rows the four locks judge (hoglint/ledger/locks.py).
 
-    `crossings` are the rows lock B counts per source group, lock D judges for core sources and
-    lock C keeps removal records for (the ones with no ledger). `bypass` are the rows lock A
-    judges for an exact offer. `core` names the labels, as (field, value) pairs, that make a source
-    module core for lock D. Empty: no locks."""
+    `crossings` are the rows lock B counts per source group and lock C keeps removal records for
+    (the ones with no ledger); lock D judges the core rows of the ones judged at the origin, so a
+    product object core names through a core re-export is the same coupling as through the
+    product's own path. `bypass` are the rows lock A judges for an exact offer. `core` names the
+    labels, as (field, value) pairs, that make a source module core for lock D. Empty: no locks."""
 
     crossings: tuple[str, ...] = ()
     bypass: tuple[str, ...] = ()

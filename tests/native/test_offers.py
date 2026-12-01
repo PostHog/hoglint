@@ -57,8 +57,20 @@ growth_key = ["dst.symbol", "edge.kind", "src.package"]
 report = "advisory"
 ledger = false
 
+[rules.core-internals]
+primitive = "entrypoint"
+kinds = ["import", "reference"]
+select = "src.tier == 'core' and src.package != dst.package and dst.tier == 'product'"
+endpoint = "origin"
+uses_at_import = true
+allow = "surface.exported"
+identity = ["dst.symbol", "src.module", "edge.kind"]
+growth_key = ["dst.symbol", "edge.kind", "src.package"]
+report = "advisory"
+ledger = false
+
 [locks]
-crossings = ["public-surface"]
+crossings = ["public-surface", "core-internals"]
 bypass = ["public-surface"]
 core = { tier = "core" }
 """
@@ -121,5 +133,6 @@ def test_a_row_names_the_export_that_hands_its_origin_to_its_source(
 
 @needs_extractor
 def test_a_rule_that_no_lock_names_gets_no_offers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    files = {**FILES, "hoglint.toml": CONFIG.replace('bypass = ["public-surface"]', "bypass = []")}
+    without = CONFIG.replace('crossings = ["public-surface", "core-internals"]', 'crossings = ["core-internals"]')
+    files = {**FILES, "hoglint.toml": without.replace('bypass = ["public-surface"]', "bypass = []")}
     assert set(offers(tmp_path, monkeypatch, files).values()) == {""}

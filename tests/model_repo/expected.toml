@@ -303,6 +303,98 @@ rule = "contracts-no-django"
 verdict = "finding"
 identity = ["products.legacy.backend.facade.contracts", "django.conf"]
 
+# core-internals
+
+[[row]]
+case = "DP03"
+rule = "core-internals"
+verdict = "finding"
+identity = ["products.inventory.backend.models.StockItem", "posthog.models.team.team", "dotted-path"]
+
+[[row]]
+case = "IN02"
+rule = "core-internals"
+verdict = "finding"
+identity = ["products.legacy.backend.models.Widget", "posthog.models.resource_transfer.registered_models", "reference"]
+
+[[row]]
+case = "LE03"
+rule = "core-internals"
+verdict = "finding"
+identity = ["products.shelf.backend.logic.labels.label_for", "posthog.api.shelf_labels", "import"]
+
+[[row]]
+case = "PS01"
+rule = "core-internals"
+verdict = "finding"
+identity = ["products.legacy.backend.logic.widgets", "posthog.api.widget_report", "import"]
+
+[[row]]
+case = "PS01"
+rule = "core-internals"
+verdict = "finding"
+identity = ["products.legacy.backend.logic.widgets.widget_total", "posthog.api.widget_report", "import"]
+
+[[row]]
+case = "PS09"
+rule = "core-internals"
+verdict = "finding"
+identity = ["products.access_control.backend.models.AccessRule", "posthog.test.test_auth", "import"]
+
+[[row]]
+case = "PS14"
+rule = "core-internals"
+verdict = "finding"
+identity = ["products.batch_exports.backend.sql.EXPORT_TABLE_SQL", "posthog.clickhouse.test.test_schema", "import"]
+
+[[row]]
+case = "PS14"
+rule = "core-internals"
+verdict = "finding"
+identity = ["products.catalog.backend.sql.ENTRY_TABLE_SQL", "posthog.clickhouse.schema", "import"]
+
+[[row]]
+case = "PS15"
+rule = "core-internals"
+verdict = "finding"
+identity = ["products.legacy.backend.api.widgets.WidgetViewSet", "posthog.api", "import"]
+
+[[row]]
+case = "PS15"
+rule = "core-internals"
+verdict = "finding"
+identity = ["products.legacy.backend.api.widgets.WidgetViewSet", "posthog.urls", "import"]
+
+[[row]]
+case = "PS25"
+rule = "core-internals"
+verdict = "finding"
+identity = ["products.legacy.backend.models.Widget", "ee.api.widgets", "import"]
+
+[[row]]
+case = "PS26"
+rule = "core-internals"
+verdict = "finding"
+identity = ["products.catalog.backend.models.CatalogEntry", "posthog.models.resource_transfer.visitors", "import"]
+
+[[row]]
+case = "PS26"
+rule = "core-internals"
+verdict = "finding"
+identity = ["products.inventory.backend.models.StockItem", "posthog.models.resource_transfer.visitors", "import"]
+
+[[row]]
+case = "PS26"
+rule = "core-internals"
+verdict = "finding"
+identity = ["products.legacy.backend.models.Widget", "posthog.models.resource_transfer.visitors", "import"]
+
+[[row]]
+case = "WW08"
+rule = "core-internals"
+verdict = "unknown"
+identity = ["products.gatekeeper.backend.facade.trail", "posthog.request_log", "import"]
+
 # drives
 
 [[row]]

@@ -1,5 +1,5 @@
 exit 1
-hoglint compare: the change fails: 55 growth keys grew from code; 33 lock hits.
+hoglint compare: the change fails: 55 growth keys grew from code; 31 lock hits.
 base summary: the stored summary hoglint-summary-<key> lacks the group edges compare lists, so the full base scan ran
 code growth (fails) (55)
   facade-signature ? inventory: 0 -> 1
@@ -19,18 +19,18 @@ lock A, a new use bypasses an export of the same object (fails) (4)
   products/reports/backend/presentation/bulk.py:6: products.catalog.backend.logic.exporters.CatalogExport is products.catalog.backend.facade.exporters.CatalogExport
   products/reports/backend/presentation/bulk.py:8: products.catalog.backend.logic.exporters.CatalogFlush is products.catalog.backend.facade.exporters.CatalogFlush
   fix: Import the name from the export named: it hands out the same object to this package.
-lock D, core takes a new product internal (fails) (29)
+lock D, core takes a new product internal (fails) (27)
   posthog/api/bulk_report.py:1 uses products.catalog.backend.logic.pricing.price_for, an internal of catalog
   posthog/api/bulk_report.py:2 uses products.catalog.backend.logic.pricing.entry, an internal of catalog
   posthog/api/bulk_report.py:3 uses products.catalog.backend.logic.pricing.entries, an internal of catalog
   posthog/api/bulk_report.py:4 uses products.catalog.backend.logic.pricing.manager, an internal of catalog
   posthog/api/bulk_report.py:5 uses products.catalog.backend.logic.pricing.owner, an internal of catalog
-  posthog/api/bulk_report.py:6 uses products.catalog.backend.logic.exporters.CatalogExport, an internal of catalog
   posthog/api/bulk_report.py:7 uses products.catalog.backend.logic.exporters.LocalTarget, an internal of catalog
-  posthog/api/bulk_report.py:8 uses products.catalog.backend.logic.exporters.CatalogFlush, an internal of catalog
   posthog/api/bulk_report.py:9 uses products.legacy.backend.logic.widgets.widget_total, an internal of legacy
   posthog/api/bulk_report.py:10 uses products.legacy.backend.logic.widgets.widget_count, an internal of legacy
-  and 19 more: hoglint compare --base base --all
+  posthog/api/bulk_report.py:11 uses products.legacy.backend.logic.widgets.restock_all, an internal of legacy
+  posthog/api/bulk_report.py:12 uses products.legacy.backend.logic.widgets.describe, an internal of legacy
+  and 17 more: hoglint compare --base base --all
   fix: Add a facade function to the target in this change that does what this code needs, in contract types, and call it. For a query or a write on a model, exporting the model is no fix.
 new crossings, by target (for the target's owners; passes) (12)
   catalog [no owners]: products/reports/backend/logic/bulk_models.py:5 uses products.catalog.backend.models.CatalogEntry (model-crossings, from reports)
@@ -44,7 +44,7 @@ new crossings, by target (for the target's owners; passes) (12)
   catalog [no owners]: products/reports/backend/presentation/bulk.py:5 uses products.catalog.backend.logic.pricing.owner (public-surface, from reports)
   catalog [no owners]: products/reports/backend/presentation/bulk.py:7 uses products.catalog.backend.logic.exporters.LocalTarget (public-surface, from reports)
   and 2 more: hoglint compare --base base --all
-counts: findings new 57, resolved 0; ledger lines added 0, removed 0; zero-net swaps 0; rule growth 0; new group edges 1; old unknowns 115. Show every section: hoglint compare --base base --all.
+counts: findings new 86, resolved 0; ledger lines added 0, removed 0; zero-net swaps 0; rule growth 0; new group edges 1; old unknowns 115. Show every section: hoglint compare --base base --all.
 
 hoglint: this commit is blocked: 64 new findings.
 New findings by rule:
@@ -114,5 +114,5 @@ public-surface: posthog.api.bulk_report names products.catalog.backend.logic.pri
 public-surface: posthog.api.bulk_report names products.catalog.backend.logic.pricing.owner, which is not exported to it
   at posthog/api/bulk_report.py:5
 
-Not shown: 54 more findings, 24 advisory rows, 7 advisory unknowns, 115 old unknowns, 229 old findings in the ledger. Show every row: hoglint compare --base base --all. Show one rule: hoglint compare --base base --rule <rule>.
+Not shown: 54 more findings, 68 advisory rows, 10 advisory unknowns, 115 old unknowns, 229 old findings in the ledger. Show every row: hoglint compare --base base --all. Show one rule: hoglint compare --base base --rule <rule>.
 What the hook checks and what to do: hoglint help hook.

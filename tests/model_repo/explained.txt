@@ -115,6 +115,9 @@ edge     import posthog/api/widget_report.py:1 products.legacy.backend.logic.wid
 rule     public-surface (endpoint surface, products.legacy.backend.logic.widgets)
            select: crosses-package and (dst.tier == 'product' or (dst.door and 'test' not in edge.context)) and src.history != true and not (edge.kind == 'dotted-path' and 'test' in edge.context) -> true
            allow: dst.exported or (src.settings == true and edge.kind == 'dotted-path') or (src.wiring == 'registration' and dst.wiring == 'location') or (dst.permanent == true and src.tier == 'core' and 'test' not in edge.context) -> false
+rule     core-internals (endpoint origin, products.legacy.backend.logic.widgets)
+           select: src.tier == 'core' and crosses-package and dst.tier == 'product' and src.history != true and not (edge.kind == 'dotted-path' and 'test' in edge.context) -> true
+           allow: surface.exported or (src.settings == true and edge.kind == 'dotted-path') or (src.wiring == 'registration' and surface.wiring == 'location') or (surface.permanent == true and 'test' not in edge.context) -> false
 rule     presentation-uses-facade (endpoint surface, products.legacy.backend.logic.widgets)
            from: src.zone == 'presentation' -> false
            deny: dst.tier == 'product' and (dst.zone not in ['facade', 'presentation', 'tests'] or (dst.zone == 'presentation' and crosses-package and not dst.exported)) -> true
@@ -165,11 +168,15 @@ rule     health-checks-no-dags (endpoint origin, products.legacy.backend.logic.w
            from: src.registry == 'health_checks' -> false
            deny: dst.module startswith 'posthog.dags' -> false
 finding  [new] public-surface products.legacy.backend.logic.widgets posthog.api.widget_report import
+finding  [new] core-internals products.legacy.backend.logic.widgets posthog.api.widget_report import
 edge     reference products/reports/backend/logic/build.py:14 products.catalog.backend.facade.models.CatalogEntry -> ['products.catalog.backend.models.CatalogEntry']
          resolution=resolved contexts=['function_local', 'prod']
 rule     public-surface (endpoint surface, products.catalog.backend.facade.models.CatalogEntry)
            select: crosses-package and (dst.tier == 'product' or (dst.door and 'test' not in edge.context)) and src.history != true and not (edge.kind == 'dotted-path' and 'test' in edge.context) -> true
            allow: dst.exported or (src.settings == true and edge.kind == 'dotted-path') or (src.wiring == 'registration' and dst.wiring == 'location') or (dst.permanent == true and src.tier == 'core' and 'test' not in edge.context) -> true
+rule     core-internals (endpoint origin, products.catalog.backend.models.CatalogEntry)
+           select: src.tier == 'core' and crosses-package and dst.tier == 'product' and src.history != true and not (edge.kind == 'dotted-path' and 'test' in edge.context) -> false
+           allow: surface.exported or (src.settings == true and edge.kind == 'dotted-path') or (src.wiring == 'registration' and surface.wiring == 'location') or (surface.permanent == true and 'test' not in edge.context) -> true
 rule     facade-no-state (endpoint origin, products.catalog.backend.models.CatalogEntry)
            from: facade-code and src.testcode != true -> false
            select: (dst.kind == 'model' and edge.shape != none) or (edge.resolution in ['resolved', 'external'] and dst.symbol in ['django.db.transaction.atomic', 'posthog.models.scoping.unscoped']) -> true
@@ -257,6 +264,9 @@ edge     import products/catalog/backend/facade/api.py:7 posthog.models.ghost.Gh
 rule     public-surface (endpoint surface, posthog.models.ghost.Ghost)
            select: crosses-package and (dst.tier == 'product' or (dst.door and 'test' not in edge.context)) and src.history != true and not (edge.kind == 'dotted-path' and 'test' in edge.context) -> false
            allow: dst.exported or (src.settings == true and edge.kind == 'dotted-path') or (src.wiring == 'registration' and dst.wiring == 'location') or (dst.permanent == true and src.tier == 'core' and 'test' not in edge.context) -> false
+rule     core-internals (endpoint origin, posthog.models.ghost.Ghost)
+           select: src.tier == 'core' and crosses-package and dst.tier == 'product' and src.history != true and not (edge.kind == 'dotted-path' and 'test' in edge.context) -> false
+           allow: surface.exported or (src.settings == true and edge.kind == 'dotted-path') or (src.wiring == 'registration' and surface.wiring == 'location') or (surface.permanent == true and 'test' not in edge.context) -> false
 rule     presentation-uses-facade (endpoint surface, posthog.models.ghost.Ghost)
            from: src.zone == 'presentation' -> false
            deny: dst.tier == 'product' and (dst.zone not in ['facade', 'presentation', 'tests'] or (dst.zone == 'presentation' and crosses-package and not dst.exported)) -> false
@@ -313,6 +323,9 @@ edge     import products/legacy/backend/logic/widgets.py:8 scripts.helpers.slug 
 rule     public-surface (endpoint surface, scripts.helpers.slug)
            select: crosses-package and (dst.tier == 'product' or (dst.door and 'test' not in edge.context)) and src.history != true and not (edge.kind == 'dotted-path' and 'test' in edge.context) -> unknown
            allow: dst.exported or (src.settings == true and edge.kind == 'dotted-path') or (src.wiring == 'registration' and dst.wiring == 'location') or (dst.permanent == true and src.tier == 'core' and 'test' not in edge.context) -> false
+rule     core-internals (endpoint origin, scripts.helpers.slug)
+           select: src.tier == 'core' and crosses-package and dst.tier == 'product' and src.history != true and not (edge.kind == 'dotted-path' and 'test' in edge.context) -> false
+           allow: surface.exported or (src.settings == true and edge.kind == 'dotted-path') or (src.wiring == 'registration' and surface.wiring == 'location') or (surface.permanent == true and 'test' not in edge.context) -> false
 rule     presentation-uses-facade (endpoint surface, scripts.helpers.slug)
            from: src.zone == 'presentation' -> false
            deny: dst.tier == 'product' and (dst.zone not in ['facade', 'presentation', 'tests'] or (dst.zone == 'presentation' and crosses-package and not dst.exported)) -> unknown
@@ -367,6 +380,9 @@ edge     import products/warehouse_sources/sources/sdk/base.py:2 common.hogvm.st
 rule     public-surface (endpoint surface, common.hogvm.stl.quote)
            select: crosses-package and (dst.tier == 'product' or (dst.door and 'test' not in edge.context)) and src.history != true and not (edge.kind == 'dotted-path' and 'test' in edge.context) -> false
            allow: dst.exported or (src.settings == true and edge.kind == 'dotted-path') or (src.wiring == 'registration' and dst.wiring == 'location') or (dst.permanent == true and src.tier == 'core' and 'test' not in edge.context) -> false
+rule     core-internals (endpoint origin, common.hogvm.stl.quote)
+           select: src.tier == 'core' and crosses-package and dst.tier == 'product' and src.history != true and not (edge.kind == 'dotted-path' and 'test' in edge.context) -> false
+           allow: surface.exported or (src.settings == true and edge.kind == 'dotted-path') or (src.wiring == 'registration' and surface.wiring == 'location') or (surface.permanent == true and 'test' not in edge.context) -> false
 rule     presentation-uses-facade (endpoint surface, common.hogvm.stl.quote)
            from: src.zone == 'presentation' -> false
            deny: dst.tier == 'product' and (dst.zone not in ['facade', 'presentation', 'tests'] or (dst.zone == 'presentation' and crosses-package and not dst.exported)) -> false
@@ -422,6 +438,9 @@ edge     import products/reports/backend/logic/build.py:5 products.inventory.bac
 rule     public-surface (endpoint surface, products.inventory.backend.facade.api.get_stock)
            select: crosses-package and (dst.tier == 'product' or (dst.door and 'test' not in edge.context)) and src.history != true and not (edge.kind == 'dotted-path' and 'test' in edge.context) -> true
            allow: dst.exported or (src.settings == true and edge.kind == 'dotted-path') or (src.wiring == 'registration' and dst.wiring == 'location') or (dst.permanent == true and src.tier == 'core' and 'test' not in edge.context) -> true
+rule     core-internals (endpoint origin, products.inventory.backend.facade.api.get_stock)
+           select: src.tier == 'core' and crosses-package and dst.tier == 'product' and src.history != true and not (edge.kind == 'dotted-path' and 'test' in edge.context) -> false
+           allow: surface.exported or (src.settings == true and edge.kind == 'dotted-path') or (src.wiring == 'registration' and surface.wiring == 'location') or (surface.permanent == true and 'test' not in edge.context) -> true
 rule     presentation-uses-facade (endpoint surface, products.inventory.backend.facade.api.get_stock)
            from: src.zone == 'presentation' -> false
            deny: dst.tier == 'product' and (dst.zone not in ['facade', 'presentation', 'tests'] or (dst.zone == 'presentation' and crosses-package and not dst.exported)) -> false

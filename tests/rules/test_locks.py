@@ -13,11 +13,18 @@ from hoglint.ledger.lockscan import LockRow, LockRule, LockScan
 
 SURFACE = "public-surface"
 MODELS = "model-crossings"
+INTERNALS = "core-internals"
 RULES = {
     SURFACE: LockRule(
         ("dst.symbol", "src.module", "edge.kind"), ("dst.symbol", "edge.kind", "src.package"), False, bypass=True
     ),
-    MODELS: LockRule(("dst.symbol", "src.module", "edge.label"), ("dst.symbol", "edge.label", "src.package"), True),
+    MODELS: LockRule(
+        ("dst.symbol", "src.module", "edge.label"), ("dst.symbol", "edge.label", "src.package"), True, origin=True
+    ),
+    # Core's names of product objects, judged at the origin: the rows lock D judges.
+    INTERNALS: LockRule(
+        ("dst.symbol", "src.module", "edge.kind"), ("dst.symbol", "edge.kind", "src.package"), False, origin=True
+    ),
 }
 CHARGE = "products.billing.logic.charge"
 REFUND = "products.billing.logic.refund"
@@ -49,7 +56,7 @@ def lock_scan(uses: list[Use], modules: list[str] | None = None) -> LockScan:
     rows = []
     for at, use in enumerate(uses):
         package = package_of(use.module)
-        kind = "import" if use.rule == SURFACE else "query"
+        kind = "query" if use.rule == MODELS else "import"
         rows.append(
             LockRow(
                 rule=use.rule,
@@ -115,6 +122,7 @@ A_CASES = {
         [Use("products.alerts.tasks", offer=OFFER)],
         0,
     ),
+    # A second use in the same module grows the identity.
     # A second use in the same module grows the identity.
     "a second use in the same module": (
         [Use("products.alerts.logic", offer=OFFER)],
@@ -288,25 +296,38 @@ def test_lock_c_moves_a_record_with_its_target_module() -> None:
     assert hits(found, "C") == ["products.billing.charges.charge @ products.alerts.logic"]
 
 
+def core(module: str, offer: str = "") -> Use:
+    """A row lock D judges: core module `module` names `charge`, judged at the origin."""
+    return Use(module, offer=offer, rule=INTERNALS)
+
+
 D_CASES = {
     # Core takes a product internal it did not use.
-    "a new core crossing": ([], [Use("core.api")], {}, 1),
+    "a new core crossing": ([], [core("core.api")], {}, 1),
     # A core module renamed inside core keeps its crossing.
-    "a rename inside core": ([Use("core.api")], [Use("core.views")], {"core.views": "core.api"}, 0),
+    "a rename inside core": ([core("core.api")], [core("core.views")], {"core.views": "core.api"}, 0),
     # Codex: a product file moved into core brings a product's crossing into core.
     "a product file moved into core": (
         [Use("products.alerts.util")],
-        [Use("core.util")],
+        [core("core.util")],
         {"core.util": "products.alerts.util"},
         1,
     ),
     # A core file moved into a separately named core package was core at the base too.
     "a core file moved into a named core package": (
-        [Use("core.util")],
-        [Use("core.egress.util")],
+        [core("core.util")],
+        [core("core.egress.util")],
         {"core.egress.util": "core.util"},
         0,
     ),
+    # Replay, Nov (PostHog #128210, #138045): core imported a product object through a core
+    # re-export, which makes no public-surface row, then from the product's path, which does. At
+    # the origin it is one coupling, so the new public-surface row takes nothing new.
+    "a core re-export respelled to the product path": ([core("core.api")], [core("core.api"), Use("core.api")], {}, 0),
+    # A new use of a core re-export of a product internal is a new coupling at the origin.
+    "a new use of a core re-export": ([core("core.models")], [core("core.models"), core("core.views")], {}, 1),
+    # An object the facade hands to core is no internal, whatever module core names it through.
+    "a new use of a core re-export of an exported object": ([], [core("core.views", offer=OFFER)], {}, 0),
 }
 
 
@@ -316,6 +337,21 @@ def test_lock_d_blocks_a_new_product_internal_in_core(case: str) -> None:
     assert len(hits(check(before, after, renames), "D")) == blocked
 
 
+def test_an_exception_for_public_surface_allows_the_same_core_coupling_for_lock_d() -> None:
+    # One coupling, one exception: core-internals reads the core import public-surface reports.
+    found = check([], [Use("core.api", allowed=True), core("core.api")])
+    assert hits(found, "D") == []
+
+
+def test_a_core_coupling_lock_d_blocks_is_not_listed_as_a_passing_new_crossing() -> None:
+    # public-surface reports the import that core-internals judges: one coupling, blocked once.
+    result = check([], [Use("core.api"), core("core.api")]).result()
+    assert "D" in {hit.lock for hit in result.hits}
+    assert result.new_crossings == []
+
+
 def test_rows_an_exception_allows_count_for_no_lock() -> None:
-    found = check([], [Use("products.alerts.logic", offer=OFFER, allowed=True), Use("core.api", allowed=True)])
+    found = check(
+        [], [Use("products.alerts.logic", offer=OFFER, allowed=True), Use("core.api", rule=INTERNALS, allowed=True)]
+    )
     assert found.result().hits == []

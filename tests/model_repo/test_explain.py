@@ -244,12 +244,12 @@ class Explained:
 
 def result_rows(run: Run, rules: set[str]) -> Counter[tuple[str, int, str]]:
     """Per (rule, edge, row kind), the findings of `rules` whose witness is the edge and their
-    incomplete items on it."""
+    incomplete items on it, an advisory rule's too."""
     out: Counter[tuple[str, int, str]] = Counter()
     for finding in run.result.findings():
         if finding.rule in rules:
             out.update((finding.rule, edge.handle, FINDING) for edge in finding.witnesses)
-    for item in run.result.incomplete():
+    for item in [*run.result.incomplete(), *run.result.advisory_incomplete()]:
         if item.rule in rules and item.edge is not None:
             out[(item.rule, item.edge.handle, INCOMPLETE)] += 1
     return out

@@ -149,10 +149,11 @@ group = "package"
 # The four locks (hoglint/ledger/locks.py) on the crossings into another package's internals:
 # a new use may not bypass an export of the same object (A, public-surface), a package with no
 # crossing keeps none (B), a removed crossing stays removed (C, the rules with no ledger), and
-# core takes no new product internal (D). Each lock blocks; the author fixes it alone, at most with
-# a facade function of the target added in the same change.
+# core takes no new product internal (D, the rules judged at the origin: core-internals,
+# model-crossings, get-model). Each lock blocks; the author fixes it alone, at most with a facade
+# function of the target added in the same change.
 [locks]
-crossings = ["public-surface", "model-crossings", "get-model"]
+crossings = ["public-surface", "core-internals", "model-crossings", "get-model"]
 bypass    = ["public-surface"]
 core      = { tier = "core" }
 
@@ -654,6 +655,30 @@ allow         = "dst.exported or (src.settings == true and edge.kind == 'dotted-
 on_unresolved = "finding"
 identity      = ["dst.symbol", "src.module", "edge.kind"]
 growth_key    = ["dst.symbol", "edge.kind", "src.package"]
+
+# public-surface's question for core sources, asked at the origin: a product object core names
+# through a core re-export (`posthog.models`) is the same coupling as the object named by its
+# product path. Lock D judges these rows; the rule itself only lists them.
+[rules.core-internals]
+primitive     = "entrypoint"
+doc           = "Core names a product object that no export hands to it, judged at the object's origin, whatever module the code named: the product's own path or a core module that re-exports it. Lock D judges these rows, so spelling a coupling another way takes nothing new, and a new use through a core re-export is a new coupling."
+why           = "Core code that uses a product's internals depends on code the owners of the product can change at any time. A core module that re-exports the object hides the coupling but does not remove it."
+ways          = [
+  { safety = "care", text = "If the facade of the product exports the same object, import it from the facade." },
+  { safety = "person", text = "If the facade must export a new name, stop and tell the person. The owners of the product decide what its facade exports." },
+]
+example       = { finding = "from posthog.models import Invoice  # posthog.models re-exports products.billing.backend.models.Invoice", fixed = "from products.billing.backend.facade.api import count_invoices" }
+kinds         = ["import", "reference", "dotted-path"]
+contexts      = { exclude = ["migration"] }
+select        = "src.tier == 'core' and crosses-package and dst.tier == 'product' and src.history != true and not (edge.kind == 'dotted-path' and 'test' in edge.context)"
+endpoint      = "origin"
+uses_at_import = true
+allow         = "surface.exported or (src.settings == true and edge.kind == 'dotted-path') or (src.wiring == 'registration' and surface.wiring == 'location') or (surface.permanent == true and 'test' not in edge.context)"
+on_unresolved = "finding"
+identity      = ["dst.symbol", "src.module", "edge.kind"]
+growth_key    = ["dst.symbol", "edge.kind", "src.package"]
+report        = "advisory"
+ledger        = false
 
 [rules.export-shape]
 primitive  = "export"

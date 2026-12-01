@@ -2,8 +2,9 @@
 
 A lock compares two lock scans (`LockScan`) of base code and head code under one engine and one
 policy, as growth by attribution does (see `growth.py`), and the base and head ledgers' removal
-records. Rows an exception allows count for no lock. Every row counts, also for a rule that is
-not `counted`.
+records. A coupling an exception allows counts for no lock, in every crossings rule with the same
+identity columns, and outside the bypass rules neither do rows whose object an export hands to
+their source. Every row counts, also for a rule that is not `counted`.
 
 - A, bypass: a key of a `bypass` rule rises, and an identity in it grew by a row that an export
   offers: the facade hands the same object to this source (`offer`). Judged per growing identity,
@@ -16,8 +17,10 @@ not `counted`.
   the head is a comeback, and blocks. The records the head ledger must hold are the base
   ledger's, carried through renames, plus the keys that went to zero. A record is never dropped
   by a tool; a needed comeback is a reviewed exception.
-- D, core: a key of core rows rises and an identity in it grew by more than its core rows at the
-  base, after renames. A product file moved into core is no admitted move.
+- D, core: a key of core rows of the crossings rules judged at the origin rises and an identity
+  in it grew by more than its core rows at the base, after renames. At the origin, a product object named through a core
+  re-export and the same object named by its product path are one coupling. A product file moved
+  into core is no admitted move.
 
 `check --write-ledger` and `compare` ask the same `LockCheck`, so the hook writes what CI expects.
 """
@@ -33,6 +36,7 @@ from hoglint.ledger.growth import Renames
 from hoglint.ledger.lockscan import LockRow, LockRule, LockScan
 
 RecordKey = tuple[str, tuple[str, ...]]  # (rule, growth key columns): a removal record's key
+Coupling = tuple[tuple[str, ...], tuple[str, ...]]  # (identity columns, identity values)
 MODULE_COLUMNS = frozenset({"src.module", "dst.symbol", "dst.module"})
 TARGET_COLUMNS = frozenset({"dst.symbol", "dst.module"})
 # The most rows of one package that lock B names.
@@ -203,9 +207,26 @@ class LockCheck:
         self.head_records = head_records
         self.mode = mode
         self.translation = Translation(renames, package_renames(before, after, renames))
-        self.base_rows = [row for row in before.rows if not row.allowed]
-        allowed = allowed or set()
-        self.head_rows = [row for row in after.rows if not row.allowed and (row.rule, row.identity) not in allowed]
+        base_allowed = self.allowed_couplings(before.rows, set())
+        head_allowed = self.allowed_couplings(after.rows, allowed or set())
+        self.base_rows = [row for row in before.rows if self.crossing(row, base_allowed)]
+        self.head_rows = [row for row in after.rows if self.crossing(row, head_allowed)]
+
+    def coupling(self, row: LockRow) -> Coupling:
+        """A row's identity with its column names, whatever rule reads it."""
+        return self.rules[row.rule].identity, row.identity
+
+    def allowed_couplings(self, rows: list[LockRow], allowed: set[tuple[str, tuple[str, ...]]]) -> set[Coupling]:
+        """The couplings an exception allows. An exception written for one crossings rule allows the
+        same coupling in a rule with the same identity columns: a core import that public-surface
+        reports and core-internals judges for lock D needs one exception, not two."""
+        return {self.coupling(row) for row in rows if row.allowed or (row.rule, row.identity) in allowed}
+
+    def crossing(self, row: LockRow, allowed: set[Coupling]) -> bool:
+        """Whether a row counts for the locks: no exception allows its coupling, and, outside the
+        bypass rules, no export hands its object to its source. A core re-export of an object the
+        facade exports is no internal; past a bypass rule's export, the offer is what lock A judges."""
+        return self.coupling(row) not in allowed and (self.rules[row.rule].bypass or not row.offer)
 
     def result(self) -> LockResult:
         result = LockResult(mode=self.mode)
@@ -215,10 +236,13 @@ class LockCheck:
         result.hits.extend(self.core_crossings())
         result.expected_records = self.expected_records()
         result.missing_records = sorted(result.expected_records - self.head_records)
-        blocked = {(hit.row.rule, hit.row.identity) for hit in result.hits}
-        result.new_crossings = [
-            row for row in self.grown_rows(self.head_rows, self.base_rows) if (row.rule, row.identity) not in blocked
-        ]
+        # By coupling: a core import that lock D blocks through core-internals is the same
+        # coupling as its public-surface row, which must not be listed as passing.
+        seen = {self.coupling(hit.row) for hit in result.hits}
+        for row in self.grown_rows(self.head_rows, self.base_rows):
+            if self.coupling(row) not in seen:
+                seen.add(self.coupling(row))
+                result.new_crossings.append(row)
         return result
 
     def back_identity(self, row: LockRow) -> tuple[str, tuple[str, ...]]:
@@ -327,11 +351,17 @@ class LockCheck:
             )
         return out
 
+    def core_internals(self, rows: list[LockRow]) -> list[LockRow]:
+        """The rows lock D judges: core rows of the crossings rules judged at the origin. There, a
+        product object core names through a core re-export and the same object named by its
+        product path are one coupling, and a new use through a core re-export is a new one."""
+        return [row for row in rows if row.core and self.rules[row.rule].origin]
+
     def core_crossings(self) -> list[LockHit]:
         """Lock D: core rows whose identity grew in a rising key, counted against the base's core
         rows only, so a move from a product into core is no admitted move."""
-        head = [row for row in self.head_rows if row.core]
-        base = [row for row in self.base_rows if row.core]
+        head = self.core_internals(self.head_rows)
+        base = self.core_internals(self.base_rows)
         out = []
         for rows in self.grown(head, base).values():
             row = rows[0]
@@ -363,8 +393,9 @@ class LockCheck:
 
 def crossings_by_target(rows: list[LockRow], owners_of: Callable[[str], tuple[str, ...]]) -> list[str]:
     """The new crossings no lock blocks, one line each, by target package, with the owners of the
-    target module: what the target's owners read. A new caller of an existing core re-export makes
-    no crossing row, so it is not here."""
+    target module: what the target's owners read. A product that names another product's object
+    through a core re-export makes no crossing row unless a rule judges it at the origin, so it
+    may not be here."""
     out = []
     for row in sorted(rows, key=lambda row: (row.target, row.path, row.line)):
         owners = ", ".join(owners_of(row.dst_module)) or "no owners"
