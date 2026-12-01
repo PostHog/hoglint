@@ -384,7 +384,35 @@ class C:
 ";
     assert_eq!(
         facts(source, "refs"),
-        r#"[[1,-1,6,15,12,"_C__A","","return"]]"#
+        r#"[[1,-1,6,15,12,"_C__A","","return"],[1,-1,6,15,12,"__A","","return"]]"#
+    );
+}
+
+#[test]
+fn a_mangled_read_finds_a_local_import_of_the_private_name() {
+    let source = "\
+class C:
+    def f(self):
+        from app.models import Thing as __A
+        return _C__A
+";
+    assert_eq!(
+        facts(source, "refs"),
+        r#"[[1,-1,4,15,12,"__A","","return"]]"#
+    );
+}
+
+#[test]
+fn a_private_read_finds_a_local_import_of_the_mangled_name() {
+    let source = "\
+class C:
+    def f(self):
+        from app.models import Thing as _C__A
+        return __A
+";
+    assert_eq!(
+        facts(source, "refs"),
+        r#"[[1,-1,4,15,12,"_C__A","","return"]]"#
     );
 }
 

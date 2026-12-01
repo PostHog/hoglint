@@ -6194,8 +6194,20 @@ impl<'a, 'w> Walker<'a, 'w> {
         }
         let id = name.id.as_str();
         let (l, c) = self.lines.pos(name.range.start());
-        let binding = self.bound.get(id).copied();
-        let Some(binding) = binding.filter(|_| self.import_visible(id, at.scope)) else {
+        // In a class, `__x` and `_Class__x` compile to one name, so an import written one way
+        // binds a read written the other way. The rows keep the import's spelling, the one the
+        // link step looks up, and a read both spellings may bind gets a row for each.
+        let twin = match self.defs.class_around(at.scope) {
+            Some(class) if id.contains("__") => mangle_twin(id, class),
+            _ => None,
+        };
+        let spellings: Vec<&str> = std::iter::once(id)
+            .chain(twin.as_deref())
+            .filter(|spelling| {
+                self.bound.contains_key(spelling) && self.import_visible(spelling, at.scope)
+            })
+            .collect();
+        if spellings.is_empty() {
             if name.ctx == ExprContext::Load
                 && self.wants(Kind::Derived)
                 && self.stored.contains(id)
@@ -6210,7 +6222,15 @@ impl<'a, 'w> Walker<'a, 'w> {
                 });
             }
             return;
-        };
+        }
+        for spelling in spellings {
+            self.emit_import_read(spelling, at, (l, c));
+        }
+    }
+
+    /// One read of the name `id` an import binds, at `(l, c)`: a `refs` row or a `uses` count.
+    fn emit_import_read(&mut self, id: &str, at: At, (l, c): (i64, i64)) {
+        let binding = self.bound[id];
         let (chain, up) = climb(&self.path);
         if self.wants(Kind::Listed) {
             self.count_load(id, chain.is_empty() && listed(&up), l, c);
@@ -6512,6 +6532,22 @@ struct Scopes<'a> {
     module: ScopeNames<'a>,
     defs: Vec<ScopeNames<'a>>,
     escaping: HashSet<&'a str>,
+}
+
+/// The other spelling of `id` that Python compiles to the same name inside the class `class`:
+/// there a private name `__x` becomes `_Class__x`, with the class name's leading underscores
+/// dropped. None when `id` is neither form, or the class name is only underscores.
+fn mangle_twin(id: &str, class: &str) -> Option<String> {
+    let prefix = class.trim_start_matches('_');
+    if prefix.is_empty() {
+        return None;
+    }
+    let private = |name: &str| name.starts_with("__") && !name.ends_with("__");
+    if private(id) {
+        return Some(format!("_{prefix}{id}"));
+    }
+    let rest = id.strip_prefix('_')?.strip_prefix(prefix)?;
+    private(rest).then(|| rest.to_string())
 }
 
 /// What one scope (the module, a function or a class body) binds of the names an import binds
