@@ -299,6 +299,19 @@ impl<'a> DefTable<'a> {
         idx >= 0 && matches!(self.entries[idx as usize].node, DefNode::Class(_))
     }
 
+    /// The name of the innermost class around scope `idx`, `idx` itself when it is a class: the
+    /// class Python mangles private names by.
+    pub fn class_around(&self, mut idx: i64) -> Option<&'a str> {
+        while idx != -1 {
+            let entry = &self.entries[idx as usize];
+            if let DefNode::Class(c) = entry.node {
+                return Some(c.name.as_str());
+            }
+            idx = entry.parent;
+        }
+        None
+    }
+
     /// `idx`, then each enclosing def, then -1.
     pub fn ancestry(&self, mut idx: i64) -> Vec<i64> {
         let mut out = vec![idx];
