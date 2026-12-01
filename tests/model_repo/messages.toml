@@ -200,6 +200,11 @@ text = "tools.viewkit.shapes names products.inventory.backend.models.StockItem, 
 
 [[finding]]
 rule = "public-surface"
+identity = ["products.legacy.backend.models.Widget", "posthog.models.resource_transfer.registered_models", "reference"]
+text = "posthog.models.resource_transfer.registered_models names products.legacy.backend.models.Widget, which is not exported to it"
+
+[[finding]]
+rule = "public-surface"
 identity = ["products.inventory.backend.models.StockItem", "posthog.models.team.team", "dotted-path"]
 text = "posthog.models.team.team names products.inventory.backend.models.StockItem, which is not exported to it"
 

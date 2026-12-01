@@ -20,6 +20,14 @@ defines (one hop: not what that module imports), `binds` for the import that bin
 file imports, whose module defines it. A connect helper is no declared hook, so its calls record
 nothing.
 
+A model class a declared hook's call hands on, in any argument, is registered into the hook's
+module (D100): a `reference` edge with the shape `registered`, from the hook's module and def to
+the model, at the call's site, so the crossing rules judge it as they would judge the hook's
+module naming the model. Its surface is what the caller wrote, so a model handed on through an
+export reads as one. The hook needs no key for it: a model is no callable, and a hook that reads
+a model class makes the model's package a dependency of the hook's. Any other class is no model
+and makes no such edge.
+
 A hook the config names through a module-level instance (`registry.console.register`) is a
 method of the instance's class: a call that resolves to that member of that class, such as one
 through an attribute the class types, is a call of the hook. One that resolves to the member of
@@ -45,6 +53,7 @@ from hoglint.core.sites import FileScope, Lookup
 from hoglint.core.symbols import Hit
 from hoglint.model import LANGUAGE_PYTHON, NO_LITERAL, UNKNOWN_ATTRS, Context, Edge, EntityId, Resolution, Site
 from hoglint.native.queries import Words, entities_named
+from hoglint.packs.django.models import MODEL_BASE
 from hoglint.packs.django.signals import CONNECT, SignalValues, handing_hook
 from hoglint.plugins import PackReader, Refinement
 
@@ -60,6 +69,8 @@ CONSTANT_NODES = frozenset(
 IMPORT = "import"
 HOOK_CALLBACK = "hook_callback"
 CALLBACK = "callback"
+REFERENCE = "reference"
+REGISTERED = "registered"
 INSTANCE_HOOKS = "django.installs.instance-hooks"
 
 
@@ -395,6 +406,62 @@ class InstallsProducer:
                     found.setdefault(edge.handle, "binds")
         return [Refinement(handle, attrs=((HOOK_CALLBACK, value),)) for handle, value in sorted(found.items())]
 
+    def model_of(self, scope: FileScope, value: object, at_scope: int, line: int) -> tuple[Lookup, EntityId] | None:
+        """The model class an argument names, as the caller sees it: the lookup of its name and
+        the model's origin. None for anything else."""
+        if not isinstance(value, str) or value.startswith("?"):
+            return None
+        found = self.reader.context.value_lookup(scope, value, at_scope, line)
+        hit = found.hit if found is not None else None
+        if found is None or hit is None or hit.kind != "class":
+            return None
+        if not self.reader.classes.is_subclass(hit.origin, MODEL_BASE):
+            return None
+        return found, hit.origin
+
+    def argument_models(
+        self, scope: FileScope, value: object, at_scope: int, line: int
+    ) -> list[tuple[Lookup, EntityId]]:
+        """The model classes one argument hands on: a name, or the names of a list or tuple."""
+        if isinstance(value, dict):
+            items = value.get("list") or value.get("tuple")
+            if not isinstance(items, list):
+                return []
+            return [model for item in items for model in self.argument_models(scope, item, at_scope, line)]
+        model = self.model_of(scope, value, at_scope, line)
+        return [model] if model is not None else []
+
+    def registered_edge(
+        self, scope: FileScope, hook: EntityId, site: Site, contexts: frozenset[Context], model: tuple[Lookup, EntityId]
+    ) -> Edge:
+        """A model registered into a hook, as the hook's module naming it (D100)."""
+        found, origin = model
+        assert found.hit is not None
+        return Edge(
+            REFERENCE,
+            Site(site.path, hook.module, hook.symbol, site.line, site.column),
+            found.surface,
+            (origin,),
+            self.reader.first_party.resolution(origin.module),
+            contexts,
+            INSTALLS_PRODUCER,
+            via=found.hit.via,
+            shape=REGISTERED,
+            attrs=(("hook", str(hook)), ("caller", scope.module)),
+        )
+
+    def registered_edges(self, scope: FileScope, hook: EntityId, calls: list[list]) -> list[Edge]:
+        """The models each of a declared hook's calls hands on, in any argument."""
+        out: list[Edge] = []
+        for at_scope, _, line, column, flags, _, args, kws in calls:
+            site = scope.site(at_scope, line, column)
+            contexts = scope.contexts(flags, at_scope)
+            values = [*args, *(value for _, value in kws)]
+            for value in values:
+                for model in self.argument_models(scope, value, at_scope, line):
+                    out.append(self.registered_edge(scope, hook, site, contexts, model))
+        return out
+
     def call_edges(
         self, scope: FileScope, rows: list[list], calls: list[list], aliases: Aliases, handed: Handed
     ) -> list[Edge]:
@@ -411,15 +478,21 @@ class InstallsProducer:
             site = scope.site(at_scope, line, column)
             text, unknown = "", False
             declared, callables = self.declared_call(found)
+            registered: list[Edge] = []
             if declared:
                 own = [call for call in calls if call[0] == at_scope and call[5] == callee]
                 mine = self.handed(scope, own, callables)
                 text, unknown = mine.text(scope.module), mine.unknown
                 handed.local |= mine.local
                 handed.imported |= mine.imported
+                hook = self.target(found)[1]
+                if hook is not None:
+                    # One callee row counts every call of its header in the scope.
+                    registered = self.registered_edges(scope, hook, [call for call in own if call[1] == header])
             edge = self.edge(site, scope.contexts(0, at_scope), callee, found, "call", text, unknown)
             if edge is not None:
                 out.extend([edge] * count)
+                out.extend(registered)
         return out
 
     def decorator_edges(self, scope: FileScope, aliases: Aliases, handed: Handed) -> list[Edge]:
