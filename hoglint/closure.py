@@ -23,50 +23,26 @@ from __future__ import annotations
 import posixpath
 from collections.abc import Callable, Iterable
 
-from hoglint.ledger.listing import FILE_MODES, LINK_MODE, MAX_LINK_HOPS
+from hoglint.ledger.listing import FILE_MODES, MAX_LINK_HOPS, Links
 
 
 class SnapshotPaths:
     """Paths of one snapshot resolved as the operating system resolves them on disk, never out
     of the snapshot."""
 
-    def __init__(self, modes: dict[str, str], texts: dict[str, str], directories: frozenset[str]) -> None:
-        self.modes = modes
-        self.texts = texts
+    def __init__(self, links: Links, directories: frozenset[str]) -> None:
+        self.links = links
         self.directories = directories
 
-    def is_link(self, path: str) -> bool:
-        return self.modes.get(path) == LINK_MODE
-
     def real(self, path: str) -> str | None:
-        """Every part of `path` resolved through links; None when a part is missing, a link
-        loops or leads out of the snapshot."""
-        done: list[str] = []
-        pending = [part for part in path.split("/") if part not in ("", ".")]
-        hops = 0
-        while pending:
-            part = pending.pop(0)
-            if part == "..":
-                if not done:
-                    return None
-                done.pop()
-                continue
-            here = "/".join([*done, part])
-            if self.is_link(here):
-                hops += 1
-                text = self.texts[here]
-                if hops > MAX_LINK_HOPS or text.startswith("/"):
-                    return None
-                pending = [*(p for p in text.split("/") if p not in ("", ".")), *pending]
-                continue
-            if here in self.directories:
-                done.append(part)
-                continue
-            if self.modes.get(here) in FILE_MODES and not pending:
-                done.append(part)
-                continue
+        """Every part of `path` resolved through links; None when it ends at nothing the snapshot
+        holds, or a link loops or leads out of the snapshot."""
+        resolved = self.links.resolve(path)
+        if resolved is None:
             return None
-        return "/".join(done)
+        if resolved == "" or resolved in self.directories or self.links.modes.get(resolved) in FILE_MODES:
+            return resolved
+        return None
 
     def real_location(self, path: str) -> str | None:
         """Where `path` itself sits once the directories above it are resolved; None when one
@@ -92,10 +68,10 @@ class SnapshotPaths:
         hops = 0
         while location is not None:
             found.append(location)
-            if hops == MAX_LINK_HOPS or not self.is_link(location):
+            if hops == MAX_LINK_HOPS or not self.links.is_link(location):
                 break
             hops += 1
-            current = posixpath.normpath(posixpath.join(posixpath.dirname(current), self.texts[location]))
+            current = posixpath.normpath(posixpath.join(posixpath.dirname(current), self.links.texts[location]))
             if current == ".." or current.startswith("../") or posixpath.isabs(current):
                 break
             found.append(current)

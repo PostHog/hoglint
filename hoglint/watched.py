@@ -308,7 +308,7 @@ def watched_answer(
     problems = problems_of(level, result, outcome, sets)
     groups: dict[str, Any] = {}
     names = set(outcome.passing) | set(outcome.blocks) | set(outcome.claims)
-    paths = SnapshotPaths(listing.modes, listing.link_texts(), listing.directories)
+    paths = SnapshotPaths(listing.links, listing.directories)
     closure = ImportClosure(imports, sets.root_group, names, paths)
     for group in sorted(names):
         passes = group in outcome.passing

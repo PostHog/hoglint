@@ -1190,10 +1190,10 @@ class Commands:
             "policy": self.engine.envelope(run, tree).policy,
         }
         listing = GraphSource.listing_of(self.repo, tree)
-        import_map = TachMap.of(run.graph, run.config)
-        text = watched_answer(run.config, run.result, level, listing, import_map.pairs(), header).text()
+        pairs = list(TachMap.of(run.graph, run.config).pairs())
+        text = watched_answer(run.config, run.result, level, listing, pairs, header).text()
         if map_out is not None:
-            map_out.write_text(import_map.text())
+            map_out.write_text(TachMap.text_of(pairs))
         if out is None:
             sys.stdout.write(text)
         else:

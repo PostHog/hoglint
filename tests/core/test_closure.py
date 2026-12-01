@@ -6,7 +6,7 @@ from __future__ import annotations
 import pytest
 
 from hoglint.closure import ImportClosure, SnapshotPaths
-from hoglint.ledger.listing import LINK_MODE
+from hoglint.ledger.listing import LINK_MODE, Links
 
 FILE = "100644"
 
@@ -19,7 +19,7 @@ def snapshot(files: list[str], links: dict[str, str] | None = None) -> SnapshotP
         while "/" in directory:
             directory = directory.rsplit("/", 1)[0]
             directories.add(directory)
-    return SnapshotPaths(modes, links, frozenset(directories))
+    return SnapshotPaths(Links(modes, links), frozenset(directories))
 
 
 def group_of(path: str) -> str | None:

@@ -125,8 +125,17 @@ class Links:
         self.modes = modes
         self.texts = texts
 
+    def is_link(self, path: str) -> bool:
+        return self.modes.get(path) == LINK_MODE
+
     def target(self, path: str) -> str | None:
         """The regular file `path` leads to; None when a link dangles, loops or leaves the tree."""
+        final = self.resolve(path)
+        return final if final is not None and self.modes.get(final) in FILE_MODES else None
+
+    def resolve(self, path: str) -> str | None:
+        """`path` with each link on the way followed; None when a link loops or leaves the tree.
+        A part that is no link is kept as it is, whether the snapshot holds it or not."""
         done: list[str] = []
         pending = path.split("/")
         hops = 0
@@ -140,7 +149,7 @@ class Links:
                 done.pop()
                 continue
             here = "/".join([*done, part])
-            if self.modes.get(here) != LINK_MODE:
+            if not self.is_link(here):
                 done.append(part)
                 continue
             hops += 1
@@ -148,8 +157,7 @@ class Links:
             if hops > MAX_LINK_HOPS or text.startswith("/"):
                 return None
             pending = [*text.split("/"), *pending]
-        final = "/".join(done)
-        return final if self.modes.get(final) in FILE_MODES else None
+        return "/".join(done)
 
 
 class Listing:
@@ -199,11 +207,14 @@ class Listing:
         return texts
 
     @cached_property
+    def links(self) -> Links:
+        """The snapshot's links with their texts, read once for every question about a link."""
+        return Links(self.modes, self.link_texts())
+
+    @cached_property
     def targets(self) -> dict[str, str | None]:
         """link path -> the regular file it leads to; None when it leads nowhere in the snapshot."""
-        texts = self.link_texts()
-        resolver = Links(self.modes, texts)
-        return {path: resolver.target(path) for path in texts}
+        return {path: self.links.target(path) for path in self.links.texts}
 
     def target(self, path: str) -> str | None:
         return self.targets[path] if self.modes.get(path) == LINK_MODE else path
