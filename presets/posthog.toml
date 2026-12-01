@@ -146,6 +146,16 @@ runs_by_name = { type = "bool" }
 owner = "owners"
 group = "package"
 
+# The four locks (hoglint/ledger/locks.py) on the crossings into another package's internals:
+# a new use may not bypass an export of the same object (A, public-surface), a package with no
+# crossing keeps none (B), a removed crossing stays removed (C, the rules with no ledger), and
+# core takes no new product internal (D). Each lock blocks; the author fixes it alone, at most with
+# a facade function of the target added in the same change.
+[locks]
+crossings = ["public-surface", "model-crossings", "get-model"]
+bypass    = ["public-surface"]
+core      = { tier = "core" }
+
 # ── Products ───────────────────────────────────────────────────
 
 [[assign]]

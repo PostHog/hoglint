@@ -525,4 +525,5 @@ class EdgeRule(RuleType):
             "signature": None,
             "verdict": self.verdict_plan(),
             "uses_at_import": False,
+            "offers": spec.offers,
         }

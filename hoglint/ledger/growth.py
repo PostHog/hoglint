@@ -32,7 +32,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from hoglint.ledger.couplings import Coupling
-from hoglint.ledger.file import LineKey, is_level_line
+from hoglint.ledger.file import LineKey, is_level_line, is_removal_line
 from hoglint.ledger.scan import GrowthColumns, ModuleLabels, ScanSummary
 
 GrowthKey = tuple[str, tuple[str, ...]]  # (rule, growth columns)
@@ -67,7 +67,7 @@ def growth_key(line: LineKey, growth: dict[str, GrowthColumns], labels: ModuleLa
     rule, identity = line
     columns = growth.get(rule)
     if columns is None:
-        if is_level_line(line):
+        if is_level_line(line) or is_removal_line(line):
             return None
         return rule, identity
     out: list[str] = []

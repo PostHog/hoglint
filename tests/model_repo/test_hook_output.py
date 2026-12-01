@@ -311,7 +311,7 @@ def test_a_large_change_leads_with_what_a_reader_must_see_and_stays_under_the_ca
     printed = outputs["sixty-findings.hook"].split("\n", 1)[1]
     assert len(printed) <= CAP, len(printed)
     preview = printed[:PREVIEW]
-    assert preview.startswith("hoglint: this commit is blocked: 64 new findings.")
+    assert preview.startswith("hoglint: this commit is blocked: 64 new findings, 2 other problems.")
     assert "New findings by rule:\n    40  public-surface\n" in preview
     assert "Do not edit hoglint.ledger, hoglint.exceptions.toml, hoglint.toml or a preset" in preview
     assert "  see: hoglint explain public-surface\n" in preview

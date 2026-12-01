@@ -577,3 +577,12 @@ Ten findings on how core derives the slots of a contract surface. None shows on 
 - **Ledger identity grain:** the question (Nov 4): is a finer grain more future-proof? It was left for deliberation. The module-level default stayed after spike D, with no later decision. Open.
 - **The level ratchet** (a product that holds a level cannot drop) works through the ledger's level lines and the equality check. No decision entry said so. Recorded here.
 - **A rule's states:** only "off" is decided (the architect's; owner, Nov 11, for rules that are not ready). "Experimental" is the second opinion's proposal, not a decision.
+
+## The locks (Dec 1)
+
+**D127 (owner, Dec 1; Codex review accepted by the owner's driver). Four locks on the crossings, blocking with the release.**
+- A: a new use may not bypass an export of the same object. B: a source package with no crossing keeps none. C: a removed crossing stays removed, through `removed:` records in the ledger. D: core takes no new product internal.
+- No switch, no level, no per-product setting. Nobody waits on another team: the fix for B and D may be a facade function of the target added in the same change. No shadow period; the gate is a full replay of a month of master.
+- From the Codex review: A judges the growing identity's own rows, and an import of a whole module is offered what an export offers of its names; B starts a new package at zero, inherits only through a whole-package rename, and reads package existence from every module; C is retained against the base ledger, never deleted by a tool, and a needed comeback is a reviewed exception; D admits a move only when the base rows were core too; the summary protocol reader also reads protocol 6, and a base without lock rows is judged under the head engine and policy on both sides.
+- Design and replay plan: the locks plan v3 (not published).
+

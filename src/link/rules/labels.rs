@@ -355,6 +355,11 @@ impl Export {
         self.paths.covered_root(path)
     }
 
+    /// The directory the export's `within` names for any path inside it (`ExportPaths.within_root`).
+    pub fn within_root(&self, path: &str) -> Option<String> {
+        self.paths.within_root(path)
+    }
+
     /// Whether the path lies inside the export's `within` and `paths`.
     fn covers(&self, path: &str) -> bool {
         self.paths.covers(path)

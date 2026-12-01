@@ -30,6 +30,7 @@ from hoglint.config.model import (
     KindSpec,
     LedgerSpec,
     LevelSpec,
+    LockSpec,
     OutputSpec,
     ProviderSpec,
     RegistrySpec,
@@ -212,6 +213,7 @@ EXPORT_KEYS = frozenset({"within", "paths", "audience", "shape", "subclass_of", 
 REGISTRY_KEYS = frozenset({"loader", "module", "attribute", "shape", "lifecycle", "doc"})
 LEVEL_KEYS = frozenset({"doc", "group_by", "select", "requires", "strict", "within_group", "claimed_by", "watch_zones"})
 LEDGER_KEYS = frozenset({"file", "exceptions"})
+LOCK_KEYS = frozenset({"crossings", "bypass", "core"})
 ENGINE_KEYS = frozenset({"lock", "install"})
 ROLE_KEYS = frozenset({"owner", "group"})
 OUTPUT_KEYS = frozenset({"view", "format", "path", "doc"})
@@ -259,7 +261,7 @@ ENDPOINT_FIELDS: dict[str, FieldInfo] = {
     "registry_loader": FieldInfo(FieldType.STRING),
 }
 BUILTIN_NAMES = frozenset({*ENTITY_FIELDS, *ENDPOINT_FIELDS, "kind", "exported", "subject"})
-CORE_SECTIONS = ("assign", "zones", "vocabulary", "ledger", "engine", "roles", "conditions")
+CORE_SECTIONS = ("assign", "zones", "vocabulary", "ledger", "locks", "engine", "roles", "conditions")
 # The roots of an edge selector's names (`src.x`, `dst.x`, `edge.x`).
 SELECTOR_ROOTS = ("src", "dst", "edge", "surface")
 # A coverage rule's edge cover may also read `via.x`: a module the name passes through.
@@ -494,6 +496,11 @@ class SchemaBuilder:
         ledger = self.read_ledger()
         engine = self.read_engine()
         roles = self.read_roles(rules)
+        locks = self.read_locks(rules, roles)
+        rules = {
+            name: dataclasses.replace(rule, offers=True) if name in locks.bypass else rule
+            for name, rule in rules.items()
+        }
         outputs = self.read_outputs()
         self.read_discovery()
         pack_sections = self.read_pack_sections()
@@ -513,6 +520,7 @@ class SchemaBuilder:
             rules=rules,
             levels=levels,
             ledger=ledger,
+            locks=locks,
             engine=engine,
             outputs=outputs,
             identities=self.identities,
@@ -1358,6 +1366,41 @@ class SchemaBuilder:
         return LedgerSpec(
             str(table.get("file", "hoglint.ledger")), str(table.get("exceptions", "hoglint.exceptions.toml"))
         )
+
+    def read_locks(self, rules: dict[str, RuleSpec], roles: Roles) -> LockSpec:
+        """`[locks]`. A crossings rule names the target and the source module in its identity
+        (`dst.symbol`, `src.module`), and the source's group in its growth key, so each lock can
+        read its rows; `bypass` is a part of `crossings`; `core` names declared fields."""
+        table = self.raw.get("locks", {})
+        if not isinstance(table, dict):
+            self.fail("locks", "must be a table")
+            return LockSpec()
+        self.check_keys("locks", table, LOCK_KEYS)
+        crossings = as_tuple(table.get("crossings", ()))
+        bypass = as_tuple(table.get("bypass", ()))
+        group = f"src.{roles.group}" if roles.group else ""
+        for name in crossings:
+            rule = rules.get(name)
+            if rule is None:
+                self.fail("locks.crossings", f"{name!r} is not a rule{suggest(name, rules)}")
+                continue
+            missing = [column for column in ("dst.symbol", "src.module") if column not in rule.identity]
+            if not group or group not in rule.growth_key:
+                missing.append(f"{group or 'src.<[roles] group>'} in the growth key")
+            if missing:
+                self.fail("locks.crossings", f"{name!r} needs {', '.join(missing)}")
+        for name in bypass:
+            if name not in crossings:
+                self.fail("locks.bypass", f"{name!r} is not one of `crossings`")
+        core = table.get("core", {})
+        if not isinstance(core, dict):
+            self.fail("locks.core", "must be a table of field -> value")
+            core = {}
+        for name in core:
+            if name not in self.fields:
+                self.fail("locks.core", f"{name!r} is not a declared field{suggest(str(name), self.fields)}")
+        pairs = tuple(sorted((str(name), str(value)) for name, value in core.items()))
+        return LockSpec(crossings, bypass, pairs)
 
     def read_engine(self) -> EngineSpec:
         table = self.raw.get("engine", {})

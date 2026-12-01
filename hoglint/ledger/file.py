@@ -18,6 +18,9 @@ LineKey = tuple[str, tuple[str, ...]]
 # A line one ledger holds at another count than a second ledger: (key, count before, count after).
 LineChange = tuple[LineKey, int, int]
 LEVEL_PREFIX = "level:"  # the rule column of a level line: `level:<name><TAB><group>`
+# The rule column of a removal record: `removed:<rule><TAB><growth key columns><TAB>1`, a key of a
+# crossings rule that went from rows to none (hoglint/ledger/locks.py, lock C). It is no debt.
+REMOVED_PREFIX = "removed:"
 
 
 def level_line(name: str, group: str) -> LineKey:
@@ -26,6 +29,10 @@ def level_line(name: str, group: str) -> LineKey:
 
 def is_level_line(key: LineKey) -> bool:
     return key[0].startswith(LEVEL_PREFIX)
+
+
+def is_removal_line(key: LineKey) -> bool:
+    return key[0].startswith(REMOVED_PREFIX)
 
 
 def escape(value: str) -> str:
@@ -127,10 +134,11 @@ class LedgerFile:
     def shrunk(self, scan: dict[LineKey, int], drop_levels: bool) -> LedgerFile:
         """This ledger with every count cut to what `scan` counts, and the lines it no longer
         counts gone. It never adds or raises a line, and keeps the header. Without `drop_levels`
-        it keeps every level line: a group that loses a level needs a person."""
+        it keeps every level line: a group that loses a level needs a person. It keeps every
+        removal record: no tool drops one."""
         lines = {}
         for key, count in self.lines.items():
-            if is_level_line(key) and not drop_levels:
+            if is_removal_line(key) or (is_level_line(key) and not drop_levels):
                 lines[key] = count
                 continue
             lines[key] = min(count, scan.get(key, 0))
@@ -140,11 +148,11 @@ class LedgerFile:
 
 def grown_lines(before: LedgerFile, after: LedgerFile) -> list[LineChange]:
     """The rule lines `after` adds or raises against `before`: recorded debt. A level line records
-    a group that passes a level, which is no debt."""
+    a group that passes a level, and a removal record a crossing that is gone: neither is debt."""
     out = []
     for key, count in sorted(after.lines.items()):
         recorded = before.lines.get(key, 0)
-        if count > recorded and not is_level_line(key):
+        if count > recorded and not is_level_line(key) and not is_removal_line(key):
             out.append((key, recorded, count))
     return out
 

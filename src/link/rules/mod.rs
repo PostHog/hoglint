@@ -17,6 +17,7 @@ pub mod explain;
 pub mod export;
 pub mod glob;
 pub mod labels;
+pub mod offers;
 pub mod plan;
 pub mod reach;
 pub mod selector;
@@ -34,6 +35,7 @@ use self::export::{
     ExportInputs, ExportRow, ExportRule, Shape, SlotRule, Walk, binds_handed, module_scope_imports,
 };
 use self::labels::{Cell, Domain, Export, Field, FieldKind, Labels};
+use self::offers::Offers;
 use self::plan::{
     CoreBasesPlan, EdgesPlan, ModePlan, NodePlan, Plan, RulePlan, SetValue, UnknownRefsPlan,
     VerdictPlan, check_columns,
@@ -182,13 +184,15 @@ pub struct Row {
 }
 
 /// What a message names of one destination besides its edge and modules: the dotted names of
-/// the two ends (`Endpoint.symbol`), the edge's label (`edge.label`), and the refs the judgment
-/// read as unknown, joined as the message names them (empty for any other judgment).
+/// the two ends (`Endpoint.symbol`), the edge's label (`edge.label`), the refs the judgment
+/// read as unknown, joined as the message names them (empty for any other judgment), and the
+/// export name that hands the edge's origin to its source, for a rule that asks (`offers.rs`).
 pub struct Words {
     pub src_symbol: Option<String>,
     pub dst_symbol: Option<String>,
     pub label: String,
     pub unknown: String,
+    pub offer: Option<String>,
 }
 
 impl Words {
@@ -199,6 +203,7 @@ impl Words {
             dst_symbol: cx.symbol_text(env.dst.symbol).map(|name| name.into_owned()),
             label: render(&evaluate_ref(Ref::Edge(EdgeField::Label), env)),
             unknown,
+            offer: None,
         }
     }
 }
@@ -365,6 +370,8 @@ pub struct Judged {
     verdict: Verdict,
     /// Whether a reference edge is left to the import edge of its module with the same surface.
     uses_at_import: bool,
+    /// Whether each row names its exact offer (`offers.rs`).
+    offers: bool,
 }
 
 /// How a judged rule decides a selected destination.
@@ -480,6 +487,8 @@ pub struct Rules {
     met: Mutex<FxHashSet<Conflict>>,
     /// The link's edges every export rule reads, gathered for the first one.
     export_inputs: OnceLock<ExportInputs>,
+    /// Every export's offers by origin, gathered for the first rule that asks for offers.
+    offers: OnceLock<Offers>,
     /// What each export module hands out by import (`Labeler.handout_zones`).
     pub handed: FxHashMap<Sid, Handed>,
     /// The ids of the directories without `__init__.py` an endpoint can name, clashes included.
@@ -733,6 +742,7 @@ impl Rules {
             tainted: FxHashSet::default(),
             met: Mutex::new(FxHashSet::default()),
             export_inputs: OnceLock::new(),
+            offers: OnceLock::new(),
             handed,
             directory_ids,
             unknown_attr,
@@ -946,6 +956,7 @@ impl Rules {
                     VerdictPlan::Inventory => Verdict::Inventory,
                 },
                 uses_at_import: found.uses_at_import,
+                offers: found.offers,
             }),
             ModePlan::Reach(found) => RuleKind::Reach(Reach {
                 edges: edges(&found.edges)?,
@@ -1149,10 +1160,22 @@ impl Rules {
         if let Some(signature) = &rule.signature {
             ids = signature.seen(link, ids);
         }
+        let offers = if rule.offers {
+            if self.offers.get().is_none() {
+                let inputs = self
+                    .export_inputs
+                    .get_or_init(|| ExportInputs::read(self, link));
+                let _ = self.offers.set(Offers::read(self, link, inputs));
+            }
+            self.offers.get()
+        } else {
+            None
+        };
         let rows = self.over_candidates(link, &ids, |cx, id, dsts, out| {
             let src = cx.src_endpoint(id);
             cx.dst_endpoints(id, edges.role, dsts);
             self.touch_sources(cx, edges, id, src, dsts);
+            let mut offer: Option<Option<String>> = None;
             for (target, dst) in dsts.iter().enumerate() {
                 let mut env = Env::new(*cx, Some(id), src, *dst);
                 if let Verdict::UseShape(use_shape) = &rule.verdict {
@@ -1164,6 +1187,10 @@ impl Rules {
                 }
                 let identity = rule.identity.of(judgment, &env);
                 let unknown = rule.unknown_refs.text(judgment, &env);
+                let mut words = Words::of(&env, unknown);
+                if let Some(offers) = offers {
+                    words.offer = offer.get_or_insert_with(|| offers.of(*cx, id, src)).clone();
+                }
                 out.push(Row {
                     edge: id,
                     target: target as u32,
@@ -1171,7 +1198,7 @@ impl Rules {
                     identity,
                     src_module: src.module.unwrap_or_default(),
                     dst_module: dst.module,
-                    words: Words::of(&env, unknown),
+                    words,
                 });
             }
         });
@@ -1409,6 +1436,10 @@ fn known_kinds(link: &Link, names: &[String]) -> Option<Vec<Sid>> {
 /// reference edge whose module has an import edge the rule reports (a row is reported: it is not
 /// clean) with the same surface or a dotted prefix of it: a use through an imported module
 /// (`module.Name`) is judged at the module's import. Keeps the order of `rows`.
+///
+/// A use judged at an import hands its offer to the import's rows that have none, the first in
+/// row order: `import internal module` and then `module.exported()` bypasses the export of
+/// `exported` as much as importing `exported` itself.
 fn uses_at_import(link: &Link, rows: Vec<Row>) -> Vec<Row> {
     let (Some(import), Some(reference)) = (link.kind_sid("import"), link.kind_sid("reference"))
     else {
@@ -1420,30 +1451,55 @@ fn uses_at_import(link: &Link, rows: Vec<Row>) -> Vec<Row> {
         .filter(|row| edges.kind_of(row.edge) == import)
         .map(|row| (link.module_of_edge(row.edge), edges.surface_of(row.edge)))
         .collect();
-    rows.into_iter()
-        .filter(|row| {
-            edges.kind_of(row.edge) != reference || !judged_at_import(link, &reported, row.edge)
-        })
-        .collect()
+    let mut kept = Vec::with_capacity(rows.len());
+    let mut handed: FxHashMap<(Sid, Sid), String> = FxHashMap::default();
+    for row in rows {
+        if edges.kind_of(row.edge) != reference {
+            kept.push(row);
+            continue;
+        }
+        let Some(surface) = import_judging(link, &reported, row.edge) else {
+            kept.push(row);
+            continue;
+        };
+        if let Some(offer) = row.words.offer {
+            let key = (link.module_of_edge(row.edge), surface);
+            handed.entry(key).or_insert(offer);
+        }
+    }
+    if handed.is_empty() {
+        return kept;
+    }
+    for row in &mut kept {
+        if row.words.offer.is_some() || edges.kind_of(row.edge) != import {
+            continue;
+        }
+        let key = (link.module_of_edge(row.edge), edges.surface_of(row.edge));
+        row.words.offer = handed.get(&key).cloned();
+    }
+    kept
 }
 
 /// Whether a reference edge's surface, or a dotted prefix of it, is the surface of a reported
 /// import of the edge's module.
 pub fn judged_at_import(link: &Link, reported: &FxHashSet<(Sid, Sid)>, id: u32) -> bool {
+    import_judging(link, reported, id).is_some()
+}
+
+/// The surface of the reported import of the edge's module that a reference edge's surface, or
+/// a dotted prefix of it, names; None when there is none.
+fn import_judging(link: &Link, reported: &FxHashSet<(Sid, Sid)>, id: u32) -> Option<Sid> {
     let module = link.module_of_edge(id);
     let it = &link.core.it;
     let mut text = it.s(link.edges.surface_of(id));
     loop {
-        if it
-            .get(text)
-            .is_some_and(|surface| reported.contains(&(module, surface)))
+        if let Some(surface) = it.get(text)
+            && reported.contains(&(module, surface))
         {
-            return true;
+            return Some(surface);
         }
-        match text.rsplit_once('.') {
-            Some((head, _)) => text = head,
-            None => return false,
-        }
+        let (head, _) = text.rsplit_once('.')?;
+        text = head;
     }
 }
 

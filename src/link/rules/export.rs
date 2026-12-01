@@ -239,6 +239,16 @@ pub struct ExportInputs {
 }
 
 impl ExportInputs {
+    /// (module, place) of every graph module an export covers, per export.
+    pub fn covered(&self) -> &[Vec<(Sid, u32)>] {
+        &self.covered
+    }
+
+    /// A covered module's module-scope import edges, then its `rebind` edges.
+    pub fn imports_of(&self, module: Sid) -> &[u32] {
+        self.imports.get(&module).map_or(&[][..], Vec::as_slice)
+    }
+
     pub fn read(rules: &Rules, link: &mut Link) -> ExportInputs {
         let it = &link.core.it;
         let mut order: Vec<u32> = (0..rules.modules.len() as u32).collect();

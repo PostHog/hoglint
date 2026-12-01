@@ -396,7 +396,7 @@ def assert_stored(world: World, name: str, rules: str, base: str = CONFIG) -> No
 
 # (edge id, destination, judgment name, identity, source module, destination module, words): the
 # words are the source symbol, destination symbol, label and unknown refs (`Words`).
-JudgedRow = tuple[int, int, str, list[str], str, str | None, tuple[str | None, str | None, str, str]]
+JudgedRow = tuple[int, int, str, list[str], str, str | None, tuple[str | None, str | None, str, str, str | None]]
 
 
 def judged_rows(columns: tuple[Any, ...]) -> list[JudgedRow]:
@@ -420,7 +420,7 @@ def judged_rows(columns: tuple[Any, ...]) -> list[JudgedRow]:
             identities[identity_at[at]],
             modules[src_at[at]],
             modules[dst_at[at]] if dst_at[at] != place else None,
-            (text(words[0][at]), text(words[1][at]), texts[words[2][at]], texts[words[3][at]]),
+            (text(words[0][at]), text(words[1][at]), texts[words[2][at]], texts[words[3][at]], text(words[4][at])),
         )
         for at in range(len(edges))
     ]
@@ -437,7 +437,7 @@ def judged_columns(rows: list[JudgedRow]) -> tuple[Any, ...]:
     def at(found: dict[Any, int], value: Any) -> int:
         return found.setdefault(value, len(found))
 
-    columns = [array("I") for _ in range(10)]
+    columns = [array("I") for _ in range(11)]
     for edge, target, name, identity, src, dst, words in rows:
         columns[0].append(edge)
         columns[1].append(target)

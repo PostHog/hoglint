@@ -1,8 +1,12 @@
 exit 1
-hoglint: this commit is blocked: 1 new finding, 1 other problem.
+hoglint: this commit is blocked: 1 new finding, 2 other problems.
 New findings by rule:
      1  public-surface
 Fix each finding, or stop and tell the person. Do not edit hoglint.ledger, hoglint.exceptions.toml, hoglint.toml or a preset to make this check pass.
+
+lock D, core takes a new product internal (fails):
+  posthog/api/price_badge.py:1 uses products.catalog.backend.logic.pricing.price_for, an internal of catalog
+  fix (needs care): Add a facade function to the target in this change that does what this code needs, in contract types, and call it. For a query or a write on a model, exporting the model is no fix.
 
 hoglint.exceptions.toml exception #0: missing reason.
   needs a person: a person writes and reviews exceptions. Do not write or complete one to make this check pass.
