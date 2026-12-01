@@ -1173,9 +1173,9 @@ class Commands:
         return 0
 
     def watched(self, level_name: str | None, out: Path | None, map_out: Path | None) -> int:
-        """`watched`: per group of a level, the claim, the verdict and the watched files, as JSON
-        (hoglint/watched.py). It runs every rule as `check` does and judges nothing, so it exits 0
-        whether groups pass or not. `map_out` also writes the dependents map of the same graph,
+        """`watched`: per group of a level, the claim, the verdict, the watched files and their
+        closure, and the group graph, as JSON (hoglint/watched.py). It runs every rule as `check`
+        does and judges nothing, so it exits 0 whether groups pass or not. `map_out` also writes the dependents map of the same graph,
         the bytes `map` prints, so one process builds the graph once for both."""
         config = load_config(self.repo, self.repo / CONFIG_FILE)
         try:
@@ -1189,10 +1189,11 @@ class Commands:
             "engine": self.engine.id,
             "policy": self.engine.envelope(run, tree).policy,
         }
-        tracked = GraphSource.listing_of(self.repo, tree).paths
-        text = watched_answer(run.config, run.result, level, tracked, header).text()
+        listing = GraphSource.listing_of(self.repo, tree)
+        import_map = TachMap.of(run.graph, run.config)
+        text = watched_answer(run.config, run.result, level, listing, import_map.pairs(), header).text()
         if map_out is not None:
-            map_out.write_text(TachMap.of(run.graph, run.config).text())
+            map_out.write_text(import_map.text())
         if out is None:
             sys.stdout.write(text)
         else:
@@ -1629,12 +1630,15 @@ def parser() -> argparse.ArgumentParser:
     dependents.set_defaults(handler=lambda commands, args: commands.map(args.out))
     watched = sub.add_parser(
         "watched",
-        help="per group of a level: the claim, the verdict and the watched files, as JSON; judges nothing",
+        help="per group of a level: the claim, the verdict, the watched files and their closure, and the group graph, as JSON; judges nothing",
         description=(
-            "Prints one JSON object (format 1): per group of the level, the file that claims it (or null), "
+            "Prints one JSON object (format 2): per group of the level, the file that claims it (or null), "
             "whether the group passes it at this tree, its reasons, and its watched files, each with the first "
             "reason that asks for it. The files are what the level's coverage rules need, every file under its "
-            "`watch_zones`, and the package __init__.py files above them. `complete` is false when an unknown "
+            "`watch_zones`, and the package __init__.py files above them. A group's `closure` adds every file of "
+            "the group that code outside it imports, what those and the watched files import inside the group, "
+            "the package __init__.py files above them, and the paths a symlink runs through. `graph` maps each "
+            "group to the groups its files import. `complete` is false when an unknown "
             "can make a set too small; `problems` says why. The same tree, policy and engine give the same bytes. "
             "Exit 0 when it printed an answer, 2 on a config error, 3 when it could not run."
         ),

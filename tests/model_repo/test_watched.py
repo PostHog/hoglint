@@ -118,6 +118,41 @@ def test_a_clean_neighbor_stays_out(derived: tuple[dict[str, Any], Path], path: 
     assert path not in depot_files(derived[0])
 
 
+def test_the_closure_adds_what_the_watched_files_run(derived: tuple[dict[str, Any], Path]) -> None:
+    answer, _ = derived
+    closure = {path.removeprefix(f"{DEPOT}/") for path in answer["groups"]["depot"]["closure"]}
+    assert set(depot_files(answer)) <= closure
+    assert "backend/temporal/restock_helpers.py" in closure  # restock.py, an item, imports it
+    assert "backend/logic/cold.py" in closure  # apps.py imports it
+    assert "backend/tools/cold_tool.py" not in closure
+    assert "backend/logic/README.md" not in closure
+
+
+def test_the_group_graph_holds_the_groups_files_import(derived: tuple[dict[str, Any], Path]) -> None:
+    graph = derived[0]["graph"]
+    assert graph["depot"] == ["inventory"]
+    assert graph["reports"] == ["batch_exports", "catalog", "inventory", "shelf"]
+    assert "kiosk" not in graph  # no file of it imports or is imported
+
+
+def test_the_closure_holds_the_paths_a_symlink_runs_through(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    copy_tree(repo)
+    facade = repo / DEPOT / "backend/facade"
+    (facade / "AGENTS.md").write_text("agents\n")
+    (facade / "CLAUDE.md").symlink_to("hop.md")
+    (facade / "hop.md").symlink_to("AGENTS.md")
+    (facade / "dangling.md").symlink_to("gone.md")
+    (repo / DEPOT / "backend/linked_logic").symlink_to("logic")
+    (facade / "via_dir.md").symlink_to("../linked_logic/README.md")
+    lay_derived(repo)
+    answer, _ = watched(repo, tmp_path / "run")
+    closure = {path.removeprefix(f"{DEPOT}/") for path in answer["groups"]["depot"]["closure"]}
+    assert {"backend/facade/CLAUDE.md", "backend/facade/hop.md", "backend/facade/AGENTS.md"} <= closure
+    assert "backend/facade/gone.md" in closure  # a dangling chain names its deleted file
+    assert {"backend/linked_logic/README.md", "backend/logic/README.md"} <= closure
+
+
 LIST_MODULE_TREE = {
     # A list a module of the location builds from other modules' items, which the facade hands
     # out under another name.

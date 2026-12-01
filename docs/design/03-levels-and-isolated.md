@@ -70,7 +70,7 @@ Why a level key and not a rule that reads a level's result:
 
 **Test selection reads the watched files from Hoglint** (owner, Nov 17; the design `watched-live-design.md`, the architect's picks).
 A repo can drop its hand-kept input lists: `hoglint watched` derives each group's watched files, and the selector reads them.
-- `hoglint watched [--level NAME] [--out FILE] [--map FILE]` prints one JSON object, format 1: `format`, `hoglint` (the version), `engine` (the engine id), `policy` (the policy digest), `level`, `complete`, `problems`, `limits` (below), and per group of the level `claimed` (the file that claims it, or null), `passes`, `reasons` (cut to a count over 20) and `watched` (path -> the first reason that asks for it).
+- `hoglint watched [--level NAME] [--out FILE] [--map FILE]` prints one JSON object, format 2: `format`, `hoglint` (the version), `engine` (the engine id), `policy` (the policy digest), `level`, `complete`, `problems`, `limits` (below), `graph` (below), and per group of the level `claimed` (the file that claims it, or null), `passes`, `reasons` (cut to a count over 20), `watched` (path -> the first reason that asks for it) and `closure` (below).
   Keys are sorted and nothing in it names a time or a machine: one tree, policy and engine give the same bytes.
   It runs every rule as `check` does and judges nothing: exit 0 with an answer, 2 on a config error, 3 when it could not run.
   `--level` defaults to the one level with `claimed_by`.
@@ -81,6 +81,13 @@ A repo can drop its hand-kept input lists: `hoglint watched` derives each group'
   3. for a location that one watched file covers (a `: location` cover), its entry: the package's `__init__.py`, else the module files directly inside the directory that the cover keeps, else every module under it;
   4. the `__init__.py` of each package above a watched file, in the same group, which Python runs on import.
   A path belongs to the group of its module, so a group's paths outside its directory appear too.
+- **The closure and the group graph** (format 2; the owner's PostMono end state, Nov 30, step L1: the selector and the merge-lane script read one evidence file and no longer compute these themselves).
+  Both come from the import map of the same run, the pairs `map` prints, and read a file's group by where it sits: the group of the zone root above it (`[zones] within`); a file under no root, core included, is in no group.
+  - A group's `closure` is the sorted list of its watched files, every file of the group that a file outside the group imports, every file of the group reached from those by an import inside the group, the `__init__.py` above each reached file in the group, and for each of these the paths a symlink makes it run through (each hop of a chain, its real location, a dangling chain's deleted last hop).
+    Code outside a product runs all of that, so a change to any of it can break the outside caller.
+  - `graph` maps each group of the level to the sorted groups whose files its files import. A file in no group of the level is no node and routes no edge: a path through core would make every product depend on every other. A group none of whose files imports or is imported is no node, so a reader can tell "no importers" from "not read".
+  - Both equal what turbo-discover.js computed from format 1 and the map (`closeWatchedSets` and `productGraphFromImportMap`) on the model repository and on the PostHog monorepo.
+  The difference: a symlink that leads out of the snapshot ends the chain inside it.
 - **Isolated for selection** is `complete`, a claim and `passes`.
   `complete` is false when an unknown can make a set too small: a claim that cannot be read, an unknown of a required rule with no subject (a failed producer), a file that cannot be read, a watched path in no group.
   A selector treats anything less than a complete answer as no product isolated: more tests, never fewer.
