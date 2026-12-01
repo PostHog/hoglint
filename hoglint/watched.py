@@ -309,7 +309,7 @@ def watched_answer(
     groups: dict[str, Any] = {}
     names = set(outcome.passing) | set(outcome.blocks) | set(outcome.claims)
     paths = SnapshotPaths(listing.links, listing.directories)
-    closure = ImportClosure(imports, sets.root_group, names, paths)
+    closure = ImportClosure(imports, sets.root_group, paths)
     for group in sorted(names):
         passes = group in outcome.passing
         reasons = outcome.failing[group] if group in outcome.blocks else []

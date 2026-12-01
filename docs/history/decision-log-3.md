@@ -577,3 +577,12 @@ Ten findings on how core derives the slots of a contract surface. None shows on 
 - **Ledger identity grain:** the question (Nov 4): is a finer grain more future-proof? It was left for deliberation. The module-level default stayed after spike D, with no later decision. Open.
 - **The level ratchet** (a product that holds a level cannot drop) works through the ledger's level lines and the equality check. No decision entry said so. Recorded here.
 - **A rule's states:** only "off" is decided (the architect's; owner, Nov 11, for rules that are not ready). "Experimental" is the second opinion's proposal, not a decision.
+
+## The watched evidence for its readers (Dec 1)
+
+**D128 (the architect, Dec 1, for the owner's PostMono end state, step L1). In `hoglint watched`'s closure and group graph, a file's group is the zone root it sits under, not its group label.**
+- The readers (the test selector and the merge-lane script) placed a file by its directory, `products/<x>/`, and the evidence replaces what they computed, so it places files the same way: the group of the zone root above the file (`[zones] within`). A file under no root is in no group, like core.
+- A label-based lookup differs in two shapes: a package the label gives a product but that sits outside its directory (`ee/billing/` in the PostHog preset) joins the product's closure and adds edges; a watched file under no root brings the files with its label that it imports. Neither is in what the readers computed.
+- The graph holds every group a zone root names, not only the level's: the lane script reads every product directory in the map.
+- The watched files keep reading the label (a path belongs to the group of its module); only the closure and the graph read the location.
+- The model repository's case: `WA24`.

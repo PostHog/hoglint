@@ -7,15 +7,16 @@ and the group graph, both read from the dependents map of the same run (`hoglint
   imports, and every file of the group reached from those by an import inside the group or as a
   package `__init__.py` above one. The map holds every import, a function-local one too.
   Each path in it also brings the other paths it runs through (`SnapshotPaths.linked`).
-- **The group graph.** Group -> the groups whose files its files import, over the level's groups
-  only: a file in no group of the level (core, say) is no node and routes no edge. A group is a
-  node when one of its files imports or is imported, so a reader can tell "no importers" from
-  "not read".
+- **The group graph.** Group -> the groups whose files its files import. A file in no group
+  (core, say) is no node and routes no edge. A group is a node when one of its files imports or
+  is imported, so a reader can tell "no importers" from "not read". A group the level does not
+  judge is a node too: a reader places every file under a zone root, judged or not.
 
 A file's group here is where it sits: the group of the zone root above it (`[zones] within`).
 A module that the group label puts in a group but that sits under no root, such as a product's
-package outside the product directory, is in no group here, like core. A file of the closure
-that sits in another group brings the files it imports inside that group; one in core brings none.
+package outside the product directory, is in no group here, like core (D128). A file of the
+closure that sits in another group brings the files it imports inside that group; one in core
+brings none.
 """
 
 from __future__ import annotations
@@ -83,14 +84,9 @@ class ImportClosure:
     """The closure of each group's watched set and the group graph, from one run's import pairs."""
 
     def __init__(
-        self,
-        pairs: Iterable[tuple[str, str]],
-        group_of: Callable[[str], str | None],
-        groups: Iterable[str],
-        paths: SnapshotPaths,
+        self, pairs: Iterable[tuple[str, str]], group_of: Callable[[str], str | None], paths: SnapshotPaths
     ) -> None:
         self.group_of = group_of
-        self.groups = frozenset(groups)
         self.paths = paths
         self.imports_inside: dict[str, set[str]] = {}
         self.imported_from_outside: dict[str, set[str]] = {}
@@ -101,14 +97,13 @@ class ImportClosure:
     def add(self, importer: str, imported: str) -> None:
         importer_group = self.group_of(importer)
         imported_group = self.group_of(imported)
-        if importer_group in self.groups:
+        if importer_group is not None:
             deps = self.imports.setdefault(importer_group, set())
-            if imported_group in self.groups and imported_group != importer_group:
+            if imported_group is not None and imported_group != importer_group:
                 deps.add(imported_group)
-        if imported_group in self.groups:
-            self.imports.setdefault(imported_group, set())
         if imported_group is None:
             return
+        self.imports.setdefault(imported_group, set())
         if importer_group == imported_group:
             self.imports_inside.setdefault(importer, set()).add(imported)
         else:

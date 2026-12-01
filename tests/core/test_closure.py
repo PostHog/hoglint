@@ -70,6 +70,7 @@ FILES = [
     "products/gamma/__init__.py",
     "products/gamma/backend/__init__.py",
     "products/gamma/backend/alone.py",
+    "products/delta/backend/quiet.py",
     "posthog/__init__.py",
     "posthog/wrapper.py",
     "posthog/models.py",
@@ -84,8 +85,8 @@ IMPORTS = [
 ]
 
 
-def closure_of(groups: tuple[str, ...] = ("alpha", "beta", "gamma")) -> ImportClosure:
-    return ImportClosure(IMPORTS, group_of, groups, snapshot(FILES))
+def closure_of() -> ImportClosure:
+    return ImportClosure(IMPORTS, group_of, snapshot(FILES))
 
 
 def test_the_closure_adds_what_runs_inside_the_group_and_what_others_import() -> None:
@@ -108,11 +109,5 @@ def test_a_core_file_in_a_watched_set_brings_no_core_import() -> None:
 
 
 def test_core_routes_no_edge_and_a_group_with_no_import_is_no_node() -> None:
-    graph = closure_of().graph()
-    # beta -> core -> gamma is no edge; gamma is a node, as core imports it.
-    assert graph == {"alpha": [], "beta": ["alpha"], "gamma": []}
-    assert "delta" not in ImportClosure(IMPORTS, group_of, ["alpha", "beta", "delta"], snapshot(FILES)).graph()
-
-
-def test_a_group_outside_the_level_is_no_node() -> None:
-    assert closure_of(("beta", "gamma")).graph() == {"beta": [], "gamma": []}
+    # beta -> core -> gamma is no edge; gamma is a node, as core imports it; no pair names delta.
+    assert closure_of().graph() == {"alpha": [], "beta": ["alpha"], "gamma": []}

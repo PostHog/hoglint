@@ -82,10 +82,10 @@ A repo can drop its hand-kept input lists: `hoglint watched` derives each group'
   4. the `__init__.py` of each package above a watched file, in the same group, which Python runs on import.
   A path belongs to the group of its module, so a group's paths outside its directory appear too.
 - **The closure and the group graph** (format 2; the owner's PostMono end state, Nov 30, step L1: the selector and the merge-lane script read one evidence file and no longer compute these themselves).
-  Both come from the import map of the same run, the pairs `map` prints, and read a file's group by where it sits: the group of the zone root above it (`[zones] within`); a file under no root, core included, is in no group.
+  Both come from the import map of the same run, the pairs `map` prints, and read a file's group by where it sits: the group of the zone root above it (`[zones] within`); a file under no root, core included, is in no group, whatever its group label says (D128).
   - A group's `closure` is the sorted list of its watched files, every file of the group that a file outside the group imports, every file of the group reached from those by an import inside the group, the `__init__.py` above each reached file in the group, and for each of these the paths a symlink makes it run through (each hop of a chain, its real location, a dangling chain's deleted last hop).
     Code outside a product runs all of that, so a change to any of it can break the outside caller.
-  - `graph` maps each group of the level to the sorted groups whose files its files import. A file in no group of the level is no node and routes no edge: a path through core would make every product depend on every other. A group none of whose files imports or is imported is no node, so a reader can tell "no importers" from "not read".
+  - `graph` maps each group to the sorted groups whose files its files import, the level's groups and the others a zone root names, as turbo-discover.js makes a node of every `products/<x>` in the map (D128). A file in no group is no node and routes no edge: a path through core would make every product depend on every other. A group none of whose files imports or is imported is no node, so a reader can tell "no importers" from "not read".
   - Both equal what turbo-discover.js computed from format 1 and the map (`closeWatchedSets` and `productGraphFromImportMap`) on the model repository and on the PostHog monorepo.
   The difference: a symlink that leads out of the snapshot ends the chain inside it.
 - **Isolated for selection** is `complete`, a claim and `passes`.
@@ -348,6 +348,8 @@ This holds for the locations `drives` names; a location run by name is watched t
 | A subscript handed to a loader counts as a computed path in every file | It adds `dotted-path` edges outside registration points (a lazy loader's map); only the strings of a list a loader takes an element of become path places | Builder, Nov 19 | not published |
 | Watch every aliased callee (patch, connect) for hook calls | It would add `calls` rows the core reads for paths and could move edges; only declared hook names are watched through an alias | Architect, Nov 17 | not published |
 | Every file of an admin package, or what the admin module's imports import | Entry modules only, as for the AppConfig module and hook callbacks | Owner, Nov 9; architect, Nov 16 | not published |
+| A file's group in the closure and the group graph is its group label | A package outside the product directory that the label gives the product (`ee/billing/` in the PostHog preset) would join the product's closure and make graph edges a reader of `products/<x>/` never sees, and a watched file under no root would bring the core files with its label that it imports; the readers place a file by its directory | Architect, Dec 1 (D128) | not published |
+| The group graph over the level's groups only | A product directory the level does not judge still imports and is imported, and the lane script reads every product directory in the map | Architect, Dec 1 (D128) | not published |
 
 ## Measured state
 
