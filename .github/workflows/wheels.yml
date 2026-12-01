@@ -1,5 +1,6 @@
 # Builds the hoglint wheels on main, on a v* tag and on a manual run. Only a pushed v* tag
-# publishes, to PyPI through trusted publishing; every other run is a dry run.
+# publishes, to PyPI through trusted publishing, and creates the GitHub release with that version's
+# CHANGELOG.md section as its notes; every other run is a dry run.
 # Based on pixelhog's wheels.yml (from `maturin generate-ci github`). Each wheel holds the hoglint
 # package, the hoglint_native module and the hoglint-facts binary. bin/stage-facts builds the
 # binary for the same target right before maturin builds the wheel around it.
@@ -147,6 +148,10 @@ jobs:
             exit 1
           fi
 
+      # Before the publish, so a tag whose version has no CHANGELOG.md section publishes nothing.
+      - name: Read the release notes from CHANGELOG.md
+        run: bin/release-notes "${GITHUB_REF_NAME#v}" > "$RUNNER_TEMP/release-notes.md"
+
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: wheels-*
@@ -169,5 +174,5 @@ jobs:
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           files: dist/*
-          generate_release_notes: true
+          body_path: ${{ runner.temp }}/release-notes.md
           prerelease: ${{ contains(github.ref, 'alpha') || contains(github.ref, 'beta') }}

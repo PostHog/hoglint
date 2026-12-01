@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Prints one version's section of CHANGELOG.md, without its heading: the notes of that version's
+# GitHub release. The release workflow runs it on a v* tag before anything is published, so a tag
+# whose version has no section in CHANGELOG.md stops there.
+#
+# Each paragraph comes out on one line, since a GitHub release body shows every single newline of
+# the hard-wrapped file as a line break.
+#
+# Usage: bin/release-notes <version>    (0.3.0, not v0.3.0)
+
+set -euo pipefail
+
+if [ $# -ne 1 ]; then
+    echo "usage: bin/release-notes <version>" >&2
+    exit 2
+fi
+version="$1"
+
+crate_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+notes="$(awk -v heading="## $version" '
+    $0 == heading { found = 1; next }
+    !found { next }
+    /^## / { exit }
+    /^[[:space:]]*$/ {
+        if (paragraph != "") { print paragraph; print ""; paragraph = "" }
+        next
+    }
+    { paragraph = (paragraph == "" ? $0 : paragraph " " $0) }
+    END { if (paragraph != "") print paragraph }
+' "$crate_dir/CHANGELOG.md")"
+
+if [ -z "$notes" ]; then
+    echo "CHANGELOG.md has no section '## $version'" >&2
+    exit 1
+fi
+printf '%s\n' "$notes"

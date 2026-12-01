@@ -84,6 +84,15 @@ bin/prove                                   # all of the above side by side, plu
 - Parity dumps and build directories are large.
   Delete them after a compare, and keep each run's cache root private.
 
+## Releasing
+
+- A release is one commit, `chore(release): set the version to <version>`, that sets the version in `pyproject.toml`, `binding/Cargo.toml`, `Cargo.lock` and `uv.lock`, and adds a `## <version>` section on top of `CHANGELOG.md`.
+- The section has one entry per change a user notices: a bold lead line, then a short plain paragraph on what changed for them, why, and any config key, flag or format they must act on.
+  Write it from the commits since the last tag; leave out internal ids, dates and refactors.
+- The owner pushes the tag `v<version>` on that commit.
+  `.github/workflows/wheels.yml` then publishes the wheels to PyPI and creates the GitHub release with that section as its notes (`bin/release-notes <version>` prints them).
+  A tag whose version has no section stops before anything is published.
+
 ## How a change is verified
 
 - **Zero delta against the base.**
