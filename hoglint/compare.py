@@ -25,6 +25,7 @@ from hoglint.config.schema import canonical
 from hoglint.ledger.file import LedgerFile, LineKey, render_key
 from hoglint.ledger.growth import AttributionCheck, GrowthItem, GrowthKey, GrowthResult, Renames, growth_key
 from hoglint.ledger.locks import (
+    NEW_CROSSINGS_TITLE,
     LockResult,
     render as render_locks,
 )
@@ -141,6 +142,8 @@ class CompareReport:
     # the removal records it owes.
     locks: LockResult = field(default_factory=LockResult)
     locks_rerun: str = "hoglint check --write-ledger"
+    # The new crossings no lock blocks, by target, with the target's owners (`crossings_by_target`).
+    new_crossings: list[str] = field(default_factory=list)
 
     def incomplete(self, label: Attribution) -> list[Obligation]:
         return [obligation for attribution, obligation in rows(self.labels) if attribution is label]
@@ -231,6 +234,7 @@ class CompareReport:
             for title, rows in review:
                 section(title, rows)
         section(UNWATCHED_TITLE, self.unwatched)
+        section(NEW_CROSSINGS_TITLE, self.new_crossings)
         out.append(
             f"counts: findings new {len(self.new)}, resolved {len(self.resolved)}; ledger lines added "
             f"{len(self.ledger_added)}, removed {len(self.ledger_removed)}; zero-net swaps {len(self.swaps)}; "
@@ -277,6 +281,7 @@ class CompareReport:
         out.extend(render_locks(self.locks, self.locks_rerun))
         if self.locks.mode:
             out.append(f"locks judged under {self.locks.mode}")
+        section(NEW_CROSSINGS_TITLE, self.new_crossings)
         section("admitted moves (review)", [growth_row(g) for g in self.growth.admitted_moves])
         section(
             "code growth a new exception allows (needs a person's review)",

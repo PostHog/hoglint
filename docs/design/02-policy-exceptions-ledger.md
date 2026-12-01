@@ -61,6 +61,15 @@ A move across products goes through move admission.
 
 **The count-based ledger is withdrawn; a rule gets an `off` state; the hook's messages never suggest regenerating the ledger** (architect, Nov 11).
 
+**Four locks on the crossings, blocking, with no switch** (owner, Dec 1; D127).
+- `[locks]` names the crossings rules (`crossings`), the rules judged for an exact export (`bypass`) and the labels of a core source (`core`).
+- A: a rising key whose growing identity has more offered rows than its base rows blocks. B: a source package with no row at the base blocks at its first; a package new at the head starts at zero unless it is a whole rename of a package gone at the head; no move is admitted. C: removal records, retained against the base ledger. D: a rising key of core rows blocks unless its base rows were core too.
+- `compare` judges the locks under the base engine and policy when the base summary has lock rows and the base policy names locks; else under the head engine and policy on both sides, with the head's exceptions on base code too. `check` judges HEAD, or the merge base with `--base`, against the run under the run's policy.
+- `check --write-ledger` writes the records the same `LockCheck` expects and keeps every record the file holds; `ledger shrink` keeps every record.
+- A needed comeback is a reviewed exception; the record stays.
+- The summary protocol is 7; a reader reads protocol 6 too, as a summary with no lock rows.
+- `compare --base-engine current` (or `HOGLINT_BASE_ENGINE=current`) scans the base with this engine, for a replay over commits that pin an older one.
+
 ## Why
 
 - Split by direction (owner, Nov 5): the policy file stays free of exception clutter, and a review can tell a good edit from a bad one.
@@ -86,6 +95,11 @@ A move across products goes through move admission.
 | A count per rule and product below a level | Loses swaps and staleness; a product can get worse | Owner, Nov 11 | `docs/history/decision-log-3.md` |
 | Baseline today's whole output | Grandfathers noise | Owner, D66; the second opinion agrees | `docs/research/second-opinion-ledger.md` |
 | Regenerate the ledger as the repair path | Erodes enforcement | Second opinion, Nov 11; architect decided | `docs/research/second-opinion-ledger.md` |
+| A general `[ratchets.*]` table with modes | One fixed set of locks covers the owner's direction; a language invites switches | Codex review of the locks plan, Dec 1 | not published |
+| Lock C judged on the head ledger's records | A change can drop a record and bring the crossing back | Codex review, Dec 1 | not published |
+| Automatic deletion of stale records, or `--drop-removed` | A symbol deleted in one change and restored in the next would lose its protection | Codex review, Dec 1 | not published |
+| A new package inherits through any renamed file | Move one crossing-free file out of a dirty product, then add crossings in the new package | Codex review, Dec 1 | not published |
+| A shadow period before the locks block | The owner's direction: the gate is a full replay instead | Owner, Dec 1 | not published |
 
 ## What would change the answer
 

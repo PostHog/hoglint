@@ -1,5 +1,5 @@
 exit 2
-hoglint: this commit is blocked: 42 new findings, 2 other problems.
+hoglint: this commit is blocked: 42 new findings, 3 other problems.
 New findings by rule:
     41  wiring-watched
      1  public-surface
@@ -16,6 +16,10 @@ dynamic-imports: each of these 12 places goes through a value that hoglint does 
   fix (safe): If the set of names is fixed, write each name out.
   needs a person: If the code must compute the name, stop and tell the person. The config declares such patterns.
   see: hoglint explain dynamic-imports
+
+lock D, core takes a new product internal (fails):
+  posthog/api/price_badge.py:1 uses products.catalog.backend.logic.pricing.price_for, an internal of catalog
+  fix (needs care): Add a facade function to the target in this change that does what this code needs, in contract types, and call it. For a query or a write on a model, exporting the model is no fix.
 
 More problems:
 5 groups claim a level and fail it.

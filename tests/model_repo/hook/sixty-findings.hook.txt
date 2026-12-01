@@ -1,5 +1,5 @@
 exit 1
-hoglint: this commit is blocked: 64 new findings.
+hoglint: this commit is blocked: 64 new findings, 2 other problems.
 New findings by rule:
     40  public-surface
     12  presentation-uses-facade
@@ -8,6 +8,16 @@ New findings by rule:
      2  prod-imports-test
      2  no-new-package-cycles
 Fix each finding, or stop and tell the person. Do not edit hoglint.ledger, hoglint.exceptions.toml, hoglint.toml or a preset to make this check pass.
+
+lock A, a new use bypasses an export of the same object (fails):
+  posthog/api/bulk_report.py:6: products.catalog.backend.logic.exporters.CatalogExport is products.catalog.backend.facade.exporters.CatalogExport
+  posthog/api/bulk_report.py:8: products.catalog.backend.logic.exporters.CatalogFlush is products.catalog.backend.facade.exporters.CatalogFlush
+  products/reports/backend/presentation/bulk.py:6: products.catalog.backend.logic.exporters.CatalogExport is products.catalog.backend.facade.exporters.CatalogExport
+  products/reports/backend/presentation/bulk.py:8: products.catalog.backend.logic.exporters.CatalogFlush is products.catalog.backend.facade.exporters.CatalogFlush
+  fix (safe): Import the name from the export named: it hands out the same object to this package.
+
+More problems:
+lock D, core takes a new product internal (fails):
 
 The first finding of each rule (6 of 64 findings):
 public-surface: posthog.api.bulk_report names products.catalog.backend.logic.pricing.price_for, which is not exported to it

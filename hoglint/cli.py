@@ -74,7 +74,7 @@ from hoglint.ledger.file import (
 from hoglint.ledger.growth import AttributionCheck, Renames
 from hoglint.ledger.inputs import InputDigests, RunInputs, TreeFiles
 from hoglint.ledger.listing import TreeListing, WorktreeStatus, check_root, git, records
-from hoglint.ledger.locks import LockCheck, LockResult, RecordKey, record_line, records_of
+from hoglint.ledger.locks import LockCheck, LockResult, RecordKey, crossings_by_target, record_line, records_of
 from hoglint.ledger.lockscan import LockScan, lock_scan
 from hoglint.ledger.obligations import attribute
 from hoglint.ledger.records import StoredFindings
@@ -1429,13 +1429,14 @@ class Commands:
             renames,
         ).report()
         report.unwatched = self.unwatched(head, head_tree, base_root, base_tree, base_head)
+        owners = ReadTimeOwners(head.config, scans.head.modules, head.files_root or head.root)
         if head.config.locks.crossings:
             bootstrap = None if base_head is None or base_graph is None else (base_graph, base_head)
             report.locks = self.compare_locks(scans, bootstrap, head, renames, base_ledger)
             report.locks_rerun = f"hoglint check --write-ledger --base {ref}"
+            report.new_crossings = crossings_by_target(report.locks.new_crossings, owners.of_module)
         base_scan = scans.base if scans.base is not None else scans.base_head
         report.new_limits = new_limit_sites(base_scan.limits if base_scan is not None else [], scans.head.limits)
-        owners = ReadTimeOwners(head.config, scans.head.modules, head.files_root or head.root)
         today = self.runner.today or datetime.date.today()
         policy = Policy.of(head.config, CONFIG_FILE)
         attributed = Attributed(report.labels, "the base")

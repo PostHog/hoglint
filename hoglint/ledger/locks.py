@@ -24,7 +24,7 @@ not `counted`.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
 from hoglint.ledger.file import REMOVED_PREFIX
@@ -137,6 +137,7 @@ LOCK_WAYS = {
     ),
 }
 MISSING_TITLE = "lock C, removal records the ledger must keep (fails)"
+NEW_CROSSINGS_TITLE = "new crossings, by target (for the target's owners; passes)"
 
 
 class Translation:
@@ -353,6 +354,17 @@ class LockCheck:
             spec = self.rules.get(rule)
             out.add((rule, self.translation.key(spec, key, forward=True) if spec is not None else key))
         return out
+
+
+def crossings_by_target(rows: list[LockRow], owners_of: Callable[[str], tuple[str, ...]]) -> list[str]:
+    """The new crossings no lock blocks, one line each, by target package, with the owners of the
+    target module: what the target's owners read. A new caller of an existing core re-export makes
+    no crossing row, so it is not here."""
+    out = []
+    for row in sorted(rows, key=lambda row: (row.target, row.path, row.line)):
+        owners = ", ".join(owners_of(row.dst_module)) or "no owners"
+        out.append(f"{row.target} [{owners}]: {row.site()} uses {row.symbol} ({row.rule}, from {row.package})")
+    return out
 
 
 def render(result: LockResult, rerun: str, shown: int | None = None, more: str = "") -> list[str]:

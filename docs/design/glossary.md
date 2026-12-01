@@ -209,6 +209,20 @@ Some words have two meanings; the entry names both.
 - **Attribution, move admission** (`hoglint/ledger/growth.py`).
   Attribution runs the base engine and policy on head code to tell growth from code from growth from a rule change.
   Move admission lets a move pass only when the same couplings existed before, with the same counts.
+- **Locks A to D** (`[locks]`, keys `crossings`, `bypass`, `core`; `hoglint/ledger/locks.py`).
+  Four fixed checks on the rows of the crossings rules, base against head under one engine and policy.
+  A: a new use may not bypass an export of the same object. B: a source package with no crossing keeps none. C: a removed crossing stays removed. D: core takes no new product internal.
+  The hook and `compare` ask the same `LockCheck`.
+- **Offer** (`src/link/rules/offers.rs`; `Words.offer`).
+  The export name that hands a row's origin object to the row's source: `products.billing.facade.charge` for an import of `products.billing.logic.charge`.
+  An import of a whole module is offered what an export offers of that module's names.
+  Only the rules of `[locks] bypass` get offers.
+- **Removal record** (ledger line `removed:<rule><TAB><growth key><TAB>1`).
+  A growth key of a crossings rule with no ledger that went from rows to none; a head row on a base record's key blocks (lock C).
+  It is no debt: equality, growth and `ledger shrink` skip it, and no tool drops it.
+- **Lock scan** (`ScanSummary.locks`; `hoglint/ledger/lockscan.py`).
+  The summary section the locks read: every row of the crossings rules, with key, packages, offer and site, and every module by its source package.
+  None in a summary of protocol 6.
 - **Introduced, ambiguous, inherited, exposed** (`hoglint/ledger/obligations.py` `Attribution`).
   The labels of an unknown against a baseline, by obligation and fingerprint.
   Introduced: the change added it.
@@ -232,6 +246,10 @@ Some words have two meanings; the entry names both.
   For turbo: a package's own `turbo.json` lists the task's inputs without `$TURBO_DEFAULT$`.
 
 ## Engine and checks
+
+- **Base engine: pinned, current** (`compare --base-engine`; `HOGLINT_BASE_ENGINE`).
+  Pinned, the default: `compare` scans the base with the engine the base commit pins.
+  Current: it scans the base with this engine, so both sides run one engine; for a replay over commits that pin an older one.
 
 - **Plan** (`hoglint/native/plan.py`, `src/link/rules/plan.rs`).
   The config as data, which Python hands the evaluator once per run.

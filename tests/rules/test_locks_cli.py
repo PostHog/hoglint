@@ -181,6 +181,16 @@ def test_a_pure_rename_passes_and_a_rename_plus_edit_blocks(tmp_path: Path) -> N
 
 
 @needs_extractor
+def test_compare_lists_a_new_crossing_no_lock_blocks_for_the_target_s_owners(tmp_path: Path) -> None:
+    repo = committed(tmp_path, FILES)
+    change(repo, {"products/alerts/more.py": "from products.billing.logic import secret as again\n"})
+    code, out = compare(repo)
+    assert code == 0, out
+    assert "new crossings, by target" in out
+    assert "billing [no owners]: products/alerts/more.py:1 uses products.billing.logic.secret" in out
+
+
+@needs_extractor
 @pytest.mark.parametrize("current, code", [(False, 2), (True, 1)])
 def test_base_engine_current_scans_a_base_that_pins_an_old_engine_with_this_one(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, current: bool, code: int
