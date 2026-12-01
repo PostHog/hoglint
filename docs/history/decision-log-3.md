@@ -577,3 +577,10 @@ Ten findings on how core derives the slots of a contract surface. None shows on 
 - **Ledger identity grain:** the question (Nov 4): is a finer grain more future-proof? It was left for deliberation. The module-level default stayed after spike D, with no later decision. Open.
 - **The level ratchet** (a product that holds a level cannot drop) works through the ledger's level lines and the equality check. No decision entry said so. Recorded here.
 - **A rule's states:** only "off" is decided (the architect's; owner, Nov 11, for rules that are not ready). "Experimental" is the second opinion's proposal, not a decision.
+
+## A model class registered into another package (Dec 1)
+
+**D100 (the owner). A model class registered into another package is a crossing.**
+- A product registers its models into a core registry by calling a function (`register_model("Action", Action)` in an AppConfig's `ready()`). Core then works with the model classes with no import edge, so no rule saw the coupling. The model repository held it as the wanted case `IN02`.
+- Built (Dec 1): the Django pack's `installs` producer writes a `reference` edge with the shape `registered` for each model class a declared hook's call hands on, from the hook's module and def to the model, at the call's site. The crossing rules judge it as an import of the model by the hook's module: `public-surface` past the export, `model-crossings` through it. No config key: the `[django] hooks` list names the registration points, and a model is never a callable. The record is in `docs/design/04-rules.md`.
+- The builder's choices, for the owner to confirm: the edge's module is the hook's while its path and line are the caller's; the finding's message is `public-surface`'s ("names"); a model held in a variable is data and makes no row, as any data argument of a hook (Nov 17).

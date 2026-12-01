@@ -169,6 +169,18 @@ Reading a package from `[discovery] external` still gives its models and the nam
   Only a Django signal's `connect` counts; a database driver's `connect` makes no hook.
 - The `surface` endpoint of an edge that resolves to library code reads as the graph module the code names, when one names it: a patch target `products....module.client.send` is the product module's, since the test depends on that module binding `client`.
 
+**A model class registered into another package is a crossing** (the owner, D100; built Dec 1).
+A product that hands its model class to a core registry (`register_model("widget", Widget)` in its `ready()`) makes core work with the class without an import, so no rule saw the coupling.
+- A model class that a call of a declared hook hands on, in any argument and in a list or tuple of names, is a `reference` edge with the shape `registered`, from the hook's module and def to the model.
+  Its site is the call: the caller's file and line, which is also the file whose item makes it.
+  Its surface is the name as the caller wrote it, and `hook` and `caller` attrs name both ends.
+- So the crossing rules judge it as they would judge the hook's module naming the model: past the export, `public-surface` reports it and `model-crossings` leaves it there (one rule owns each coupling); through an export, `model-crossings` judges the shape `registered`, which no preset allows.
+  A hook in the model's own package crosses nothing.
+- No config key turns it on: a model is never a callable, so the `callables` of a hook do not decide it, and the `[django] hooks` list already names the registration points.
+- A model is a class that subclasses Django's `Model`, read through the class index.
+  A name that resolves to nothing, a variable or a parameter is data, as for any other data argument of a hook (Nov 17); it makes no row.
+- A hook that cannot be resolved makes no row either: its `installs` edge is unresolved already, so the call is incomplete.
+
 **A call through an instance attribute the class types is a call of that class's member** (the architect, Nov 16).
 In a method, `self.family.register(...)` names the member `register` of the one class `self.family` holds, so a call whose last name is a hook's but that resolves to such a member is no hook call.
 The extractor records what each method assigns to attributes of its first parameter; the class is read from the attribute's annotations (in the class body or on an assignment), else from every value the class assigns it: a call of a class, or an item of a module-level container whose annotation (`dict[K, V]`, `list[V]`, `tuple[V, ...]` and their `typing` and `collections.abc` names) or literal items give one class.
@@ -237,6 +249,9 @@ Never `ignore` (architect default, Nov 4).
 | A rule DSL or a general query language | Only specialists write them (QL, Cypher) | Architect, Nov 4 and Nov 9 | `docs/research/data-model.md`; `docs/research/prior-art.md` |
 | Rule grouping (one verdict per label class) | Three holes found by reading; a whole class of bugs | Deleted in N1 (architect) | `docs/history/decision-log-2.md` |
 | Ruff-style per-file ignores for migration debt | They also exempt future violations in those files | Second opinion, Nov 11 | `docs/research/second-opinion-ledger.md` |
+| A registered model as a new edge kind with its own rule | The coupling is the one an import of the model makes; the crossing rules already judge it and a second rule would own the same coupling twice | Builder, D100, Dec 1 | `docs/history/decision-log-3.md` |
+| A `models` key on a `[django] hooks` table that names the arguments that hand a model | A model is no callable, so no argument needs declaring, and every hook would need the key by hand (the PostHog config declares `register_model` with `callables = []`) | Builder, D100, Dec 1 | `docs/history/decision-log-3.md` |
+| The registered edge sited in the hook's file | The hook's file never names the model, the caller's file is what a person changes, and the caller's item makes the edge | Builder, D100, Dec 1 | `docs/history/decision-log-3.md` |
 
 ## What would change the answer
 
