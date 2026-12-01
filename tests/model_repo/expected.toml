@@ -1684,6 +1684,12 @@ verdict = "unknown"
 identity = ["......gone", "products.legacy.backend.facade.aboveworkers", "import"]
 
 [[row]]
+case = "IN02"
+rule = "public-surface"
+verdict = "finding"
+identity = ["products.legacy.backend.models.Widget", "posthog.models.resource_transfer.registered_models", "reference"]
+
+[[row]]
 case = "LE03"
 rule = "public-surface"
 verdict = "finding"
@@ -2666,13 +2672,6 @@ identity = ["products/reports/backend/listeners.py"]
 # is an expected failure of test_model_repo.py until the rule gives it. A wanted row matches a
 # row of `rule` ("*" for any rule) with `verdict` ("*" for any: a finding or an incomplete row)
 # whose identity holds every string of `match`.
-
-[[wanted]]
-case = "IN02"
-decision = "D100: a model class registered into another package is a crossing"
-rule = "*"
-verdict = "finding"
-match = ["products.legacy.backend.models.Widget", "registered_models"]
 
 [[wanted]]
 case = "CN03"
