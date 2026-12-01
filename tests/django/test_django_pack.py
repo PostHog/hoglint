@@ -337,6 +337,180 @@ def test_imports_at_module_level_of_an_autodiscovered_admin_module_are_marked_an
     ]
 
 
+def autodiscover_call(line: int, args: list, kws: list) -> list:
+    return [-1, -1, line, 0, 0, "app.autodiscover_tasks", args, kws]
+
+
+TASK_APPS = {
+    "proj/celery.py": {"calls": [autodiscover_call(4, [], [])]},
+    "proj/worker.py": {
+        "calls": [
+            autodiscover_call(1, [], [["related_name", {"s": "jobs"}]]),
+            autodiscover_call(2, [None], [["related_name", None]]),
+        ]
+    },
+    "shop/tasks.py": {
+        "imports": [
+            import_from("shop.models", "Order"),
+            import_from("billing.models", "Invoice", scope=0, flags=FUNC, line=4),
+        ],
+        "defs": [func_def("later", 3)],
+    },
+    "billing/jobs.py": {},
+}
+
+
+def test_celery_autodiscovery_loads_each_task_module_and_marks_its_module_level_imports() -> None:
+    graph = FactRepo(TASK_APPS).graph()
+
+    loads = sorted((e.site.path, e.site.line, str(e.target)) for e in graph.by_kind("loads") if e.shape == "tasks")
+    marked = sorted((e.site.path, e.surface) for e in graph.by_kind("import") if e.attr("autodiscovered") == "tasks")
+
+    # Each installed app's module that exists (`ghost` has none); `related_name=None` imports the
+    # app's package itself.
+    assert loads == [
+        ("proj/celery.py", 4, "shop.tasks"),
+        ("proj/worker.py", 1, "billing.jobs"),
+        ("proj/worker.py", 2, "billing"),
+        ("proj/worker.py", 2, "shop"),
+    ]
+    assert marked == [("shop/tasks.py", "shop.models.Order")]
+    assert graph.failed_producers == {}
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        {"calls": [autodiscover_call(4, [{"o": "List"}], [])]},
+        {"calls": [autodiscover_call(4, ["discovered"], [])]},
+        {"calls": [autodiscover_call(4, [{"o": "Lambda"}], [])]},
+        {"calls": [autodiscover_call(4, [], [["related_name", "name"]])]},
+        {"calls": [autodiscover_call(4, [], [[None, "options"]])]},
+        # Celery runs `jobs/__init__.py` on the way to `jobs.periodic`.
+        {"calls": [autodiscover_call(4, [], [["related_name", {"s": "jobs.periodic"}]])]},
+        # `discover = app.autodiscover_tasks`, `getattr(app, "autodiscover_tasks")`: no call row names it.
+        {"mentions": [[-1, -1, 4, 11, 0, "autodiscover_tasks"]]},
+        # `from celery.loaders.base import autodiscover_tasks as adt`: its calls name `adt`.
+        {"imports": [import_from("celery.loaders.base", "autodiscover_tasks", line=4)]},
+    ],
+)
+def test_a_celery_autodiscovery_hoglint_cannot_read_fails_the_loads(record: dict) -> None:
+    graph = FactRepo({"proj/celery.py": record}).graph()
+
+    unread = [e for e in graph.by_kind("loads") if e.shape == "tasks"]
+
+    assert [(e.site.line, e.resolution) for e in unread] == [(4, Resolution.UNRESOLVED)]
+    assert "proj/celery.py:4" in graph.failed_producers["django.loaders@1"].reason
+
+
+IN_CLASS = 8
+UNDER_IF = 16
+BASE_CONFIG = {
+    "proj/base.py": {
+        "imports": [import_from("django.apps.config", "AppConfig")],
+        "defs": [class_def("BaseConfig", ["AppConfig"], 2)],
+        "assigns": [assign("name", {"s": "shop"}, 3, scope=0, flags=IN_CLASS)],
+    }
+}
+
+
+def shop_config(*assigns: dict, base: str = "AppConfig") -> dict[str, dict]:
+    """`shop/apps.py` with one AppConfig class `ShopConfig` (scope 0) of `base` and these rows."""
+    module = "proj.base" if base == "BaseConfig" else "django.apps.config"
+    return {
+        "shop/apps.py": {
+            "imports": [import_from(module, base)],
+            "defs": [class_def("ShopConfig", [base], 2)],
+            "assigns": list(assigns),
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        pytest.param(shop_config(assign("name", {"call": "package_name"}, 3, scope=0, flags=IN_CLASS)), id="computed"),
+        pytest.param(
+            shop_config(
+                assign("name", {"s": "shop"}, 3, scope=0, flags=IN_CLASS),
+                assign("name", "NAME", 4, scope=0, flags=IN_CLASS),
+            ),
+            id="literal-then-computed",
+        ),
+        pytest.param(
+            shop_config(
+                assign("name", {"s": "sh"}, 3, scope=0, flags=IN_CLASS),
+                {**assign("name", {"s": "op"}, 4, scope=0, flags=IN_CLASS), "op": "+="},
+            ),
+            id="augmented",
+        ),
+        pytest.param(
+            {
+                **BASE_CONFIG,
+                **shop_config(assign("name", "NAME", 4, scope=0, flags=IN_CLASS | UNDER_IF), base="BaseConfig"),
+            },
+            id="under-if-over-a-base",
+        ),
+        pytest.param(
+            {
+                **BASE_CONFIG,
+                **shop_config(
+                    {
+                        **assign("name", {"tuple": ["NAME", {"s": "shop"}]}, 3, scope=0, flags=IN_CLASS),
+                        "t": [{"tuple": ["name", "label"]}],
+                    },
+                    base="BaseConfig",
+                ),
+            },
+            id="unpacked-over-a-base",
+        ),
+        pytest.param(
+            shop_config(
+                assign("name", {"s": "shop"}, 3, scope=0, flags=IN_CLASS), assign("ShopConfig.name", "NAME", 5)
+            ),
+            id="stored-after-the-class",
+        ),
+    ],
+)
+def test_an_app_name_hoglint_cannot_read_fails_the_loads(files: dict[str, dict]) -> None:
+    """Celery and the admin app import `<app name>.tasks` and `<app name>.admin`; with `name` set by
+    anything but one constant in the class body, the entry `shop` need not be the app's package."""
+    graph = FactRepo(files, TASK_APPS).graph()
+
+    reason = graph.failed_producers["django.loaders@1"].reason
+
+    assert "1 installed apps have a name hoglint cannot read, first shop" in reason
+    assert "proj/celery.py:4" in reason
+
+
+def test_a_class_entry_hoglint_cannot_show_is_an_app_config_fails_the_loads() -> None:
+    """Django imports the app by the class's `name`; with the base unresolved, that is unknown."""
+    settings = assign("INSTALLED_APPS", {"list": [{"s": "shop.apps.ShopConfig"}, {"s": "billing"}]}, 1)
+    files = {"proj/settings.py": {"assigns": [settings]}, **shop_config(base="Unknown")}
+
+    graph = FactRepo(files).graph()
+
+    assert "first shop.apps.ShopConfig" in graph.failed_producers["django.loaders@1"].reason
+
+
+def test_an_app_name_in_one_constant_assignment_reads_over_a_base() -> None:
+    """A class's own literal `name` wins over its base's, and a store on another class is no binding."""
+    files = {
+        **BASE_CONFIG,
+        **shop_config(
+            assign("name", {"s": "shop"}, 3, scope=0, flags=IN_CLASS),
+            assign("OtherConfig.name", "NAME", 5),
+            base="BaseConfig",
+        ),
+    }
+    graph = FactRepo(files, TASK_APPS).graph()
+
+    loads = [str(e.target) for e in graph.by_kind("loads") if e.shape == "tasks" and e.site.path == "proj/celery.py"]
+
+    assert loads == ["shop.tasks"]
+    assert graph.failed_producers == {}
+
+
 DICT_OF_FAMILIES = {"i": {"tuple": ["str", "Family"]}, "sub": "dict"}
 
 

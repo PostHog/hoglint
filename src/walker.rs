@@ -497,6 +497,7 @@ pub struct Walk {
     pub tags: Vec<Tag>,
     pub watched: Vec<WatchedKey>,
     pub escapes: Vec<Tag>,
+    pub mentions: Vec<Tag>,
     pub branches: Vec<Branch>,
     pub uses: Counts<UseKey>,
     pub callees: Counts<TextKey>,
@@ -3252,6 +3253,7 @@ impl<'a, 'w> Walker<'a, 'w> {
     }
 
     fn walk_expr(&mut self, expr: &'a Expr, at: At) {
+        self.emit_mention(expr, at);
         self.emit_module_reads(expr, at);
         self.emit_computed_value(expr, at);
         self.emit_store(expr, at);
@@ -5704,6 +5706,39 @@ impl<'a, 'w> Walker<'a, 'w> {
         });
     }
 
+    /// A `mentions` row for a mention name (`watch_mentions`) that stands anywhere but as a call's
+    /// callee: an attribute of that name or a bare name, in any context, and a string literal
+    /// or an f-string with no fields that is the name. The `calls` rows hold the calls that name
+    /// it at the call site.
+    fn emit_mention(&mut self, expr: &'a Expr, at: At) {
+        if !self.wants(Kind::Mentions) || self.config.watch_mentions.is_empty() {
+            return;
+        }
+        let called = matches!(self.path.last(), Some(Frame::CallFunc(_)));
+        let fstring;
+        let name = match expr {
+            Expr::Attribute(attribute) if !called => attribute.attr.as_str(),
+            Expr::Name(name) if !called => name.id.as_str(),
+            Expr::StringLiteral(literal) => literal.value.to_str(),
+            Expr::FString(f) => match fstring_text(f) {
+                Some(text) => {
+                    fstring = text;
+                    fstring.as_str()
+                }
+                None => return,
+            },
+            _ => return,
+        };
+        if !self.config.is_mention(name) {
+            return;
+        }
+        let pos = self.lines.pos(expr.range().start());
+        self.out.mentions.push(Tag {
+            site: at.site(pos),
+            name: name.to_string(),
+        });
+    }
+
     /// A `computed` row at `pos`, when the configuration asks for them.
     fn push_computed(&mut self, at: At, pos: (i64, i64), form: &'static str, sequence: String) {
         if !self.wants(Kind::Computed) {
@@ -6456,6 +6491,26 @@ fn index_literal(expr: &Expr) -> bool {
 fn has_star_arguments(call: &ast::ExprCall) -> bool {
     call.arguments.args.iter().any(Expr::is_starred_expr)
         || call.arguments.keywords.iter().any(|k| k.arg.is_none())
+}
+
+/// The text of an f-string with no fields (`f"name"`), which is a string constant; None when a
+/// field is in it.
+fn fstring_text(fstring: &ast::ExprFString) -> Option<String> {
+    let mut text = String::new();
+    for part in fstring.value.iter() {
+        match part {
+            ast::FStringPartRef::Literal(literal) => text.push_str(&literal.value),
+            ast::FStringPartRef::FString(fs) => {
+                for element in fs.elements.iter() {
+                    let InterpolatedStringElement::Literal(literal) = element else {
+                        return None;
+                    };
+                    text.push_str(&literal.value);
+                }
+            }
+        }
+    }
+    Some(text)
 }
 
 /// The names a target binds: a name, or each name of an unpacking.

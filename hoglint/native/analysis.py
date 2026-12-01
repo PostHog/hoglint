@@ -99,6 +99,7 @@ class NativeAnalysis:
                 "watch_keys": sorted(needs.watch_keys),
                 "watch_hooks": sorted(needs.watch_hooks),
                 "watch_aliased": sorted(needs.watch_aliased),
+                "watch_mentions": sorted(needs.watch_mentions),
                 "lite_kinds": list(LITE_KINDS),
             }
         )

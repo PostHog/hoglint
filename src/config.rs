@@ -24,6 +24,7 @@ pub enum Kind {
     Escapes,
     Imports,
     Listed,
+    Mentions,
     Names,
     Refs,
     Strs,
@@ -34,7 +35,7 @@ pub enum Kind {
 
 impl Kind {
     /// In name order, which is also the order `cfg` lists them in.
-    pub const ALL: [Kind; 16] = [
+    pub const ALL: [Kind; 17] = [
         Kind::Assigns,
         Kind::Branches,
         Kind::Callees,
@@ -45,6 +46,7 @@ impl Kind {
         Kind::Escapes,
         Kind::Imports,
         Kind::Listed,
+        Kind::Mentions,
         Kind::Names,
         Kind::Refs,
         Kind::Strs,
@@ -65,6 +67,7 @@ impl Kind {
             Kind::Escapes => "escapes",
             Kind::Imports => "imports",
             Kind::Listed => "listed",
+            Kind::Mentions => "mentions",
             Kind::Names => "names",
             Kind::Refs => "refs",
             Kind::Strs => "strs",
@@ -139,6 +142,11 @@ pub struct ExtractConfig {
     /// Full names of callees a call reaches through any import alias and still gets a `calls`
     /// row (`from importlib import import_module as load`): the loaders.
     pub watch_aliased: Vec<String>,
+    /// Names whose mention anywhere but as a call's callee gets a `mentions` row: an attribute
+    /// of that name read as a value (`f = x.NAME`, `partial(x.NAME)`), a bare name loaded as a
+    /// value, or a string literal that is the name (`getattr(x, "NAME")`). A reader of the
+    /// `calls` rows of a name cannot follow such a value to the call it makes.
+    pub watch_mentions: Vec<String>,
     pub kinds: Kinds,
 }
 
@@ -152,6 +160,7 @@ impl ExtractConfig {
             watch_keys: Vec::new(),
             watch_hooks: Vec::new(),
             watch_aliased: Vec::new(),
+            watch_mentions: Vec::new(),
             kinds: Kinds::ALL,
         }
     }
@@ -176,6 +185,16 @@ impl ExtractConfig {
     pub fn watching_aliased(mut self, names: Vec<String>) -> Self {
         self.watch_aliased = sorted_unique(names);
         self
+    }
+
+    pub fn watching_mentions(mut self, names: Vec<String>) -> Self {
+        self.watch_mentions = sorted_unique(names);
+        self
+    }
+
+    /// Whether `name` is a mention name (`watch_mentions`).
+    pub fn is_mention(&self, name: &str) -> bool {
+        self.watch_mentions.iter().any(|mention| mention == name)
     }
 
     /// Whether `name` is a hook name (`watch_hooks`).
@@ -217,6 +236,9 @@ impl ExtractConfig {
         }
         if !self.watch_aliased.is_empty() {
             parts.push(format!("aliased:{}", self.watch_aliased.join(",")));
+        }
+        if !self.watch_mentions.is_empty() {
+            parts.push(format!("mentions:{}", self.watch_mentions.join(",")));
         }
         sha256_hex(parts.join("|").as_bytes())[..8].to_string()
     }

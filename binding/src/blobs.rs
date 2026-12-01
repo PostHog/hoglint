@@ -71,13 +71,14 @@ pub struct BlobStats {
 }
 
 /// What the extractor watches (`ExtractConfig`): callees by last name and by prefix, dict keys,
-/// hook names, and full names watched through any import alias.
+/// hook names, full names watched through any import alias, and names watched as mentions.
 pub struct Watch {
     pub callees: Vec<String>,
     pub prefixes: Vec<String>,
     pub keys: Vec<String>,
     pub hooks: Vec<String>,
     pub aliased: Vec<String>,
+    pub mentions: Vec<String>,
 }
 
 pub fn configs(
@@ -89,7 +90,8 @@ pub fn configs(
     let base = ExtractConfig::new(first_party)
         .watching(watch.callees, watch.prefixes, watch.keys)
         .watching_hooks(watch.hooks)
-        .watching_aliased(watch.aliased);
+        .watching_aliased(watch.aliased)
+        .watching_mentions(watch.mentions);
     let full = base.clone().with_kinds(Kinds::parse(kinds)?);
     let lite = base.with_kinds(Kinds::parse(lite_kinds)?);
     Ok((full, lite))

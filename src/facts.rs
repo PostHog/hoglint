@@ -256,6 +256,9 @@ pub struct Facts {
     /// The import-bound names every load of which in the file sits in a list, tuple, set or dict
     /// literal: one row per name (scope and header -1), with its count of loads.
     pub listed: Vec<Count<TextKey>>,
+    /// The places a watched mention name (`ExtractConfig::watch_mentions`) stands anywhere but
+    /// as a call's callee, with the name.
+    pub mentions: Vec<Tag>,
     pub names: Vec<Count<TextKey>>,
     pub refs: Vec<Ref>,
     pub strs: Vec<DottedStr>,
@@ -315,6 +318,7 @@ impl Facts {
         clear(&mut self.escapes, kinds, Kind::Escapes);
         clear(&mut self.imports, kinds, Kind::Imports);
         clear(&mut self.listed, kinds, Kind::Listed);
+        clear(&mut self.mentions, kinds, Kind::Mentions);
         clear(&mut self.names, kinds, Kind::Names);
         clear(&mut self.refs, kinds, Kind::Refs);
         clear(&mut self.strs, kinds, Kind::Strs);
@@ -334,6 +338,7 @@ impl Facts {
         sort_rows(&mut self.escapes);
         sort_rows(&mut self.imports);
         sort_rows(&mut self.listed);
+        sort_rows(&mut self.mentions);
         sort_rows(&mut self.names);
         sort_rows(&mut self.refs);
         sort_rows(&mut self.strs);

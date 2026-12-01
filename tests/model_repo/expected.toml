@@ -1938,6 +1938,12 @@ identity = ["scripts.shapes|import|products.inventory.backend.models.StockItem"]
 # reached-watched
 
 [[row]]
+case = "CE01"
+rule = "reached-watched"
+verdict = "finding"
+identity = ["products/catalog/backend/digests/__init__.py"]
+
+[[row]]
 case = "DP07"
 rule = "reached-watched"
 verdict = "finding"
@@ -2350,6 +2356,24 @@ verdict = "finding"
 identity = ["products.legacy.backend.webhook_consumers", "products.legacy.backend.logic.widgets"]
 
 # wiring-watched
+
+[[row]]
+case = "CE01"
+rule = "wiring-watched"
+verdict = "finding"
+identity = ["products/catalog/backend/digests/__init__.py"]
+
+[[row]]
+case = "CE01"
+rule = "wiring-watched"
+verdict = "finding"
+identity = ["products/catalog/backend/digests/tasks.py"]
+
+[[row]]
+case = "CE01"
+rule = "wiring-watched"
+verdict = "finding"
+identity = ["products/catalog/backend/logic/digest_lines.py"]
 
 [[row]]
 case = "WW23"

@@ -30,6 +30,7 @@ FACT_KINDS = frozenset(
         "escapes",
         "imports",
         "listed",
+        "mentions",
         "names",
         "refs",
         "strs",
@@ -52,6 +53,8 @@ class FactNeeds:
       which a call argument keeps its callee.
     - watch_aliased: full names of callees whose calls get a `calls` row through any import
       alias too (the loaders).
+    - watch_mentions: names that get a `mentions` row wherever they stand but as a call's
+      callee: an attribute or a name read as a value, or a string literal that is the name.
     """
 
     kinds: frozenset[str] = frozenset()
@@ -60,6 +63,7 @@ class FactNeeds:
     watch_keys: frozenset[str] = frozenset()
     watch_hooks: frozenset[str] = frozenset()
     watch_aliased: frozenset[str] = frozenset()
+    watch_mentions: frozenset[str] = frozenset()
 
     def __or__(self, other: FactNeeds) -> FactNeeds:
         return FactNeeds(
@@ -69,6 +73,7 @@ class FactNeeds:
             self.watch_keys | other.watch_keys,
             self.watch_hooks | other.watch_hooks,
             self.watch_aliased | other.watch_aliased,
+            self.watch_mentions | other.watch_mentions,
         )
 
 
