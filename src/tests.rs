@@ -444,14 +444,18 @@ run = app.discover
 partial(app.discover, force=True)()
 getattr(app, "discover")()
 app.discover = None
+getattr(app, f"discover")()
+getattr(app, f"dis" "cover")()
+getattr(app, f"{prefix}cover")()
 
 def later():
     return discover
 "#;
     let mentions = config().watching_mentions(strings(&["discover"]));
+    // An f-string with no fields is a constant; one with a field is built at run time.
     assert_eq!(
         line_with(source, &mentions)["mentions"].to_string(),
-        r#"[[-1,-1,3,6,0,"discover"],[-1,-1,4,8,0,"discover"],[-1,-1,5,13,0,"discover"],[-1,-1,6,0,0,"discover"],[0,-1,9,11,4,"discover"]]"#
+        r#"[[-1,-1,3,6,0,"discover"],[-1,-1,4,8,0,"discover"],[-1,-1,5,13,0,"discover"],[-1,-1,6,0,0,"discover"],[-1,-1,7,13,0,"discover"],[-1,-1,8,13,0,"discover"],[0,-1,12,11,4,"discover"]]"#
     );
     // Without the watch, the record has no mentions and keeps its `cfg`.
     assert!(line_with(source, &config()).get("mentions").is_none());
