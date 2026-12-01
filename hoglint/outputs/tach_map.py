@@ -112,8 +112,13 @@ class TachMap:
     def dependents(self) -> dict[str, list[str]]:
         return reverse_dependents(self.pairs())
 
+    @staticmethod
+    def text_of(pairs: Iterable[tuple[str, str]]) -> str:
+        """The map's JSON from (importer, imported) pairs, for a caller that holds them already."""
+        return json.dumps(reverse_dependents(pairs), indent=2) + "\n"
+
     def text(self) -> str:
-        return json.dumps(self.dependents(), indent=2) + "\n"
+        return TachMap.text_of(self.pairs())
 
     def write(self, path: Path) -> None:
         path.write_text(self.text())

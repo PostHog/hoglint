@@ -586,3 +586,11 @@ Ten findings on how core derives the slots of a contract surface. None shows on 
 - From the Codex review: A judges the growing identity's own rows, and an import of a whole module is offered what an export offers of its names; B starts a new package at zero, inherits only through a whole-package rename, and reads package existence from every module; C is retained against the base ledger, never deleted by a tool, and a needed comeback is a reviewed exception; D admits a move only when the base rows were core too; the summary protocol reader also reads protocol 6, and a base without lock rows is judged under the head engine and policy on both sides.
 - Design and replay plan: the locks plan v3 (not published).
 
+## The watched evidence for its readers (Dec 1)
+
+**D128 (the architect, Dec 1, for the owner's PostMono end state, step L1). In `hoglint watched`'s closure and group graph, a file's group is the zone root it sits under, not its group label.**
+- The readers (the test selector and the merge-lane script) placed a file by its directory, `products/<x>/`, and the evidence replaces what they computed, so it places files the same way: the group of the zone root above the file (`[zones] within`). A file under no root is in no group, like core.
+- A label-based lookup differs in two shapes: a package the label gives a product but that sits outside its directory (`ee/billing/` in the PostHog preset) joins the product's closure and adds edges; a watched file under no root brings the files with its label that it imports. Neither is in what the readers computed.
+- The graph holds every group a zone root names, not only the level's: the lane script reads every product directory in the map.
+- The watched files keep reading the label (a path belongs to the group of its module); only the closure and the graph read the location.
+- The model repository's case: `WA24`.

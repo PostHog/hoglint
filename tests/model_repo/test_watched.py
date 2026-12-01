@@ -118,6 +118,109 @@ def test_a_clean_neighbor_stays_out(derived: tuple[dict[str, Any], Path], path: 
     assert path not in depot_files(derived[0])
 
 
+def test_the_closure_adds_what_the_watched_files_run(derived: tuple[dict[str, Any], Path]) -> None:
+    answer, _ = derived
+    closure = {path.removeprefix(f"{DEPOT}/") for path in answer["groups"]["depot"]["closure"]}
+    assert set(depot_files(answer)) <= closure
+    assert "backend/temporal/restock_helpers.py" in closure  # restock.py, an item, imports it
+    assert "backend/logic/cold.py" in closure  # apps.py imports it
+    assert "backend/tools/cold_tool.py" not in closure
+    assert "backend/logic/README.md" not in closure
+
+
+def test_the_group_graph_holds_the_groups_files_import(derived: tuple[dict[str, Any], Path]) -> None:
+    graph = derived[0]["graph"]
+    assert graph["depot"] == ["inventory"]
+    assert graph["reports"] == ["batch_exports", "catalog", "inventory", "shelf"]
+    assert "kiosk" not in graph  # no file of it imports or is imported
+
+
+def test_the_closure_holds_the_paths_a_symlink_runs_through(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    copy_tree(repo)
+    facade = repo / DEPOT / "backend/facade"
+    (facade / "AGENTS.md").write_text("agents\n")
+    (facade / "CLAUDE.md").symlink_to("hop.md")
+    (facade / "hop.md").symlink_to("AGENTS.md")
+    (facade / "dangling.md").symlink_to("gone.md")
+    (repo / DEPOT / "backend/linked_logic").symlink_to("logic")
+    (facade / "via_dir.md").symlink_to("../linked_logic/README.md")
+    lay_derived(repo)
+    answer, _ = watched(repo, tmp_path / "run")
+    closure = {path.removeprefix(f"{DEPOT}/") for path in answer["groups"]["depot"]["closure"]}
+    assert {"backend/facade/CLAUDE.md", "backend/facade/hop.md", "backend/facade/AGENTS.md"} <= closure
+    assert "backend/facade/gone.md" in closure  # a dangling chain names its deleted file
+    assert {"backend/linked_logic/README.md", "backend/logic/README.md"} <= closure
+
+
+ZONE_ROOT_TREE = {
+    # A product whose group label also takes a package outside its directory (ee/billing/), which
+    # core and depot import.
+    "products/billing/__init__.py": "",
+    "products/billing/backend/__init__.py": "",
+    "products/billing/backend/invoices.py": "def total(team_id):\n    return team_id\n",
+    "products/depot/backend/quota_check.py": (
+        "from ee.billing.quota import over_quota\n\n\ndef blocked(topic):\n    return over_quota(topic)\n"
+    ),
+    # A product with a module outside its directory that core reaches, so its group watches a
+    # file under no zone root; that file imports a core file with the same label.
+    "products/ai_observability/__init__.py": "",
+    "products/ai_observability/backend/__init__.py": "",
+    "products/ai_observability/backend/traces.py": "def trace(trace_id):\n    return trace_id\n",
+    "posthog/temporal/ai_observability/prompts.py": 'PROMPT = "summarize {trace_id}"\n',
+    "posthog/temporal/ai_observability/summarize.py": (
+        "from posthog.temporal.ai_observability.prompts import PROMPT\n\n\n"
+        "def summarize(trace_id: str) -> str:\n    return PROMPT.format(trace_id=trace_id)\n"
+    ),
+    "posthog/temporal/common/summaries.py": (
+        "from posthog.temporal.ai_observability.summarize import summarize\n\n\n"
+        "def nightly(trace_id):\n    return summarize(trace_id)\n"
+    ),
+    # A product directory the level does not select, which imports another product.
+    "products/archive/__init__.py": "",
+    "products/archive/backend/__init__.py": "",
+    "products/archive/backend/shelving.py": (
+        "from products.shelf.backend.facade.api import shelf_label\n\n\n"
+        "def archived_label(shelf_id):\n    return shelf_label(shelf_id)\n"
+    ),
+}
+ARCHIVE_OUTSIDE_THE_LEVEL = """
+[[assign]]
+match    = "products/archive/**"
+set      = { tier = "core" }
+override = true
+"""
+
+
+def test_a_file_belongs_to_the_group_of_the_zone_root_it_sits_under(tmp_path: Path) -> None:
+    """WA24: the closure and the group graph read a file's group by where it sits (D128), as
+    turbo-discover.js reads products/<x>/. ee/billing/ carries the billing label but sits under
+    no root, so neither core's import of it nor depot's puts it in billing's closure or makes an
+    edge; a watched file under no root brings no file it imports. A product directory the level
+    does not select is still a node."""
+    repo = tmp_path / "repo"
+    copy_tree(repo)
+    for path, text in ZONE_ROOT_TREE.items():
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text(text)
+    config = repo / "hoglint.toml"
+    config.write_text(config.read_text() + ARCHIVE_OUTSIDE_THE_LEVEL)
+    lay_derived(repo)
+    answer, _ = watched(repo, tmp_path / "run")
+    assert answer["complete"], answer["problems"]
+    groups, graph = answer["groups"], answer["graph"]
+    assert not [path for path in groups["billing"]["closure"] if not path.startswith("products/billing/")]
+    assert "billing" not in graph["depot"]
+    products = {path.name for path in (repo / "products").iterdir() if path.is_dir()}
+    assert set(graph) <= products
+    summarize = "posthog/temporal/ai_observability/summarize.py"
+    assert summarize in groups["ai_observability"]["watched"]
+    assert summarize in groups["ai_observability"]["closure"]
+    assert "posthog/temporal/ai_observability/prompts.py" not in groups["ai_observability"]["closure"]
+    assert "archive" not in groups
+    assert graph["archive"] == ["shelf"]
+
+
 LIST_MODULE_TREE = {
     # A list a module of the location builds from other modules' items, which the facade hands
     # out under another name.

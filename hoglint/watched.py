@@ -1,5 +1,6 @@
-"""`hoglint watched`: per group of a level, the claim, the verdict at this tree and the watched files,
-as one JSON object (format 1) that test selection reads.
+"""`hoglint watched`: per group of a level, the claim, the verdict at this tree, the watched files and
+their closure, and the group graph, as one JSON object (format 2) that test selection and merge
+lanes read.
 
 A group's watched files are a pure function of the tree, the policy and the engine:
 - every path a coverage rule the level requires needs, with what it cannot tell kept as unknowns;
@@ -10,6 +11,7 @@ A group's watched files are a pure function of the tree, the policy and the engi
   it (non-Python files too);
 - the `__init__.py` of every package above a watched file, which Python runs on import.
 A path belongs to the group of its module, so a group's paths outside its directory appear too.
+The closure and the group graph come from the import map of the same run (hoglint/closure.py).
 
 The answer is complete only when nothing unknown can make a set too small: a claim that cannot be
 read, an unknown that no group owns, a file that cannot be read. A selector widens on anything
@@ -22,19 +24,22 @@ import re
 import json
 import bisect
 import posixpath
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
+from hoglint.closure import ImportClosure, SnapshotPaths
 from hoglint.config.model import Config, CoverSpec, LevelSpec
 from hoglint.globs import Braces, compile_glob
 from hoglint.labels import Labeler
+from hoglint.ledger.listing import Listing
 from hoglint.rules.base import RuleRun
 from hoglint.rules.engine import UNREADABLE, RunResult
 from hoglint.rules.entities import CoveragePrimitive
 from hoglint.rules.levels import NOT_JUDGED, LevelEvaluator, LevelResult
 from hoglint.selectors import Truth
 
-FORMAT = 1
+FORMAT = 2
 # Reasons beyond this many are cut to a count.
 REASONS_SHOWN = 20
 STRUCTURAL = "structural"
@@ -89,6 +94,20 @@ class WatchedSets:
         self.evaluator = LevelEvaluator(level, self.labeler, result.runs)
         self.groups: dict[str, GroupFiles] = {}
         self.unplaced: list[str] = []
+        self.roots: dict[str, str] | None = None
+
+    def root_group(self, path: str) -> str | None:
+        """The group of the zone root `path` sits under; None for a path under no root, such as
+        core's. The closure and the group graph read a file's group this way, by where it is."""
+        if self.roots is None:
+            self.roots = self.zone_roots()
+        directory = posixpath.dirname(path)
+        while directory:
+            group = self.roots.get(directory)
+            if group is not None:
+                return group
+            directory = posixpath.dirname(directory)
+        return None
 
     def group_of_path(self, path: str, module: str | None) -> str | None:
         """The group of a path's own module, else of the module that needs it."""
@@ -248,7 +267,7 @@ def cut(reasons: list[str]) -> list[str]:
 
 @dataclass(frozen=True, slots=True)
 class WatchedAnswer:
-    """The JSON of `hoglint watched`, format 1."""
+    """The JSON of `hoglint watched`, format 2."""
 
     data: dict[str, Any]
 
@@ -274,15 +293,23 @@ def problems_of(level: LevelSpec, result: RunResult, outcome: LevelResult, sets:
 
 
 def watched_answer(
-    config: Config, result: RunResult, level: LevelSpec, tracked: list[str], header: dict[str, str]
+    config: Config,
+    result: RunResult,
+    level: LevelSpec,
+    listing: Listing,
+    imports: Iterable[tuple[str, str]],
+    header: dict[str, str],
 ) -> WatchedAnswer:
-    """The answer of one run. `header` holds the version, the engine id and the policy digest."""
+    """The answer of one run. `imports` holds the (importer, imported) file pairs of the run's
+    import map; `header` the version, the engine id and the policy digest."""
     outcome = result.levels.get(level.name) or LevelResult(level.name)
-    sets = WatchedSets(config, result, level, tracked)
+    sets = WatchedSets(config, result, level, listing.paths)
     files = sets.build()
     problems = problems_of(level, result, outcome, sets)
     groups: dict[str, Any] = {}
     names = set(outcome.passing) | set(outcome.blocks) | set(outcome.claims)
+    paths = SnapshotPaths(listing.links, listing.directories)
+    closure = ImportClosure(imports, sets.root_group, paths)
     for group in sorted(names):
         passes = group in outcome.passing
         reasons = outcome.failing[group] if group in outcome.blocks else []
@@ -294,6 +321,7 @@ def watched_answer(
             "passes": passes,
             "reasons": cut(reasons),
             "watched": dict(sorted(found.files.items())),
+            "closure": closure.closure(group, found.files),
         }
     data = {
         "format": FORMAT,
@@ -302,6 +330,7 @@ def watched_answer(
         "complete": not problems,
         "problems": problems,
         "groups": groups,
+        "graph": closure.graph(),
         "limits": [site.to_json() for site in result.limits],
     }
     return WatchedAnswer(data)
