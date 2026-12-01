@@ -312,12 +312,6 @@ verdict = "finding"
 identity = ["products.inventory.backend.models.StockItem", "posthog.models.team.team", "dotted-path"]
 
 [[row]]
-case = "IN02"
-rule = "core-internals"
-verdict = "finding"
-identity = ["products.legacy.backend.models.Widget", "posthog.models.resource_transfer.registered_models", "reference"]
-
-[[row]]
 case = "LE03"
 rule = "core-internals"
 verdict = "finding"

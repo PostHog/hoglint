@@ -1,4 +1,4 @@
 exit 0
 wrote 229 lines to hoglint.ledger: 1 added or raised, 1 removed or lowered, 0 removal records added
   moved  public-surface	products.shelf.backend.logic.count.shelf_count	products.legacy.backend.logic.shelf_counts	import  0 -> 1
-hoglint: no new problems (39 advisory rows, 10 advisory unknowns, 115 old unknowns, 229 old findings in the ledger).
+hoglint: no new problems (38 advisory rows, 10 advisory unknowns, 115 old unknowns, 229 old findings in the ledger).

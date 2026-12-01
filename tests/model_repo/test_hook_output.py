@@ -3,6 +3,8 @@ golden outputs: a clean commit, one new finding, 64 findings in six rules, a fai
 unknown, a stale ledger line, a lost level with `ledger shrink`, which keeps its line, an
 exception without a reason, growth that a complete new exception carries to review, and a module with ledgered findings moved inside a product, moved with one new
 use, and moved to another product, each with `check --write-ledger` and the hook after a write.
+A replay shape holds its compare output: a product registering its own model into a core
+registry.
 The 64-finding hook output stays under a harness's cap, and what a reader must see comes first.
 Rewrite the golden files with `HOGLINT_REFRESH_GENERATED=1` and read the diff."""
 
@@ -232,6 +234,32 @@ def move_across_products(repo: Path) -> None:
     (repo / SHELF_COUNTS).rename(repo / "products/legacy/backend/logic/shelf_counts.py")
 
 
+def registration(repo: Path) -> None:
+    """The replay's registration shape (PostHog #128984): core stops importing a product's model,
+    and the product's AppConfig hands the model to core's registry instead."""
+    write(
+        repo,
+        "posthog/models/resource_transfer/visitors.py",
+        "from products.catalog.backend.models import CatalogEntry\n"
+        "from products.legacy.backend.models import Widget\n\n"
+        'VISITED = {"entry": CatalogEntry, "widget": Widget}\n',
+    )
+    apps = repo / "products/inventory/backend/apps.py"
+    text = apps.read_text()
+    text = text.replace(
+        "from products.inventory.backend.facade.hooks import register_restock_hook\n",
+        "from posthog.models.resource_transfer.registered_models import register_model\n"
+        "from products.inventory.backend.facade.hooks import register_restock_hook\n",
+    )
+    text = text.replace(
+        "        from products.inventory.backend.logic.stock import log_restock\n",
+        "        from products.inventory.backend.logic.stock import log_restock\n"
+        "        from products.inventory.backend.models import StockItem\n\n"
+        '        register_model("stock", StockItem)\n',
+    )
+    apps.write_text(text)
+
+
 SCENARIOS: dict[str, Callable[[Path], None]] = {
     "clean": clean,
     "one-finding": one_finding,
@@ -246,9 +274,10 @@ SCENARIOS: dict[str, Callable[[Path], None]] = {
     "move-in-product": move_in_product,
     "move-with-new-use": move_with_new_use,
     "move-across-products": move_across_products,
+    "registration": registration,
 }
 # The scenarios whose compare output is held too.
-COMPARED = ("sixty-findings", "exception-complete")
+COMPARED = ("sixty-findings", "exception-complete", "registration")
 # The scenarios that move a module: `check --write-ledger` without a person's switch, then the
 # hook again with the ledger it wrote staged.
 MOVES = ("move-in-product", "move-with-new-use", "move-across-products")
@@ -316,6 +345,14 @@ def test_a_large_change_leads_with_what_a_reader_must_see_and_stays_under_the_ca
     assert "Do not edit hoglint.ledger, hoglint.exceptions.toml, hoglint.toml or a preset" in preview
     assert "  see: hoglint explain public-surface\n" in preview
     assert "hoglint check --index --all" in printed and "hoglint help hook" in printed
+
+
+def test_a_product_registering_its_own_model_takes_core_nothing(outputs: dict[str, str]) -> None:
+    # The product hands the model over and core does not reach in, so lock D has no case. The
+    # registration stays visible as a public-surface crossing of the registry's module.
+    compared = outputs["registration.compare"]
+    assert "lock D" not in compared, compared
+    assert "public-surface products.inventory.backend.models.StockItem reference core: 0 -> 1" in compared, compared
 
 
 def test_every_cause_that_blocks_has_its_own_why() -> None:

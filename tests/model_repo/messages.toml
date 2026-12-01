@@ -290,11 +290,6 @@ text = "posthog.urls names products.legacy.backend.api.widgets.WidgetViewSet, wh
 
 [[finding]]
 rule = "core-internals"
-identity = ["products.legacy.backend.models.Widget", "posthog.models.resource_transfer.registered_models", "reference"]
-text = "posthog.models.resource_transfer.registered_models names products.legacy.backend.models.Widget, which is not exported to it"
-
-[[finding]]
-rule = "core-internals"
 identity = ["products.inventory.backend.models.StockItem", "posthog.models.team.team", "dotted-path"]
 text = "posthog.models.team.team names products.inventory.backend.models.StockItem, which is not exported to it"
 

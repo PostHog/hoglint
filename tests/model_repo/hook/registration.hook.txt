@@ -1,0 +1,26 @@
+exit 1
+hoglint: this commit is blocked: 1 new finding, 2 other problems.
+New findings by rule:
+     1  public-surface
+Fix each finding, or stop and tell the person. Do not edit hoglint.ledger, hoglint.exceptions.toml, hoglint.toml or a preset to make this check pass.
+
+lock C, removal records the ledger must keep (fails):
+  core-internals products.inventory.backend.models.StockItem import core
+  fix (safe): run `hoglint check --write-ledger`, then stage hoglint.ledger. It adds the removal records and never drops one. On a branch whose commits already removed the use, add `--base <the branch's base>`.
+
+hoglint.ledger records 1 finding that the code no longer has.
+  stale  public-surface products.inventory.backend.models.StockItem posthog.models.resource_transfer.visitors import  1 -> 0
+  why: the ledger must equal the scan, so a fixed finding leaves the ledger.
+  fix (safe): run `hoglint ledger shrink`, then stage hoglint.ledger. It removes stale lines and never adds one.
+
+The first finding of each rule (1 of 1 findings):
+public-surface: posthog.models.resource_transfer.registered_models names products.inventory.backend.models.StockItem, which is not exported to it
+  at products/inventory/backend/apps.py:21
+  why: Code outside a product must use the product only through its facade. A name from inside the product makes a coupling that the owners of the product cannot see.
+  fix (safe): If the facade of the product exports the same object, import it from the facade.
+  fix (needs care): If the code belongs to the product, move it into the product.
+  needs a person: If the facade must export a new name, stop and tell the person. The owners of the product decide what its facade exports.
+  see: hoglint explain public-surface
+
+Not shown: 37 advisory rows, 10 advisory unknowns, 115 old unknowns, 228 old findings in the ledger. Show every row: hoglint check --index --all. Show one rule: hoglint check --index --rule <rule>.
+What the hook checks and what to do: hoglint help hook.

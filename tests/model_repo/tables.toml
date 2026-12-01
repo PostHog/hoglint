@@ -20,8 +20,8 @@ rows = 0
 digest = "cae66941d9efbd404e4d88758ea67670"
 
 ["findings"]
-rows = 348
-digest = "c09cedf897cfc1cbccbee1519d531779"
+rows = 347
+digest = "c4650f346d42f4b7c6add235f8a0f7b3"
 
 ["incomplete"]
 rows = 115
@@ -36,8 +36,8 @@ rows = 1704
 digest = "9aeb69ccb0e75f681734e15d50852c4c"
 
 ["stored-summary"]
-rows = 1973
-digest = "77f626d9136688e6216102adf0b50002"
+rows = 1972
+digest = "a3bdba2a4b9f3d31dced618d9ea89034"
 
 ["levels"]
 rows = 1
