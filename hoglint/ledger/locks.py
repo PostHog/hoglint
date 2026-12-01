@@ -12,9 +12,10 @@ not `counted`.
   package new at the head starts at zero; only a whole-package rename keeps the old package's
   count. Moves are never admitted.
 - C, won ground: a key of a crossings rule with no ledger that went from rows to none keeps a
-  removal record in the ledger, and a head row on a base record's key blocks. The records the
-  head ledger must hold are the base ledger's, carried through renames, plus the keys that went
-  to zero. A record is never dropped by a tool; a needed comeback is a reviewed exception.
+  removal record in the ledger. A key with a base record that has no row at the base and rows at
+  the head is a comeback, and blocks. The records the head ledger must hold are the base
+  ledger's, carried through renames, plus the keys that went to zero. A record is never dropped
+  by a tool; a needed comeback is a reviewed exception.
 - D, core: a key of core rows rises and an identity in it grew by more than its core rows at the
   base, after renames. A product file moved into core is no admitted move.
 
@@ -303,14 +304,18 @@ class LockCheck:
         return out
 
     def comebacks(self) -> list[LockHit]:
-        """Lock C: a head row on the key of a base record, the key in base names. The head ledger
-        is not read, so a change cannot drop a record and bring the crossing back."""
+        """Lock C: a head row on the key of a base record, the key in base names, where the base
+        has no row on that key. A key the base already uses came back in an earlier change, so a
+        later change does not block on it again. The head ledger is not read, so a change cannot
+        drop a record and bring the crossing back."""
+        base_keys = {(row.rule, row.key) for row in self.base_rows}
         out = []
         seen: set[tuple[str, tuple[str, ...]]] = set()
         for row in self.head_rows:
             if self.rules[row.rule].ledger or (row.rule, row.identity) in seen:
                 continue
-            if self.back_key(row) not in self.base_records:
+            key = self.back_key(row)
+            if key not in self.base_records or key in base_keys:
                 continue
             seen.add((row.rule, row.identity))
             out.append(

@@ -234,6 +234,17 @@ def test_lock_c_blocks_a_comeback_against_the_base_record() -> None:
     assert hits(found, "C") == [f"{CHARGE} @ products.alerts.logic"]
 
 
+def test_lock_c_blocks_no_row_the_base_already_had() -> None:
+    # Replay, Nov: once a comeback landed, every later change blocked on it. A comeback is a key
+    # with a record that goes from no rows at the base to rows at the head.
+    base_record = {record(CHARGE, "alerts")}
+    landed = [Use("products.alerts.logic")]
+    later = check(
+        landed, [*landed, Use("products.alerts.tasks", REFUND)], records=base_record, head_records=base_record
+    )
+    assert hits(later, "C") == []
+
+
 def test_lock_c_retention_is_judged_against_the_base_ledger() -> None:
     # Codex: deleting the record and restoring the crossing in one change fails twice: the
     # comeback blocks, and the record is missing from the head ledger.
