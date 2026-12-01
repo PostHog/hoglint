@@ -2029,6 +2029,42 @@ kind = "unresolved"
 text = "rule request-path cannot tell: import 'products.gatekeeper.backend.facade.trail' did not resolve"
 
 [[incomplete]]
+rule = "reached-watched"
+identity = ["sandbox.shapes|products.inventory.backend.models.StockItem"]
+kind = "not-modelled"
+text = "cannot place 'products.inventory.backend.models.StockItem' for coverage"
+
+[[incomplete]]
+rule = "reached-watched"
+identity = ["scripts.new_tool|products.legacy.backend.logic.widgets.widget_total"]
+kind = "not-modelled"
+text = "cannot place 'products.legacy.backend.logic.widgets.widget_total' for coverage"
+
+[[incomplete]]
+rule = "reached-watched"
+identity = ["scripts.shapes|products.inventory.backend.models.StockItem"]
+kind = "not-modelled"
+text = "cannot place 'products.inventory.backend.models.StockItem' for coverage"
+
+[[incomplete]]
+rule = "reached-watched"
+identity = ["sandbox.shapes|products.inventory.backend.models.StockItem"]
+kind = "not-modelled"
+text = "cannot place 'products.inventory.backend.models.StockItem' for coverage"
+
+[[incomplete]]
+rule = "reached-watched"
+identity = ["scripts.shapes|products.inventory.backend.models.StockItem"]
+kind = "not-modelled"
+text = "cannot place 'products.inventory.backend.models.StockItem' for coverage"
+
+[[incomplete]]
+rule = "reached-watched"
+identity = ["posthog.request_log|products.gatekeeper.backend.facade.trail"]
+kind = "not-modelled"
+text = "cannot place 'products.gatekeeper.backend.facade.trail' for coverage"
+
+[[incomplete]]
 rule = "config:stale-name"
 identity = ["posthog/cache_utils.py"]
 kind = "stale-name"

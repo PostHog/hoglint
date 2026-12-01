@@ -1944,6 +1944,32 @@ verdict = "finding"
 identity = ["products/catalog/backend/digests/__init__.py"]
 
 [[row]]
+case = "WW08"
+rule = "reached-watched"
+verdict = "incomplete"
+identity = ["posthog.request_log|products.gatekeeper.backend.facade.trail"]
+
+[[row]]
+case = "WK03"
+rule = "reached-watched"
+verdict = "incomplete"
+identity = ["sandbox.shapes|products.inventory.backend.models.StockItem"]
+count = 2
+
+[[row]]
+case = "UK01"
+rule = "reached-watched"
+verdict = "incomplete"
+identity = ["scripts.new_tool|products.legacy.backend.logic.widgets.widget_total"]
+
+[[row]]
+case = "WK04"
+rule = "reached-watched"
+verdict = "incomplete"
+identity = ["scripts.shapes|products.inventory.backend.models.StockItem"]
+count = 2
+
+[[row]]
 case = "DP07"
 rule = "reached-watched"
 verdict = "finding"

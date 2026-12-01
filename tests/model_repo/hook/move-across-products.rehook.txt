@@ -1,2 +1,2 @@
 exit 0
-hoglint: no new problems (24 advisory rows, 13 advisory unknowns, 109 old unknowns, 229 old findings in the ledger).
+hoglint: no new problems (24 advisory rows, 7 advisory unknowns, 115 old unknowns, 229 old findings in the ledger).
