@@ -1275,18 +1275,6 @@ identity = ["products.catalog.backend.models.CatalogEntry", "products.reports.ba
 # no-new-package-cycles
 
 [[row]]
-case = "CY04"
-rule = "no-new-package-cycles"
-verdict = "finding"
-identity = ["batch_exports", "catalog"]
-
-[[row]]
-case = "CY04"
-rule = "no-new-package-cycles"
-verdict = "finding"
-identity = ["reports", "batch_exports"]
-
-[[row]]
 case = "CR03"
 rule = "no-new-package-cycles"
 verdict = "incomplete"
@@ -1315,6 +1303,18 @@ case = "CY03"
 rule = "no-new-package-cycles"
 verdict = "incomplete"
 identity = ["products.legacy.backend.logic.widgets|model-label|apps.get_model"]
+
+[[row]]
+case = "CY04"
+rule = "no-new-package-cycles"
+verdict = "finding"
+identity = ["batch_exports", "catalog"]
+
+[[row]]
+case = "CY04"
+rule = "no-new-package-cycles"
+verdict = "finding"
+identity = ["reports", "batch_exports"]
 
 [[row]]
 case = "HZ06"
@@ -1944,32 +1944,6 @@ verdict = "finding"
 identity = ["products/catalog/backend/digests/__init__.py"]
 
 [[row]]
-case = "WW08"
-rule = "reached-watched"
-verdict = "incomplete"
-identity = ["posthog.request_log|products.gatekeeper.backend.facade.trail"]
-
-[[row]]
-case = "WK03"
-rule = "reached-watched"
-verdict = "incomplete"
-identity = ["sandbox.shapes|products.inventory.backend.models.StockItem"]
-count = 2
-
-[[row]]
-case = "UK01"
-rule = "reached-watched"
-verdict = "incomplete"
-identity = ["scripts.new_tool|products.legacy.backend.logic.widgets.widget_total"]
-
-[[row]]
-case = "WK04"
-rule = "reached-watched"
-verdict = "incomplete"
-identity = ["scripts.shapes|products.inventory.backend.models.StockItem"]
-count = 2
-
-[[row]]
 case = "DP07"
 rule = "reached-watched"
 verdict = "finding"
@@ -2179,6 +2153,32 @@ rule = "reached-watched"
 verdict = "finding"
 identity = ["products/inventory/backend/logic/restock_alerts.py"]
 
+[[row]]
+case = "UK01"
+rule = "reached-watched"
+verdict = "incomplete"
+identity = ["scripts.new_tool|products.legacy.backend.logic.widgets.widget_total"]
+
+[[row]]
+case = "WK03"
+rule = "reached-watched"
+verdict = "incomplete"
+identity = ["sandbox.shapes|products.inventory.backend.models.StockItem"]
+count = 2
+
+[[row]]
+case = "WK04"
+rule = "reached-watched"
+verdict = "incomplete"
+identity = ["scripts.shapes|products.inventory.backend.models.StockItem"]
+count = 2
+
+[[row]]
+case = "WW08"
+rule = "reached-watched"
+verdict = "incomplete"
+identity = ["posthog.request_log|products.gatekeeper.backend.facade.trail"]
+
 # receiver-direction
 
 [[row]]
@@ -2200,16 +2200,16 @@ verdict = "incomplete"
 identity = ["products.reports.backend.stock_receivers|signal|<Call>"]
 
 [[row]]
-case = "RD08"
-rule = "receiver-direction"
-verdict = "incomplete"
-identity = ["products.racks.backend.team_listeners|signal|<expression>"]
-
-[[row]]
 case = "RD06"
 rule = "receiver-direction"
 verdict = "finding"
 identity = ["products.inventory.backend.facade.count_signals.stock_counted", "reports", "products.reports.backend.count_watch"]
+
+[[row]]
+case = "RD08"
+rule = "receiver-direction"
+verdict = "incomplete"
+identity = ["products.racks.backend.team_listeners|signal|<expression>"]
 
 [[row]]
 case = "WW22"
@@ -2384,49 +2384,6 @@ identity = ["products.legacy.backend.webhook_consumers", "products.legacy.backen
 # wiring-watched
 
 [[row]]
-case = "CE01"
-rule = "wiring-watched"
-verdict = "finding"
-identity = ["products/catalog/backend/digests/__init__.py"]
-
-[[row]]
-case = "CE01"
-rule = "wiring-watched"
-verdict = "finding"
-identity = ["products/catalog/backend/digests/tasks.py"]
-
-[[row]]
-case = "CE01"
-rule = "wiring-watched"
-verdict = "finding"
-identity = ["products/catalog/backend/logic/digest_lines.py"]
-
-[[row]]
-case = "WW23"
-rule = "wiring-watched"
-verdict = "finding"
-identity = ["products/inventory/backend/logic/audit.py"]
-
-[[row]]
-case = "WW23"
-rule = "wiring-watched"
-verdict = "finding"
-identity = ["products/inventory/backend/logic/reorder.py"]
-
-[[row]]
-case = "WA07"
-rule = "wiring-watched"
-verdict = "incomplete"
-identity = ["products.racks.backend.hooks|products.inventory.backend.facade.hooks.register_restock_hook"]
-
-[[row]]
-case = "WA06"
-rule = "wiring-watched"
-verdict = "incomplete"
-identity = ["products.racks.backend.temporal|products.racks.backend.temporal.WORKFLOWS"]
-count = 2
-
-[[row]]
 case = "AD01"
 rule = "wiring-watched"
 verdict = "finding"
@@ -2449,6 +2406,24 @@ case = "AD02"
 rule = "wiring-watched"
 verdict = "finding"
 identity = ["products/inventory/backend/admin/stock_admin.py"]
+
+[[row]]
+case = "CE01"
+rule = "wiring-watched"
+verdict = "finding"
+identity = ["products/catalog/backend/digests/__init__.py"]
+
+[[row]]
+case = "CE01"
+rule = "wiring-watched"
+verdict = "finding"
+identity = ["products/catalog/backend/digests/tasks.py"]
+
+[[row]]
+case = "CE01"
+rule = "wiring-watched"
+verdict = "finding"
+identity = ["products/catalog/backend/logic/digest_lines.py"]
 
 [[row]]
 case = "CO01"
@@ -2523,12 +2498,6 @@ verdict = "incomplete"
 identity = ["products.reports.backend.stock_receivers|<Call>"]
 
 [[row]]
-case = "RD08"
-rule = "wiring-watched"
-verdict = "incomplete"
-identity = ["products.racks.backend.team_listeners|<expression>"]
-
-[[row]]
 case = "RD05"
 rule = "wiring-watched"
 verdict = "finding"
@@ -2539,6 +2508,12 @@ case = "RD06"
 rule = "wiring-watched"
 verdict = "finding"
 identity = ["products/reports/backend/count_watch.py"]
+
+[[row]]
+case = "RD08"
+rule = "wiring-watched"
+verdict = "incomplete"
+identity = ["products.racks.backend.team_listeners|<expression>"]
 
 [[row]]
 case = "UI01"
@@ -2553,6 +2528,19 @@ rule = "wiring-watched"
 verdict = "incomplete"
 identity = ["products.notifications.backend.wiring|registry.register_post_delete_hook"]
 count = 2
+
+[[row]]
+case = "WA06"
+rule = "wiring-watched"
+verdict = "incomplete"
+identity = ["products.racks.backend.temporal|products.racks.backend.temporal.WORKFLOWS"]
+count = 2
+
+[[row]]
+case = "WA07"
+rule = "wiring-watched"
+verdict = "incomplete"
+identity = ["products.racks.backend.hooks|products.inventory.backend.facade.hooks.register_restock_hook"]
 
 [[row]]
 case = "WW01"
@@ -2704,6 +2692,18 @@ case = "WW22"
 rule = "wiring-watched"
 verdict = "incomplete"
 identity = ["products.gatekeeper.backend.apps|label"]
+
+[[row]]
+case = "WW23"
+rule = "wiring-watched"
+verdict = "finding"
+identity = ["products/inventory/backend/logic/audit.py"]
+
+[[row]]
+case = "WW23"
+rule = "wiring-watched"
+verdict = "finding"
+identity = ["products/inventory/backend/logic/reorder.py"]
 
 [[row]]
 case = "WW23"
