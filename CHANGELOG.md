@@ -1,0 +1,194 @@
+# Changelog
+
+## 0.3.0
+
+**Locks on crossings.** A new `[locks]` config section turns four ratchets on the crossings rules
+into blocking checks. Lock A: a new use may not bypass an export that already hands out the same
+object. Lock B: a package with no crossing at the base may not gain its first. Lock C: a crossing
+that went away stays away. Lock D: core takes no new product internal. `[locks]` names the
+crossings rules (`crossings`), the rules that get export offers (`bypass`) and the core tier
+(`core`). `check`, `check --write-ledger`, the pre-commit hook and `compare` share one evaluator, so
+the hook writes what CI expects. The locks judge couplings, not statements: one more import or
+mention of a name a module already uses passes. The fix for a blocked crossing is the author's, at
+most a facade function of the target added in the same change.
+
+**Removal records.** When a key of a ledger-free crossings rule goes to zero, `check --write-ledger`
+adds a `removed:<rule>` line to the ledger. Lock C reads the records of the base ledger, so dropping
+a record and restoring the crossing in one change still fails. No tool drops a record; a needed
+comeback is a reviewed exception. Lock C blocks only a real comeback: a recorded key with no row at
+the base and rows at the head. `check --base <ref>` judges against a merge base, and with
+`--write-ledger` it adds a record a commit left out.
+
+**Lock D judges at the origin.** Lock D reads only crossings rules that place a use at the object's
+origin, whatever module the code imported it through. Moving a core import from a core re-export to
+the product's own path takes nothing new, and a new use through a core re-export is a new coupling.
+The PostHog preset adds the advisory rule `core-internals` for this. The config check fails a
+`[locks] core` with no such rule. An exception now allows a coupling in every crossings rule with
+the same identity columns, so a core import needs one exception, not one per rule.
+
+**New crossings by target.** `compare` lists each new crossing that no lock blocks under its target
+package, with the target module's owners, so the owning team sees what reached into it without a
+review request.
+
+**Export offers.** Rows of the rules in `[locks] bypass`, and of the crossings rules that judge a
+name, carry the export that already hands the row's object to its source. An import of a whole
+module is offered what an export offers of that module's names. Use-shape rules get no offers, so
+exporting a model is still no fix for a query on it. Rules outside the list pay nothing.
+
+**Registered models are crossings.** A model class that a product hands to a declared hook (for
+example `register_model("Action", Action)` in an AppConfig's `ready()`) now makes a `reference` edge
+with the shape `registered`, from the hook's module to the model, at the caller's line. The crossings
+rules judge it like an import of the model by the hook's module. No new config key: the
+`[django] hooks` list already names the registration points. The product starts a registration, so
+the PostHog preset keeps the `registered` shape out of `core-internals` and lock D does not judge
+it.
+
+**Celery autodiscovery.** The Django pack reads `app.autodiscover_tasks()` as a `loads` edge to each
+installed app's `tasks` module (or its `related_name`), and the module-level imports of a loaded task
+module get `autodiscovered = "tasks"`. Shapes Hoglint cannot name fail the `loads` producer, so
+`hoglint watched` answers incomplete instead of leaving a task module out: a package list, a
+`related_name` that is no literal or is dotted, the method reached through an alias, `getattr` or
+`functools.partial`, and an AppConfig whose `name` is not one plain constant in the class body. The
+new fact kind `mentions` (option `watch_mentions`) records each place a watched name stands anywhere
+but as a call's callee. An f-string with no fields counts as a string literal there.
+
+**Lazy exports through `__getattr__`.** A module `__getattr__` (PEP 562) that compares its parameter
+with a string literal and imports that name from a module now hands the name out like an entry of a
+lazy-import dict. Any other body shape still hands out nothing.
+
+**`hoglint watched` format 2.** Each group now carries its closure: the watched set grown by what
+code outside the product runs (files imported from outside, their imports inside the product,
+package `__init__.py` files, symlink hops). The output also holds the group graph, product to the
+products it imports. There a file's group is the zone root it sits under, not its group label, and
+the graph holds every group a zone root names, also the ones the level leaves out. Readers of
+format 1 must move to format 2.
+
+**New unowned unknowns block.** An unknown of a rule the Isolated level requires, whose subjects sit
+only in core or in no selected group, failed nothing before. It now counts as `unowned`: `check` and
+`compare` block a new one and list an old one as inherited. It still fails no group's level and
+leaves the `watched` answer complete.
+
+**Summary protocol 7.** The stored scan summary keeps every row of the crossings rules and every
+module by package, which the locks need from a base scan. The reader still reads protocol 6, which
+has no lock rows; `compare` then judges both sides under the head engine and policy, as a pin bump
+from 0.2.x needs. `compare --base-engine current` (or `HOGLINT_BASE_ENGINE=current`) scans the base
+with the running engine instead of the pinned one.
+
+**Class-private imports.** Inside a class, an import bound as `__x` and read as `_Class__x`, or the
+other way round, now gets its reference edge. Both spellings compile to the same name.
+
+**Known limits.** Some changes read as a new coupling by design: a symbol moved between modules
+inside the target product, a move into a product, an edge kind changed to a safer one, and a
+definition moved from core into a product that an unchanged core file still uses. Two changes that
+each remove one of the last two uses of a key each see two go to one, so only a check on the merge
+result catches the missing removal record. A registration that names the model through the
+product's own facade still makes a `model-crossings` row that lock D reads.
+
+## 0.2.7
+
+**Imports read by Python's scoping.** A name is an import use only where an import binds it in the
+nearest enclosing scope. A function that assigns `BATCH_SIZE = 500` or takes a `config` parameter no
+longer gets reference edges to an import another function makes, so those false edges and the
+"cannot place" unknowns they caused are gone. Reads that Python may still resolve to the import stay:
+a class body, a star import, and any name with `__`, which class mangling may respell.
+
+## 0.2.6
+
+**Damaged fact store entries are a miss.** Store bodies and record frames carry a checksum, and a
+body that fails it, or does not decode, is extracted again instead of failing the run or giving
+other facts. A stored item count larger than the bytes left is refused instead of asking for a huge
+allocation. The store layout moves to 6, so the first run builds a new database file.
+
+**Exposed unknowns in compare.** An unknown that a policy or engine change makes visible in code the
+change never touched gets its own "exposed" section, naming the change, instead of reading as
+introduced by the author.
+
+**Client `.connect()` calls.** A `.connect()` with no receiver argument is no signal connect, so a
+database or API client call in a file that imports some `dispatch` module no longer makes an
+unknown.
+
+## 0.2.5
+
+**Lost levels need a person.** `ledger shrink` and `check --write-ledger` keep a `level:` line whose
+group no longer passes the level, list it, and say what a person decides. `--drop-levels` lets the
+group lose the level. The hook words a stale level line as "needs a person" instead of a safe fix.
+
+**Cycle findings name the way back.** A cycle finding ends with the shortest existing path from the
+destination back to the source, with the place of each step's first witness.
+
+**Undeclared registries.** A call of a declared registry loader with a name no `[registries.*]`
+entry declares is an incomplete item (`config:undeclared-registry`), and the run exits 2.
+
+**Dynamic signal connects.** A `.connect` on an expression or an unresolved name, in a file that
+imports a `signals` or `dispatch` module, is an unknown instead of no edge.
+
+**Written limits, by site.** `hoglint watched` reports each place where a written limit applies
+(limits 9 to 12), so no limit is silent. A decorated registered item reads as itself only when its
+decorators are declared in `[discovery] registering_decorators` and `wrapper_decorators` (limit 12).
+`sys.modules.get("<literal>")` reads as the module it names.
+
+## 0.2.4
+
+**A stricter `hoglint watched`.** Adversarial rounds found shapes where core runs a product file that
+the watched set did not list. The reading now follows aliases and rebinding, every binding form of a
+registered name, computed imports over a list of paths, and stores into a module or class from any
+file. A registered name it cannot read is an unread item of its product, so the answer is
+incomplete, never silently too small. Visible changes to the import system (`sys.meta_path`,
+`sys.path_hooks`, a package's `__path__`, a replaced `__import__`, `importlib.invalidate_caches()`)
+fail closed. `sys.modules` removals and restores and search-path redirection are written limits 10
+and 11.
+
+**Facade that re-exports an import to itself.** The export check no longer loops forever on it.
+
+## 0.2.3
+
+**Faster warm checks.** Django `installs` items stay stored, so a warm check reuses them instead of
+running them again. App setup and admin imports are read by file, task input globs match with one
+regex, and coverage locations find their module files by bisect.
+
+**Instance-named hooks.** Each stored `installs` item checks again whether a hook named on an
+instance still applies.
+
+## 0.2.2
+
+**Registry declarations.** A `[registries.<name>]` entry can name a declaration attribute, a value
+in which a product declares what core registers (for example its Temporal workflows and
+activities). `hoglint watched` reads what that value registers, so the files stay watched when a
+product moves to a declaration.
+
+**Modules that build a registered list.** The items cover now also watches the module that builds a
+registered list from items of other modules, since it decides what core registers too.
+
+**Computed imports in registry modules.** The PostHog preset's `dynamic-imports` exempts only the
+declared registry loaders (new endpoint field `registry_loader`), so a computed import elsewhere in a
+registry module stays unknown.
+
+## 0.2.1
+
+**compare with an older pinned base.** The pinned base engine is installed without its dependencies
+under the cache root and runs under the head's interpreter, so both scans read the same third-party
+sources. A base scan with a producer failure the head does not have makes `compare` exit 2, instead
+of reporting every head unknown as new.
+
+## 0.2.0
+
+**`hoglint watched`.** Prints, per group of the level, the claim, the verdict, its reasons and the
+watched files, as one JSON object (format 1). `complete` is false when an unknown can make a set too
+small. `compare` lists files a group stops watching.
+
+**`query --by package` and `--json`.** Groups query rows by the package of the source module, and
+prints one stable JSON object. Rows of advisory rules get the status `advisory`, not `new`.
+
+**Django hooks hand on callables.** A `[django] hooks` entry may be `{ name, callables }` naming the
+arguments that hand the hook a callable, and the hook call's `installs` edge records them. A save
+on a model instance reads as an instance write.
+
+**Items of registered lists.** A coverage cover with the `items` endpoint needs the module that
+defines each item of a module-level list, through nested lists. An item it cannot read is unknown.
+
+**PostHog preset.** New rule `facade-no-state` (a facade changes no state), replacing
+`atomic-outside-views`, and declared front doors for the egress and ingress packages.
+
+## 0.1.0
+
+First release.
