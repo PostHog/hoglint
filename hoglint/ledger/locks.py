@@ -4,11 +4,12 @@ A lock compares two lock scans (`LockScan`) of base code and head code under one
 policy, as growth by attribution does (see `growth.py`), and the base and head ledgers' removal
 records. A coupling an exception allows counts for no lock, in every crossings rule with the same
 identity columns, and outside the bypass rules neither do rows whose object an export hands to
-their source. Every row counts, also for a rule that is not `counted`.
+their source. A lock judges couplings, not statements: an identity (name, module and edge kind,
+or what the rule names) is one coupling however many rows make it, also for a `counted` rule.
 
-- A, bypass: a key of a `bypass` rule rises, and an identity in it grew by a row that an export
-  offers: the facade hands the same object to this source (`offer`). Judged per growing identity,
-  so an old offered row never makes a new row out of the export's audience block.
+- A, bypass: a key of a `bypass` rule gains an identity, and the new identity has a row that an
+  export offers: the facade hands the same object to this source (`offer`). Judged per new
+  identity, so an old offered row never makes a new row out of the export's audience block.
 - B, clean package: a source package with no crossing row at the base has one at the head. A
   package new at the head starts at zero; only a whole-package rename keeps the old package's
   count. Moves are never admitted.
@@ -17,8 +18,8 @@ their source. Every row counts, also for a rule that is not `counted`.
   the head is a comeback, and blocks. The records the head ledger must hold are the base
   ledger's, carried through renames, plus the keys that went to zero. A record is never dropped
   by a tool; a needed comeback is a reviewed exception.
-- D, core: a key of core rows of the crossings rules judged at the origin rises and an identity
-  in it grew by more than its core rows at the base, after renames. At the origin, a product object named through a core
+- D, core: a key of core rows of the crossings rules judged at the origin gains an identity the
+  base's core rows lack, after renames. At the origin, a product object named through a core
   re-export and the same object named by its product path are one coupling. A product file moved
   into core is no admitted move.
 
@@ -254,18 +255,20 @@ class LockCheck:
     def grown(
         self, head: list[LockRow], base: list[LockRow], counts: bool = True
     ) -> dict[tuple[str, tuple[str, ...]], list[LockRow]]:
-        """The head rows of each identity whose count rose against its base identity (renames
-        translated), by identity, in row order. With `counts`, only identities in a key whose own
-        count rose: a swap inside a key is no growth."""
-        base_ids = Counter((row.rule, row.identity) for row in base)
-        base_keys = Counter((row.rule, row.key) for row in base)
-        head_keys = Counter(self.back_key(row) for row in head)
+        """The head rows of each identity the base does not have (renames translated), by
+        identity, in row order. An identity is one coupling however many statements make it, so
+        one more import or mention of a name a module already uses is no growth. With `counts`,
+        only identities in a key whose number of identities rose: a swap inside a key is no
+        growth."""
+        base_ids = {(row.rule, row.identity) for row in base}
+        base_keys = Counter(key for key, _ in {((row.rule, row.key), row.identity) for row in base})
+        head_keys = Counter(key for key, _ in {(self.back_key(row), self.back_identity(row)) for row in head})
         by_identity: dict[tuple[str, tuple[str, ...]], list[LockRow]] = {}
         for row in head:
             by_identity.setdefault((row.rule, row.identity), []).append(row)
         out: dict[tuple[str, tuple[str, ...]], list[LockRow]] = {}
         for identity, rows in by_identity.items():
-            if len(rows) <= base_ids[self.back_identity(rows[0])]:
+            if self.back_identity(rows[0]) in base_ids:
                 continue
             key = self.back_key(rows[0])
             if counts and head_keys[key] <= base_keys[key]:
@@ -277,16 +280,14 @@ class LockCheck:
         return [rows[0] for rows in self.grown(head, base, counts=False).values()]
 
     def bypasses(self) -> list[LockHit]:
-        """Lock A: an identity of a rising key that grew by a row an export offers. More offered head
-        rows than base rows means at least one offered row is new."""
+        """Lock A: a new identity of a rising key with a row an export offers."""
         rules = {rule for rule, spec in self.rules.items() if spec.bypass}
         head = [row for row in self.head_rows if row.rule in rules]
         base = [row for row in self.base_rows if row.rule in rules]
-        base_ids = Counter((row.rule, row.identity) for row in base)
         out = []
         for rows in self.grown(head, base).values():
             offered = [row for row in rows if row.offer]
-            if len(offered) <= base_ids[self.back_identity(rows[0])]:
+            if not offered:
                 continue
             row = offered[0]
             out.append(
@@ -358,8 +359,8 @@ class LockCheck:
         return [row for row in rows if row.core and self.rules[row.rule].origin]
 
     def core_crossings(self) -> list[LockHit]:
-        """Lock D: core rows whose identity grew in a rising key, counted against the base's core
-        rows only, so a move from a product into core is no admitted move."""
+        """Lock D: core rows of a new identity in a rising key, judged against the base's core rows
+        only, so a move from a product into core is no admitted move."""
         head = self.core_internals(self.head_rows)
         base = self.core_internals(self.base_rows)
         out = []

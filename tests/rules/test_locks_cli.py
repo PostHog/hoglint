@@ -209,12 +209,29 @@ def test_a_pure_rename_passes_and_a_rename_plus_edit_blocks(tmp_path: Path) -> N
     assert compare(repo)[0] == 0
     change(
         repo,
-        {
-            "products/alerts/uses.py": "from products.billing.logic import charge\n\n\ndef again():\n    from products.billing.logic import charge\n"
-        },
+        {"products/alerts/uses.py": "from products.billing.logic import charge\nfrom products.billing import logic\n"},
     )
     code, out = compare(repo)
     assert code == 1 and "lock A" in out, out
+
+
+@needs_extractor
+def test_a_duplicate_of_a_crossing_the_file_already_has_passes(tmp_path: Path) -> None:
+    # Replay, Nov (duplicates): one more import of a name the file already imports, in a
+    # function, adds a statement and no coupling.
+    files = {**FILES, **REEXPORT, "core/api.py": "from products.billing.logic import secret\n"}
+    repo = committed(tmp_path, files)
+    again = "\n\ndef again():\n    from products.billing.logic import charge, secret\n"
+    change(
+        repo,
+        {
+            "products/alerts/use.py": FILES["products/alerts/use.py"] + again.replace("charge, secret", "charge"),
+            "core/api.py": files["core/api.py"] + again.replace("charge, secret", "secret"),
+        },
+    )
+    code, out = compare(repo)
+    assert code == 0, out
+    assert "lock " not in out.replace("locks judged", "")
 
 
 @needs_extractor

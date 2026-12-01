@@ -123,10 +123,18 @@ A_CASES = {
         0,
     ),
     # A second use in the same module grows the identity.
-    # A second use in the same module grows the identity.
-    "a second use in the same module": (
+    # Replay, Nov (duplicates): a module that already imports the name imports it once more, in
+    # a function. The coupling is not new; only its statements grew.
+    "a duplicate of a bypass the module already has": (
         [Use("products.alerts.logic", offer=OFFER)],
         [Use("products.alerts.logic", offer=OFFER), Use("products.alerts.logic", offer=OFFER)],
+        0,
+    ),
+    # A second module of the package takes the name, while the first keeps it: a new coupling,
+    # also when the first module had two statements of it.
+    "a new module next to a duplicated old one": (
+        [Use("products.alerts.logic", offer=OFFER), Use("products.alerts.logic", offer=OFFER)],
+        [Use("products.alerts.logic", offer=OFFER), Use("products.alerts.tasks", offer=OFFER)],
         1,
     ),
 }
@@ -142,8 +150,9 @@ def test_lock_a_admits_a_pure_rename_and_blocks_a_use_the_rename_brings_along() 
     moved = {"products.crm.logic": "products.alerts.logic"}
     before = [Use("products.alerts.logic", offer=OFFER)]
     assert hits(check(before, [Use("products.crm.logic", offer=OFFER)], moved), "A") == []
-    grown = [Use("products.crm.logic", offer=OFFER), Use("products.crm.logic", offer=OFFER)]
-    assert hits(check(before, grown, moved), "A") == [f"{CHARGE} @ products.crm.logic"]
+    refund = Use("products.crm.logic", REFUND, offer="products.billing.facade.refund")
+    grown = [Use("products.crm.logic", offer=OFFER), refund]
+    assert hits(check(before, grown, moved), "A") == [f"{REFUND} @ products.crm.logic"]
 
 
 B_CASES = {
@@ -324,6 +333,13 @@ D_CASES = {
     # re-export, which makes no public-surface row, then from the product's path, which does. At
     # the origin it is one coupling, so the new public-surface row takes nothing new.
     "a core re-export respelled to the product path": ([core("core.api")], [core("core.api"), Use("core.api")], {}, 0),
+    # Replay, Nov (duplicates): a core module that already names the object names it once more.
+    "a duplicate of a core crossing the module already has": (
+        [core("core.api")],
+        [core("core.api"), core("core.api")],
+        {},
+        0,
+    ),
     # A new use of a core re-export of a product internal is a new coupling at the origin.
     "a new use of a core re-export": ([core("core.models")], [core("core.models"), core("core.views")], {}, 1),
     # An object the facade hands to core is no internal, whatever module core names it through.
