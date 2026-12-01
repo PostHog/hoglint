@@ -44,7 +44,7 @@ How the preset says it:
 
 Its limits, in plain words:
 1. `reached-watched` reads the file the code names and, for a facade hand-out, the files on the name's path to its definition; not what those files import, nor the `__init__.py` files above them (as the request path, D103).
-2. An edge whose source tier cannot be told is an incomplete item of `reached-watched` on the source module, so it blocks no product.
+2. An edge whose source tier cannot be told is an incomplete item of `reached-watched` on the source module, so it blocks no product. `check` and `compare` count it as an unknown of a blocking rule: a new one blocks its author (below, the architect, Dec 1).
 3. A name read through a module alias of an export module (`from ...facade import api as x`, then `x.f()`) is read once per scope and attribute chain, at its first use; the use has no statement flags, so one under `if TYPE_CHECKING:` counts as a read.
 4. The files of what sits in a handed-out list are not asked for; a registration point that only lists the hand-out asks for nothing. A preset that derives watched sets lifts this with an `: items` cover (below).
 
@@ -182,7 +182,7 @@ Its limits, in plain words:
 3. The modules a registered item's module imports, a callback's own imports past one hop, and the helpers behind a watched file are not watched (the Nov 11 deferral; the owner let them leave selection, Nov 17).
 4. Nothing compares a derived set with an independent list: the same run makes the set and the level's verdict.
 5. A class attribute the class body does not bind (inherited, from a metaclass, or set in a method) reads as the class, which defines no list.
-6. An unknown in a core module that a declaration reaches is that module's, which no group owns; one in a core list a registration point registers is a problem of the answer (above), whatever made it unknown: a binding, a use outside the allow-list, an alias, or a rebinding (a walrus hop `(HOP := [*PW])` and a dict comprehension's `.values()` included).
+6. An unknown in a core module that a declaration reaches is that module's, which no group owns, so it blocks no group, and a new one blocks its author (below); one in a core list a registration point registers is a problem of the answer (above), whatever made it unknown: a binding, a use outside the allow-list, an alias, or a rebinding (a walrus hop `(HOP := [*PW])` and a dict comprehension's `.values()` included).
 7. A worker the preset does not mark as a registration point, and a management command core runs by name (`call_command`), ask for nothing: no cover reads them.
 8. The reading reads the import entry points of the module-access rule 2 (the standard library's import machinery, by its stated criterion). Any other library function that imports by name, the standard library's included (`pickle.loads`, `logging.config`, Django's `import_string` and `autodiscover_modules`, Celery's `autodiscover_tasks`), is not read, nor a helper in another module that loads what a registration point hands it (limit 7). A literal key of `sys.modules[...]` in a registration point is a problem, not a read of its module: no edge names the key.
 9. **Approved by the owner for 0.2.4 (Nov 20; the 0.2.4 stop rule):** a change made through a frame (`sys._getframe`, `inspect.currentframe`, `inspect.stack`), a function's `__globals__`, `inspect.getmodule`, `gc` referrers or referents, a module's class replaced, or builtins or standard-library modules patched in another file, with no visible use of the list or of a holder of it at the site, is not seen. Since round 11, rulings A and C take precedence for a visible first-party change of shared import machinery and of a builtin a proof trusts: those are seen in every file. **Round 11, droppable, waiting on the owner:** the round 9b sentence also covers the module `sys` or `builtins` handed on in a function body (an argument, a returned or stored value, `getattr` with a computed name): the handoff is not followed, and a change made through what it hands out is not seen (row `r11_limit9_builtins_returned`); a visible change in the body (`builtins.N = f`, `setattr(sys, "meta_path", ...)`, a hook's `insert`) still is. Without it, live's `dir(builtins)` (`products/notebooks/backend/python_analysis.py:473`) and `hasattr`/`getattr(builtins, type_to_resolve)` (`products/warehouse_sources/backend/temporal/data_imports/sources/common/config.py:461`) make every first-party name unread, so every claim fails. `gc.get_referrers(W[0])` is a visible use, and fails closed. **Approved by the owner for 0.2.4 (Nov 20; round 9b):** outside a registration point, when a function body returns, stores, passes or calls a computed module value or a value obtained from it, the reading does not follow that handoff into other files, and a change made through it is not seen; the exception ends at the handoff: a visible change before it, the reading file's own record checks, and the checks on a resolved first-party module still apply.
@@ -222,6 +222,13 @@ Rules that feed the skip block, and unknowns count against the product.
 - an existing wiring gap belongs to the product's owners;
 - an inherited gap may merge with the full required test suite, and stays visible;
 - violations and completeness are reported apart.
+
+**An unknown that no product owns blocks its author** (the architect, Dec 1).
+An unknown of a rule a level requires whose subjects all sit in core, in no group, or in groups the level's `select` leaves out blocks no group's level (limits 2 and 6).
+With `reached-watched` advisory, as the PostHog preset has it, such an unknown failed nothing, so a new one in core passed every check.
+The level now lists it as `unowned`, and `check` and `compare` count it as an unknown of a blocking rule, advisory or not: a new one blocks the change that adds it, an old one is listed as inherited.
+It does not fail every group, and it does not make the watched answer incomplete: the inherited ones on PostHog would take the skip from every product.
+Considered and rejected: blocking every group and the answer for any such unknown (the parked `fix/watched-core-only-unknowns`, Nov 25), which turned the PostHog check red on its old unknowns in core.
 
 **`compare` names exposed gaps apart.**
 `compare` labels a gap by base code under the base engine and policy.

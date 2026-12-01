@@ -220,6 +220,9 @@ Some words have two meanings; the entry names both.
   A named set of rules that each group, such as a product, passes or fails.
   A group passes when every required rule ran for it and none of its findings is new.
   The PostHog preset's level is `isolated`: a product on it may skip other products' test suites.
+- **Unowned** (`LevelResult.unowned`; `hoglint/rules/levels.py`).
+  An unknown of a rule a level requires whose subjects all sit outside the groups the level judges, such as in core.
+  It blocks no group; `check` and `compare` count it as an unknown of a blocking rule, so a new one blocks its author.
 - **`strict`** (level key).
   The rules whose findings block the level even when the ledger accepts them.
 - **`within_group`** (level key).
