@@ -169,6 +169,7 @@ class StoredFindings:
     FIELDS = 9
     # The places a reader reads in a stored witness (`WitnessRecord.to_json`).
     WITNESS_PATH = 1
+    WITNESS_LINE = 2
     WITNESS_TARGETS = 5
 
     def __init__(self, rows: list[Any] | None = None) -> None:

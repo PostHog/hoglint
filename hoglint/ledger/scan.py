@@ -21,7 +21,12 @@ refuses any other protocol instead of guessing. It holds:
 - what else `check` prints: ledger equality, stale exceptions with every review date, exception
   problems, advisory rules, and the module of each path for `--changed`;
 - ledger: the `source` of the ledger file the run read, so a summary stands in for a `check` run
-  only when that run would read the same ledger (see `RunMemo` in cli.py).
+  only when that run would read the same ledger (see `RunMemo` in cli.py);
+- locks: what the four locks read (see `lockscan.py`); None in a summary of protocol 6, which
+  had no locks, so a lock check knows to judge both sides itself.
+
+A reader reads protocol 6 too: an older pinned base engine writes it, and the change that pins a
+newer engine must not fail for that alone.
 
 A summary holds no absolute path and nothing that depends on the day or the machine, so one
 built on Linux CI serves a Mac.
@@ -46,6 +51,7 @@ from hoglint.ledger.couplings import Coupling, CouplingScan
 from hoglint.ledger.envelope import PROTOCOL, Envelope, short_digest
 from hoglint.ledger.equality import EqualityResult
 from hoglint.ledger.file import LedgerFile, LineKey, parse_key, render_key
+from hoglint.ledger.lockscan import LockScan, lock_scan
 from hoglint.ledger.records import (
     BlockRecord,
     ExceptionsRecord,
@@ -70,6 +76,7 @@ SUMMARY_SECTIONS: dict[str, tuple[str, ...]] = {
     "findings": ("findings", "lines", "labels", "equality", "exceptions", "modules"),
     "couplings": ("triples", "couplings", "witnesses"),
     "levels": ("levels", "level_failures", "level_claims", "claim_errors", "limits"),
+    "locks": ("locks",),
 }
 ALL_SECTIONS = frozenset(SUMMARY_SECTIONS)
 Triple = tuple[str, str, str, str]  # (src group, dst group, edge kind, context)
@@ -77,6 +84,8 @@ Triple = tuple[str, str, str, str]  # (src group, dst group, edge kind, context)
 # module at an identity index.
 GrowthColumns = tuple[int | tuple[str, int], ...]
 ModuleLabels = dict[str, dict[str, str]]  # field -> source module -> its label ("" when none)
+# The protocols a reader reads: its own, and the one before, whose summaries hold no locks.
+READABLE_PROTOCOLS = frozenset({PROTOCOL, 6})
 SOURCE_MODULE = "src.module"
 Obligation = tuple[str, str, str]  # (rule, key, reason)
 
@@ -212,6 +221,7 @@ class ScanSummary:
     advisory: frozenset[str] = frozenset()
     modules: dict[str, str] = field(default_factory=dict)
     ledger: str = ""  # the run ledger's `source`; empty when unknown
+    locks: LockScan | None = None  # None: a summary of protocol 6, or one read without its locks
     loaded: frozenset[str] = ALL_SECTIONS  # the sections that hold data; a reader may load fewer
 
     @staticmethod
@@ -273,6 +283,7 @@ class ScanSummary:
         couplings = CouplingScan(result, graph, scope)
         summary.couplings = couplings.counts()
         summary.witnesses = couplings.witnesses()
+        summary.locks = lock_scan(result, graph, summary.findings)
         return summary
 
     def finding_keys(self) -> set[LineKey]:
@@ -347,13 +358,16 @@ class ScanSummary:
             "advisory": sorted(self.advisory),
             "modules": self.modules,
             "ledger": self.ledger,
+            "locks": self.locks.to_json() if self.locks is not None else None,
         }
 
     @staticmethod
     def from_json(data: dict[str, Any]) -> ScanSummary:
         protocol = data.get("protocol", 0)
-        if protocol != PROTOCOL:
-            raise ProtocolError(f"the summary speaks protocol {protocol}; this engine reads protocol {PROTOCOL}")
+        if protocol not in READABLE_PROTOCOLS:
+            readable = " and ".join(str(number) for number in sorted(READABLE_PROTOCOLS))
+            raise ProtocolError(f"the summary speaks protocol {protocol}; this engine reads protocols {readable}")
+        locks = data.get("locks")
         return ScanSummary(
             envelope=Envelope.from_json(data.get("envelope", {})),
             schema=int(data.get("schema", 0)),
@@ -394,6 +408,7 @@ class ScanSummary:
             advisory=frozenset(data.get("advisory", [])),
             modules=dict(data.get("modules", {})),
             ledger=str(data.get("ledger", "")),
+            locks=LockScan.from_json(locks) if isinstance(locks, dict) else None,
         )
 
     def to_sections(self) -> dict[str, dict[str, Any]]:
