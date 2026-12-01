@@ -18,6 +18,7 @@ from pathlib import Path
 from hoglint.config.model import Config, RuleSpec
 from hoglint.labels import Labeler
 from hoglint.ledger.file import LineChange, LineKey, change_row, is_level_line, render_key
+from hoglint.ledger.locks import LOCK_TITLES, LOCK_WAYS, MISSING_TITLE, LockResult
 from hoglint.ledger.obligations import BLOCKING, Attribution, Labels
 from hoglint.ledger.records import FindingRecord, IncompleteRecord, touches
 from hoglint.ledger.scan import ScanSummary
@@ -65,6 +66,10 @@ SHRINK = "run `hoglint ledger shrink`, then stage {ledger}. It removes stale lin
 LOSE_LEVEL = (
     "stop and tell the person. A person decides: fix the code so the group passes the level again, "
     "or let the group lose the level with `hoglint ledger shrink --drop-levels`, then stage {ledger}."
+)
+RECORD_REMOVALS = (
+    "run `hoglint check --write-ledger`, then stage {ledger}. It adds the removal records and never drops one. "
+    "On a branch whose commits already removed the use, add `--base <the branch's base>`."
 )
 WRITE_MOVES = (
     "run `hoglint check --write-ledger`, then stage {ledger}. It records the new places and removes stale lines. "
@@ -226,9 +231,11 @@ class CheckReport:
         attributed: Attributed | None = None,
         grown: list[LineChange] | None = None,
         moved: frozenset[LineKey] = frozenset(),
+        locks: LockResult | None = None,
     ) -> None:
         """`moved` names the scan's lines that only changed place against HEAD's ledger: a new
-        finding on one of them asks for the ledger to be written, not for a fix."""
+        finding on one of them asks for the ledger to be written, not for a fix. `locks` is what
+        the four locks say of the commit."""
         self.summary = summary
         self.owners = owners
         self.today = today
@@ -238,6 +245,7 @@ class CheckReport:
         self.attributed = attributed
         self.grown = grown or []
         self.moved = moved
+        self.locks = locks
         self.show_all = view.all or bool(view.rule) or touched is not None
         self.rule = view.rule
 
@@ -289,7 +297,8 @@ class CheckReport:
         exceptions_failed = summary.exceptions.stale or summary.exceptions.problems
         claims_failed = summary.failed_claims() or summary.claim_errors
         failed = self.violations() or unequal or exceptions_failed or claims_failed or self.grown
-        return 1 if failed else 0
+        locked = self.locks is not None and self.locks.failed
+        return 1 if failed or locked else 0
 
     # ── words ──
 
@@ -492,8 +501,32 @@ class CheckReport:
             out.append(Problem(f"hoglint cannot read the claims of the level {name}: {error}.", (person,)))
         return out
 
+    def lock_problems(self) -> list[Problem]:
+        """One problem per lock that blocks, a row per hit, and one for the removal records the
+        ledger must keep."""
+        locks = self.locks
+        if locks is None:
+            return []
+        out = []
+        for lock, title in LOCK_TITLES.items():
+            rows = [hit.why for hit in locks.hits if hit.lock == lock]
+            if rows:
+                safety, way = LOCK_WAYS[lock]
+                out.append(Problem(f"{title}:", (*self.cut(rows, ROWS_SHOWN), f"{SAFETY_LABELS[safety]}: {way}")))
+        if locks.missing_records:
+            rows = [f"{rule} {' '.join(key)}" for rule, key in locks.missing_records]
+            fix = f"{SAFETY_LABELS['safe']}: {RECORD_REMOVALS.format(ledger=self.policy.ledger)}"
+            out.append(Problem(f"{MISSING_TITLE}:", (*self.cut(rows, ROWS_SHOWN), fix)))
+        return out
+
     def problems(self) -> list[Problem]:
-        return [*self.unknown_problems(), *self.ledger_problems(), *self.exception_problems(), *self.claim_problems()]
+        return [
+            *self.unknown_problems(),
+            *self.lock_problems(),
+            *self.ledger_problems(),
+            *self.exception_problems(),
+            *self.claim_problems(),
+        ]
 
     def notes(self) -> list[str]:
         """What a reader should know and what blocks nothing: exceptions past their review date."""

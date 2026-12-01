@@ -505,6 +505,7 @@ def test_a_replay_that_compared_no_pair_fails() -> None:
 
 # Switches that pick a binary or a thread count: none turns a store or a recording on or off.
 NOT_REUSE_SWITCHES = {
+    "HOGLINT_BASE_ENGINE",
     "HOGLINT_BASE_FACTS_BIN",
     "HOGLINT_FACTS_BIN",
     "HOGLINT_NATIVE_DIR",

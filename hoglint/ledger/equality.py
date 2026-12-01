@@ -1,14 +1,15 @@
 """Equality: the scan of the code and the ledger file match line by line, with counts.
 
 A new line fails: fix the code, or record a reviewed exception. A stale line fails too, so fixed
-debt leaves the file in the same change.
+debt leaves the file in the same change. A removal record is no scan line, so equality skips it;
+the locks judge records (hoglint/ledger/locks.py).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from hoglint.ledger.file import LedgerFile, LineKey
+from hoglint.ledger.file import LedgerFile, LineKey, is_removal_line
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +44,8 @@ def check_equality(scan: dict[LineKey, int], ledger: LedgerFile, schema: int, po
         )
     result.header.extend(ledger.problems)
     for key in sorted(set(scan) | set(ledger.lines)):
+        if is_removal_line(key):
+            continue
         scanned = scan.get(key, 0)
         recorded = ledger.lines.get(key, 0)
         if scanned > recorded:
