@@ -817,6 +817,11 @@ impl<'a> Env<'a> {
         }
     }
 
+    /// Whether an export hands the endpoint to this environment's source: `exported` holds.
+    pub fn hands_to_source(&self, endpoint: &Endpoint<'a>) -> bool {
+        matches!(self.exported(endpoint), Value::Bool(true))
+    }
+
     /// Each export that holds the endpoint, with its audience read through this environment;
     /// uncached.
     fn exported(&self, endpoint: &Endpoint<'a>) -> Value<'a> {

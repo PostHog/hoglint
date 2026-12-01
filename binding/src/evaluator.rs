@@ -32,9 +32,11 @@ type JudgedColumns<'py> = (
 );
 
 /// What a message names of each row (`Words`): (distinct texts, each row's source symbol,
-/// destination symbol, label and unknown refs by place). A row with no symbol has `NO_PLACE`.
+/// destination symbol, label, unknown refs and offer by place). A row with no symbol or no offer
+/// has `NO_PLACE`.
 type WordColumns<'py> = (
     Vec<String>,
+    Bound<'py, PyBytes>,
     Bound<'py, PyBytes>,
     Bound<'py, PyBytes>,
     Bound<'py, PyBytes>,
@@ -184,7 +186,7 @@ impl Rules {
         let mut module_places = FxHashMap::default();
         let mut texts = Vec::new();
         let mut text_places = FxHashMap::default();
-        let mut words: [Vec<u32>; 4] = std::array::from_fn(|_| Vec::with_capacity(count));
+        let mut words: [Vec<u32>; 5] = std::array::from_fn(|_| Vec::with_capacity(count));
         for row in rows {
             let mut text_at = |text: Option<String>| match text {
                 Some(text) => place_of(&mut text_places, &mut texts, text),
@@ -195,6 +197,7 @@ impl Rules {
             words[1].push(text_at(found.dst_symbol));
             words[2].push(text_at(Some(found.label)));
             words[3].push(text_at(Some(found.unknown)));
+            words[4].push(text_at(found.offer));
             edges.push(row.edge);
             targets.push(row.target);
             judgment_at.push(place_of(
@@ -232,6 +235,7 @@ impl Rules {
                 ids_bytes(py, &words[1]),
                 ids_bytes(py, &words[2]),
                 ids_bytes(py, &words[3]),
+                ids_bytes(py, &words[4]),
             ),
         ))
     }

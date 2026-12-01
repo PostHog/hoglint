@@ -254,6 +254,7 @@ class RuleSpec:
     exports: tuple[str, ...] = ()
     unknown_types: tuple[str, ...] = ()
     uses_at_import: bool = False  # entrypoint: a later use of an imported name is judged at its import
+    offers: bool = False  # set by `[locks] bypass`: each row names the export that offers its origin
     through_denied: bool = False  # reach: the search goes on through a denied target and reports what lies past it
 
     slots_reported_by: tuple[str, ...] = ()  # export: the signature rules it leaves a slot to where they read its row
@@ -298,6 +299,20 @@ class LevelSpec:
 class LedgerSpec:
     file: str = "hoglint.ledger"
     exceptions: str = "hoglint.exceptions.toml"
+
+
+@dataclass(frozen=True, slots=True)
+class LockSpec:
+    """`[locks]`: the rules whose rows the four locks judge (hoglint/ledger/locks.py).
+
+    `crossings` are the rows lock B counts per source group, lock D judges for core sources and
+    lock C keeps removal records for (the ones with no ledger). `bypass` are the rows lock A
+    judges for an exact offer. `core` names the labels, as (field, value) pairs, that make a source
+    module core for lock D. Empty: no locks."""
+
+    crossings: tuple[str, ...] = ()
+    bypass: tuple[str, ...] = ()
+    core: tuple[tuple[str, str], ...] = ()
 
 
 # What an install template holds where the pinned version, the directory to install into and this
@@ -350,6 +365,7 @@ class Config:
     rules: dict[str, RuleSpec] = field(default_factory=dict)
     levels: dict[str, LevelSpec] = field(default_factory=dict)
     ledger: LedgerSpec = LedgerSpec()
+    locks: LockSpec = LockSpec()
     engine: EngineSpec = EngineSpec()
     outputs: dict[str, OutputSpec] = field(default_factory=dict)
     identities: dict[str, tuple[str, ...]] = field(default_factory=dict)

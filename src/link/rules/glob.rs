@@ -349,6 +349,15 @@ impl ExportPaths {
             .then_some(root)
     }
 
+    /// The directory `within` names for any path inside it, its captures filled in, whatever
+    /// `paths` say; None for a path outside it.
+    pub fn within_root(&self, path: &str) -> Option<String> {
+        match &self.within {
+            None => Some(String::new()),
+            Some((within, glob)) => Some(fill(within, &glob.captures(path)?)),
+        }
+    }
+
     /// Whether the path lies inside `within` and one of `paths`.
     pub fn covers(&self, path: &str) -> bool {
         self.covered_root(path).is_some()

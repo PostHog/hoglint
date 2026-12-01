@@ -225,6 +225,7 @@ class JudgedRows:
         "judgments",
         "label_at",
         "ledgerable",
+        "offer_at",
         "modules",
         "no_place",
         "row_edges",
@@ -239,7 +240,7 @@ class JudgedRows:
 
     def __init__(self, ctx: NativeRuleContext, rule: EdgeRule, raw: tuple[Any, ...]) -> None:
         edges, targets, names, judgment_at, identities, identity_at, modules, src_at, dst_at, words = raw
-        texts, src_symbol_at, dst_symbol_at, label_at, unknown_at = words
+        texts, src_symbol_at, dst_symbol_at, label_at, unknown_at, offer_at = words
         self.ctx = ctx
         self.rule = rule
         self.edges = u32s(edges)
@@ -257,6 +258,7 @@ class JudgedRows:
         self.dst_symbol_at = u32s(dst_symbol_at)
         self.label_at = u32s(label_at)
         self.unknown_at = u32s(unknown_at)
+        self.offer_at = u32s(offer_at)
         self.no_place: int = import_module().NO_PLACE
         self.found = rule.found()
         flags = [rule.flags(judgment) if judgment in self.found else (False, False) for judgment in self.judgments]
@@ -308,6 +310,10 @@ class JudgedRows:
 
     def witness_ids(self, at: int) -> tuple[int, ...]:
         return (self.edges[at],)
+
+    def offer(self, at: int) -> str:
+        """The export name that hands row `at`'s origin to its source; empty for none."""
+        return self.text(self.offer_at[at]) or ""
 
     def src(self, at: int) -> str:
         return self.modules[self.src_at[at]]

@@ -302,6 +302,9 @@ pub struct JudgePlan {
     pub unknown_refs: UnknownRefsPlan,
     /// An entrypoint rule that judges a later use of an imported name at its import.
     pub uses_at_import: bool,
+    /// Whether each row names the export that hands its origin to its source (`offers.rs`).
+    #[serde(default)]
+    pub offers: bool,
 }
 
 /// Per selector, the paths of the refs it reads, each once, in its order.
