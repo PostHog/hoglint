@@ -212,13 +212,14 @@ Some words have two meanings; the entry names both.
 - **Locks A to D** (`[locks]`, keys `crossings`, `bypass`, `core`; `hoglint/ledger/locks.py`).
   Four fixed checks on the rows of the crossings rules, base against head under one engine and policy.
   A: a new use may not bypass an export of the same object. B: a source package with no crossing keeps none. C: a removed crossing stays removed. D: core takes no new product internal.
+  A lock judges couplings: an identity is one coupling however many rows make it. Lock D reads the crossings rules judged at the origin, so a core re-export of a product object and the product's own path are one coupling.
   The hook and `compare` ask the same `LockCheck`.
 - **Offer** (`src/link/rules/offers.rs`; `Words.offer`).
   The export name that hands a row's origin object to the row's source: `products.billing.facade.charge` for an import of `products.billing.logic.charge`.
   An import of a whole module is offered what an export offers of that module's names.
-  Only the rules of `[locks] bypass` get offers.
+  Lock A's rules (`[locks] bypass`) and the crossings rules that judge a name (entrypoint) get offers. Outside lock A's rules, an offered row counts for no lock: its object is no internal. A use-shape rule gets none, so exporting a model is no fix for a query on it.
 - **Removal record** (ledger line `removed:<rule><TAB><growth key><TAB>1`).
-  A growth key of a crossings rule with no ledger that went from rows to none; a head row on a base record's key blocks (lock C).
+  A growth key of a crossings rule with no ledger that went from rows to none; the key blocks when it has no row at the base and rows at the head (lock C).
   It is no debt: equality, growth and `ledger shrink` skip it, and no tool drops it.
 - **Lock scan** (`ScanSummary.locks`; `hoglint/ledger/lockscan.py`).
   The summary section the locks read: every row of the crossings rules, with key, packages, offer and site, and every module by its source package.
