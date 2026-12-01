@@ -257,8 +257,10 @@ class WatchedAnswer:
 
 
 def problems_of(level: LevelSpec, result: RunResult, outcome: LevelResult, sets: WatchedSets) -> list[str]:
-    """What makes the answer incomplete: a claim that cannot be read, an unknown of a rule the
-    level reads that no group owns, a file that cannot be read, a watched path in no group."""
+    """What makes the answer incomplete: a claim that cannot be read, an unknown with no subject (a
+    failed producer) of a rule the level reads, a file that cannot be read, a watched path in no
+    group. An unknown whose subjects all sit outside the judged groups (in core, say) is no problem
+    here: `check` blocks a new one (`LevelResult.unowned`)."""
     out = []
     if outcome.claim_error:
         out.append(f"claims: {outcome.claim_error}")

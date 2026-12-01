@@ -11,7 +11,10 @@ are the ratchet (CASES.md `LR`).
     module, and raises no problem.
 (d) An enum member a registration point reads is no registered list, also when the enum's module
     looks a library up in `sys.modules` (the `: items` false fail on PostHog's
-    `posthog.errors.QueryErrorCategory`)."""
+    `posthog.errors.QueryErrorCategory`).
+(e) An unknown that no product owns, in core or in a top folder the level does not judge, blocks
+    the commit that adds it, as any new unknown does, while the old ones stay listed: PostHog
+    marks reached-watched advisory, so without this a new unknown in core fails nothing."""
 
 from __future__ import annotations
 
@@ -28,6 +31,7 @@ import pytest
 
 from hoglint.cli import Commands
 from hoglint.ledger.listing import WorktreeStatus
+from hoglint.report import View
 from native.require import native_module
 
 from model_repo.derive import derive_unclaimed
@@ -187,3 +191,37 @@ def test_a_product_that_stops_passing_needs_a_person(
         code, out = run(repo, tmp_path / "drop", lambda c: c.shrink_ledger(drop_levels=True))
         assert code == 0, out
         assert "depot" not in level_lines(repo), out
+
+
+# (e) a core test that imports a product module that does not exist: reached-watched cannot place
+# it, and the unknown sits in core, which no product owns. A test, so no production rule finds it.
+CORE_READER = "posthog/test/test_audit_log.py"
+CORE_READER_TEXT = "from products.depot.backend.facade import journal\n\n\ndef test_record():\n    assert journal\n"
+
+
+def test_a_new_unknown_that_no_product_owns_blocks_its_author(
+    unclaimed: tuple[Path, Path, dict[str, Any]], tmp_path: Path
+) -> None:
+    base, root, _ = unclaimed
+    repo = tmp_path / "repo"
+    shutil.copytree(base, repo)
+    every_row = View(all=True)
+    with pytest.MonkeyPatch.context() as patch, stub_site():
+        patch.setenv("XDG_CACHE_HOME", str(root / "cache"))
+        code, out = run(repo, tmp_path / "old", lambda c: c.check(False, False, False, True, every_row))
+        assert code == 0, out
+        # The model tree's own: an import of `posthog/request_log.py` that does not resolve.
+        assert "reached-watched [inherited" in out and "products.gatekeeper.backend.facade.trail" in out, out
+        (repo / CORE_READER).write_text(CORE_READER_TEXT)
+        git(repo, "add", "-A")
+        code, out = run(repo, tmp_path / "new", lambda c: c.check(False, False, False, True, every_row))
+        assert code == 2, out
+        assert "new findings (0)" in out, out
+        new = [line for line in out.splitlines() if "facade.journal" in line and line.startswith("  reached-watched [")]
+        assert new == [
+            "  reached-watched [introduced, not-modelled] posthog.test.test_audit_log: cannot place "
+            "'products.depot.backend.facade.journal' for coverage"
+        ], out
+        code, out = run(repo, tmp_path / "compare", lambda c: c.compare("HEAD"))
+        assert code == 2, out
+        assert "1 new unknowns" in out and "products.depot.backend.facade.journal" in out, out

@@ -5,6 +5,10 @@ A level is specified apart from lint acceptance:
 - Ledgered debt may coexist with the level, except where it is safety-relevant: a finding that
   exists because something did not resolve, an incomplete result, or any finding of a rule in
   `strict` forbids the level even when the ledger accepts it.
+- An incomplete result that no group of the level owns (its subjects all sit in core, in no group,
+  or in groups `select` leaves out) blocks no group. It is `unowned`: `check` and `compare` count it
+  as an unknown of a blocking rule even when its rule is advisory, so a new one blocks its author
+  and an old one stays listed.
 - Exceptions make a use allowed, so an allowed finding does not count against the group. They
   never remove impact edges; test selection reads edges, not this result.
 - A row of a rule in `within_group` counts only when its subjects do not fall in two or more
@@ -26,7 +30,7 @@ from hoglint.index import Memo
 from hoglint.labels import Labeler, label_text
 from hoglint.model import FindingStatus
 from hoglint.plugins import REGISTRY, open_coverage
-from hoglint.rules.base import RuleRun
+from hoglint.rules.base import IncompleteItem, RuleRun
 from hoglint.rules.findings import FindingTable
 from hoglint.selectors import State, Truth
 
@@ -79,6 +83,8 @@ class LevelResult:
     claims: dict[str, str] = field(default_factory=dict)
     # why the claims cannot be read; the run fails while it is set
     claim_error: str = ""
+    # unknowns of a required rule with subjects, none of them in a group the level judges
+    unowned: list[IncompleteItem] = field(default_factory=list)
 
     @property
     def failing(self) -> Reasons:
@@ -146,7 +152,7 @@ class LevelEvaluator:
                 for group in reasons:
                     reasons[group].append(Block(rule_id, text=f"{rule_id} did not run"))
                 continue
-            self.collect(rule_id, run, reasons)
+            self.collect(rule_id, run, reasons, result.unowned)
         for group, why in sorted(reasons.items()):
             if why:
                 result.blocks[group] = why
@@ -187,7 +193,9 @@ class LevelEvaluator:
         if unplaced:
             result.claim_error = f"cannot tell the group of {len(unplaced)} narrowed files, such as {unplaced[0]}"
 
-    def collect(self, rule_id: str, run: RuleRun, reasons: dict[str, list[Block]]) -> None:
+    def collect(
+        self, rule_id: str, run: RuleRun, reasons: dict[str, list[Block]], unowned: list[IncompleteItem]
+    ) -> None:
         strict = rule_id in self.spec.strict
         within_group = rule_id in self.spec.within_group
         table = run.findings
@@ -207,6 +215,8 @@ class LevelEvaluator:
                     reasons[group].append(Block(rule_id, why, identity, table=table, row=row))
         for item in run.incomplete:
             groups = {self.group_of(subject) for subject in item.subjects} if item.subjects else set(reasons)
-            for group in groups:
-                if group in reasons:
-                    reasons[group].append(Block(rule_id, text=f"{rule_id}: incomplete: {item.reason}"))
+            owners = [group for group in groups if group in reasons]
+            if not owners:
+                unowned.append(item)
+            for group in owners:
+                reasons[group].append(Block(rule_id, text=f"{rule_id}: incomplete: {item.reason}"))

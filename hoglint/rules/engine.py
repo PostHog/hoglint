@@ -237,13 +237,31 @@ class RunResult:
             for row in run.findings.rows_with(FindingStatus.NEW)
         ]
 
+    def unowned(self) -> set[IncompleteItem]:
+        """The unknowns of a rule a level requires that no group of the level owns (in core, say).
+        They block no group, so they count as unknowns of a blocking rule, advisory or not."""
+        return {item for level in self.levels.values() for item in level.unowned}
+
     def incomplete(self) -> list[IncompleteItem]:
-        return [item for run in self.runs.values() for item in run.incomplete if not self.advisory(item.rule)]
+        """The unknowns that a change is judged on: a new one blocks its author."""
+        unowned = self.unowned()
+        return [
+            item
+            for run in self.runs.values()
+            for item in run.incomplete
+            if not self.advisory(item.rule) or item in unowned
+        ]
 
     def advisory_incomplete(self) -> list[IncompleteItem]:
-        """The unknowns of advisory rules: they never block, and the report still shows them, so a
-        new unknown of an advisory rule does not go dark."""
-        return [item for run in self.runs.values() for item in run.incomplete if self.advisory(item.rule)]
+        """The other unknowns of advisory rules: they never block, and the report still shows them,
+        so a new unknown of an advisory rule does not go dark."""
+        unowned = self.unowned()
+        return [
+            item
+            for run in self.runs.values()
+            for item in run.incomplete
+            if self.advisory(item.rule) and item not in unowned
+        ]
 
     def blocking_incomplete(self) -> list[IncompleteItem]:
         return [
