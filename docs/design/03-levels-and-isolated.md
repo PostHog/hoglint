@@ -283,9 +283,10 @@ Besides the drives, request-path, receiver, hook-callback and patch-target cover
   What the pack cannot read fails its `loads` producer, so the `watched` answer is incomplete:
   a call with a package list (a call's facts keep no string inside a list, so a literal list too);
   a `related_name` that is not one literal module name, a dotted one included, since Celery runs each package on the way to it;
-  the method named anywhere but as a call's callee (`discover = app.autodiscover_tasks`, `getattr(app, "autodiscover_tasks")`, `functools.partial(app.autodiscover_tasks)`), which hides the call it makes;
+  the method named anywhere but as a call's callee (`discover = app.autodiscover_tasks`, `getattr(app, "autodiscover_tasks")`, `getattr(app, f"autodiscover_tasks")`, `functools.partial(app.autodiscover_tasks)`), which hides the call it makes;
+  an import of a function of that name (`from celery.loaders.base import autodiscover_tasks as discover`), whose calls name the alias and always pass a package list;
   and an installed app whose name the pack cannot read (limit 8).
-  The pack asks the extractor for `mentions` rows of the method's name (`watch_mentions`): an attribute or a name read as a value, and a string literal that is the name.
+  The pack asks the extractor for `mentions` rows of the method's name (`watch_mentions`): an attribute or a name read as a value, and a string literal or an f-string with no fields that is the name.
 
 A coverage rule may select modules by an entity selector: `"<entity selector>: module"` needs the file of each module the selector keeps.
 `"<entity selector>: location"` needs one watched file in each location those modules stand in: the outermost package or directory without `__init__.py` that the selector keeps, else the module's own file.
@@ -302,15 +303,18 @@ Its limits, in plain words:
 4. A location run by name is watched through any one file in it, so a change to another file in it does not reach the check.
 5. What an admin module's own imports import is not asked for: entry modules only, as for the AppConfig module (Nov 9). An admin module's import of another product's module is lint only.
 6. Celery's autodiscovery is found by the method's name, `autodiscover_tasks`, on whatever object the call names; the pack does not check that the object is a Celery app.
-   A use that names the method only by a string built at run time (`getattr(app, "autodiscover" + "_tasks")`) is not seen.
+   A use that names the method only by a string built at run time (`getattr(app, "autodiscover" + "_tasks")`, `getattr(app, f"{prefix}_tasks")`) is not seen.
    Celery's other ways to import a module by name, `include=` and the `imports` setting, are not read.
    What a task module's own imports import is not asked for, as for the admin module, and a namespace package that the call names has no edge: importing it runs no code.
 7. A task module inside a location run by name is left to that location's row (limit 4): the task cover and the cover of its module-level imports skip a module the preset runs by name (`runs_by_name`).
    So any one watched file in the location stands for its task modules, and the modules of its product that a task module there imports at module level (a `tasks/__init__.py` that imports `logic/digest.py`) are not asked for.
    This keeps the product lint's reading of locations run by name (the owner, Nov 16); the `loads` edges and the `autodiscovered` marks stay in the graph.
 8. An installed app whose AppConfig sets `name` by a value the pack cannot read fails the pack's `loads` producer, which covers the app's models, admin and task modules.
+   The pack reads a class's `name` only from one plain `name = "<literal>"` in its own body, else from the nearest base that has one.
+   Any other binding in a class's body hides its bases' value and is not read: a computed value, a second binding, `+=`, a binding under an `if`, `try` or loop, an unpacking (`name, label = ...`), and a store on the class in its own module after the body (`DigestsConfig.name = ...`).
+   So is an entry that names a class the pack cannot tell is an AppConfig (its base is not resolved), and a `name` of `""`.
+   A store from another module, `setattr`, and a metaclass that sets `name` are not seen: the class's own literal is read.
    The pack's other readings of the app, its label and which app a module belongs to, still take the entry for its name.
-   An entry that names a class the pack cannot tell is an AppConfig (its base is not resolved) reads as an app named by the entry, which Django would refuse or name otherwise.
 
 **A wiring location without `__init__.py` is watched through its files** (Nov 12).
 Each module file directly inside the directory stands for it, as `__init__.py` stands for a package: `wiring-watched` requires each of them.

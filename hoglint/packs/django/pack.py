@@ -226,7 +226,7 @@ class DjangoRun:
             first = f"{unread[0].path}:{unread[0].line}"
             reasons.append(
                 f"{len(unread)} autodiscover_tasks uses hoglint cannot read (a package list, a related_name that"
-                f" is not one literal module name, the method named off a call, or an app name), first {first}"
+                f" is not one literal module name, the method named off a call or imported, or an app name), first {first}"
             )
         if reasons:
             self.sink.fail(LOADS_PRODUCER, ProducerFailure("; ".join(reasons), frozenset({"loads"})))

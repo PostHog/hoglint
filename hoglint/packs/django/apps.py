@@ -11,7 +11,7 @@ from dataclasses import astuple, dataclass, field
 from typing import Any
 
 from hoglint.core.memo import TracedQuery, Tracer
-from hoglint.core.records import sequence_items, str_literal
+from hoglint.core.records import NO_CONST, RecordBodies, bound_names, const_of, sequence_items, str_literal
 from hoglint.core.symbols import entity
 from hoglint.model import EntityId
 from hoglint.packs.django.config import DjangoPackConfig
@@ -211,20 +211,48 @@ class AppReader:
         return AppRegistry(settings_modules, settings, apps, self.reader.tracer)
 
     def config_attrs(self, ref: EntityId) -> dict[str, object]:
-        """The class attributes the MRO binds to a constant. A name a class body binds to any
-        other value hides what its bases gave it: the pack cannot read it."""
+        """The class attributes along the MRO, a base's first. A name a class binds in any way but
+        one plain constant assignment in its body holds NO_CONST, which hides what its bases gave
+        it: the pack cannot read it."""
         attrs: dict[str, object] = {}
         for cls in reversed(self.reader.classes.mro(ref)):
             found = self.reader.classes.located(cls)
-            if found is None:
-                continue
-            bodies = self.reader.bodies(found[0])
-            for row in bodies.assigns(found[1]):
-                for target in row["t"]:
-                    if isinstance(target, str):
-                        attrs.pop(target, None)
-            attrs.update(bodies.constants(found[1]))
+            if found is not None:
+                attrs.update(self.class_attrs(self.reader.bodies(found[0]), found[1]))
         return attrs
+
+    @staticmethod
+    def class_attrs(bodies: RecordBodies, idx: int) -> dict[str, object]:
+        """What one class binds: rows in its body at any depth (a second binding, `+=`, a binding
+        under an `if` or `try`, an unpacking) and stores on the class in its module
+        (`Config.name = ...`). Only a single plain `=` of a constant in the body itself reads."""
+        rows: dict[str, list[dict]] = {}
+        for row in bodies.every_assign(idx):
+            if row["op"] == ":" and "v" not in row:
+                continue
+            for name in bound_names(row["t"]):
+                rows.setdefault(name, []).append(row)
+        definition = bodies.defs[idx]
+        if definition["s"] == -1:
+            prefix = f"{definition['n']}."
+            for row in bodies.every_assign(-1):
+                for target in row["t"]:
+                    if isinstance(target, str) and target.startswith(prefix) and "." not in target[len(prefix) :]:
+                        rows.setdefault(target[len(prefix) :], []).append(row)
+        attrs: dict[str, object] = {}
+        for name, found in rows.items():
+            row = found[0]
+            plain = row.get("f", 0) == bodies.body_flags(idx) and row["op"] in ("=", ":") and "v" in row
+            attrs[name] = const_of(row["v"]) if len(found) == 1 and plain else NO_CONST
+        return attrs
+
+    def ancestry_known(self, ref: EntityId) -> bool:
+        """Whether hoglint has every class of the MRO and resolves every base each one names."""
+        for cls in self.reader.classes.mro(ref):
+            node = self.reader.classes.node(cls)
+            if node is None or len(node.get("bases", [])) != len(self.reader.classes.bases(cls)):
+                return False
+        return True
 
     def is_app_config(self, ref: EntityId) -> bool:
         return str(ref) != APP_CONFIG and self.reader.classes.is_subclass(ref, APP_CONFIG)
@@ -253,10 +281,15 @@ class AppReader:
         elif found is not None and found.kind == "module":
             config = self.default_config(entry)
         if config is None:
-            return InstalledApp(entry, entry, entry.rpartition(".")[2], None, found is not None, True)
+            # A class entry may be an AppConfig through a base hoglint cannot resolve: Django then
+            # imports the app by the class's `name`, not by the entry.
+            name_read = found is None or found.kind != "class" or self.ancestry_known(found.origin)
+            return InstalledApp(entry, entry, entry.rpartition(".")[2], None, found is not None, name_read)
         attrs = self.config_attrs(config)
         # Django reads the app's package from the class's `name`, and refuses a class without one.
         found_name = attrs.get("name")
-        name = found_name if isinstance(found_name, str) else entry
-        label = str(attrs.get("label") or name.rpartition(".")[2])
-        return InstalledApp(entry, name, label, str(config), True, isinstance(found_name, str))
+        name_read = isinstance(found_name, str) and found_name != ""
+        name = found_name if name_read else entry
+        found_label = attrs.get("label")
+        label = found_label if isinstance(found_label, str) and found_label else name.rpartition(".")[2]
+        return InstalledApp(entry, name, label, str(config), True, name_read)

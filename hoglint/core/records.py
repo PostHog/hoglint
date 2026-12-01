@@ -54,6 +54,20 @@ def sequence_items(value: object) -> list[object] | None:
     return None
 
 
+def bound_names(targets: list) -> list[str]:
+    """The plain names an assignment row's targets bind, the names inside an unpacking too."""
+    out: list[str] = []
+    for target in targets:
+        if isinstance(target, str):
+            if "." not in target:
+                out.append(target)
+        elif isinstance(target, dict) and "star" in target:
+            out.extend(bound_names([target["star"]]))
+        else:
+            out.extend(bound_names(sequence_items(target) or []))
+    return out
+
+
 def is_class_var(annotation: object) -> bool:
     """Whether an annotation is `ClassVar[...]`, by the last name of what it subscripts."""
     return isinstance(annotation, dict) and "sub" in annotation and chain_last(annotation["sub"]) == "ClassVar"
@@ -123,6 +137,10 @@ class RecordBodies:
             self.build()
         assert self.assigns_by is not None
         return self.assigns_by.get(idx, [])
+
+    def every_assign(self, idx: int) -> list[dict]:
+        """Every assignment row of one body, the ones under an if, try or loop there too."""
+        return [row for row in self.record.get("assigns", ()) if row["s"] == idx]
 
     def children(self, idx: int) -> list[int]:
         if self.children_by is None:

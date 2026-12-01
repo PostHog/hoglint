@@ -88,7 +88,8 @@ class TaskLoads:
     unknown. A dotted related_name is unknown too: Celery runs each package on the way to it.
     So is the method named anywhere but as a call's callee (`f = app.autodiscover_tasks`,
     `getattr(app, "autodiscover_tasks")`, `partial(app.autodiscover_tasks)`): the call it makes
-    is out of sight. Every first-party file is read, since the module that makes the Celery app
+    is out of sight. So is an import of a function by that name (`from celery.loaders.base import
+    autodiscover_tasks as adt`). Every first-party file is read, since the module that makes the Celery app
     is often no installed app (`proj/celery.py`)."""
 
     def __init__(self, reader: PackReader, apps: AppRegistry) -> None:
@@ -169,9 +170,21 @@ class TaskLoads:
                     out.append(self.edge(site, scope.contexts(flags, at_scope), name, None))
         return out
 
+    def imports(self, files: list[FileScope]) -> list[Edge]:
+        """The unread edge of each import of a function named `autodiscover_tasks`: Celery's
+        module function takes the package list, and an alias hides its calls."""
+        paths = {scope.path for scope in files}
+        out: list[Edge] = []
+        for scope, row in self.reader.importing([AUTODISCOVER_TASKS]):
+            if scope.path in paths:
+                at_scope, line, column, flags = row[0], row[1], row[2], row[3]
+                site = scope.site(at_scope, line, column)
+                out.append(self.edge(site, scope.contexts(flags, at_scope), AUTODISCOVER_TASKS, None))
+        return out
+
     def produce(self) -> list[Edge]:
         files = self.files()
-        out = self.mentions(files)
+        out = [*self.mentions(files), *self.imports(files)]
         for scope, rows in self.reader.calls_named(files, "calls", (AUTODISCOVER_TASKS,)):
             for at_scope, _, line, column, flags, callee, args, kws in rows:
                 site = scope.site(at_scope, line, column)

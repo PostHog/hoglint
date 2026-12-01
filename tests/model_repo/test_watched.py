@@ -343,21 +343,33 @@ def replace_in(repo: Path, path: str, old: str, new: str) -> None:
     file.write_text(text.replace(old, new))
 
 
-def name_the_digests_app_by_a_computed_value(repo: Path) -> None:
-    """The sub-app is installed by its AppConfig class, whose `name` a call computes."""
-    (repo / "products/catalog/backend/digests/apps.py").write_text(
-        "from django.apps import AppConfig\n\n"
-        'NAME = ".".join(["products", "catalog", "backend", "digests"])\n\n\n'
-        "class DigestsConfig(AppConfig):\n"
-        "    name = NAME\n"
-        '    label = "digests"\n'
-    )
-    replace_in(
-        repo,
-        "posthog/settings/web.py",
-        '"products.catalog.backend.digests",',
-        '"products.catalog.backend.digests.apps.DigestsConfig",',
-    )
+def install_the_digests_app_by(config: str, base: str = "") -> Callable[[Path], None]:
+    """The sub-app installed by its AppConfig class `DigestsConfig`, whose class body is `config`,
+    and whose base, when `base` is given, is `DigestsBase` from `digests/base.py` with that body."""
+
+    def change(repo: Path) -> None:
+        digests = repo / "products/catalog/backend/digests"
+        parent, imports = "AppConfig", "from django.apps import AppConfig\n"
+        if base:
+            (digests / "base.py").write_text(f"from django.apps import AppConfig\n\n\n{base}")
+            parent, imports = "DigestsBase", "from products.catalog.backend.digests.base import DigestsBase\n"
+        (digests / "apps.py").write_text(
+            f"{imports}\n"
+            'NAME = ".".join(["products", "catalog", "backend", "digests"])\n\n\n'
+            f"class DigestsConfig({parent}):\n{config}"
+        )
+        replace_in(
+            repo,
+            "posthog/settings/web.py",
+            '"products.catalog.backend.digests",',
+            '"products.catalog.backend.digests.apps.DigestsConfig",',
+        )
+
+    return change
+
+
+LITERAL_BASE = 'class DigestsBase(AppConfig):\n    name = "products.catalog.backend.shelfless"\n'
+DIGESTS_CONFIG = "products.catalog.backend.digests.apps"
 
 
 def call_autodiscovery_as(call: str) -> Callable[[Path], None]:
@@ -380,7 +392,56 @@ def call_autodiscovery_as(call: str) -> Callable[[Path], None]:
             "celery.py:6",
             id="partial",
         ),
-        pytest.param(name_the_digests_app_by_a_computed_value, "products.catalog.backend.digests.apps", id="app-name"),
+        pytest.param(
+            call_autodiscovery_as('getattr(app, f"autodiscover_tasks")()'), "celery.py:5", id="getattr-fstring"
+        ),
+        pytest.param(
+            call_autodiscovery_as(
+                "from celery.loaders.base import autodiscover_tasks as discover\ndiscover([], related_name=None)"
+            ),
+            "celery.py:5",
+            id="imported-function",
+        ),
+        pytest.param(install_the_digests_app_by("    name = NAME\n"), DIGESTS_CONFIG, id="app-name"),
+        pytest.param(
+            install_the_digests_app_by('    name = "products.catalog.backend.shelfless"\n    name = NAME\n'),
+            DIGESTS_CONFIG,
+            id="app-name-literal-then-computed",
+        ),
+        pytest.param(
+            install_the_digests_app_by('    name = "products.catalog.backend"\n    name += ".digests"\n'),
+            DIGESTS_CONFIG,
+            id="app-name-augmented",
+        ),
+        pytest.param(
+            install_the_digests_app_by("    if NAME:\n        name = NAME\n", LITERAL_BASE),
+            DIGESTS_CONFIG,
+            id="app-name-under-if-over-a-base",
+        ),
+        pytest.param(
+            install_the_digests_app_by(
+                "    try:\n        name = NAME\n    except ValueError:\n        pass\n", LITERAL_BASE
+            ),
+            DIGESTS_CONFIG,
+            id="app-name-under-try-over-a-base",
+        ),
+        pytest.param(
+            install_the_digests_app_by('    name, label = NAME, "digests"\n', LITERAL_BASE),
+            DIGESTS_CONFIG,
+            id="app-name-unpacked-over-a-base",
+        ),
+        pytest.param(
+            install_the_digests_app_by(
+                '    name = "products.catalog.backend.shelfless"\n\n\nDigestsConfig.name = NAME\n'
+            ),
+            DIGESTS_CONFIG,
+            id="app-name-stored-after-the-class",
+        ),
+        pytest.param(
+            install_the_digests_app_by("    name = NAME\n", "DigestsBase = object\n"),
+            DIGESTS_CONFIG,
+            id="class-entry-no-app-config",
+        ),
     ],
 )
 def test_a_celery_autodiscovery_hoglint_cannot_read_leaves_the_answer_incomplete(
