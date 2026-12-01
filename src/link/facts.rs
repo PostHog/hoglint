@@ -236,6 +236,20 @@ pub struct ComputedRow {
     pub sequence: Sid,
 }
 
+/// A `branches` row the link keeps: an `if` or `elif` in a def whose test compares a name with
+/// one string literal by `==` or `!=` (`name == "Thing"`). The record holds every `if` whose test
+/// compares a name; only these can make a module `__getattr__` a lazy map (`Core::lazy_map`).
+pub struct BranchRow {
+    pub scope: i32,
+    pub line: u32,
+    /// The last line of the `if` body.
+    pub body_end: u32,
+    pub name: Sid,
+    /// `==`; else `!=`.
+    pub equal: bool,
+    pub literal: Sid,
+}
+
 /// A `tags` row.
 pub struct TagRow {
     pub scope: i32,
@@ -269,6 +283,8 @@ pub struct FileFacts {
     pub escapes: Vec<TagRow>,
     /// Where the code names a module by a value it computes (the record's `computed`).
     pub computed: Vec<ComputedRow>,
+    /// The `if`s in a def that compare a name with one string literal (`BranchRow`).
+    pub branches: Vec<BranchRow>,
     pub line: Range<usize>,
     pub keys: Vec<(Box<str>, Range<usize>)>,
 }
@@ -397,6 +413,7 @@ impl FactSet {
             file.callees = Vec::new();
             file.names = Vec::new();
             file.tags = Vec::new();
+            file.branches = Vec::new();
         }
         self.released = true;
     }
@@ -640,6 +657,7 @@ struct Parsed {
     listed: J,
     escapes: J,
     computed: J,
+    branches: J,
 }
 
 fn parse_line(line: &[u8], base: usize) -> Result<Parsed, DecodeError> {
@@ -664,6 +682,7 @@ fn parse_line(line: &[u8], base: usize) -> Result<Parsed, DecodeError> {
         listed: J::Null,
         escapes: J::Null,
         computed: J::Null,
+        branches: J::Null,
     };
     for (key, raw) in &map {
         let at = raw.get().as_ptr() as usize - start;
@@ -687,6 +706,7 @@ fn parse_line(line: &[u8], base: usize) -> Result<Parsed, DecodeError> {
             "listed" => parsed.listed = decode(raw)?,
             "escapes" => parsed.escapes = decode(raw)?,
             "computed" => parsed.computed = decode(raw)?,
+            "branches" => parsed.branches = decode(raw)?,
             _ => {}
         }
     }
@@ -928,6 +948,10 @@ fn convert(it: &mut Interner, parsed: Parsed, line: Range<usize>) -> FileFacts {
         .iter()
         .map(|r| it.intern(text(row(r, 2))))
         .collect();
+    let branches = rows(&parsed.branches)
+        .iter()
+        .filter_map(|r| branch_row(it, r))
+        .collect();
     FileFacts {
         path: parsed.path.into(),
         status: parsed.status.into(),
@@ -944,9 +968,42 @@ fn convert(it: &mut Interner, parsed: Parsed, line: Range<usize>) -> FileFacts {
         listed,
         escapes,
         computed,
+        branches,
         line,
         keys: parsed.keys,
     }
+}
+
+/// A `branches` row (`[scope, header, line, col, flags, body_end, test]`) when it is in a def and
+/// its test is `name == "literal"` or `name != "literal"`; None for any other.
+fn branch_row(it: &mut Interner, r: &J) -> Option<BranchRow> {
+    let scope = int(row(r, 0)) as i32;
+    if scope == -1 {
+        return None;
+    }
+    let test = row(r, 6).as_object()?;
+    let name = test.get("cmp")?.as_str()?;
+    let [op] = test.get("ops")?.as_array()?.as_slice() else {
+        return None;
+    };
+    let [literal] = test.get("cs")?.as_array()?.as_slice() else {
+        return None;
+    };
+    let literal = literal.as_object().filter(|value| value.len() == 1)?;
+    let literal = literal.get("s")?.as_str()?;
+    let equal = match op.as_str()? {
+        "==" => true,
+        "!=" => false,
+        _ => return None,
+    };
+    Some(BranchRow {
+        scope,
+        line: int(row(r, 2)) as u32,
+        body_end: int(row(r, 5)) as u32,
+        name: it.intern(name),
+        equal,
+        literal: it.intern(literal),
+    })
 }
 
 /// One record from its JSON text `json`, which starts at `start` in the fact set's text, named

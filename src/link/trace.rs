@@ -9,7 +9,7 @@
 //! so a file's trace never depends on which file asked first.
 
 use super::Link;
-use super::facts::{Assign, Def, FileFacts, Import, V};
+use super::facts::{Assign, BranchRow, Def, FileFacts, Import, V};
 use super::intern::{EMPTY, Interner, Sid};
 use super::produce::NO_FILE;
 use super::resolve::{Core, Ent, unpacked_names};
@@ -419,6 +419,15 @@ impl<'a> Digest<'a> {
         self.sid(row.asname.unwrap_or(EMPTY));
     }
 
+    /// A branch row with its lines from `start`, the line of the def it sits in.
+    fn branch(&mut self, row: &BranchRow, start: u32) {
+        self.number(u64::from(row.line.saturating_sub(start)));
+        self.number(u64::from(row.body_end.saturating_sub(start)));
+        self.sid(row.name);
+        self.number(u64::from(row.equal));
+        self.sid(row.literal);
+    }
+
     fn finish(&self) -> u64 {
         self.sip.finish()
     }
@@ -501,6 +510,24 @@ fn bindings<'a>(
             continue;
         }
         entry(parts, it, import_name(it, row)).import(row);
+    }
+    // A module `__getattr__` serves a name it imports inside or after an `if` that compares its
+    // parameter with the name (`Core::getattr_imports`), so where those rows sit is read too.
+    for row in &record.branches {
+        let Some(root) = top_of(&top, row.scope) else {
+            continue;
+        };
+        let start = record.defs[row.scope as usize].l;
+        let digest = entry(parts, it, it.s(record.defs[root].n));
+        digest.number(row.scope as u64 - root as u64);
+        digest.branch(row, start);
+        for import in record
+            .imports
+            .iter()
+            .filter(|import| import.scope == row.scope)
+        {
+            digest.number(u64::from(import.line.saturating_sub(start)));
+        }
     }
     let mut module_level: Vec<&Assign> = Vec::new();
     for row in &record.assigns {

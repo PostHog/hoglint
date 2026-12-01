@@ -639,11 +639,15 @@ impl Core {
     /// value of one name or a relative value only in a dict where another entry resolves:
     /// another dict of text or names is no lazy map. An entry sits at the dict it is read from:
     /// the last one whose entry for the name counts.
+    ///
+    /// Third, the names `__getattr__` (the record's def `getattr`) imports itself
+    /// (`getattr_imports`), each at its import, after the names a dict gives.
     fn lazy_map(
         &mut self,
         module: Sid,
         is_package: bool,
         file: u32,
+        getattr: u32,
     ) -> (OrderedMap<Sid>, Vec<LazyEntry>) {
         let package = if is_package {
             module
@@ -731,6 +735,18 @@ impl Core {
                 }
             }
         }
+        for (name, source, at) in self.getattr_imports(module, is_package, file, getattr) {
+            if out.get(&name).is_some() || missing.get(&name).is_some() {
+                continue;
+            }
+            if self.exists(source) {
+                out.insert(name, source);
+                found_at.insert(name, at);
+            } else {
+                missing.insert(name, source);
+                missing_at.insert(name, at);
+            }
+        }
         let entry = |name: Sid, module: Sid, (line, col): (u32, u32)| LazyEntry {
             name,
             module,
@@ -747,6 +763,54 @@ impl Core {
             }
         }
         (out, entries)
+    }
+
+    /// The names a module `__getattr__` (def `getattr` of the record) serves by importing them,
+    /// read in one literal shape only: an `if` in its body compares its first parameter with a
+    /// string literal, and a run-time `from <module> import <literal>` in the body itself binds
+    /// that name, inside the `if` for `==`, after the `if` for `!=` (a guard for every other
+    /// name). Each is (the name, the module the import names, the import's line and column). Any
+    /// other body serves no name this reads, so its names stay unread.
+    fn getattr_imports(
+        &mut self,
+        module: Sid,
+        is_package: bool,
+        file: u32,
+        getattr: u32,
+    ) -> Vec<(Sid, Sid, (u32, u32))> {
+        let facts = self.facts.clone();
+        let record = &facts.files[file as usize];
+        let scope = getattr as i32;
+        let Some(param) = record.defs[getattr as usize].params.first() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for branch in &record.branches {
+            if branch.scope != scope || branch.name != param.name {
+                continue;
+            }
+            for row in &record.imports {
+                if row.scope != scope || row.flags & TYPE_ONLY != 0 {
+                    continue;
+                }
+                let placed = if branch.equal {
+                    row.line > branch.line && row.line <= branch.body_end
+                } else {
+                    row.line > branch.body_end
+                };
+                let binds = row.name == Some(branch.literal)
+                    && named(row.asname, branch.literal) == branch.literal;
+                if !placed || !binds {
+                    continue;
+                }
+                let source =
+                    absolute_import(&mut self.it, module, is_package, row.target, row.level);
+                if let Some(source) = source.filter(|&source| source != EMPTY) {
+                    out.push((branch.literal, source, (row.line, row.col)));
+                }
+            }
+        }
+        out
     }
 
     fn build_table(&mut self, module: Sid) -> Option<ModuleTable> {
@@ -769,9 +833,9 @@ impl Core {
             table.record = Some(file);
             if self.facts.files[file as usize].ok() {
                 self.collect(&mut table, file, false);
-                if matches!(table.names.get(&self.getattr_id), Some(Binding::Def(_, _))) {
+                if let Some(Binding::Def(getattr, _)) = table.names.get(&self.getattr_id).copied() {
                     (table.lazy, table.lazy_entries) =
-                        self.lazy_map(module, table.is_package, file);
+                        self.lazy_map(module, table.is_package, file, getattr);
                 }
             }
         }

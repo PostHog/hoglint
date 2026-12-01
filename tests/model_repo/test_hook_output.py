@@ -3,8 +3,8 @@ golden outputs: a clean commit, one new finding, 64 findings in six rules, a fai
 unknown, a stale ledger line, a lost level with `ledger shrink`, which keeps its line, an
 exception without a reason, growth that a complete new exception carries to review, and a module with ledgered findings moved inside a product, moved with one new
 use, and moved to another product, each with `check --write-ledger` and the hook after a write.
-A replay shape holds its compare output: a product registering its own model into a core
-registry.
+Two replay shapes hold their compare output: a product registering its own model into a core
+registry, and a facade that hands a name out through a module `__getattr__`.
 The 64-finding hook output stays under a harness's cap, and what a reader must see comes first.
 Rewrite the golden files with `HOGLINT_REFRESH_GENERATED=1` and read the diff."""
 
@@ -260,6 +260,45 @@ def registration(repo: Path) -> None:
     apps.write_text(text)
 
 
+REORDER_IMPORT = "from products.inventory.backend.logic.reorder_points import reorder_point as reorder_point\n"
+LAZY_REORDER_POINT = """
+
+def __getattr__(name: str):
+    if name != "reorder_point":
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+    from products.inventory.backend.logic.reorder_points import reorder_point
+
+    globals()[name] = reorder_point
+    return reorder_point
+"""
+
+
+def lazy_export(repo: Path) -> None:
+    """The replay's lazy export shape (PostHog #129511). The base: a core test imports a function
+    past the facade that re-exports it, a bypass the ledger holds. The change: the facade hands the
+    function out through a module `__getattr__` (PEP 562) instead of an import; the test is
+    unchanged."""
+    write(
+        repo,
+        "posthog/test/test_reorder_points.py",
+        "from products.inventory.backend.logic.reorder_points import reorder_point\n\n\n"
+        "def test_reorder_point():\n    assert reorder_point is not None\n",
+    )
+    recorded = run(repo, repo.parent / "work-lazy-export-base", lambda c: c.check(False, True, False, True))
+    # Lock A blocks the bypass itself; the base holds it from before the locks, as PostHog did.
+    assert "added  public-surface\tproducts.inventory.backend.logic.reorder_points.reorder_point" in recorded, recorded
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "a core test past the facade")
+    git(repo, "branch", "-f", "base")
+    api = repo / "products/inventory/backend/facade/api.py"
+    text = api.read_text()
+    assert REORDER_IMPORT in text
+    typed = "from typing import TYPE_CHECKING\n\n"
+    typed += "if TYPE_CHECKING:\n    from products.inventory.backend.logic.reorder_points import reorder_point\n"
+    api.write_text(typed + text.replace(REORDER_IMPORT, "") + LAZY_REORDER_POINT)
+
+
 SCENARIOS: dict[str, Callable[[Path], None]] = {
     "clean": clean,
     "one-finding": one_finding,
@@ -275,9 +314,10 @@ SCENARIOS: dict[str, Callable[[Path], None]] = {
     "move-with-new-use": move_with_new_use,
     "move-across-products": move_across_products,
     "registration": registration,
+    "lazy-export": lazy_export,
 }
 # The scenarios whose compare output is held too.
-COMPARED = ("sixty-findings", "exception-complete", "registration")
+COMPARED = ("sixty-findings", "exception-complete", "registration", "lazy-export")
 # The scenarios that move a module: `check --write-ledger` without a person's switch, then the
 # hook again with the ledger it wrote staged.
 MOVES = ("move-in-product", "move-with-new-use", "move-across-products")
@@ -353,6 +393,12 @@ def test_a_product_registering_its_own_model_takes_core_nothing(outputs: dict[st
     compared = outputs["registration.compare"]
     assert "lock D" not in compared, compared
     assert "public-surface products.inventory.backend.models.StockItem reference core: 0 -> 1" in compared, compared
+
+
+def test_a_lazy_export_keeps_an_unchanged_core_import_of_the_name_passing(outputs: dict[str, str]) -> None:
+    compared = outputs["lazy-export.compare"]
+    assert compared.startswith("exit 0\n"), compared
+    assert "lock " not in compared, compared
 
 
 def test_every_cause_that_blocks_has_its_own_why() -> None:

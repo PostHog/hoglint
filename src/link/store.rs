@@ -7,8 +7,8 @@
 //! a change to the layout never meets facts written by older code.
 
 use super::facts::{
-    Argument, Assign, CallRow, ComputedRow, CountRow, Def, DefKind, FileFacts, Import, LoadForm,
-    Op, Param, RefRow, SelfAttr, StrRow, TagRow, UseRow, V,
+    Argument, Assign, BranchRow, CallRow, ComputedRow, CountRow, Def, DefKind, FileFacts, Import,
+    LoadForm, Op, Param, RefRow, SelfAttr, StrRow, TagRow, UseRow, V,
 };
 use super::intern::{Interner, Sid};
 use rustc_hash::FxHashMap;
@@ -317,6 +317,15 @@ impl Enc<'_> {
                 LoadForm::Reload => 3,
             });
             self.sid(r.sequence);
+        }
+        self.u32(f.branches.len() as u32);
+        for r in &f.branches {
+            self.i32(r.scope);
+            self.u32(r.line);
+            self.u32(r.body_end);
+            self.sid(r.name);
+            self.u8(u8::from(r.equal));
+            self.sid(r.literal);
         }
     }
 
@@ -773,6 +782,18 @@ pub fn decode_body(
             sequence: d.sid()?,
         });
     }
+    let n = d.count()?;
+    let mut branches = Vec::with_capacity(n);
+    for _ in 0..n {
+        branches.push(BranchRow {
+            scope: d.i32()?,
+            line: d.u32()?,
+            body_end: d.u32()?,
+            name: d.sid()?,
+            equal: d.u8()? == 1,
+            literal: d.sid()?,
+        });
+    }
     Ok(FileFacts {
         path: path.into(),
         status,
@@ -789,6 +810,7 @@ pub fn decode_body(
         listed,
         escapes,
         computed,
+        branches,
         line: line_start..line_start + json_len,
         keys,
     })

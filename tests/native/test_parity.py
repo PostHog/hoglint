@@ -499,6 +499,9 @@ def test_a_handed_member_whose_zone_is_unknown_makes_the_handout_zones_unknown(
     assert [row[1] for row in read_lines(out / "incomplete.jsonl")] == incomplete
 
 
+# A module `__getattr__` (PEP 562) with one `if` on its parameter, then more of its body.
+GETATTR_GUARD = "def __getattr__(name):\n    if {test}:\n        {body}\n    {after}\n"
+IMPORT_RUN = "from products.shop.backend.temporal.jobs import run\n    return run"
 HANDING_IMPORTS = {
     "a module under a listed name": (
         "import products.shop.backend.temporal.jobs as jobs\n"
@@ -519,6 +522,41 @@ HANDING_IMPORTS = {
         LAZY_TWO.format(module="..temporal.gone", other="products.shop.backend.temporal.jobs")
         + "\n__all__ = ['run', 'build']",
         ["other", "run"],
+        [],
+    ),
+    "a name a module __getattr__ imports after a guard on it": (
+        GETATTR_GUARD.format(test='name != "run"', body="raise AttributeError(name)", after=IMPORT_RUN),
+        ["run"],
+        [],
+    ),
+    "a name a module __getattr__ imports inside an if on it": (
+        GETATTR_GUARD.format(test='name == "run"', body=IMPORT_RUN, after="raise AttributeError(name)")
+        + "\n__all__ = ['run', 'build']",
+        ["run"],
+        [],
+    ),
+    "a name a module __getattr__ imports with no if on it": (
+        "def __getattr__(name):\n    " + IMPORT_RUN + "\n",
+        [],
+        [],
+    ),
+    "a name a module __getattr__ imports after an if that serves it": (
+        GETATTR_GUARD.format(test='name == "run"', body="return None", after=IMPORT_RUN),
+        [],
+        [],
+    ),
+    "a name a module __getattr__ imports under another name": (
+        GETATTR_GUARD.format(
+            test='name != "start"',
+            body="raise AttributeError(name)",
+            after="from products.shop.backend.temporal.jobs import run as start\n    return start",
+        ),
+        [],
+        [],
+    ),
+    "a name a module __getattr__ finds by `in`": (
+        GETATTR_GUARD.format(test='name not in ("run",)', body="raise AttributeError(name)", after=IMPORT_RUN),
+        [],
         [],
     ),
     "a star import of a listed name": (
