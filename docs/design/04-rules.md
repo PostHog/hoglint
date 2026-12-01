@@ -175,6 +175,7 @@ A product that hands its model class to a core registry (`register_model("widget
   Its site is the call: the caller's file and line, which is also the file whose item makes it.
   Its surface is the name as the caller wrote it, and `hook` and `caller` attrs name both ends.
 - So the crossing rules judge it as they would judge the hook's module naming the model: past the export, `public-surface` reports it and `model-crossings` leaves it there (one rule owns each coupling); through an export, `model-crossings` judges the shape `registered`, which no preset allows.
+- Lock D does not judge it through the PostHog preset's `core-internals` (D130): the product initiates the coupling, core does not reach in.
   A hook in the model's own package crosses nothing.
 - No config key turns it on: a model is never a callable, so the `callables` of a hook do not decide it, and the `[django] hooks` list already names the registration points.
 - A model is a class that subclasses Django's `Model`, read through the class index.

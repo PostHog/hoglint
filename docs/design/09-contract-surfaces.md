@@ -60,9 +60,12 @@ It was built as phase N3b in the Hoglint repo (7f26c49, then fix rounds up to 47
   A lazy entry whose module does not exist is an import edge that does not resolve and keeps its name, so the hand-out is unknown; only an entry whose name and value read as a name and a dotted path counts, so another dict of text is no lazy map (Nov 12).
   A relative value (`'.foo'`, read by `import_module(value, __package__)`) is anchored at the module's package, as a relative import is; one that does not resolve counts only in a dict where another entry resolves.
   A lazy name that maps to a type alias or an annotated constant is read as that alias or constant: the module binds the name by no statement, so its rows are looked up where the value is assigned (Nov 16).
+- A module `__getattr__` that imports a name itself is a lazy map too, in one literal shape only (D130): an `if` in its body compares its first parameter with a string literal, and a run-time `from <module> import <literal>` in the body binds that name, inside the `if` for `==`, after it for `!=` (a guard that raises for every other name).
+  The name is a lazy entry at the import's line, after the names a dict gives, with `__all__` or without it, and its import edge is written as a dict entry's is.
 - What a lazy map can say that Hoglint does not read, in plain words:
   1. A map where no entry resolves and every value is one bare name (`{'Foo': 'foo'}`): it hands out nothing, because a dict of plain words looks the same.
   2. A value that names the attribute itself (`'pkg.mod:Name'`): it hands out nothing.
+  3. A `__getattr__` body in any other shape (no `if` on the parameter, `in` or another test, an import under another name, the import outside the `if` that serves the name): it hands out nothing, as before.
   Where `__all__` lists such a name, the name is unknown (Nov 13).
 
 **Signature slots** (architect, D62; the key was named in N3b):
