@@ -10,9 +10,6 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-# Where a tree's root config finds the preset, as in the monorepo the preset is written for.
-PRESET_IN_TREE = "tools/hoglint/presets/posthog.toml"
-
 
 @dataclass(frozen=True)
 class Outcome:

@@ -4,13 +4,14 @@ only when every check passed.
 
 Usage: bin/prove [--jobs N] [--work DIR] [--keep] [--skip-local]
                  [--real SNAPSHOT ...] [--base REV] [--replay SAMPLE] [--replay-counts FILE]
+                 [--lay PATH=FILE ...]
 
 Always: the build, the model repository in the native engine, pytest with the native engine required,
 cargo test, clippy, cargo fmt, ruff check and format, ty against its baseline, determinism (three
 hash seeds times one and four threads) and the store modes on the model repository.
 
-  --real SNAPSHOT  a snapshot of the monorepo (repeatable), copied and laid with this repo's preset:
-                   the head dumped
+  --real SNAPSHOT  a snapshot of the monorepo (repeatable), copied and read with its own root config
+                   and preset: the head dumped
   --base REV       with --real: REV exported and built into its own target directory, dumped on
                    each snapshot, and every table compared with the head's; the moved rows are
                    written to the log directory
@@ -18,6 +19,10 @@ hash seeds times one and four threads) and the store modes on the model reposito
                    as the certificate; prints the pairs that are not EQUAL or not HELD
   --replay-counts FILE  the stored truth and predicted counts per pair (`pair<TAB>truth<TAB>predicted`)
                    to compare the certificate's counts with; each run writes its own next to its logs
+  --lay PATH=FILE  with --real or --replay: FILE's bytes replace PATH (relative to the tree) in every
+                   snapshot copy and replay tree, for both engines (repeatable). Lay a root config
+                   and a preset to judge trees whose own config an engine refuses, such as a preset
+                   that still holds fact sections (D142)
 
 Environment (no default names a machine):
   HOGLINT_PROVE_PYTHON       the Python for real-size runs and the replay (or --real-python); the
@@ -37,6 +42,8 @@ import tempfile
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+from hoglint.native.replay import laid_files
 
 from prove.base import Check, Context, Outcome
 from prove.local import LOCAL_CHECKS, Build
@@ -104,14 +111,15 @@ class ProveCommand:
             started = time.monotonic()
             base = BaseBuild(args.base, target.resolve()).run(self.context)
             self.rows.append(TimedOutcome(Outcome("base build", True, base.label), time.monotonic() - started))
+        lays = laid_files(args.lay)
         checks: list[Check] = []
         for index, path in enumerate(args.real, start=1):
-            snapshot = Snapshot(Path(path).resolve(), f"{index}-{Path(path).name}")
+            snapshot = Snapshot(Path(path).resolve(), f"{index}-{Path(path).name}", lays)
             checks.append(RealSize(snapshot, python, head, base))
         if args.replay:
             stored = Path(args.replay_counts).resolve() if args.replay_counts else None
             for mode in ("today", "traces"):
-                checks.append(ReplayRun(Path(args.replay).resolve(), python, mode, stored))
+                checks.append(ReplayRun(Path(args.replay).resolve(), python, mode, stored, lays))
         return checks
 
     def run(self) -> int:
@@ -149,6 +157,7 @@ def main() -> None:
     parser.add_argument("--real-python")
     parser.add_argument("--replay")
     parser.add_argument("--replay-counts")
+    parser.add_argument("--lay", action="append", default=[])
     args = parser.parse_args()
     if args.base and not args.real:
         parser.error("--base needs --real")

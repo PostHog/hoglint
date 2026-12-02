@@ -12,7 +12,7 @@ from pathlib import Path
 
 from hoglint.native.parity import compare_dumps, row_key, row_texts
 
-from prove.base import PRESET_IN_TREE, Check, Context, Native, Outcome, clone
+from prove.base import Check, Context, Native, Outcome, clone
 from prove.local import build
 
 # The tables whose rows are grouped (by rule, or by edge kind) in the row diff against the base.
@@ -20,16 +20,12 @@ GROUPED_TABLES = ("findings", "incomplete", "edges")
 
 
 class Engine:
-    """One side of a real-size comparison: an engine root, its native copy, and its preset."""
+    """One side of a real-size comparison: an engine root and its native copy."""
 
     def __init__(self, label: str, root: Path, native: Native) -> None:
         self.label = label
         self.root = root
         self.native = native
-
-    @property
-    def preset(self) -> Path:
-        return self.root / "presets" / "posthog.toml"
 
 
 class BaseBuild:
@@ -54,16 +50,19 @@ class BaseBuild:
 
 
 class Snapshot:
-    """A copy of a snapshot with an engine's preset laid over the old one it carries."""
+    """A copy of a snapshot that reads its own root config and preset, with the files `--lay` names
+    laid over it (the same files for both engines)."""
 
-    def __init__(self, source: Path, name: str) -> None:
+    def __init__(self, source: Path, name: str, lays: dict[str, Path]) -> None:
         self.source = source
         self.name = name
+        self.lays = lays
 
     def laid_copy(self, context: Context, engine: Engine) -> Path:
         copy = context.scratch / "snapshots" / f"{self.name}-{engine.label.split()[0]}"
         clone(self.source, copy)
-        shutil.copyfile(engine.preset, copy / PRESET_IN_TREE)
+        for path, local in self.lays.items():
+            shutil.copyfile(local, copy / path)
         return copy
 
 
@@ -207,15 +206,17 @@ COUNTS = re.compile(r"truth (\d+) predicted (\d+)")
 
 
 class ReplayRun(Check):
-    """The replay sample in one mode, the head's preset laid over every tree. Prints the pairs that
-    are not EQUAL (today) or not HELD (the certificate); the certificate's truth and predicted
-    counts are written to the log directory and compared with a stored file."""
+    """The replay sample in one mode, each tree with its own config and the files `--lay` names laid
+    over it. Prints the pairs that are not EQUAL (today) or not HELD (the certificate); the
+    certificate's truth and predicted counts are written to the log directory and compared with a
+    stored file."""
 
-    def __init__(self, sample: Path, python: Path, mode: str, stored: Path | None) -> None:
+    def __init__(self, sample: Path, python: Path, mode: str, stored: Path | None, lays: dict[str, Path]) -> None:
         self.sample = sample
         self.python = python
         self.mode = mode
         self.stored = stored
+        self.lays = lays
         self.name = f"replay {mode}"
 
     def pair_files(self) -> list[Path]:
@@ -235,7 +236,8 @@ class ReplayRun(Check):
         for path in self.pair_files():
             argv += ["--pairs", str(path)]
         argv += ["--work", str(repo.parent / "work"), "--mode", self.mode]
-        argv += ["--lay", f"{PRESET_IN_TREE}={context.root / 'presets' / 'posthog.toml'}"]
+        for path, local in self.lays.items():
+            argv += ["--lay", f"{path}={local}"]
         env = context.env(f"replay-{self.mode}", {"PYTHONPATH": str(context.root)})
         code = context.run(log, argv, env)
         shutil.rmtree(repo.parent, ignore_errors=True)

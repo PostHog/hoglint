@@ -16,6 +16,7 @@ from hoglint.packs.django.pack import MODELS_PRODUCER, SYMBOLS_PRODUCER
 from hoglint.packs.django.relations import RELATIONS_PRODUCER
 from hoglint.packs.django.signals import SIGNALS_PRODUCER
 from hoglint.packs.django.uses import GET_MODEL_PRODUCER, USES_PRODUCER
+from rules.support import PRESET
 
 from native.test_contract_slots import findings_of
 from native.test_evaluator import rule_table
@@ -29,7 +30,6 @@ MODEL_PRODUCERS = {
     SIGNALS_PRODUCER,
     SYMBOLS_PRODUCER,
 }
-PRESET = Path(__file__).resolve().parents[2] / "presets" / "posthog.toml"
 
 CONFIG = """
 schema = 1

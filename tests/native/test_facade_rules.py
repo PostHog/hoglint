@@ -22,6 +22,9 @@ from native.require import native_module
 from native.test_contract_slots import clean_dump, findings_of
 from native.test_parity import write_repo
 
+# A small tree's root config, with the facts of the model repository's root config that its
+# preset reads: dataclass decorators and bases, path callees, reference names, migrations and the
+# registries (tests/model_repo/repo/hoglint.toml says what each is for).
 ROOT_CONFIG = """
 schema = 1
 extends = ["hoglint:django", "tools/hoglint/presets/posthog.toml"]
@@ -30,9 +33,97 @@ extends = ["hoglint:django", "tools/hoglint/presets/posthog.toml"]
 source_roots = ["."]
 first_party = ["posthog", "products"]
 external = ["django", "rest_framework"]
+dataclass_decorators        = ["dataclasses.dataclass", "posthog.dataclasses.frozen", "pydantic.dataclasses.dataclass"]
+frozen_dataclass_decorators = ["posthog.dataclasses.frozen"]
+registering_decorators = ["temporalio.activity.defn", "temporalio.workflow.defn"]
+wrapper_decorators = [
+  "posthog.temporal.common.utils.close_db_connections",
+  "posthog.temporal.common.utils.asyncify",
+  "posthog.temporal.common.scoped.scoped_temporal()",
+  "products.replay_vision.backend.temporal.decorators.track_activity()",
+  "products.batch_exports.backend.temporal.utils.handle_non_retryable_errors()",
+  "products.wizard.backend.temporal.activities.errors.sanitize_activity_errors",
+  "products.warehouse_sources.backend.temporal.data_imports.util.with_internal_db_retries",
+  "products.signals.backend.trial.reports.trial_report_activity",
+  "posthoganalytics.scoped()",
+]
+dataclass_bases             = ["pydantic.BaseModel", "pydantic.main.BaseModel"]
+path_callees = [
+  "import_string", "include", "TeamExtensionDescriptor", "send_task", "subprocess.Popen", "subprocess.run",
+  "run_module", "importorskip", "register_assert_rewrite", "set_forkserver_preload",
+  "setattr", "patch.dict", "patch.multiple", "_patch", "mock_patch",
+]
+reference_names = ["django.db.transaction.atomic", "posthog.models.scoping.unscoped"]
+migrations = [
+  "ee/migrations/**", "posthog/migrations/**", "posthog/session/migrations/**", "products/*/backend/migrations/**",
+  "posthog/rbac/migrations/**",
+]
 
 [django]
 settings = ["posthog.settings"]
+
+[registries.routes]
+loader    = "posthog.products.load_product_modules"
+module    = "products/{product}/backend/routes.py"
+attribute = "register_routes"
+lifecycle = "setup"
+
+[registries.data_freshness]
+loader    = "posthog.products.load_product_modules"
+module    = "products/{product}/backend/data_freshness.py"
+attribute = "DATA_SOURCES"
+lifecycle = "on-demand"
+
+[registries.scopes]
+loader    = "posthog.products.load_product_modules"
+module    = "products/{product}/backend/scopes.py"
+attribute = "SCOPE_DOCS"
+lifecycle = "on-demand"
+
+[registries.webhook_consumers]
+loader    = "posthog.products.load_product_modules"
+module    = "products/{product}/backend/webhook_consumers.py"
+attribute = "WEBHOOK_CONSUMERS"
+shape     = "abc:posthog.ingress.contracts.WebhookConsumer"
+lifecycle = "first-request"
+
+[registries.health_checks]
+loader    = "posthog.products.load_product_modules"
+module    = "products/{product}/backend/health_checks.py"
+attribute = "HEALTH_CHECKS"
+shape     = "abc:posthog.temporal.health_checks.framework.HealthCheckRegistration"
+lifecycle = "worker-start"
+
+[registries.temporal]
+loader    = "posthog.products.load_product_modules"
+module    = "products/{product}/backend/facade/temporal.py"
+attribute = "TEMPORAL"
+shape     = "abc:posthog.temporal.common.registration.TemporalRegistration"
+lifecycle = "worker-start"
+
+[registries.integration_usages]
+loader    = "posthog.products.load_product_modules"
+module    = "products/{product}/backend/integration_usages.py"
+attribute = "integration_usages"
+lifecycle = "on-demand"
+
+[registries.integration_hooks]
+loader    = "posthog.products.load_product_modules"
+module    = "products/{product}/backend/integration_hooks.py"
+attribute = "after_integration_saved"
+lifecycle = "on-demand"
+
+[registries.today_highlights]
+loader    = "posthog.products.load_product_modules"
+module    = "products/{product}/backend/facade/today_highlights.py"
+attribute = "HIGHLIGHT_SOURCES"
+lifecycle = "on-demand"
+
+[registries.admin_console]
+loader    = "posthog.admin.console.registry.ConsoleRegistry.discover"
+module    = "products/{product}/backend/console.py"
+attribute = "console"
+lifecycle = "on-demand"
 """
 
 SHOP = "products.shop.backend"
