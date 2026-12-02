@@ -540,6 +540,9 @@ struct Compiled {
     rules: Vec<Rule>,
     shapes: Vec<Shape>,
     levels: Vec<Level>,
+    /// `[roles] group` when a rule keeps its rows by their offer: an offer reads each module's
+    /// package (`offers.rs`), whether or not any selector names the field.
+    offer_group: Option<Ref>,
 }
 
 impl Compiled {
@@ -602,6 +605,14 @@ impl Compiled {
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
+        let offered = plan
+            .rules
+            .iter()
+            .any(|rule| matches!(&rule.mode, ModePlan::Judge(judge) if judge.offered.is_some()));
+        let offer_group = match &plan.group {
+            Some(group) if offered => Some(entity.reference(std::slice::from_ref(group))),
+            _ => None,
+        };
         Ok(Compiled {
             names,
             fields,
@@ -609,6 +620,7 @@ impl Compiled {
             rules,
             shapes,
             levels,
+            offer_group,
         })
     }
 
@@ -632,6 +644,7 @@ impl Compiled {
             node.refs(&mut refs);
         }
         refs.extend(self.levels.iter().map(|level| level.field));
+        refs.extend(self.offer_group);
         let mut out: Vec<usize> = refs
             .into_iter()
             .filter_map(Ref::field)
@@ -658,6 +671,7 @@ impl Rules {
             rules,
             shapes,
             levels,
+            offer_group: _,
         } = compiled;
         let it = &link.core.it;
         let module_names: Vec<&str> = modules.iter().map(|module| it.s(*module)).collect();
@@ -724,6 +738,15 @@ impl Rules {
             .group
             .as_ref()
             .and_then(|group| field_names.iter().position(|name| name == group));
+        // An offer indexes the group's module column; a symbol field has none (the config refuses it).
+        if let Some(field) = group_field
+            && labels.fields[field].on_symbol
+        {
+            return Err(format!(
+                "[roles] group {} lives on symbols; the group is a module's package",
+                labels.fields[field].name
+            ));
+        }
         let mut out = Rules {
             endpoint_keys,
             modules,

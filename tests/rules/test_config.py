@@ -320,6 +320,11 @@ ledger = false
         ),
         # `offered` filters the rows of a rule that judges a name at its import or surface
         (OTHER_RULE + "offered = true\n", "rules.other: unknown key 'offered'"),
+        # a module's package is a module label: the engine reads it on modules, never on symbols
+        (
+            "[fields]\nsurface = { type = 'id', on = 'symbol' }\n\n[roles]\ngroup = 'surface'\n",
+            "roles.group: 'surface' lives on symbols; the group is a module's package, a field with `on = \"module\"`",
+        ),
     ],
 )
 def test_config_errors_before_any_run(tmp_path: Path, root: str, problem: str) -> None:

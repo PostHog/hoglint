@@ -2264,6 +2264,20 @@ COLUMN_ROLES = {
         rule_table("read", CORNERS["export-by-class-and-audience"]),
         PROVIDED.replace("audience = \"src.tier == 'core'\"", "audience = \"src.team == '@team-core'\""),
     ),
+    # `[roles] group` decides which package's objects an export offers (offers.rs); nothing else reads it here.
+    "offer group": (
+        rule_table(
+            "read",
+            {
+                "primitive": "entrypoint",
+                "kinds": ["import"],
+                "offered": False,
+                "identity": ["src.module", "dst.symbol"],
+                "ledger": False,
+            },
+        ),
+        PROVIDED,
+    ),
     "domain": (
         rule_table("read", {**EDGE, "deny": "src.probe == 'x'"}),
         PROVIDED.replace(

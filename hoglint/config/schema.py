@@ -1417,6 +1417,12 @@ class SchemaBuilder:
             if name is not None and name not in self.fields:
                 self.fail(f"roles.{role}", f"{name!r} is not a declared field{suggest(str(name), self.fields)}")
         roles = Roles(str(table.get("owner", "")), str(table.get("group", "")))
+        group = self.fields.get(roles.group)
+        if group is not None and group.on == "symbol":
+            self.fail(
+                "roles.group",
+                f"{roles.group!r} lives on symbols; the group is a module's package, a field with `on = \"module\"`",
+            )
         for rule in rules.values():
             if rule.primitive == "cycle" and rule.view == "packages" and not roles.group:
                 self.fail(f"rules.{rule.id}", "a cycle over the packages view needs `[roles] group = <field>`")
