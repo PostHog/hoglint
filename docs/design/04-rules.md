@@ -1,7 +1,7 @@
 # 4. Rules: primitives, scoping, states
 
 > Design record by topic, compiled Nov 11, 2026, from the decision log and the research.
-> Current as of Nov 17, 2026.
+> Current as of Dec 2, 2026.
 
 ## Decided
 
@@ -105,7 +105,7 @@ The message of a cycle finding says which new dependency closes the cycle and th
 
 **A use of a name the config lists is a reference edge** (the architect, Nov 17, for D115).
 `[discovery] reference_names` lists full dotted names; each use of one is a `reference` edge, one per scope and attribute chain, at its first use.
-- Why: core makes a reference edge for a use of a first-party class and for a name read through a module alias of an export, and none for a third-party function or a first-party function, since most of those no rule reads.
+- Why: core makes a reference edge for a use of a first-party class and for a name read through a module alias of an export (and, since D131, for a name read through a module alias that lives in a module the file does not import), and none for a third-party function or another first-party function, since most of those no rule reads.
   So no rule could see where `transaction.atomic` is used, and `atomic-outside-views` never fired.
 - A use counts when its name resolves to a listed one, also through an alias or a re-export.
   A third-party name resolves only when `[discovery] external` reads its package.
@@ -117,6 +117,28 @@ The message of a cycle finding says which new dependency closes the cycle and th
   An entry that resolves and has no use is fine (`NS17`).
   The link answers what each entry resolves to while it builds, since the rules run after it releases its fact rows.
 - An empty list makes no edge and no work, so a config without the key runs as before.
+
+**A read past an import is an edge to what it reaches** (the architect, D131, Dec 2, on the owner's direction "fix the engine reading gaps for all rules").
+Four import forms reached first-party code that no edge named, so no rule judged it; the attackers of 0.3.0 used each to pass every rule.
+Each is now an edge of an existing kind from the reading module to the object it reaches, so every rule that reads that kind sees it, with no rule or config change.
+- **An attribute chain through a module alias** is a `reference` edge when what it reaches lives in a first-party module the file does not import itself: a submodule reached through a parent package (`import products.x.backend.facade.api`, then `products.x.backend.logic.f()`), or a name the module re-exports (`labels.label_for`, where `labels` imports `label_for` from a product).
+  A name the module defines itself is the use of the module's own import, which stands for it, as before; so is a name the module does not bind (`api.missing()`).
+  An alias of an export module keeps its edge for every name past the module (round 2, Nov 17).
+  `getattr(alias, "name")` with a literal name reads as `alias.name`.
+- **A literal loader's result**: `importlib.import_module("m").f` and `getattr(importlib.import_module("m"), "f")` are a `dotted-path` edge to `m.f`, next to the loader's own edge to `m`.
+  The extractor writes a literal `getattr`'s step as `.f` in a string's escape path, as it already did in a name's chain.
+- **A star import of a first-party module** is one `import` edge per name it binds (its source's `__all__`, else its public names with those of its own star imports), at the star's line, with the `star` attr, as an export module's star import already was.
+  Outside an export module, a name the importing module binds itself is left out: the link reads a module's own bindings before its star imports.
+  A source whose names cannot be read (an `__all__` it computes, or a star import of its own that cannot be read) is one unresolved `import` edge to `<source>.*`: an obligation, never a clean result.
+  A third-party source is not read, as before.
+- **A setting-fed loader** (the Django pack, `django.setting-loads@1`): `import_string(settings.X)` or `importlib.import_module(settings.X)`, with `settings` Django's, is a `dotted-path` edge from the caller to what the setting holds, when the settings modules bind `X` once, at module level, to one string literal; the edge's `setting` attr names `X`.
+  A setting no settings module binds takes Django's default (`django.conf.global_settings`), when the run reads Django's sources.
+  Any other setting is an unresolved `dotted-path` edge at the call: one bound twice or more, bound to anything but one literal (a list, an environment read, a call), changed by `+=`, or bound nowhere.
+- Why at the edge and not in a rule: the forms are ways to name an object, and every rule that reads names was blind to them, not only the crossing rules or the locks.
+  An entrypoint rule with `uses_at_import` judges a use once at a reported import (`module.name` after a reported `import module`), so a reported import does not gain a second row; the use hands its export offer to the import's row.
+- Written limits: a module bound to a local or an attribute and read later (`m = import_module("x"); m.f`), `__import__("a.b").b.f` (the extractor does not tell whether it got a `fromlist`), a name a module `__getattr__` serves that is no lazy map, a computed string, a setting read in any other way (`settings.X[0]`, `getattr(settings, name)`, a local), a value set at run time (`override_settings`, a test's settings fixture, a settings module the config does not name), `exec` and `sys.modules[...]` reads.
+  A loader handed a computed value outside these forms keeps its existing reading: `importlib.import_module` is a `dynamic-imports` item; `import_string` makes the file's module-naming strings path places, and no item.
+- The model repository's cases: `RF01` to `RF05`; `tests/native/test_read_gaps.py` holds each form and its clean neighbour.
 
 **Writes the Django pack reads on a model use** (the architect, Nov 17, for D115).
 - The write vocabulary holds the async twin of each write (`abulk_update`, `aget_or_create` and `aupdate_or_create` were missing).
@@ -252,6 +274,10 @@ Never `ignore` (architect default, Nov 4).
 | Ruff-style per-file ignores for migration debt | They also exempt future violations in those files | Second opinion, Nov 11 | `docs/research/second-opinion-ledger.md` |
 | A registered model as a new edge kind with its own rule | The coupling is the one an import of the model makes; the crossing rules already judge it and a second rule would own the same coupling twice | Builder, D100, Dec 1 | `docs/history/decision-log-3.md` |
 | A `models` key on a `[django] hooks` table that names the arguments that hand a model | A model is no callable, so no argument needs declaring, and every hook would need the key by hand (the PostHog config declares `register_model` with `callables = []`) | Builder, D100, Dec 1 | `docs/history/decision-log-3.md` |
+| A reference edge for every name read through any first-party module alias (D131) | A name the module defines is the coupling its import already names; the edge would double the import's row in every edge rule without `uses_at_import`, with a new identity per function | Architect, D131, Dec 2 | `docs/history/decision-log-3.md` |
+| Leave out a star-bound name an export module binds itself too, as outside export modules (D131) | An export module's hand-outs read every star edge today; changing that moves export rows no attacker needed | Architect, D131, Dec 2 | `docs/history/decision-log-3.md` |
+| `import_string` as a core dynamic loader, so every computed call is a `dynamic-imports` item (D131) | A framework name in core; and a far wider change than the settings-fed form, left for the owner | Architect, D131, Dec 2 | `docs/history/decision-log-3.md` |
+| Fix the forms in the locks (offers, origin rules) instead of the edges | Every rule that reads names was blind to them, not only the locks; and the locks' own design may change (Codex v4, decision 1) | Architect, D131, Dec 2 | `docs/history/decision-log-3.md` |
 | The registered edge sited in the hook's file | The hook's file never names the model, the caller's file is what a person changes, and the caller's item makes the edge | Builder, D100, Dec 1 | `docs/history/decision-log-3.md` |
 
 ## What would change the answer

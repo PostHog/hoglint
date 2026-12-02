@@ -33,7 +33,7 @@ Some words have two meanings; the entry names both.
   The attribute names, calls (`()`) and subscripts (`[]`) the code applies past the name the edge resolves to, as written: `.objects.unscoped().filter()` after a model.
 - **Reference names** (`[discovery] reference_names`).
   Full dotted names whose every use is a reference edge, one per scope and attribute chain.
-  Core makes none otherwise for a third-party name or a first-party function.
+  Core makes none otherwise for a third-party name or a first-party function, except a name read through a module alias that lives in a module the file does not import itself (D131).
   An entry must name a definition, not a re-export; otherwise it is a `config:stale-name` item.
 - **Flow shape, instance write** (edge attrs `flow_shape`, `instance_write`; the Django pack).
   The flow shape is the shape of a manager chain together with the later uses of the local it is assigned to (`qs = ...; qs.update()` is `write(update)`).
