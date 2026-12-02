@@ -6,7 +6,10 @@ all-features = true
 
 [advisories]
 version = 2
-# Unmaintained and unsound crates fail like vulnerabilities do; an exception names its id here.
+# Unmaintained and unsound crates fail like vulnerabilities do, anywhere in the graph; an exception
+# names its id here.
+unmaintained = "all"
+unsound = "all"
 ignore = []
 
 [licenses]
