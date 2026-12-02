@@ -1,0 +1,135 @@
+"""Loaders fed a setting by name: `import_string(settings.X)` and `import_module(settings.X)`.
+
+Such a call loads what the setting's value names, so the calling module depends on it, not only
+the settings module that spells the path. When the settings modules bind `X` once, at module
+level, to one string literal, the call is a `dotted-path` edge from the caller to what that
+literal names, with the setting's name in its `setting` attr. Any other setting cannot be told:
+one bound twice or more (two settings modules, a branch), bound to anything but one literal (a
+list, an `os.environ` read, a call), changed by `+=`, or bound by no settings module and not by
+Django's own defaults (`django.conf.global_settings`, when the run reads Django's sources). Its
+call is an unresolved `dotted-path` edge, so a rule that reads paths cannot pass the call by.
+
+A written limit: a value set at run time (`override_settings`, a test's `settings` fixture, an
+environment-specific settings module the config does not name) is not followed. So is a setting
+read any other way than `settings.X` as the loader's first argument (`settings.X[0]`,
+`getattr(settings, name)`, a local the setting was assigned to).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+from hoglint.core.sites import FileScope
+from hoglint.model import Edge, Resolution
+from hoglint.plugins import PackReader
+
+SETTING_LOADS_PRODUCER = "django.setting-loads@1"
+DOTTED_PATH = "dotted-path"
+SETTINGS_OBJECT = "django.conf.settings"
+GLOBAL_SETTINGS = "django.conf.global_settings"
+LOADERS = frozenset({"django.utils.module_loading.import_string", "importlib.import_module"})
+LOADER_NAMES = frozenset(loader.rpartition(".")[2] for loader in LOADERS)
+MODULE = "module"
+
+
+class SettingValues:
+    """The one string literal each setting holds, read from the settings modules' module-level
+    assignments; None for a setting that holds anything else or is bound more than once. A
+    setting no settings module binds takes Django's default, when the run reads it."""
+
+    def __init__(self, reader: PackReader, settings_modules: Sequence[str]) -> None:
+        self.values = self.read(reader, settings_modules)
+        self.defaults = self.read(reader, (GLOBAL_SETTINGS,))
+
+    @staticmethod
+    def read(reader: PackReader, modules: Sequence[str]) -> dict[str, str | None]:
+        values: dict[str, str | None] = {}
+        for module in modules:
+            record = reader.tables.record(module) or {}
+            for row in record.get("assigns", ()):
+                if row["s"] != -1:
+                    continue
+                for target in row["t"]:
+                    if isinstance(target, str) and "." not in target:
+                        value = row.get("v")
+                        literal = row.get("op") == "=" and isinstance(value, dict) and set(value) == {"s"}
+                        known = literal and target not in values
+                        values[target] = value["s"] if known else None
+        return values
+
+    def value(self, name: str) -> str | None:
+        if name in self.values:
+            return self.values[name]
+        return self.defaults.get(name)
+
+
+class SettingLoads:
+    """The `dotted-path` edge of each loader call whose first argument is `settings.X`."""
+
+    def __init__(self, reader: PackReader, settings_modules: Sequence[str]) -> None:
+        self.reader = reader
+        self.settings = SettingValues(reader, settings_modules)
+
+    def files(self) -> list[FileScope]:
+        return [
+            scope
+            for scope in self.reader.files
+            if scope.record.get("status") == "ok" and self.reader.first_party.contains(scope.module)
+        ]
+
+    def name_of(self, scope: FileScope, text: str, at_scope: int, line: int) -> str:
+        """The full name a dotted name in the code stands for: its origin, else its surface."""
+        found = self.reader.context.value_lookup(scope, text, at_scope, line)
+        if found is None:
+            return ""
+        if found.hit is not None:
+            return str(found.hit.origin)
+        return found.surface
+
+    def setting_of(self, scope: FileScope, argument: object, at_scope: int, line: int) -> str | None:
+        """`X` of a first argument written `settings.X`, with `settings` Django's settings."""
+        if not isinstance(argument, str) or argument.startswith("?"):
+            return None
+        head, _, name = argument.rpartition(".")
+        if not head or not name or self.name_of(scope, head, at_scope, line) != SETTINGS_OBJECT:
+            return None
+        return name
+
+    def edge(self, scope: FileScope, row: list, setting: str, loader: str) -> Edge:
+        at_scope, _, line, column, flags, _, args, _ = row
+        value = self.settings.value(setting)
+        targets: tuple = ()
+        via: tuple = ()
+        resolution = Resolution.UNRESOLVED
+        if value is not None:
+            hit, rest = self.reader.resolver.resolve_dotted(value)
+            if hit is not None and not (rest and hit.kind == MODULE):
+                targets, via = (hit.origin,), hit.via
+                resolution = self.reader.first_party.resolution(hit.origin.module)
+        return Edge(
+            kind=DOTTED_PATH,
+            site=scope.site(at_scope, line, column),
+            surface=value if value is not None else args[0],
+            targets=targets,
+            resolution=resolution,
+            contexts=scope.contexts(flags, at_scope),
+            producer=SETTING_LOADS_PRODUCER,
+            via=via,
+            use="call",
+            attrs=(("setting", setting), ("loader", loader)),
+        )
+
+    def produce(self) -> list[Edge]:
+        out: list[Edge] = []
+        for scope, rows in self.reader.calls_named(self.files(), "calls", LOADER_NAMES):
+            for row in rows:
+                at_scope, _, line, _, _, callee, args, _ = row
+                if not args:
+                    continue
+                setting = self.setting_of(scope, args[0], at_scope, line)
+                if setting is None:
+                    continue
+                loader = self.name_of(scope, callee, at_scope, line)
+                if loader in LOADERS:
+                    out.append(self.edge(scope, row, setting, loader))
+        return out

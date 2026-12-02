@@ -42,6 +42,7 @@ from hoglint.packs.django.relations import (
     RelationEdges,
     RelationItems,
 )
+from hoglint.packs.django.setting_loads import LOADER_NAMES, SETTING_LOADS_PRODUCER, SettingLoads
 from hoglint.packs.django.setting_names import SETTINGS_PRODUCER, SettingNames
 from hoglint.packs.django.signals import SIGNALS_PRODUCER, SignalItems, SignalProducer, SignalValues
 from hoglint.packs.django.uses import GET_MODEL_PRODUCER, USES_PRODUCER, GetModelItems, GetModelProducer
@@ -55,7 +56,7 @@ USES_KINDS = frozenset({"reference"})
 EDGE_KINDS = frozenset({*MODEL_KINDS, "migration-parent", "installs", "loads"})
 FACT_NEEDS = FactNeeds(
     kinds=frozenset({"imports", "defs", "assigns", "refs", "derived", "uses", "calls", "callees", "mentions"}),
-    watch_callees=frozenset({"get_model", "setdefault", "append", "connect", "autodiscover_tasks"}),
+    watch_callees=frozenset({"get_model", "setdefault", "append", "connect", "autodiscover_tasks", *LOADER_NAMES}),
     watch_mentions=frozenset({"autodiscover_tasks"}),
 )
 
@@ -236,6 +237,10 @@ class DjangoRun:
         assert self.apps is not None
         return SettingNames(self.reader, self.apps.settings_modules).produce()
 
+    def setting_loads(self) -> list[Edge]:
+        assert self.apps is not None
+        return SettingLoads(self.reader, self.apps.settings_modules).produce()
+
     def app_setup_imports(self) -> list[Refinement]:
         assert self.apps is not None
         return AppSetupImports(self.reader, self.apps).produce()
@@ -295,6 +300,13 @@ class DjangoRun:
                 ),
                 ProducerStep(LOADS_PRODUCER, frozenset({"loads"}), self.load_edges, (APPS_PRODUCER,)),
                 ProducerStep(SETTINGS_PRODUCER, frozenset({"dotted-path"}), self.setting_names, (APPS_PRODUCER,)),
+                # After the setting names, which refine only the edges core makes in settings modules.
+                ProducerStep(
+                    SETTING_LOADS_PRODUCER,
+                    frozenset({"dotted-path"}),
+                    self.setting_loads,
+                    (APPS_PRODUCER, SETTINGS_PRODUCER),
+                ),
                 ProducerStep(APP_SETUP_PRODUCER, frozenset({"import"}), self.app_setup_imports, (APPS_PRODUCER,)),
                 ProducerStep(
                     AUTODISCOVERED_PRODUCER,

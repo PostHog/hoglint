@@ -306,6 +306,12 @@ identity = ["products.legacy.backend.facade.contracts", "django.conf"]
 # core-internals
 
 [[row]]
+case = "RF05"
+rule = "core-internals"
+verdict = "finding"
+identity = ["products.legacy.backend.logic.labeler.widget_label", "posthog.api.shelf_settings", "dotted-path"]
+
+[[row]]
 case = "DP03"
 rule = "core-internals"
 verdict = "finding"
@@ -382,6 +388,38 @@ case = "PS26"
 rule = "core-internals"
 verdict = "finding"
 identity = ["products.legacy.backend.models.Widget", "posthog.models.resource_transfer.visitors", "import"]
+
+[[row]]
+case = "RF02"
+rule = "core-internals"
+verdict = "finding"
+identity = ["products.shelf.backend.logic.labels.label_for", "posthog.api.shelf_aliases", "reference"]
+count = 2
+
+[[row]]
+case = "RF03"
+rule = "core-internals"
+verdict = "finding"
+identity = ["products.shelf.backend.logic.labels.label_for", "posthog.api.shelf_loaded", "dotted-path"]
+count = 2
+
+[[row]]
+case = "RF04"
+rule = "core-internals"
+verdict = "finding"
+identity = ["products.shelf.backend.logic.labels.label_for", "posthog.api.shelf_starred", "import"]
+
+[[row]]
+case = "RF04"
+rule = "core-internals"
+verdict = "unknown"
+identity = ["posthog.api.listed_later.*", "posthog.api.shelf_starred_unknown", "import"]
+
+[[row]]
+case = "RF05"
+rule = "core-internals"
+verdict = "unknown"
+identity = ["settings.SHELF_RENDERERS", "posthog.api.shelf_settings", "dotted-path"]
 
 [[row]]
 case = "WW08"
@@ -1676,6 +1714,18 @@ verdict = "finding"
 identity = ["products.legacy.backend.tasks.cleanup", "products.legacy.backend.tests.factories"]
 
 [[row]]
+case = "RF04"
+rule = "prod-imports-test"
+verdict = "unknown"
+identity = ["posthog.api.shelf_starred_unknown", "?"]
+
+[[row]]
+case = "RF05"
+rule = "prod-imports-test"
+verdict = "unknown"
+identity = ["posthog.api.shelf_settings", "?"]
+
+[[row]]
 case = "WW08"
 rule = "prod-imports-test"
 verdict = "unknown"
@@ -1720,6 +1770,12 @@ verdict = "incomplete"
 identity = ["scripts.shapes"]
 
 # public-surface
+
+[[row]]
+case = "RF05"
+rule = "public-surface"
+verdict = "finding"
+identity = ["products.legacy.backend.logic.labeler.widget_label", "posthog.api.shelf_settings", "dotted-path"]
 
 [[row]]
 case = "DO01"
@@ -1962,6 +2018,18 @@ verdict = "finding"
 identity = ["products.inventory.backend.models.StockItem", "products.legacy.backend.tests.test_stock_signals", "import"]
 
 [[row]]
+case = "RF01"
+rule = "public-surface"
+verdict = "finding"
+identity = ["products.inventory.backend.logic.reorder_points.reorder_point", "products.reports.backend.logic.stock_reach", "reference"]
+
+[[row]]
+case = "RF05"
+rule = "public-surface"
+verdict = "unknown"
+identity = ["settings.SHELF_RENDERERS", "posthog.api.shelf_settings", "dotted-path"]
+
+[[row]]
 case = "ST01"
 rule = "public-surface"
 verdict = "finding"
@@ -2022,6 +2090,12 @@ verdict = "incomplete"
 identity = ["scripts.shapes|import|products.inventory.backend.models.StockItem"]
 
 # reached-watched
+
+[[row]]
+case = "RF05"
+rule = "reached-watched"
+verdict = "finding"
+identity = ["products/legacy/backend/logic/labeler.py"]
 
 [[row]]
 case = "CE01"
@@ -2240,6 +2314,13 @@ verdict = "finding"
 identity = ["products/inventory/backend/logic/restock_alerts.py"]
 
 [[row]]
+case = "RF05"
+rule = "reached-watched"
+verdict = "incomplete"
+identity = ["posthog.api.shelf_settings|settings.SHELF_RENDERERS"]
+count = 2
+
+[[row]]
 case = "UK01"
 rule = "reached-watched"
 verdict = "incomplete"
@@ -2304,6 +2385,12 @@ verdict = "incomplete"
 identity = ["products.gatekeeper.backend.apps|signal|label"]
 
 # request-path
+
+[[row]]
+case = "RF05"
+rule = "request-path"
+verdict = "finding"
+identity = ["posthog.settings.loaders", "products.legacy.backend.logic.labeler"]
 
 [[row]]
 case = "WW01"
@@ -2468,6 +2555,12 @@ verdict = "finding"
 identity = ["products.legacy.backend.webhook_consumers", "products.legacy.backend.logic.widgets"]
 
 # wiring-watched
+
+[[row]]
+case = "RF05"
+rule = "wiring-watched"
+verdict = "finding"
+identity = ["products/legacy/backend/logic/labeler.py"]
 
 [[row]]
 case = "AD01"
