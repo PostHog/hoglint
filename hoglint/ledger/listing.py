@@ -307,6 +307,7 @@ class StatusEntry:
     # The old path of a rename in the working tree: the index still holds it, the working tree no
     # longer does. A rename in the index needs no such mark, and a copy keeps its old path.
     left_worktree: bool = False
+    untracked: bool = False  # git does not track the file
 
 
 def parse_status(records: list[str]) -> list[StatusEntry]:
@@ -317,7 +318,7 @@ def parse_status(records: list[str]) -> list[StatusEntry]:
         at += 1
         kind = record[0]
         if kind == "?":
-            out.append(StatusEntry(record[2:], staged=False, unstaged=True))
+            out.append(StatusEntry(record[2:], staged=False, unstaged=True, untracked=True))
             continue
         if kind not in FIELDS_BEFORE_PATH:
             continue

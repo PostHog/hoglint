@@ -655,3 +655,12 @@ Ten findings on how core derives the slots of a contract surface. None shows on 
 - Measured on the PostHog snapshot of Dec 2 (`bin/prove --real`, base e44a6f4): only `unjudged-imports` moves, +392 finding rows, 53 identities (ledger lines) in 21 modules, no unknown, no incomplete item, no edge and no level moved. By destination: 48 identities into the excluded eval trees (39 from tests, 9 from production code: two management commands and a script that run the evals); 4 into `posthog/rbac/migrations` (`posthog/api/organization.py` and the `run_rbac_migrations` command run its data migrations); 1 into `posthog/clickhouse/migrations` (the `print_ch_migration_sql` command loads the package by its dotted path). None of them relays another product's internal today; all are debt the ledger would carry. Most rows are references to names the tests imported from the eval trees.
 - Model repository: cases `RY01` to `RY03`; the root config excludes `products/*/evals/**` as the monorepo's does. `HZ06` and `RF05` gain an unknown row in the rule.
 - Left for the owner: whether tests that import the eval trees by design belong in the ledger (39 of the 53 lines), or the monorepo moves those tests into the trees or stops excluding them. The rule judges them on purpose; leaving tests out would reopen the relay for the test couplings `public-surface` judges.
+
+
+## The stamp of the evidence document (Dec 2)
+
+**D150 (the architect, Dec 2, for the PostMono consumer). `hoglint watched` adds `head`, `dirty` and `inputs` to its header; the format stays 2.**
+- A consumer holding the document must tell which checkout it came from. `head` is `git rev-parse HEAD` of the scanned checkout (the merge commit in a CI pull request run), null without git.
+- `dirty` covers tracked scanned files only (modified, staged or deleted against `head`). Untracked files never set it, because CI writes caches and generated files before the scan. A consumer that wants those reads `inputs`.
+- `inputs` digests (path, git blob id) of the scanned files sorted by path, plus the policy digest. Blob ids come from the index for clean files and from `git hash-object` for files git reports as changed, so the digest follows content, not history.
+- Considered: counting untracked files in `dirty` (rejected: CI would always read dirty); a new format number (rejected: the fields are additive).
