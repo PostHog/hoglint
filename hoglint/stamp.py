@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import subprocess
 from collections.abc import Iterable
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -73,10 +74,8 @@ class Stamper:
             on_disk = self.listing.disk_file(path)
             if on_disk is None:
                 continue
-            try:
+            with suppress(OSError):
                 found[path] = (self.repo / on_disk).read_bytes()
-            except OSError:
-                continue
         return found
 
     def inputs(self, policy: str) -> tuple[str | None, tuple[str, ...]]:
