@@ -23,7 +23,9 @@ already existed in base, under the renamed modules, with at least the same count
 carries the rule's `edge.*` identity columns (see `couplings.py`), so new uses bundled into a
 move, and a use whose shape changed in the move, still fail. A coupling is any edge the rule's
 kinds and contexts read, reported or not: a product file moved into core is an admitted move for
-`core-internals`, listed for review, though 0.3.0's lock D blocked it (D135).
+`core-internals`, listed for review, though 0.3.0's lock D blocked it (D135). A cycle rule is the
+exception: its couplings are only the edges of the pairs its rows report, so a move never admits a
+cycle the base did not report (D151).
 
 Export admission: code growth of a rule with `offered = true` passes, listed for a person's review,
 when no witness of a grown line sits in a file the change touches. The code that names the object

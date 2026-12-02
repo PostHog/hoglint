@@ -742,3 +742,17 @@ Ten findings on how core derives the slots of a contract surface. None shows on 
 - `dirty` covers tracked scanned files only (modified, staged or deleted against `head`). Untracked files never set it, because CI writes caches and generated files before the scan. A consumer that wants those reads `inputs`.
 - `inputs` digests (path, git blob id) of the scanned files sorted by path, plus the policy digest. Blob ids come from the index for clean files and from `git hash-object` for files git reports as changed, so the digest follows content, not history.
 - Considered: counting untracked files in `dirty` (rejected: CI would always read dirty); a new format number (rejected: the fields are additive).
+
+## Move admission of package cycles (Dec 2)
+
+**D151 (the owner, Dec 2; built by the architect). A move never admits a package cycle that the base did not report.**
+- The owner's words: "ok I decide for (c)": `no-new-package-cycles` never admits a cycle between two packages that had no reported edge at the base.
+  This answers the question D135 left open, for the package-cycle rule only. D135 stands for every other rule (the owner reaffirmed it, Dec 2).
+- What prompted it: PostHog/posthog#146456 moved core temporal code into a product. Two other products imported the moved core modules, and those modules imported one of the two products' internals. Before the move these were core edges, which no package-cycle row reports. After it, `compare` passed four new cycle rows as "admitted moves (review)", 0 -> 1, because move admission counted every edge the rule's kinds and contexts read at the base.
+- Decided by the rule's primitive, not by its name: a rule with the `cycle` primitive counts as its couplings only the edges it sees to a destination whose pair of groups is the pair of one of its rows (`hoglint/ledger/couplings.py`). A new cycle row passes as a move only when each of its witnesses, mapped back through git's module renames, was such an edge at the base, at least as often. Otherwise it is code growth: `compare` lists it under "code growth (fails)" and exits 1.
+- A product renamed whole keeps its reported cycle: its edges were reported under the old names, so the new rows land under "admitted moves (review)".
+- The architect's reading, named for the owner: "the same pair after the rename mapping" is read edge by edge. A module that leaves a package on a reported cycle with a third package, and lands in another package, carries reported edges with it. The new pair is admitted, listed for review.
+- No config key, switch or level. The summary format is unchanged; a cycle rule's couplings only hold fewer entries.
+- Where it applies: `check` at once. `compare` reads the couplings from the base engine's scans, so against a base that pins an engine it applies once that pin holds this change (or with `--base-engine current`).
+- Considered and rejected: rows instead of edges for every rule (D135's considered option; the owner keeps D135 for the other rules); matching the pair by name only, which never admits a renamed product's cycle; a note per rule in `compare`'s output, which would need each rule's primitive in the summary.
+- Model repository cases `CY05` (the move above, in small) and `CY06` (a renamed product on a reported cycle).

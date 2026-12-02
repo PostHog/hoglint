@@ -215,7 +215,7 @@ Some words have two meanings; the entry names both.
   The part of the identity that growth is judged on, against the merge base.
 - **Attribution, move admission, export admission** (`hoglint/ledger/growth.py`).
   Attribution runs the base engine and policy on head code to tell growth from code from growth from a rule change.
-  Move admission lets a move pass only when the same couplings existed before, with the same counts; an edge rule's couplings are the edges of its rows, so a coupling the rule did not report at the base admits nothing.
+  Move admission lets a move pass only when the same couplings existed before, with the same counts. A rule's couplings are the edges its kinds and contexts read, reported or not (D135); a cycle rule's are only the edges of the pairs its rows report, so a cycle the base did not report admits nothing (D151).
   Export admission lets growth of a rule with `offered = true` pass, for review, when none of the grown lines' witnesses sits in a file the change touches: an export the change adds made old couplings findings.
 - **Offer** (`src/link/rules/offers.rs`; `Words.offer`; rule key `offered`).
   The export name that hands a row's origin object to the row's source: `products.billing.facade.charge` for an import of `products.billing.logic.charge`.
