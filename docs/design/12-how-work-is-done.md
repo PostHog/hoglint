@@ -33,7 +33,7 @@ The architect reruns repros, writes its own delta scripts, and does not take a b
   Several were rejected after reading the code.
 
 **The model repository** (architect, D106, Nov 12, on the owner's idea).
-`tests/model_repo/` is a miniature of the PostHog monorepo's layout with one invented example per case, checked with the real preset in the native engine inside the test suite.
+`tests/model_repo/` is a miniature of the PostHog monorepo's layout with one invented example per case, checked with its own root config and preset (`tools/hoglint/presets/posthog.toml` in the tree, test data written like PostHog's, D142) in the native engine inside the test suite.
 - **What it is for:** the small question behind most real-size runs, "does this kind of code still give this verdict?", answered in about a second.
   Each case has a finding and a clean neighbor.
   `CASES.md` lists the cases; `expected.toml` is the reviewed result, every row tied to a case; `tables.toml` holds the row count and a digest of each of the ten tables, so a row that moves in any table is seen; `messages.toml` holds every message and reason, so a wording that moves is named; `test_explain.py` holds what `explain` says to the run it explains (each label to the evaluator's value, each judged edge's truths to the rows), and `explained.txt` keeps its wording for a few modules and edges the cases name.
@@ -64,7 +64,7 @@ Each tree runs with a model of the product in the slot, with `int`, with a name 
 **`bin/prove`** (architect, Nov 13).
 One command runs the mechanical checks side by side and prints one verdict table: per check, passed or failed, one line, its seconds, and a log file.
 - **Always:** the build; the model repository (its rows and its stored tables); pytest with the native engine required (the known failures named); `cargo test`; clippy; `cargo fmt`; ruff check and format; `ty` against its baseline count; determinism on the model repository (three hash seeds times one and four threads); the store modes on the model repository (memo off, answers off, trace on, fill, warm), each against a cold dump.
-- **At real size, by argument:** `--real <snapshot>` (repeatable) with `--base <rev>` builds the base into its own target directory, dumps both in the native engine on a copy of each snapshot laid with each side's preset, and prints per rule the findings and incomplete items that came and went, edges by kind, and the products that gain or lose a level; the moved rows go to files. `--replay <sample>` runs the replay sample in today mode and as the certificate.
+- **At real size, by argument:** `--real <snapshot>` (repeatable) with `--base <rev>` builds the base into its own target directory, dumps both in the native engine on a copy of each snapshot read with its own root config and preset (`--lay PATH=FILE` lays files over it, D142), and prints per rule the findings and incomplete items that came and went, edges by kind, and the products that gain or lose a level; the moved rows go to files. `--replay <sample>` runs the replay sample in today mode and as the certificate.
 - **Private by construction:** each run has its own work directory, a private copy of the native module, and a private cache per check. Snapshots and samples are copied, never changed. Paths of snapshots, the sample, the Python for real-size runs and the base's target directory come by argument or environment variable.
 - **What it is not:** real size is a measurement read by the architect, not a correctness proof; correctness lives in the small trees.
 

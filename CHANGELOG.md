@@ -4,6 +4,20 @@
 
 **Evidence stamp.** `hoglint watched` adds `head` (the checkout's `git rev-parse HEAD`, null without git), `dirty` (a tracked scanned file differs from `head`; untracked files never count) and `inputs` (a digest of the scanned files' contents and the policy). The format stays 2.
 
+**Facts live in the root config; a preset holds policy only.** The config check now refuses a
+section in the wrong file. `[discovery]`, a pack's section such as `[django]`, `[registries]`,
+`[providers]`, `[ledger]`, `[engine]` and `[outputs]` say what the repo is and must sit in the root
+`hoglint.toml`; in a preset or a pack's file they are a config error that names the section and the
+file. To fix it, move each such section from the preset into the root config. Where the root
+config patched a list the preset set (`reference_names = { add = [...] }`), write the whole list
+there instead. A base commit's config is still read as it was.
+
+**One home per policy key.** A rule, field, zone, level, condition or other policy key defined in
+both the root config and a preset of the repo, or in two presets, is a config error, also with
+`replace = true` or a list patch. Keep one definition. `replace = true` and list patches still
+override what a pack ships. `[[assign]]` entries and `[vocabulary]` lists still merge from every
+file.
+
 **`[locks]` is gone; the locks are rules and ledger records.** A config that still has `[locks]`
 fails and says what replaced it. Lock A is the PostHog preset's rule `facade-bypass` and lock D is
 `core-internals`; both block, with their existing debt in the ledger, so a new coupling is ordinary
