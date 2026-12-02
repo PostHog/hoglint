@@ -143,12 +143,30 @@ def test_facts_and_policy_live_in_one_root_config(tmp_path: Path) -> None:
             "[conditions]\nreplace = true\ncrossing = 'src.tier != dst.tier'\n",
             "conditions.crossing",
         ),
+        # `replace` is the merge directive only at the top of a plain table; here it names a rule
+        (
+            "[rules.replace]\nprimitive = 'edge'\nledger = false\n",
+            "[rules.replace]\nreplace = true\nprimitive = 'edge'\nledger = false\n",
+            "rules.replace",
+        ),
     ],
 )
 def test_a_policy_key_has_one_home_in_the_repo_files(tmp_path: Path, preset: str, root: str, key: str) -> None:
     with pytest.raises(ConfigError) as error:
         config_from(tmp_path, BASE + root, {"preset.toml": PRESET + preset})
     assert f"{key}: defined in preset.toml and again in hoglint.toml; {ONE_HOME}" in str(error.value)
+
+
+def test_a_table_replacement_may_erase_only_what_a_pack_ships(tmp_path: Path) -> None:
+    owned = PRESET + "[fields.owners]\ntype = 'set'\n\n[roles]\nowner = 'owners'\n"
+    root = "[roles]\nreplace = true\ngroup = 'package'\n"
+    with pytest.raises(ConfigError) as error:
+        config_from(tmp_path / "own", BASE + root, {"preset.toml": owned})
+    erased = f"roles.owner: defined in preset.toml and erased by `replace = true` in hoglint.toml; {ONE_HOME}"
+    assert erased in str(error.value)
+    config = config_from(tmp_path / "shipped", FROM_PACK + root, {SHIPPED: owned})
+    assert config.roles.owner == ""
+    assert config.roles.group == "package"
 
 
 def test_a_policy_key_has_one_home_across_two_presets(tmp_path: Path) -> None:

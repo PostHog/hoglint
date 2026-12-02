@@ -589,6 +589,17 @@ class SchemaBuilder:
         if not self.historical:
             self.check_placement(pack_sections)
 
+    def check_erased(self, homes: dict[str, list[str]], section: str, table: dict[str, Any], label: str) -> None:
+        """A whole-table replacement clears every key set before it. A key an earlier repo file
+        set and this table leaves out would vanish without a word, so it is refused; a key this
+        table sets again is reported as a second definition."""
+        for key, labels in homes.items():
+            name = key.removeprefix(f"{section}.")
+            if name != key and name not in table:
+                self.problems.append(
+                    f"{key}: defined in {labels[0]} and erased by `replace = true` in {label}; {ONE_HOME}  [{label}]"
+                )
+
     def check_placement(self, pack_sections: tuple[str, ...]) -> None:
         """A fact section only in the root config; a policy key in one of the repo's own files,
         though a key a pack ships may be replaced or patched there (D144). A base commit's config
@@ -607,8 +618,13 @@ class SchemaBuilder:
                     continue
                 if SECTION_PLACES.get(section) != POLICY or not isinstance(value, dict):
                     continue
+                # Only a plain table (`[roles]`, `[conditions]`) reads `replace` at its top as the
+                # merge directive; in a section of named entries it is a name like any other.
+                plain_table = section not in NAMED_SECTIONS and section != "zones"
+                if plain_table and value.get("replace") is True:
+                    self.check_erased(homes, section, value, label)
                 for name in value:
-                    if name != "replace":
+                    if not (plain_table and name == "replace"):
                         homes.setdefault(f"{section}.{name}", []).append(label)
         for key, labels in homes.items():
             if len(labels) > 1:

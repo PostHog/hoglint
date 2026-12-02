@@ -18,6 +18,7 @@
 - A preset says what is enforced: `[vocabulary]`, `[fields]`, `[kinds]`, `[shapes]`, `[exports]`, `[[assign]]`, `[zones]`, `[identities]`, `[conditions]`, `[roles]`, `[rules]` and `[levels]`.
   Policy may also sit in the root config, so a one-file config works.
 - A policy key has one home in the repo's own files: the same rule, field, zone, level, condition or role key in the root config and a repo preset (or in two presets) is an error, `replace = true` and list patches included.
+  A whole-table `replace = true` (`[roles]`, `[conditions]`) that would erase a key a repo file set before it is the same error; a named entry called `replace` (`[rules.replace]`) is a key like any other.
   Over a file a pack ships, `replace = true` and list patches stay allowed.
   `[[assign]]` (no names, applied in order) and `[vocabulary]` (unions) merge by design and are exempt.
 - The schema holds the tag of each section in one table (`SECTION_PLACES` in `hoglint/config/schema.py`); a pack's section is a fact by being a pack's section.
