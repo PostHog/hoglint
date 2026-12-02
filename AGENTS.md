@@ -81,6 +81,7 @@ bin/prove                                   # all of the above side by side, plu
 - `clippy` needs `--workspace`, or it never lints the binding crate.
 - Both crates take their lints from `[workspace.lints]` in the root `Cargo.toml`: clippy `pedantic` with a few named allows, plus restriction lints.
   A lint exception in code is an `#[expect]` with a `reason`.
+- `rustfmt.toml` pins `style_edition = "2024"`, so an editor's bare `rustfmt` formats like `cargo fmt`.
 - The PostHog owners provider imports a package that only the PostHog monorepo has, so two of its tests fail in this repo's environment.
   Add no other failure.
 - Parity dumps and build directories are large.

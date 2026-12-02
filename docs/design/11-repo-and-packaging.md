@@ -37,6 +37,7 @@
 - The toolchain is pinned by `rust-toolchain.toml`.
   Older cargo versions are too old for the ruff crates Hoglint uses.
 - Rust lints are one `[workspace.lints]` table for both crates (Dec 2): clippy `pedantic` with a few named allows, plus restriction lints; a lint exception in code is an `#[expect]` with a `reason`.
+- `rustfmt.toml` pins the 2024 style edition. `imports_granularity` and `group_imports` are nightly-only, so stable rustfmt ignores them and they are left out.
 
 ## Why
 
