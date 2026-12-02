@@ -12,6 +12,18 @@
 - `hoglint.ledger`: generated debt.
   Growth from code fails.
 
+**Facts in the root config, policy in a preset; one home per policy key** (owner, Dec 2; D144).
+- The root `hoglint.toml` says what the repo is: `[discovery]`, a pack's section (`[django]` with its hooks, `[posthog]`), `[registries]`, `[providers]`, `[ledger]`, `[engine]` and `[outputs]`.
+  A fact section in a preset or a pack's file is a config error that names the section and the file and says to move it to the root config.
+- A preset says what is enforced: `[vocabulary]`, `[fields]`, `[kinds]`, `[shapes]`, `[exports]`, `[[assign]]`, `[zones]`, `[identities]`, `[conditions]`, `[roles]`, `[rules]` and `[levels]`.
+  Policy may also sit in the root config, so a one-file config works.
+- A policy key has one home in the repo's own files: the same rule, field, zone, level, condition or role key in the root config and a repo preset (or in two presets) is an error, `replace = true` and list patches included.
+  A whole-table `replace = true` (`[roles]`, `[conditions]`) that would erase a key a repo file set before it is the same error; a named entry called `replace` (`[rules.replace]`) is a key like any other.
+  Over a file a pack ships, `replace = true` and list patches stay allowed.
+  `[[assign]]` (no names, applied in order) and `[vocabulary]` (unions) merge by design and are exempt.
+- The schema holds the tag of each section in one table (`SECTION_PLACES` in `hoglint/config/schema.py`); a pack's section is a fact by being a pack's section.
+- A base commit's config is read as it was, with no placement check.
+
 **All hand-written policy goes through code-owner review.**
 The generated ledger stays open, guarded by the growth check (agreed by exclusion, confirmed by the owner on Nov 9).
 This replaced the Nov 5 idea that `hoglint.toml` edits are neutral.
@@ -125,6 +137,8 @@ A reader reads protocols 6 and 7 too, with no removal scan.
 - Module identity: spike D measured scope identity at 1.17x the lines, with no gain in precision on 34 replayed commit pairs.
 - Attribution: the spike D replay separated code growth from rule growth.
 - Per-identity lines and equality: a count cannot see a swap, and it has no line that can go stale.
+- Facts in the root config (owner, Dec 2): a preset is shared policy, so a fact in it describes a repo the preset does not know, and a copy of a preset that holds facts looks like a second source of policy.
+  One home per policy key: a key overridden in another of the repo's files misleads a reader of the file that defines it.
 
 ## Considered and rejected
 
@@ -152,6 +166,9 @@ A reader reads protocols 6 and 7 too, with no removal scan.
 | Automatic deletion of stale records, or `--drop-removed` | A symbol deleted in one change and restored in the next would lose its protection | Codex review, Dec 1 | not published |
 | A new package inherits through any renamed file | Move one crossing-free file out of a dirty product, then add crossings in the new package | Codex review, Dec 1 | not published |
 | A shadow period before the locks block | The owner's direction: the gate is a full replay instead | Owner, Dec 1 | not published |
+| Overrides (`replace = true`, list patches) between the root config and a repo preset | Two homes for one key; a reader of the preset is misled about what is enforced | Architect, under the owner's D144, Dec 2 | `docs/history/decision-log-3.md` |
+| A warning for a fact section in a preset | The owner asked the config check to refuse it | Owner, Dec 2 (D144) | `docs/history/decision-log-3.md` |
+| A duplicate rule for `[[assign]]` on an equal `match` | Assignments apply in order by design; a root config may add one over the preset's | Architect, Dec 2 (D144) | `docs/history/decision-log-3.md` |
 | Block the change that adds an export until every old caller moves to it | Turns an export, a step forward, into work in other teams' files; the old couplings are not new | Architect, Dec 2 (D134) | not published |
 
 ## What would change the answer

@@ -154,7 +154,8 @@ def config_from(root: Path, text: str, extra: dict[str, str] | None = None) -> C
 
 
 SHAPES = Path(__file__).parent / "shapes"
-PRESET = Path(__file__).resolve().parents[2] / "presets" / "posthog.toml"
+# The model repository's preset: policy written like the PostHog monorepo's, as test data.
+PRESET = Path(__file__).resolve().parents[1] / "model_repo" / "repo" / "tools" / "hoglint" / "presets" / "posthog.toml"
 
 
 def without_tree_rules(preset: str) -> str:

@@ -24,6 +24,8 @@ Hoglint needs Python 3.14 or newer.
 
 Hoglint reads `hoglint.toml` at the root of the repo.
 The config can extend the built-in Django pack (`extends = ["hoglint:django"]`) and presets of your own.
+The root config says what the repo is: `[discovery]`, a pack's section such as `[django]`, `[registries]`, `[providers]`, `[ledger]`, `[engine]` and `[outputs]`.
+A preset holds policy only (fields, assignments, zones, exports, rules, levels and the like), and each policy key has one home among the repo's own files.
 `hoglint explain-config` prints the expanded config, with the source of each key.
 
 ## Commands

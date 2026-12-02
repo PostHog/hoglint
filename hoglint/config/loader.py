@@ -4,7 +4,8 @@ Merge rules:
 - `extends` loads packs (`hoglint:<name>`) and presets (repo-relative paths) first, in order.
 - A named entry (`[rules.x]`, `[fields.x]`, a zone, ...) defined twice is an error, unless the
   later one says `replace = true` (the whole entry is replaced) or holds only list patches
-  (`key = { add = [...] }` or `{ remove = [...] }`).
+  (`key = { add = [...] }` or `{ remove = [...] }`). The schema allows those only over a file a
+  pack ships: a policy key has one home in the repo's own files (D144).
 - A setting in a plain table (`[discovery]`, `[ledger]`, ...) set twice is an error unless the
   value is a list patch or the later table says `replace = true`.
 - `[[assign]]` entries append.
@@ -38,6 +39,10 @@ NAMED_SECTIONS = (
 APPEND_SECTIONS = ("assign",)
 UNION_SECTIONS = ("vocabulary",)
 ZONE_SETTINGS = ("within", "default")
+ONE_HOME = (
+    "a key has one home in the repo's own files, so keep one definition "
+    "(`replace = true` and list patches override only what a pack ships)"
+)
 
 
 def read_table(path: Path) -> dict[str, Any]:
@@ -66,6 +71,11 @@ class MergedConfig:
     provenance: dict[str, str] = field(default_factory=dict)
     files: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
+    # The root config's label, each file's own table, and the files a pack ships (under the packs
+    # directory): the schema reads them to check where each section lives (D144).
+    root: str = ""
+    tables: dict[str, dict[str, Any]] = field(default_factory=dict)
+    packaged: set[str] = field(default_factory=set)
 
     def note(self, key: str, source: str, patched: bool = False) -> None:
         if patched and key in self.provenance:
@@ -82,8 +92,8 @@ class ConfigLoader:
         self.packs_dir = packs_dir
 
     def load(self, root_file: Path) -> MergedConfig:
-        merged = MergedConfig()
-        self.load_into(merged, root_file, self.label(root_file), stack=())
+        merged = MergedConfig(root=self.label(root_file))
+        self.load_into(merged, root_file, merged.root, stack=())
         if merged.problems:
             raise ConfigError(merged.problems)
         return merged
@@ -129,6 +139,9 @@ class ConfigLoader:
                 merged, located, self.label(located) if not entry.startswith(PACK_PREFIX) else entry, (*stack, label)
             )
         merged.files.append(label)
+        merged.tables[label] = raw
+        if path.resolve().is_relative_to(self.packs_dir.resolve()):
+            merged.packaged.add(label)
         Merger(merged, label).merge(raw)
 
 
@@ -206,9 +219,18 @@ class Merger:
                 else:
                     self.fail(f"`{section}.{name}` must be a table")
                     continue
-            self.merge_entry(f"{section}.{name}", target, name, entry)
+            self.merge_entry(section, target, name, entry)
 
-    def merge_entry(self, key: str, target: dict[str, Any], name: str, entry: dict[str, Any]) -> None:
+    def shipped(self, section: str, name: str) -> bool:
+        """Whether a file a pack ships defines `[section.name]`."""
+        for label in self.merged.packaged:
+            table = self.merged.tables[label].get(section)
+            if isinstance(table, dict) and name in table:
+                return True
+        return False
+
+    def merge_entry(self, section: str, target: dict[str, Any], name: str, entry: dict[str, Any]) -> None:
+        key = f"{section}.{name}"
         entry = dict(entry)
         replace = entry.pop("replace", False) is True
         if name not in target:
@@ -232,6 +254,9 @@ class Merger:
             self.apply_patches(key, target[name], entry)
             return
         first = self.merged.provenance.get(key, "?")
+        if not self.shipped(section, name):
+            self.fail(f"`{key}` is already defined in {first}; {ONE_HOME}")
+            return
         self.fail(
             f"`{key}` is already defined in {first}; set `replace = true` to replace it, "
             "or patch lists with `{ add = [...] }` / `{ remove = [...] }`"
@@ -296,4 +321,4 @@ class Merger:
             if not isinstance(entry, dict):
                 self.fail(f"`zones.{name}` must be a table")
                 continue
-            self.merge_entry(f"zones.{name}", target, name, entry)
+            self.merge_entry("zones", target, name, entry)

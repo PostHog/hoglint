@@ -30,9 +30,10 @@ EXPECTED = HERE / "expected.toml"
 TABLES = HERE / "tables.toml"
 MESSAGES = HERE / "messages.toml"
 CASES = HERE / "CASES.md"
-PRESET = HERE.parents[1] / "presets" / "posthog.toml"
-# Where the tree's root config finds the preset, as in the monorepo.
+# Where the tree's root config finds its preset, as in the monorepo: the model repository's own
+# preset, test data written like the monorepo's (D144).
 PRESET_IN_TREE = Path("tools/hoglint/presets/posthog.toml")
+PRESET = TREE / PRESET_IN_TREE
 UNTIED = "?"
 # A case id as the catalog writes it: two letters and two digits, as code.
 CASE_ID = re.compile(r"`[A-Z]{2}[0-9]{2}`")
@@ -122,12 +123,8 @@ class Result:
 
 
 def copy_tree(repo: Path) -> None:
-    """A copy of the tree at `repo`, with the real preset where the tree's root config finds it,
-    staged in a new git repo."""
+    """A copy of the tree at `repo`, its preset included, staged in a new git repo."""
     shutil.copytree(TREE, repo)
-    preset = repo / PRESET_IN_TREE
-    preset.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy(PRESET, preset)
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
 

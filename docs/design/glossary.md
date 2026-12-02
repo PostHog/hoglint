@@ -59,9 +59,12 @@ Some words have two meanings; the entry names both.
   A producer that fails makes the rules that need its edges incomplete.
 - **Pack** (a directory of `hoglint/packs/` with its `pack.toml`, and `src/link/packs/`; loaded only by `extends`, such as `"hoglint:django"` or `"hoglint:posthog"`; set up in a table such as `[django]`).
   A set of producers that add one framework's or one repo's meaning to the graph, such as Django models, signals and settings, or PostHog's `drives`.
-- **Preset** (a repo-relative path in `extends`, such as `presets/posthog.toml`).
-  A reusable policy file.
+- **Preset** (a repo-relative path in `extends`, such as `tools/hoglint/presets/posthog.toml` in the PostHog monorepo).
+  A reusable policy file: it holds policy sections only.
   The code it needs is a pack, which the root config extends next to it.
+- **Fact section, policy section** (`SECTION_PLACES` in `hoglint/config/schema.py`).
+  A fact section says what the repo is (`[discovery]`, a pack's section such as `[django]`, `[registries]`, `[providers]`, `[ledger]`, `[engine]`, `[outputs]`) and lives in the root config alone.
+  A policy section says what is enforced and lives in the root config or a preset, each key in one of the repo's files (D144).
 - **Core** (two meanings).
   In Hoglint, core is the part that names no framework or company: core producers, core shapes, core edge kinds.
   In the PostHog preset, "core" is also a value of the `tier` field: the monorepo's shared packages, as in "a class core defines".

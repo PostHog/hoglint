@@ -123,7 +123,8 @@ def unclaimed(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[Path, 
     with pytest.MonkeyPatch.context() as patch, stub_site():
         patch.setenv("XDG_CACHE_HOME", str(root / "cache"))
         copy_tree(repo)
-        (repo / PRESET_IN_TREE).write_text(derive_unclaimed(PRESET.read_text()) + REGISTRY)
+        (repo / PRESET_IN_TREE).write_text(derive_unclaimed(PRESET.read_text()))
+        (repo / "hoglint.toml").write_text((repo / "hoglint.toml").read_text() + REGISTRY)
         for path, text in FILES.items():
             (repo / path).parent.mkdir(parents=True, exist_ok=True)
             (repo / path).write_text(text)

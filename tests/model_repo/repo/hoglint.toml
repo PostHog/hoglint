@@ -1,4 +1,6 @@
-# The model repository's root config: the monorepo's root config without the owners provider.
+# The model repository's root config: what the repo is (discovery, `[django]`, registries, the
+# ledger), written like the monorepo's root config without the owners provider. What is enforced
+# is in the preset it extends, the model repository's stand-in for the monorepo's preset (D144).
 schema = 1
 extends = ["hoglint:django", "hoglint:posthog", "tools/hoglint/presets/posthog.toml"]
 
@@ -8,9 +10,55 @@ first_party  = ["posthog", "ee", "common", "products", "tools", "services", "pac
 # Planted (case RY03): an excluded tree, as the monorepo excludes its eval trees.
 exclude      = ["docs/**", "products/*/evals/**"]
 external     = ["django", "rest_framework", "tokens"]
-# Planted (cases NS17 to NS19): a listed name that resolves and has no use, one that names nothing,
-# and one that names a re-export.
-reference_names = { add = ["posthog.models.scoping.team_scope", "django.db.transaction.atomik", "posthog.models.scoping_compat.unscoped"] }
+# These decorators make a dataclass: its fields are slots of the class's `__init__`. The house
+# `frozen` always makes it frozen; the others do when they pass `frozen=True`.
+dataclass_decorators        = ["dataclasses.dataclass", "posthog.dataclasses.frozen", "pydantic.dataclasses.dataclass"]
+frozen_dataclass_decorators = ["posthog.dataclasses.frozen"]
+# Limit 12: a registered Temporal item is read as itself when its outermost decorator is
+# Temporal's own `defn` and each decorator under it is one of these, in this form (`name()`: a
+# factory whose call is the decorator). The first-party wrappers' files are watched with the
+# item. Any other decorated item is unread.
+registering_decorators = ["temporalio.activity.defn", "temporalio.workflow.defn"]
+wrapper_decorators = [
+  "posthog.temporal.common.utils.close_db_connections",
+  "posthog.temporal.common.utils.asyncify",
+  "posthog.temporal.common.scoped.scoped_temporal()",
+  "products.replay_vision.backend.temporal.decorators.track_activity()",
+  "products.batch_exports.backend.temporal.utils.handle_non_retryable_errors()",
+  "products.wizard.backend.temporal.activities.errors.sanitize_activity_errors",
+  "products.warehouse_sources.backend.temporal.data_imports.util.with_internal_db_retries",
+  "products.signals.backend.trial.reports.trial_report_activity",
+  "posthoganalytics.scoped()",
+]
+# A pydantic model's annotated class attributes are its fields, as a dataclass's are.
+dataclass_bases             = ["pydantic.BaseModel", "pydantic.main.BaseModel"]
+# A string is a path edge only where the code holds a path: a patch target; the first argument of
+# a loader or of one of these, or an element of a list there; a value of a lazy map; any string of
+# a file that hands a computed value to one of those; anywhere in a settings module (the Django
+# pack names them from `[django] settings`). Elsewhere a string is text, also when it names a
+# module. These take a dotted path: an import or a run by name, a URL include, a team extension, a
+# Celery task sent by name, `python -m`, and the patch targets of `monkeypatch.setattr`,
+# `patch.dict`, `patch.multiple` and two local patch helpers.
+path_callees = [
+  "import_string", "include", "TeamExtensionDescriptor", "send_task", "subprocess.Popen", "subprocess.run",
+  "run_module", "importorskip", "register_assert_rewrite", "set_forkserver_preload",
+  "setattr", "patch.dict", "patch.multiple", "_patch", "mock_patch",
+]
+# Uses of these names are reference edges: facade-no-state reads where a facade opens a transaction
+# or leaves the team scope.
+# Planted (cases NS17 to NS19), after the first two: a listed name that resolves and has no use,
+# one that names nothing, and one that names a re-export.
+reference_names = [
+  "django.db.transaction.atomic", "posthog.models.scoping.unscoped",
+  "posthog.models.scoping.team_scope", "django.db.transaction.atomik", "posthog.models.scoping_compat.unscoped",
+]
+# Migration packages: their files get the `migration` context. `posthog/rbac/migrations` holds
+# frozen data migrations run by hand. ClickHouse (`posthog/clickhouse/migrations`) and async
+# migrations stay prod, labelled as history in the preset.
+migrations = [
+  "ee/migrations/**", "posthog/migrations/**", "posthog/session/migrations/**", "products/*/backend/migrations/**",
+  "posthog/rbac/migrations/**",
+]
 
 [django]
 settings            = ["posthog.settings", "posthog.settings.*", "ee.settings"]
@@ -29,6 +77,75 @@ hooks = [
 ]
 
 [posthog]
+
+# Registries: core finds product code by file convention.
+[registries.routes]
+loader    = "posthog.products.load_product_modules"
+module    = "products/{product}/backend/routes.py"
+attribute = "register_routes"
+lifecycle = "setup"
+
+[registries.data_freshness]
+loader    = "posthog.products.load_product_modules"
+module    = "products/{product}/backend/data_freshness.py"
+attribute = "DATA_SOURCES"
+lifecycle = "on-demand"
+
+[registries.scopes]
+loader    = "posthog.products.load_product_modules"
+module    = "products/{product}/backend/scopes.py"
+attribute = "SCOPE_DOCS"
+lifecycle = "on-demand"
+
+[registries.webhook_consumers]
+loader    = "posthog.products.load_product_modules"
+module    = "products/{product}/backend/webhook_consumers.py"
+attribute = "WEBHOOK_CONSUMERS"
+shape     = "abc:posthog.ingress.contracts.WebhookConsumer"
+lifecycle = "first-request"
+
+[registries.health_checks]
+loader    = "posthog.products.load_product_modules"
+module    = "products/{product}/backend/health_checks.py"
+attribute = "HEALTH_CHECKS"
+shape     = "abc:posthog.temporal.health_checks.framework.HealthCheckRegistration"
+lifecycle = "worker-start"
+
+# The Temporal worker, the scheduler and the log pipeline read each product's `TEMPORAL`
+# declaration: the workflows and activities it binds to task queues, its schedule reconcilers,
+# interceptors and log-source resolvers.
+[registries.temporal]
+loader    = "posthog.products.load_product_modules"
+module    = "products/{product}/backend/facade/temporal.py"
+attribute = "TEMPORAL"
+shape     = "abc:posthog.temporal.common.registration.TemporalRegistration"
+lifecycle = "worker-start"
+
+[registries.integration_usages]
+loader    = "posthog.products.load_product_modules"
+module    = "products/{product}/backend/integration_usages.py"
+attribute = "integration_usages"
+lifecycle = "on-demand"
+
+[registries.integration_hooks]
+loader    = "posthog.products.load_product_modules"
+module    = "products/{product}/backend/integration_hooks.py"
+attribute = "after_integration_saved"
+lifecycle = "on-demand"
+
+[registries.today_highlights]
+loader    = "posthog.products.load_product_modules"
+module    = "products/{product}/backend/facade/today_highlights.py"
+attribute = "HIGHLIGHT_SOURCES"
+lifecycle = "on-demand"
+
+# The admin console imports each installed app's `console` module by name when it first lists its
+# pages; the module registers its panels and tools on the `console` registry it imports.
+[registries.admin_console]
+loader    = "posthog.admin.console.registry.ConsoleRegistry.discover"
+module    = "products/{product}/backend/console.py"
+attribute = "console"
+lifecycle = "on-demand"
 
 [ledger]
 file       = "hoglint.ledger"

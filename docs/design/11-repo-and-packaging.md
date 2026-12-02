@@ -18,6 +18,10 @@
   It ships one abi3 wheel.
 - A consuming monorepo: its preset, the root `hoglint.toml` (which extends the packs it uses, such as `hoglint:posthog`), and the ledger and exceptions files.
   It pins the wheel and holds no Hoglint Python.
+  The root config holds the repo's facts and the preset its policy (D144).
+- The PostHog preset lives in the PostHog monorepo (`tools/hoglint/presets/posthog.toml`).
+  The copy that stayed here is the model repository's test data (`tests/model_repo/repo/tools/hoglint/presets/posthog.toml`), written like PostHog's and not PostHog's policy (owner, Dec 2; D144).
+  `bin/prove --real` reads each snapshot's own preset.
 
 **compare's base engine** (architect, Nov 17):
 - When the base commit pins another Hoglint version, `compare` installs that version without its dependencies (`[engine] install`, by default `uv pip install --no-deps --target`) into `engines/<version>` under the cache root.
@@ -63,8 +67,8 @@
   - `ty` reports a baseline of diagnostics on the whole tree; add none;
   - ruff's `src = ["src"]` is a workaround;
   - the PostHog owners provider imports a monorepo package, so two tests fail in the repo's own environment.
-- The PostHog preset still sits in this repo, to move to the monorepo (D15); the PostHog pack stays (owner, Nov 17).
+- Closed (D144, Dec 2): the PostHog preset lives in the monorepo; this repo keeps a copy only as the model repository's test data. The PostHog pack stays (owner, Nov 17).
 
 ## Sources
 
-`docs/history/decision-log.md` (D15); `docs/history/decision-log-2.md` (D32, "The PostHog pack's home"); `docs/history/decision-log-3.md` (D15 step 2, D68); `docs/research/adversarial-reviews.md`; not published (the history cleanup list, the build commands, the plan; "Every pack in the wheel", Nov 17).
+`docs/history/decision-log.md` (D15); `docs/history/decision-log-2.md` (D32, "The PostHog pack's home"); `docs/history/decision-log-3.md` (D15 step 2, D68, D144); `docs/research/adversarial-reviews.md`; not published (the history cleanup list, the build commands, the plan; "Every pack in the wheel", Nov 17).

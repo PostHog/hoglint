@@ -39,7 +39,7 @@ fn main() {
     let listing = root.join("engine-sources.txt");
     println!("cargo:rerun-if-changed={}", listing.display());
     // A directory entry makes cargo rerun this script when a file is added or removed in it.
-    for dir in ["src", "binding", "hoglint", "presets"] {
+    for dir in ["src", "binding", "hoglint"] {
         println!("cargo:rerun-if-changed={}", root.join(dir).display());
     }
     let list =
