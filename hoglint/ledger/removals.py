@@ -32,7 +32,7 @@ needed comeback is a reviewed exception, which must name every identity column o
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -66,10 +66,36 @@ def records_of(lines: Iterable[LineKey]) -> set[RecordKey]:
     return out
 
 
-def covers(used: str, recorded: str) -> bool:
-    """Whether a row that resolves to `used` uses the recorded object: the object itself, or a
-    module or package above it, through which the code reaches it."""
-    return used == recorded or recorded.startswith(used + ".")
+def prefixes(name: str) -> Iterator[str]:
+    """`name` and each dotted name above it, longest first."""
+    while name:
+        yield name
+        name = name.rpartition(".")[0]
+
+
+def covered(key: RecordKey, used: set[RecordKey]) -> bool:
+    """Whether a row with a key in `used` uses the coupling `key`: the same rule and package, and
+    the object itself or a module or package above it, through which the code reaches it."""
+    rule, package, origin = key
+    return any((rule, package, prefix) in used for prefix in prefixes(origin))
+
+
+class RecordIndex:
+    """Records by rule, package and each dotted prefix of their origin: the records a row's key
+    uses (`covered`) in one lookup per key, however many records there are."""
+
+    def __init__(self, records: Iterable[RecordKey]) -> None:
+        self.by_prefix: dict[RecordKey, list[RecordKey]] = {}
+        for record in records:
+            rule, package, origin = record
+            for prefix in prefixes(origin):
+                self.by_prefix.setdefault((rule, package, prefix), []).append(record)
+
+    def used(self, keys: Iterable[RecordKey]) -> set[RecordKey]:
+        out: set[RecordKey] = set()
+        for key in keys:
+            out.update(self.by_prefix.get(key, ()))
+        return out
 
 
 @dataclass(frozen=True, slots=True)
@@ -388,30 +414,16 @@ class RemovalCheck:
     def back_identity(self, row: RemovalRow) -> tuple[str, tuple[str, ...]]:
         return row.rule, tuple(self.translation.renames.back(value) for value in row.identity)
 
-    @staticmethod
-    def used(records: set[RecordKey], keys: Iterable[RecordKey]) -> set[RecordKey]:
-        """The records that rows with `keys` use: same rule and package, an origin that covers it."""
-        by_place: dict[tuple[str, str], list[str]] = {}
-        for rule, package, origin in records:
-            by_place.setdefault((rule, package), []).append(origin)
-        out: set[RecordKey] = set()
-        for rule, package, used in keys:
-            for recorded in by_place.get((rule, package), ()):
-                if covers(used, recorded):
-                    out.add((rule, package, recorded))
-        return out
-
     def comebacks(self) -> list[RemovalHit]:
         """A head row that uses a base record, where no base row uses it. A coupling the base
         already uses came back in an earlier change, so a later change does not block on it again.
         The head ledger is not read, so a change cannot drop a record and bring the coupling back."""
-        in_use = self.used(self.base_records, (key for row in self.before.rows for key in row.keys()))
-        waiting = self.base_records - in_use
+        in_use = RecordIndex(self.base_records).used(key for row in self.before.rows for key in row.keys())
+        waiting = RecordIndex(self.base_records - in_use)
         out = []
         seen: set[tuple[str, tuple[str, ...]]] = set()
         for row in self.head_rows:
-            back = [self.translation.back(key) for key in row.keys()]
-            hit = sorted(self.used(waiting, back))
+            hit = sorted(waiting.used(self.translation.back(key) for key in row.keys()))
             if not hit or (row.rule, row.identity) in seen:
                 continue
             seen.add((row.rule, row.identity))
@@ -428,11 +440,11 @@ class RemovalCheck:
     def added_records_in_use(self) -> list[RemovalHit]:
         """A head row that uses a record the head ledger holds and the base ledger does not: two
         changes that each pass alone, one removing the last use and one adding a use, merged."""
-        added = self.head_records - {self.translation.forward(key) for key in self.base_records}
+        added = RecordIndex(self.head_records - {self.translation.forward(key) for key in self.base_records})
         out = []
         seen: set[tuple[str, tuple[str, ...]]] = set()
         for row in self.head_rows:
-            hit = sorted(self.used(added, row.keys()))
+            hit = sorted(added.used(row.keys()))
             if not hit or (row.rule, row.identity) in seen:
                 continue
             seen.add((row.rule, row.identity))
@@ -473,15 +485,13 @@ class RemovalCheck:
 
     def expected_records(self) -> set[RecordKey]:
         """The records the head ledger must hold, in head names: every base record, and every
-        coupling of a base row that no head row has, renames translated first."""
+        coupling of a base row that no head row uses, renames translated first. A head row uses a
+        coupling as a comeback does (`covered`): an import of the object's module still uses it."""
         head_keys = {self.translation.back(key) for row in self.after.rows for key in row.keys()}
-        present = {self.translation.back(("", *pair))[1:] for pair in self.after.present}
-        gone = {
-            key
-            for row in self.before.rows
-            for key in row.keys()
-            if key not in head_keys and (key[1], key[2]) not in present
-        }
+        head_keys.update(
+            (rule, *self.translation.back(("", *pair))[1:]) for rule in self.after.rules for pair in self.after.present
+        )
+        gone = {key for row in self.before.rows for key in row.keys() if not covered(key, head_keys)}
         return {self.translation.forward(key) for key in self.base_records | gone}
 
 

@@ -165,6 +165,24 @@ def test_a_renamed_use_mints_no_record_that_blocks_itself() -> None:
     assert check(before, after, renames=renames).result().failed is False
 
 
+TOOLS = "products.billing.tools"
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        pytest.param(scan([Use("products.alerts.use", origin=TOOLS, symbol=TOOLS)]), id="module import"),
+        pytest.param(scan([], ALERTS, present={("alerts", TOOLS)}), id="module import an export offers"),
+    ],
+)
+def test_a_module_import_that_still_reaches_the_object_owes_no_record(after: RemovalScan) -> None:
+    # `from products.billing.tools import helper` becomes `from products.billing import tools`. The
+    # module covers the object, as a comeback reads it, so a record here would block its own code.
+    found = check(scan([Use("products.alerts.use", origin=f"{TOOLS}.helper")]), after)
+    assert found.expected_records() == set()
+    assert not found.result().failed
+
+
 def test_a_coupling_an_export_now_offers_leaves_no_record() -> None:
     # The change adds an export of `secret`: the row leaves public-surface for facade-bypass. The
     # coupling did not go away, so no record is owed.
