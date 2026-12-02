@@ -1,8 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.3.1
 
-**Evidence stamp.** `hoglint watched` adds `head` (the checkout's `git rev-parse HEAD`, null without git), `dirty` (a tracked scanned file differs from `head`; untracked files never count) and `inputs` (a digest of the scanned files' contents and the policy). The format stays 2.
+**`[locks]` is gone; the locks are rules and ledger records.** A config that still has `[locks]`
+fails and says what replaced it. Lock A is the PostHog preset's rule `facade-bypass` and lock D is
+`core-internals`; both block, with their existing debt in the ledger, so a new coupling is ordinary
+growth. Locks B and C are now `removals = true` on a rule with `ledger = false`, which PostHog's
+`public-surface` uses. The hook, `check` and `compare` print no lock sections any more: a blocked
+coupling is a finding of its rule, and removal records and clean packages get their own sections. A
+change that loosens policy is not judged under the base policy: the code-owner review of the
+policy files is that gate. A base commit whose config still has `[locks]` is read without it, so
+`compare` against a 0.3.0 base works. Write the ledger once after the upgrade
+(`hoglint check --write-ledger --record-growth`) to record the debt of the blocking rules.
 
 **Facts live in the root config; a preset holds policy only.** The config check now refuses a
 section in the wrong file. `[discovery]`, a pack's section such as `[django]`, `[registries]`,
@@ -14,34 +23,10 @@ there instead. A base commit's config is still read as it was.
 
 **One home per policy key.** A rule, field, zone, level, condition or other policy key defined in
 both the root config and a preset of the repo, or in two presets, is a config error, also with
-`replace = true` or a list patch. Keep one definition. `replace = true` and list patches still
-override what a pack ships. `[[assign]]` entries and `[vocabulary]` lists still merge from every
-file.
-
-**`[locks]` is gone; the locks are rules and ledger records.** A config that still has `[locks]`
-fails and says what replaced it. Lock A is the PostHog preset's rule `facade-bypass` and lock D is
-`core-internals`; both block, with their existing debt in the ledger, so a new coupling is ordinary
-growth. Locks B and C are now `removals = true` on a rule with `ledger = false`, which PostHog's
-`public-surface` uses. A change that loosens policy is not judged under the base policy: the
-code-owner review of the policy files is that gate. Write the ledger once after the upgrade
-(`hoglint check --write-ledger --record-growth`) to record the debt of the two blocking rules.
-
-**`facade-bypass`.** A use of an object that its own package's export hands to the source, named
-through any other module (the package's internals, a core re-export, another product's facade),
-is a finding, judged at the object's origin. The message names the export to import from. Every
-new bypass counts as growth, so removing one does not pay for another. Adding an export makes the
-old imports of that object findings; growth lets those through for review when the change does
-not touch their files.
-
-**`core-internals` blocks.** Core naming a product object that the product's export does not hand
-to it is now a blocking, ledgered finding, core tests included. A test's patch target stays out,
-but a test that loads a product module by a dotted path counts. A test's coupling no longer pays
-for a new one in production code. An object the export does hand out belongs to `facade-bypass`.
-
-**`offered` rule key.** An entrypoint rule with `offered = true` keeps only the rows whose object
-an export of the object's own package hands to the source; `offered = false` keeps only the
-others. An export now offers objects its package owns outside its directory too. `explain edge:`
-prints each row's offer.
+`replace = true` or a list patch. A whole-table `replace = true` (in `[roles]` or `[conditions]`)
+that would drop a key another file of the repo sets is the same error. Keep one definition.
+`replace = true` and list patches still override what a pack ships. `[[assign]]` entries and
+`[vocabulary]` lists still merge from every file.
 
 **Removal records key on the coupling.** A record is now `removed:<rule> <package> <object>`: the
 source package and the object the code resolves to, so an alias, a re-export, a dotted path or an
@@ -49,6 +34,64 @@ import of the object's module brings no removed coupling back unseen. A record t
 while the code still uses its coupling fails. The base ledger is read where the base config puts
 it. An exception of a rule with removal records must name every identity column. Records written
 by 0.3.0 are not read.
+
+**`facade-bypass`.** A use of an object that its own package's export hands to the source, named
+through any other module (the package's internals, a core re-export, another product's facade),
+is a finding, judged at the object's origin. The message names the export to import from. Every
+new bypass counts as growth, so removing one does not pay for another. Adding an export makes the
+old imports of that object findings; growth lets those through for review when the change does
+not touch their files. A dotted path in a test is not judged. A cross-package import that resolves
+to nothing is a finding here too, next to its `public-surface` or `core-internals` row.
+
+**`core-internals` blocks.** Core naming a product object that the product's export does not hand
+to it is now a blocking, ledgered finding, core tests included. A dotted path in a test (a patch
+target, a constant that holds one, a test's data) stays out; a test's imports and references
+count. A test's coupling no longer pays for a new one in production code. An object the export
+does hand out belongs to `facade-bypass`.
+
+**`unjudged-imports`.** The PostHog preset's new rule, blocking and ledgered: code outside
+migrations and not labelled history may not import a migration module, a module labelled history,
+or a file that `[discovery] exclude` holds. No rule judges what those modules import, so a helper
+there could hand any product's internals to the code that imports it. Migrations and history may
+import each other. Tests are judged, except a dotted path in a test. An unresolved import is an
+unknown row. The fix is to move the shared code into a module the rules judge and import it from
+there.
+
+**`offered` rule key.** An entrypoint rule with `offered = true` keeps only the rows whose object
+an export of the object's own package hands to the source; `offered = false` keeps only the
+others. A row whose import resolves to nothing stays on both sides, for `on_unresolved` to judge.
+An export now offers objects its package owns outside its directory too. `[roles] group` must name
+a module field; a symbol field is a config error. `explain edge:` prints each row's offer.
+
+**`excluded` and `module_context` endpoint fields.** A rule can now ask where an import lands in
+terms of what the rules skip. `excluded` is true when `[discovery] exclude` holds the module's
+file; names still resolve through such a file and no edge starts there. `module_context` is where
+the module's own code runs (`test`, `migration` or `prod`, with `type_only` for a stub), from its
+path and `[discovery] tests` and `migrations`; `context` stays the edge's. No built-in rule reads
+them, so a config that excludes files needs a rule such as `unjudged-imports` to judge imports
+into them.
+
+**Imports are read past what they name, for every rule.** Some import forms reached first-party
+code with no edge, so no rule saw them. Each is now an edge of an existing kind, with no rule or
+config change. An attribute chain through a module alias that reaches a submodule of a parent
+package, or a name the module re-exports, is a `reference` edge; a literal
+`getattr(alias, "name")` reads as `alias.name`. `importlib.import_module("m").f` and
+`getattr(importlib.import_module("m"), "f")` are a `dotted-path` edge to `m.f`, also through an
+aliased loader. A star import of a first-party module is one `import` edge per name it binds, in
+every module; a source whose names cannot be read is one unresolved edge to `<source>.*`. The
+Django pack follows `import_string(settings.X)` and `importlib.import_module(settings.X)` to the
+string the settings modules bind `X` to, when they bind it exactly once to one literal (or to
+Django's default when none binds it); any other setting is an unresolved `dotted-path` edge. Expect
+more rows and unknowns after the upgrade: the code was already there, the reader now sees it. The
+new fact kind `binds` counts the bindings of each module-level name, so the fact cache extracts
+every file again on the first run.
+
+**Evidence stamp.** `hoglint watched` adds `head` (the checkout's `git rev-parse HEAD`), `dirty` (a
+tracked scanned file differs from `head`, staged or not; untracked files never count) and `inputs`
+(a sha256 digest of the bytes of every scanned file and the policy), so a consumer can tell which
+checkout a document came from and whether the tree has moved. Without git, `head` and `dirty` are
+null. A scanned file that cannot be read makes `inputs` null, is named in `problems` and sets
+`complete` to false. The format stays 2.
 
 **Summary protocol 8.** The stored summary drops the lock rows and keeps what removal records and
 clean packages read. The reader still reads protocols 6 and 7.
