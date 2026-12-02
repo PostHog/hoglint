@@ -2555,31 +2555,31 @@ identity = ["products.legacy.backend.management.commands.sync_widgets", "product
 # unjudged-imports
 
 [[row]]
-case = "RL02"
+case = "RY02"
 rule = "unjudged-imports"
 verdict = "finding"
 identity = ["posthog.api.relay_totals", "posthog.clickhouse.migrations.helpers"]
 
 [[row]]
-case = "RL02"
+case = "RY02"
 rule = "unjudged-imports"
 verdict = "finding"
 identity = ["posthog.api.relay_totals", "posthog.migrations._widget_totals"]
 
 [[row]]
-case = "RL03"
+case = "RY03"
 rule = "unjudged-imports"
 verdict = "finding"
 identity = ["products.racks.backend.lab_use", "products.racks.evals.bridge"]
 
 [[row]]
-case = "RL03"
+case = "RY03"
 rule = "unjudged-imports"
 verdict = "finding"
 identity = ["products.racks.backend.tests.test_runner", "products.racks.evals.runner"]
 
 [[row]]
-case = "RL01"
+case = "RY01"
 rule = "unjudged-imports"
 verdict = "finding"
 identity = ["products.reports.backend.logic.relay_use", "products.reports.backend.migrations._helpers"]

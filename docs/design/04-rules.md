@@ -158,7 +158,7 @@ A helper there may import any product's internals, and code that imports the hel
 - A config that excludes files and has no rule that reads `excluded` still has the bridge: a written limit of exclusion, as for a context a rule leaves out.
 - On the PostHog snapshot of Dec 2 the rule adds 53 ledger lines in 21 modules and moves nothing else: 48 into the excluded eval trees (39 from tests), 4 into `posthog/rbac/migrations`, 1 into `posthog/clickhouse/migrations`.
   Whether tests that import the eval trees by design belong in the ledger is open for the owner.
-- The model repository's cases: `RL01` to `RL03`; `tests/native/test_relays.py` holds each relay and its clean neighbour.
+- The model repository's cases: `RY01` to `RY03`; `tests/native/test_relays.py` holds each relay and its clean neighbour.
 
 **Writes the Django pack reads on a model use** (the architect, Nov 17, for D115).
 - The write vocabulary holds the async twin of each write (`abulk_update`, `aget_or_create` and `aupdate_or_create` were missing).
