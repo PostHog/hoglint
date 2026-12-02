@@ -127,7 +127,7 @@ def test_facts_and_policy_live_in_one_root_config(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "preset, root, key",
+    ("preset", "root", "key"),
     [
         (
             "",
@@ -207,7 +207,7 @@ def test_a_base_commits_config_with_facts_in_a_preset_still_reads(tmp_path: Path
 
 
 @pytest.mark.parametrize(
-    "root, problem",
+    ("root", "problem"),
     [
         # a root redefinition cannot silently drop what the preset said
         ("[rules.cross]\nprimitive = 'edge'\nkinds = ['import']\nledger = false\n", "already defined in preset.toml"),
@@ -473,7 +473,8 @@ def test_every_rule_of_the_preset_says_why_and_what_to_do_instead() -> None:
     rules = tomllib.loads(PRESET_FILE.read_text())["rules"]
     for name, rule in rules.items():
         safeties = [way["safety"] for way in rule.get("ways", [])]
-        assert rule.get("why") and safeties, name
+        assert rule.get("why"), name
+        assert safeties, name
         assert {"safe", "care"} & set(safeties) or safeties[-1] == "person", name
 
 

@@ -64,7 +64,7 @@
   Squashing the build-agent rounds is not decided; the architect's view is to keep them.
 - Repo state after the move (Nov 11):
   - `requires-python` is 3.14 or newer, because `ledger/scan.py` and `store.py` import `compression.zstd`; CI tests 3.14 and 3.15;
-  - `ty` reports a baseline of diagnostics on the whole tree; add none;
+  - `ty` reports zero diagnostics on the whole tree (Dec 2: before, a baseline that a change could not raise);
   - ruff's `src = ["src"]` is a workaround;
   - the PostHog owners provider imports a monorepo package, so two tests fail in the repo's own environment.
 - Closed (D144, Dec 2): the PostHog preset lives in the monorepo; this repo keeps a copy only as the model repository's test data. The PostHog pack stays (owner, Nov 17).

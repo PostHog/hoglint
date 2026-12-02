@@ -65,7 +65,7 @@ def turbo(tmp_path_factory: pytest.TempPathFactory) -> TurboInputs:
 
 
 @pytest.mark.parametrize(
-    "path, watched, covered",
+    ("path", "watched", "covered"),
     [
         ("products/plain/backend/a.py", True, True),
         ("products/plain/backend/__pycache__/a.py", False, False),
@@ -92,7 +92,7 @@ def test_turbo_inputs_follow_turbo_semantics(turbo: TurboInputs, path: str, watc
 
 
 @pytest.mark.parametrize(
-    "directory, narrowed",
+    ("directory", "narrowed"),
     [
         # The root's inputs decide: no package narrows the task itself.
         ("products/plain/backend", None),

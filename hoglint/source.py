@@ -133,9 +133,8 @@ class GraphSource:
     def fact_needs(packs: list[tuple[Pack, Mapping[str, Any]]]) -> FactNeeds:
         """The union of what the active packs need extracted. A pack that does not say needs every
         fact kind and every watch list a registered pack declares."""
-        from hoglint.core.analysis import (
-            registered_needs,  # noqa: PLC0415 - the extractor stack loads only when a graph is built
-        )
+        # The extractor stack loads only when a graph is built.
+        from hoglint.core.analysis import registered_needs  # noqa: PLC0415
 
         needs = FactNeeds()
         for pack, section in packs:

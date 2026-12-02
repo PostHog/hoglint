@@ -227,8 +227,8 @@ class AutodiscoveredImports:
         names: set[str] = set()
         for scope in files:
             names.update(module.rpartition(".")[2] for module in self.reader.imported_modules(scope))
-        out: list[Refinement] = []
-        for edge in self.reader.edges_in(IMPORT, files) if names else ():
-            if edge.surface.rpartition(".")[2] in names and edge.site.scope == MODULE_SCOPE:
-                out.append(Refinement(edge.handle, attrs=((AUTODISCOVERED, loaded[edge.site.module]),)))
-        return out
+        return [
+            Refinement(edge.handle, attrs=((AUTODISCOVERED, loaded[edge.site.module]),))
+            for edge in (self.reader.edges_in(IMPORT, files) if names else ())
+            if edge.surface.rpartition(".")[2] in names and edge.site.scope == MODULE_SCOPE
+        ]

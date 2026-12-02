@@ -608,9 +608,10 @@ def relocate(files: Files, product: str) -> Files:
     )
     moved = {}
     for path, text in files.items():
+        moved_path, moved_text = path, text
         for old, new in moves:
-            path, text = path.replace(old, new), text.replace(old, new)
-        moved[path] = text
+            moved_path, moved_text = moved_path.replace(old, new), moved_text.replace(old, new)
+        moved[moved_path] = moved_text
     return moved
 
 
@@ -625,7 +626,7 @@ def batch_repo(trees: list[Files]) -> Files:
         "posthog/settings.py": f"INSTALLED_APPS = ['posthog', {apps}]\n",
         "products/__init__.py": "",
     }
-    for product, files in zip(products, trees):
+    for product, files in zip(products, trees, strict=True):
         repo.update(
             {
                 f"products/{product}/__init__.py": "",
@@ -836,7 +837,7 @@ def run_params() -> list[object]:
     ]
 
 
-@pytest.mark.parametrize("index, at", run_params())
+@pytest.mark.parametrize(("index", "at"), run_params())
 def test_a_model_in_a_slot_is_reported_exactly_once(
     batch_findings: Callable[[int], list[list[Finding]]], index: int, at: int
 ) -> None:

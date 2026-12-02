@@ -177,7 +177,8 @@ def test_sentry_silo_from_decorators_and_owners_from_codeowners(tmp_path: Path) 
     silo = found(result, "silo-relations")
     assert ("sentry.models.project.Project", "sentry.users.models.user.User") in silo
     mystery = [f for f in result.runs["silo-relations"].findings if f.identity[0] == "sentry.models.project.Mystery"]
-    assert mystery and mystery[0].unknown  # a model with no silo label is unknown inside the silo domain
+    assert mystery
+    assert mystery[0].unknown
     assert result.labeler.field_value("sentry.users.models.user", None, "owners")[0].data == frozenset(
         {"@getsentry/accounts"}
     )

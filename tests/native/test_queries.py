@@ -69,7 +69,7 @@ def test_pack_queries_answer_from_the_link(tmp_path: Path) -> None:
         for scope, _, line, _, _, (_, hit, _) in link.uses_to([("app.models", "Child")])
     ]
     assert uses == [("app/use.py", 4, ("class", [("app.models", "Child")]))]
-    oids = dict(zip(link.paths(), link.blob_keys()))
+    oids = dict(zip(link.paths(), link.blob_keys(), strict=True))
     assert oids == {path: oid for path, (oid, _) in BlobSnapshot.index(tmp_path / "repo").blobs.items()}
     store = NativeStore(link, link.paths())
     record = store.records["app/models.py"]

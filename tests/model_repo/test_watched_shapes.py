@@ -962,7 +962,7 @@ def lay(repo: Path, shapes: dict[str, dict[str, Any]]) -> None:
         # A facade with no declaration hands out a list the worker registers.
         declares = "TEMPORAL" in files.get("backend/facade/temporal.py", "TEMPORAL")
         default = {} if declares else {WORKER: registered(p)}
-        appended = shape["core"] if "core" in shape else default
+        appended = shape.get("core", default)
         for path, text in appended.items():
             if path not in core or text not in core[path]:
                 core[path] = core.get(path, "") + text

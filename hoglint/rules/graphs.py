@@ -69,7 +69,7 @@ class ReachPrimitive(EdgeRule):
             self.incomplete(seen, reason, IncompleteKind.UNKNOWN_LABEL)
         else:
             assert found.verdict is not None
-            self.report(seen, list(found.path), found.verdict)
+            self.report_path(seen, list(found.path), found.verdict)
 
     def plan(self) -> dict[str, Any]:
         """Its `from` reads the start module alone; `deny` and `unless` judge each hop seen from
@@ -88,7 +88,7 @@ class ReachPrimitive(EdgeRule):
             "through_denied": spec.through_denied,
         }
 
-    def report(self, seen: Seen, path: list[Edge], verdict: Truth) -> None:
+    def report_path(self, seen: Seen, path: list[Edge], verdict: Truth) -> None:
         chain = " -> ".join([seen.src.module or "", *(e.surface for e in path)])
         message = f"{seen.src.module} reaches {seen.dst.symbol or seen.dst.module}: {chain}"
         if verdict is Truth.UNKNOWN:
@@ -172,7 +172,7 @@ class CyclePrimitive(EdgeRule):
                 if seen[row.pair] > WITNESSES:
                     continue
             wanted.append(row.edge)
-        edges = dict(zip(wanted, self.ctx.index.edges_at(wanted)))
+        edges = dict(zip(wanted, self.ctx.index.edges_at(wanted), strict=True))
         pairs: dict[tuple[str, str], Pair] = {}
         for row in rows:
             words = None

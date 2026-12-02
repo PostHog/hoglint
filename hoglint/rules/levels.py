@@ -149,8 +149,8 @@ class LevelEvaluator:
         for rule_id in self.spec.requires:
             run = self.runs.get(rule_id)
             if run is None:
-                for group in reasons:
-                    reasons[group].append(Block(rule_id, text=f"{rule_id} did not run"))
+                for why in reasons.values():
+                    why.append(Block(rule_id, text=f"{rule_id} did not run"))
                 continue
             self.collect(rule_id, run, reasons, result.unowned)
         for group, why in sorted(reasons.items()):

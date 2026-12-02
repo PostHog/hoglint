@@ -26,7 +26,7 @@ def run(root: Path, args: list[str], timeout: int = 1800) -> str:
     """Runs `args` in `root` and returns stdout. A non-zero exit is an error with its stderr."""
     paths = [HOGLINT_ROOT, root, root / PRODUCT_LINT_ROOT]
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(str(path) for path in paths)}
-    done = subprocess.run(args, cwd=root, env=env, capture_output=True, text=True, timeout=timeout)
+    done = subprocess.run(args, cwd=root, env=env, capture_output=True, text=True, timeout=timeout, check=False)
     if done.returncode != 0:
         raise OldToolError(f"{' '.join(args)} exited {done.returncode}:\n{done.stderr[-4000:]}")
     return done.stdout

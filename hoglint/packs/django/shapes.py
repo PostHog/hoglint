@@ -9,6 +9,7 @@ position into a Django shape. Precedence follows today's crossings scanner: `loc
 from __future__ import annotations
 
 from dataclasses import dataclass
+from itertools import pairwise
 
 from hoglint.core.records import ESCAPE_WRAPPERS, chain_tokens, last_name
 
@@ -184,7 +185,7 @@ class UsePosition:
     def called_after_subscript(rest: tuple[str, ...]) -> list[str]:
         """The methods called in the trailers from the first subscript on (`methods`): `values` in
         `qs[:5].values()`."""
-        return [t[1:] for t, after in zip(rest, rest[1:]) if t.startswith(".") and after == "()"]
+        return [t[1:] for t, after in pairwise(rest) if t.startswith(".") and after == "()"]
 
     def local_target(self) -> str | None:
         """The plain local name a use is assigned to (`qs = M.objects.filter()`), else None."""

@@ -171,7 +171,7 @@ def status(**changes: object) -> dict:
 
 
 @pytest.mark.parametrize(
-    "skips, passing, blocks, structure, reach, expected",
+    ("skips", "passing", "blocks", "structure", "reach", "expected"),
     [
         (True, True, [], {}, {}, None),
         (True, False, ["facade-signature: unknown: Any"], {}, {}, isolated.PENDING_SAFETY),
@@ -276,7 +276,7 @@ def test_a_watched_location_is_matched_inside_or_explained_by_its_kind_or_channe
 
 
 @pytest.mark.parametrize(
-    "body, later",
+    ("body", "later"),
     [
         ("class Config:\n    def ready(self):\n        from . import audit\n", False),
         ("class Config:\n    def ready(self):\n        def later():\n            from . import audit\n", True),

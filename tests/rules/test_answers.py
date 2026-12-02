@@ -178,7 +178,7 @@ def test_lookups_at_once_agree_and_leave_one_whole_entry(store: StoreCase, tmp_p
 
 
 @pytest.mark.parametrize(
-    "store, change",
+    ("store", "change"),
     [("site-packages", change) for change in SITE_CHANGES] + [("turbo", change) for change in TURBO_CHANGES],
     indirect=["store"],
 )

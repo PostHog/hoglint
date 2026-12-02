@@ -160,7 +160,7 @@ def test_a_contract_exposes_every_slot_of_what_it_hands_out(out: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "rule, identity",
+    ("rule", "identity"),
     [
         ("facade-signature", ["products.shop.backend.facade.api", "close", "param:order_id", "?"]),
         ("facade-signature", ["products.shop.backend.facade.api", "charge", "param:note", "?"]),

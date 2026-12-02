@@ -708,14 +708,14 @@ class CallView:
         if ff is None:
             return found
         if local:
-            for fid in ff.top_functions.get(name, []) + ff.class_methods.get(name, []):
-                found.append((module, ff.bodies[fid]))
+            found.extend(
+                (module, ff.bodies[fid]) for fid in ff.top_functions.get(name, []) + ff.class_methods.get(name, [])
+            )
         for edge in self.imports_named(ff, name):
             target = self.facts.get(edge.module)
             if target is None:
                 continue
-            for fid in target.top_functions.get(edge.exported, []):
-                found.append((edge.module, target.bodies[fid]))
+            found.extend((edge.module, target.bodies[fid]) for fid in target.top_functions.get(edge.exported, []))
         return found
 
     def executes(self, module: str, name: str, patched: frozenset[str]) -> Reach:

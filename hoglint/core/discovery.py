@@ -27,7 +27,7 @@ class Snapshot(Protocol):
     @property
     def root(self) -> Path: ...
 
-    def list(self, patterns: tuple[str, ...]) -> list[str]: ...
+    def source_paths(self, patterns: tuple[str, ...]) -> list[str]: ...
 
 
 class Discovery:
@@ -42,7 +42,7 @@ class Discovery:
         return any(part.startswith(".") for part in rel.split("/"))
 
     def run(self, snapshot: Snapshot) -> Inventory:
-        files = [rel for rel in snapshot.list(SOURCE_PATTERNS) if not self.is_skipped(rel)]
+        files = [rel for rel in snapshot.source_paths(SOURCE_PATTERNS) if not self.is_skipped(rel)]
         excludes = self.config.exclude_globs
         analyzed = [rel for rel in files if not excludes.matches(rel)]
         return Inventory(root=snapshot.root, files=tuple(files), analyzed=tuple(analyzed))

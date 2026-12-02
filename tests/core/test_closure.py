@@ -15,7 +15,8 @@ def snapshot(files: list[str], links: dict[str, str] | None = None) -> SnapshotP
     links = links or {}
     modes = dict.fromkeys(files, FILE) | dict.fromkeys(links, LINK_MODE)
     directories = {path.rsplit("/", 1)[0] for path in modes if "/" in path}
-    for directory in list(directories):
+    for path in list(directories):
+        directory = path
         while "/" in directory:
             directory = directory.rsplit("/", 1)[0]
             directories.add(directory)

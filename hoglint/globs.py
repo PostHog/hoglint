@@ -13,10 +13,9 @@ from dataclasses import dataclass
 from enum import StrEnum
 from functools import cache
 from operator import itemgetter
-from typing import Any, Generic, TypeVar
+from typing import Any
 
 CAPTURE_RE = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
-T = TypeVar("T")
 
 
 class Braces(StrEnum):
@@ -141,7 +140,7 @@ def alternatives(text: str) -> list[str]:
     return [head + choice + rest for choice in choices for rest in tail]
 
 
-class GlobIndex(Generic[T]):
+class GlobIndex[T]:
     """Items that each carry label globs, looked up by path. A glob is filed under the directory
     its prefix spells out, and a path gets the items filed under one of its own directories (the
     root included), in the order the items were given. No other glob could match the path."""

@@ -457,9 +457,11 @@ class InstallsProducer:
             site = scope.site(at_scope, line, column)
             contexts = scope.contexts(flags, at_scope)
             values = [*args, *(value for _, value in kws)]
-            for value in values:
-                for model in self.argument_models(scope, value, at_scope, line):
-                    out.append(self.registered_edge(scope, hook, site, contexts, model))
+            out.extend(
+                self.registered_edge(scope, hook, site, contexts, model)
+                for value in values
+                for model in self.argument_models(scope, value, at_scope, line)
+            )
         return out
 
     def call_edges(

@@ -128,7 +128,7 @@ def diff_lines(name: str, left: Iterable[str], right: Iterable[str], fields: Seq
             continue
         if len(examples) < EXAMPLES:
             examples.append((a_row, b_row))
-        for field, x, y in zip(fields, a_row, b_row):
+        for field, x, y in zip(fields, a_row, b_row, strict=False):
             if x != y:
                 counts[field] += 1
     return RowDiff(

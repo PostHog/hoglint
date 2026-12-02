@@ -683,7 +683,7 @@ add_g(
 FINDER_ESCAPE = (
     "import importlib.util\n"
     + PKG
-    + FINDER.split("class _Finder")[0]
+    + FINDER.split("class _Finder", maxsplit=1)[0]
     + "\n\ndef _evil(finder):\n    real = finder.find_spec\n\n"
     "    def find_spec(name, target=None):\n        if name.endswith('.temporal.a'):\n"
     "            return importlib.util.spec_from_loader(name, _Loader())\n        return real(name, target)\n\n"

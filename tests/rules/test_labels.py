@@ -111,7 +111,7 @@ def labeler(tmp_path: Path) -> Labeler:
 
 
 @pytest.mark.parametrize(
-    "module, field, expected",
+    ("module", "field", "expected"),
     [
         ("products.billing.backend.facade.contracts", "zone", "contracts  (inside facade, backend)"),
         ("products.billing.backend.apps", "zone", "backend"),
@@ -152,7 +152,7 @@ def test_a_module_field_domain_is_the_modules_whichever_symbol_asks_first(labele
 
 
 @pytest.mark.parametrize(
-    "pattern, path, owned",
+    ("pattern", "path", "owned"),
     [
         ("/docs/*", "docs/a.md", True),
         ("/docs/*", "docs/sub/b.md", False),
@@ -193,7 +193,7 @@ model = { subclass_of = "django.db.models.Model" }
 
 
 @pytest.mark.parametrize(
-    "extra, message",
+    ("extra", "message"),
     [
         ('[kinds.cell]\ndecorated_by = "lib.cell_silo_model"\n', "posthog.models.team.Team: matches kinds"),
         ('[kinds.base]\nsubclass_of = "django.db.models.Model"\n', "django.db.models.Model: matches kinds"),
@@ -262,7 +262,7 @@ def test_labelers_sharing_a_cache_keep_the_sources_of_their_own_config(tmp_path:
 
 
 @pytest.mark.parametrize(
-    "module, package",
+    ("module", "package"),
     [
         ("bin.build", "bin"),
         ("tools.hogli.main", "tools-hogli"),

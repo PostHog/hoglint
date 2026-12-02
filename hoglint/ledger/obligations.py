@@ -69,8 +69,9 @@ def expose(labels: Labels, base_head: dict[Obligation, list[str]]) -> Labels:
         for label in items:
             if label in (Attribution.INTRODUCED, Attribution.AMBIGUOUS) and matches > 0:
                 matches -= 1
-                label = Attribution.EXPOSED
-            relabelled.append(label)
+                relabelled.append(Attribution.EXPOSED)
+            else:
+                relabelled.append(label)
         out[(obligation, mark)] = relabelled
     return out
 

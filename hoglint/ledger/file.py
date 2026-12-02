@@ -123,8 +123,7 @@ class LedgerFile:
 
     def render(self) -> str:
         out = [HEADER, f"# schema={self.schema} policy={self.policy}"]
-        for key in sorted(self.lines):
-            out.append(f"{render_key(key)}\t{self.lines[key]}")
+        out.extend(f"{render_key(key)}\t{self.lines[key]}" for key in sorted(self.lines))
         return "\n".join(out) + "\n"
 
     def write(self, path: Path) -> None:

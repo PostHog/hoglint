@@ -152,7 +152,9 @@ class TurboReader:
         git tree, which holds only the declared files."""
         if self.tree is not None:
             return None
-        completed = subprocess.run(["git", "-C", str(self.repo_root), *args], capture_output=True, text=True)
+        completed = subprocess.run(
+            ["git", "-C", str(self.repo_root), *args], capture_output=True, text=True, check=False
+        )
         if completed.returncode != 0:
             return None
         return completed.stdout.splitlines()

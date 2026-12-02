@@ -51,7 +51,7 @@ def write_dump(root: Path, rows: list[list[object]]) -> None:
 def test_two_dumps_compare_a_row_at_a_time(tmp_path: Path) -> None:
     rows: list[list[object]] = [[n, f"module.{n}"] for n in range(50_000)]
     # rows 10 and 11 swap places, row 12 changes
-    changed = [*rows[:10], rows[11], rows[10], [12, "moved"], *rows[13:]]
+    changed: list[list[object]] = [*rows[:10], rows[11], rows[10], [12, "moved"], *rows[13:]]
     write_dump(tmp_path / "left", rows)
     write_dump(tmp_path / "right", changed)
     tracemalloc.start()

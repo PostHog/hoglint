@@ -158,7 +158,7 @@ def finding_rows(result: RunResult, portable: Portable, touched: set[str] | None
         columns[StoredFindings.SUBJECTS] = subjects
         columns[StoredFindings.LEDGERABLE] = map(bool, table.ledgerable)
         columns[StoredFindings.UNKNOWN] = map(bool, table.unknown)
-        out.extend(zip(*columns))
+        out.extend(zip(*columns, strict=False))
     return out
 
 

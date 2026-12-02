@@ -157,7 +157,7 @@ def test_inputs_do_not_depend_on_the_object_format(tmp_path: Path) -> None:
     shutil.copytree(TREE, repo)
     (repo / PRESET_IN_TREE).parent.mkdir(parents=True, exist_ok=True)
     shutil.copy(PRESET, repo / PRESET_IN_TREE)
-    init = subprocess.run(["git", "init", "-q", "--object-format=sha256", str(repo)], capture_output=True)
+    init = subprocess.run(["git", "init", "-q", "--object-format=sha256", str(repo)], capture_output=True, check=False)
     if init.returncode != 0:
         pytest.skip("git lacks SHA-256 repositories")
     lay_derived(repo)

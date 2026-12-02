@@ -24,7 +24,9 @@ def read_head(repo: Path) -> str | None:
     """`git rev-parse HEAD` at `repo`; None when `repo` is no git repository, has no commit yet, or
     git cannot run."""
     try:
-        done = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True)
+        done = subprocess.run(
+            ["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=False
+        )
     except OSError:
         return None
     head = done.stdout.strip()

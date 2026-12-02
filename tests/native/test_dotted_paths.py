@@ -143,7 +143,7 @@ PATCHED = {
 
 
 @pytest.mark.parametrize(
-    "endpoint, unwatched",
+    ("endpoint", "unwatched"),
     [("surface", []), ("dst", [["products/shop/backend/logic.py"]])],
 )
 def test_a_patch_target_is_watched_where_the_string_points(

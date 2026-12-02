@@ -193,7 +193,7 @@ class BinaryIds:
     def of(binary: Path, section: str) -> str:
         flag = ID_FLAGS[section]
         try:
-            completed = subprocess.run([str(binary), flag], capture_output=True, text=True, timeout=60)
+            completed = subprocess.run([str(binary), flag], capture_output=True, text=True, timeout=60, check=False)
         except OSError as error:
             raise EngineError(f"cannot run {binary}: {error}") from error
         if completed.returncode != 0 or not completed.stdout.strip():

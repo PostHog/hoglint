@@ -41,8 +41,8 @@ def codeowners_regex(pattern: str) -> re.Pattern[str]:
 class CodeownersFile:
     def __init__(self, text: str) -> None:
         self.rules: list[tuple[str, frozenset[str]]] = []
-        for line in text.splitlines():
-            line = line.split("#", 1)[0].strip()
+        for raw in text.splitlines():
+            line = raw.split("#", 1)[0].strip()
             if not line:
                 continue
             pattern, *owners = line.split()

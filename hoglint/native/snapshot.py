@@ -34,7 +34,7 @@ def is_source(path: str) -> bool:
 
 def hash_one(repo: Path, path: str) -> str:
     done = subprocess.run(
-        ["git", "-C", str(repo), "hash-object", "--no-filters", "--", path], capture_output=True, text=True
+        ["git", "-C", str(repo), "hash-object", "--no-filters", "--", path], capture_output=True, text=True, check=False
     )
     return done.stdout.strip() if done.returncode == 0 else NULL_OID
 
@@ -61,7 +61,7 @@ class BlobSnapshot:
     def root(self) -> Path:
         return self.repo
 
-    def list(self, patterns: tuple[str, ...]) -> list[str]:
+    def source_paths(self, patterns: tuple[str, ...]) -> list[str]:
         """The source paths, sorted; `patterns` are the source patterns every snapshot lists."""
         return sorted(self.blobs)
 

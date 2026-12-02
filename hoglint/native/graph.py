@@ -95,7 +95,7 @@ class LinkEdges:
         out: list[Edge] = []
         for start in range(0, len(wanted), BATCH):
             chunk = wanted[start : start + BATCH]
-            out.extend(self.maker.edge(row, i) for i, row in zip(chunk, self.link.edges(chunk.tobytes())))
+            out.extend(self.maker.edge(row, i) for i, row in zip(chunk, self.link.edges(chunk.tobytes()), strict=True))
         return out
 
 
@@ -191,7 +191,9 @@ class NativeSymbols(Mapping[str, Mapping[str, str]]):
         """The core's symbols whose kind is one of `kinds` and whose facts no pack replaced, in
         insertion order, found in the kind column."""
         codes = {code for code, kind in enumerate(SYMBOL_KINDS) if kind in kinds}
-        return [name for name, code in zip(self.names, self.kinds) if code in codes and name not in self.added]
+        return [
+            name for name, code in zip(self.names, self.kinds, strict=True) if code in codes and name not in self.added
+        ]
 
     def __contains__(self, name: object) -> bool:
         return name in self.added or name in self.at
@@ -273,7 +275,9 @@ class NativeGraph(Graph):
             )
             for module, handed, kept, unread, unknown, private, values in link.hand_outs()
         }
-        super().__init__(edges=EdgeList(self.core), modules=modules, symbols=symbols, hand_outs=hand_outs)  # type: ignore[arg-type]
+        # The link holds the edges and symbols: a read-only view stands in for Graph's list and dict,
+        # and this class overrides each Graph method that writes them.
+        super().__init__(edges=EdgeList(self.core), modules=modules, symbols=symbols, hand_outs=hand_outs)  # ty: ignore[invalid-argument-type]
         self.repeats: dict[int, int] = {}
 
     def make_index(self) -> GraphIndex:

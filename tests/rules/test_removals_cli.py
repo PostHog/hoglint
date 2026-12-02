@@ -61,7 +61,8 @@ def test_a_new_bypass_of_an_exact_export_blocks_and_names_the_export(tmp_path: P
     repo = committed(tmp_path, FILES)
     change(repo, {"products/alerts/more.py": f"from {LOGIC} import charge\n"})
     code, out = compare(repo)
-    assert code == 1 and grew(out, "facade-bypass"), out
+    assert code == 1, out
+    assert grew(out, "facade-bypass"), out
     hook = hoglint(repo, "check", "--index")
     assert hook.returncode == 1, hook.stdout
     assert "products.billing.facade.charge hands it out to it" in hook.stdout
@@ -76,12 +77,13 @@ def test_a_module_import_used_for_an_exported_function_blocks(tmp_path: Path) ->
         {"products/alerts/more.py": "from products.billing import logic\n\n\ndef go():\n    return logic.charge()\n"},
     )
     code, out = compare(repo)
-    assert code == 1 and grew(out, "facade-bypass"), out
+    assert code == 1, out
+    assert grew(out, "facade-bypass"), out
 
 
 @needs_extractor
 @pytest.mark.parametrize(
-    "relay, path",
+    ("relay", "path"),
     [
         # A2: another product's facade re-exports the object.
         pytest.param("products/crm/facade.py", "products.crm.facade", id="A2 another facade"),
@@ -103,7 +105,8 @@ def test_a_relay_of_an_offered_object_is_a_bypass(tmp_path: Path, relay: str, pa
     repo = committed(tmp_path, files)
     change(repo, {"products/reports/__init__.py": "", "products/reports/x.py": f"from {path} import charge\n"})
     code, out = compare(repo)
-    assert code == 1 and grew(out, "facade-bypass"), out
+    assert code == 1, out
+    assert grew(out, "facade-bypass"), out
 
 
 @needs_extractor
@@ -119,7 +122,8 @@ def test_a_swap_of_bypasses_inside_a_package_blocks(tmp_path: Path) -> None:
         },
     )
     code, out = compare(repo)
-    assert code == 1 and grew(out, "facade-bypass"), out
+    assert code == 1, out
+    assert grew(out, "facade-bypass"), out
 
 
 @needs_extractor
@@ -135,7 +139,8 @@ def test_an_exception_for_an_old_bypass_frees_no_slot_for_a_new_one(tmp_path: Pa
     hoglint(repo, "check", "--write-ledger")
     git_in(repo, "add", "-A")
     code, out = compare(repo)
-    assert code == 1 and grew(out, "facade-bypass"), out
+    assert code == 1, out
+    assert grew(out, "facade-bypass"), out
 
 
 @needs_extractor
@@ -151,13 +156,15 @@ def test_adding_an_export_admits_its_old_callers_and_still_blocks_a_new_one(tmp_
     git_in(repo, "add", "-A")
     code, out = compare(repo)
     assert code == 0, out
-    assert "an export this change adds makes findings" in out and "facade-bypass" in out
+    assert "an export this change adds makes findings" in out
+    assert "facade-bypass" in out
     assert "removal records" not in out
     change(repo, {"products/alerts/more.py": f"from {LOGIC} import secret\n"})
     hoglint(repo, "check", "--write-ledger", "--record-growth")
     git_in(repo, "add", "-A")
     code, out = compare(repo)
-    assert code == 1 and grew(out, "facade-bypass"), out
+    assert code == 1, out
+    assert grew(out, "facade-bypass"), out
 
 
 # ── core-internals: core takes no new product internal, its tests included (lock D) ──
@@ -174,7 +181,8 @@ def test_core_taking_a_new_product_internal_blocks(tmp_path: Path) -> None:
     repo = committed(tmp_path, {**FILES, **REEXPORT})
     change(repo, {"core/views.py": f"from {LOGIC} import refund\n"})
     code, out = compare(repo)
-    assert code == 1 and grew(out, "core-internals"), out
+    assert code == 1, out
+    assert grew(out, "core-internals"), out
 
 
 @needs_extractor
@@ -193,7 +201,8 @@ def test_a_new_use_of_a_core_re_export_of_a_product_internal_blocks(tmp_path: Pa
     repo = committed(tmp_path, {**FILES, **REEXPORT})
     change(repo, {"core/views.py": "from core.models import secret\n"})
     code, out = compare(repo)
-    assert code == 1 and grew(out, "core-internals"), out
+    assert code == 1, out
+    assert grew(out, "core-internals"), out
 
 
 @needs_extractor
@@ -204,7 +213,9 @@ def test_a_new_use_of_a_core_re_export_of_an_exported_object_is_a_bypass(tmp_pat
     repo = committed(tmp_path, {**files, "core/api.py": "X = 1\n"})
     change(repo, {"core/views.py": "from core.models import charge\n"})
     code, out = compare(repo)
-    assert code == 1 and grew(out, "facade-bypass") and not grew(out, "core-internals"), out
+    assert code == 1, out
+    assert grew(out, "facade-bypass"), out
+    assert not grew(out, "core-internals"), out
 
 
 @needs_extractor
@@ -220,7 +231,8 @@ def test_a_module_whose_facade_exports_one_name_is_no_free_pass_for_core(tmp_pat
         },
     )
     code, out = compare(repo)
-    assert code == 1 and grew(out, "facade-bypass"), out
+    assert code == 1, out
+    assert grew(out, "facade-bypass"), out
 
 
 @needs_extractor
@@ -232,7 +244,8 @@ def test_a_core_test_s_coupling_does_not_pay_for_one_in_production_code(tmp_path
     hoglint(repo, "check", "--write-ledger")
     git_in(repo, "add", "-A")
     code, out = compare(repo)
-    assert code == 1 and grew(out, "core-internals"), out
+    assert code == 1, out
+    assert grew(out, "core-internals"), out
 
 
 @needs_extractor
@@ -257,7 +270,8 @@ def test_a_core_test_s_dotted_paths_are_not_judged_and_its_import_is(tmp_path: P
     )
     change(repo, {"core/test_new.py": test})
     code, out = compare(repo)
-    assert code == 1 and grew(out, "core-internals"), out
+    assert code == 1, out
+    assert grew(out, "core-internals"), out
     assert f"core-internals {LOGIC}.secret import core True: 0 -> 1" in out
     assert "dotted-path core True" not in out, out
 
@@ -271,9 +285,10 @@ def test_a_product_file_moved_into_core_is_an_admitted_move_for_review(tmp_path:
     git_in(repo, "mv", "products/alerts/other.py", "core/other.py")
     hoglint(repo, "check", "--write-ledger", "--base", "base")
     git_in(repo, "add", "-A")
-    code, out = compare(repo)
+    _, out = compare(repo)
     assert not grew(out, "core-internals"), out
-    assert "admitted moves (review)" in out and f"core-internals {LOGIC}.secret import core" in out
+    assert "admitted moves (review)" in out
+    assert f"core-internals {LOGIC}.secret import core" in out
 
 
 # ── public-surface with removal records: won ground stays won (lock C) ──
@@ -286,9 +301,11 @@ def test_won_ground_needs_its_record_and_keeps_it(tmp_path: Path) -> None:
     change(repo, {"products/alerts/other.py": None})
     code, out = compare(repo)
     assert code == 1, out
-    assert "removal records the ledger must keep" in out and "hoglint check --write-ledger --base base" in out
+    assert "removal records the ledger must keep" in out
+    assert "hoglint check --write-ledger --base base" in out
     hook = hoglint(repo, "check", "--index")
-    assert hook.returncode == 1 and "removal records" in hook.stdout, hook.stdout
+    assert hook.returncode == 1, hook.stdout
+    assert "removal records" in hook.stdout, hook.stdout
     written = hoglint(repo, "check", "--write-ledger")
     assert written.returncode == 0, written.stdout + written.stderr
     assert RECORD in (repo / "hoglint.ledger").read_text()
@@ -301,12 +318,15 @@ def test_won_ground_needs_its_record_and_keeps_it(tmp_path: Path) -> None:
     # The use comes back: blocked against the base record.
     change(repo, {"products/alerts/other.py": f"from {LOGIC} import secret\n"})
     code, out = compare(repo, "won")
-    assert code == 1 and "comes back" in out, out
+    assert code == 1, out
+    assert "comes back" in out, out
     # Codex: dropping the record in the same change does not help; the record is missing too.
     ledger = (repo / "hoglint.ledger").read_text()
     change(repo, {"hoglint.ledger": ledger.replace(RECORD + "\n", "")})
     code, out = compare(repo, "won")
-    assert code == 1 and "comes back" in out and "removal records the ledger must keep" in out, out
+    assert code == 1, out
+    assert "comes back" in out, out
+    assert "removal records the ledger must keep" in out, out
     # `ledger shrink` never drops a record.
     git_in(repo, "checkout", "-q", "won", "--", ".")
     git_in(repo, "rm", "-q", "--cached", "products/alerts/other.py")
@@ -347,7 +367,9 @@ def test_a_comeback_under_another_spelling_blocks(tmp_path: Path, spelling: str)
         },
     )
     code, out = compare(repo, "won")
-    assert code == 1 and "comes back" in out and f"{LOGIC}.secret" in out, out
+    assert code == 1, out
+    assert "comes back" in out, out
+    assert f"{LOGIC}.secret" in out, out
 
 
 @needs_extractor
@@ -363,7 +385,8 @@ def test_a_comeback_through_a_module_import_blocks(tmp_path: Path) -> None:
         {"products/alerts/again.py": "from products.billing import tools\n\n\ndef go():\n    return tools.helper()\n"},
     )
     code, out = compare(repo, "HEAD")
-    assert code == 1 and "comes back" in out, out
+    assert code == 1, out
+    assert "comes back" in out, out
 
 
 @needs_extractor
@@ -382,7 +405,8 @@ def test_moving_the_ledger_file_keeps_the_base_records(tmp_path: Path) -> None:
         },
     )
     code, out = compare(repo, "won")
-    assert code == 1 and "comes back" in out, out
+    assert code == 1, out
+    assert "comes back" in out, out
 
 
 @needs_extractor
@@ -396,7 +420,8 @@ def test_two_changes_that_pass_alone_fail_merged(tmp_path: Path) -> None:
     assert RECORD in ledger
     change(repo, {"hoglint.ledger": ledger, "products/alerts/more.py": f"from {LOGIC} import secret\n"})
     code, out = compare(repo)
-    assert code == 1 and "a removal record this change adds names a coupling the code still has" in out, out
+    assert code == 1, out
+    assert "a removal record this change adds names a coupling the code still has" in out, out
 
 
 @needs_extractor
@@ -409,7 +434,8 @@ def test_a_comeback_needs_an_exception_that_names_the_whole_coupling(tmp_path: P
     partial = entry.format(match=f"'dst.symbol' = '{LOGIC}.secret'")
     change(repo, {"hoglint.exceptions.toml": partial, "products/alerts/more.py": f"from {LOGIC} import secret\n"})
     code, out = compare(repo, "won")
-    assert code == 1 and "matches every identity column" in out, out
+    assert code == 1, out
+    assert "matches every identity column" in out, out
     exact = entry.format(
         match=f"'dst.symbol' = '{LOGIC}.secret', 'src.module' = 'products.alerts.more', 'edge.kind' = 'import'"
     )
@@ -439,7 +465,8 @@ def test_a_clean_package_s_first_crossing_blocks(tmp_path: Path) -> None:
     repo = committed(tmp_path, {**FILES, "products/clean/__init__.py": "", "products/clean/logic.py": "X = 1\n"})
     change(repo, {"products/clean/logic.py": f"from {LOGIC} import secret\n"})
     code, out = compare(repo)
-    assert code == 1 and "clean had no public-surface row at the base" in out, out
+    assert code == 1, out
+    assert "clean had no public-surface row at the base" in out, out
 
 
 @needs_extractor
@@ -462,7 +489,8 @@ def test_a_pure_rename_passes_and_a_rename_plus_a_bypass_blocks(tmp_path: Path) 
     change(repo, {"products/alerts/uses.py": f"from {LOGIC} import charge\nfrom {LOGIC} import refund as r\n"})
     change(repo, {"products/alerts/more.py": f"from {LOGIC} import charge\n"})
     code, out = compare(repo)
-    assert code == 1 and grew(out, "facade-bypass"), out
+    assert code == 1, out
+    assert grew(out, "facade-bypass"), out
 
 
 @needs_extractor
@@ -500,7 +528,8 @@ def test_a_base_whose_config_still_has_locks_reads_during_the_upgrade(tmp_path: 
     assert code == 0, out
     change(repo, {"hoglint.toml": CONFIG + locks})
     staged = hoglint(repo, "check", "--index")
-    assert staged.returncode == 2 and "`[locks]` is gone" in staged.stderr, staged.stdout + staged.stderr
+    assert staged.returncode == 2, staged.stdout + staged.stderr
+    assert "`[locks]` is gone" in staged.stderr, staged.stdout + staged.stderr
 
 
 def test_summaries_of_protocols_6_and_7_read_with_no_removals() -> None:

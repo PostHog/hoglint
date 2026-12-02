@@ -53,7 +53,7 @@ def regex_only(pattern: str, path: str) -> dict[str, str] | None:
 
 
 @pytest.mark.parametrize(
-    "pattern, path, captures",
+    ("pattern", "path", "captures"),
     [
         # a capture name used twice must match the same segment both times
         ("products/{p}/backend/{p}.py", "products/billing/backend/billing.py", {"p": "billing"}),

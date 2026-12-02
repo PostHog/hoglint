@@ -72,9 +72,10 @@ class SourceNames:
                     base = ".".join([*head, base] if base else head)
                 self.imports.append((base, node.lineno))
                 self.imports += [(f"{base}.{alias.name}", node.lineno) for alias in node.names]
-            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-                if is_potential_module_path(node.value):
-                    self.strings.append((node.value, node.lineno))
+            elif (
+                isinstance(node, ast.Constant) and isinstance(node.value, str) and is_potential_module_path(node.value)
+            ):
+                self.strings.append((node.value, node.lineno))
 
 
 def names_nothing(names: SourceNames, target: str, resolver: TachResolver, known: Callable[[str], bool]) -> str | None:

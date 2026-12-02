@@ -14,7 +14,7 @@ import datetime
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from hoglint.ledger.equality import EqualityResult, LineDiff
 from hoglint.ledger.file import LineKey, parse_key, render_key
@@ -157,20 +157,20 @@ class StoredFindings:
     check that prints a few findings decodes a few."""
 
     # The place of each field in a stored row: every writer and reader of a row uses these.
-    RULE = 0
-    IDENTITY = 1
-    STATUS = 2
-    SHOWN = 3
-    WITNESSES = 4
-    OWNER = 5
-    SUBJECTS = 6
-    LEDGERABLE = 7
-    UNKNOWN = 8
-    FIELDS = 9
+    RULE: Final = 0
+    IDENTITY: Final = 1
+    STATUS: Final = 2
+    SHOWN: Final = 3
+    WITNESSES: Final = 4
+    OWNER: Final = 5
+    SUBJECTS: Final = 6
+    LEDGERABLE: Final = 7
+    UNKNOWN: Final = 8
+    FIELDS: Final = 9
     # The places a reader reads in a stored witness (`WitnessRecord.to_json`).
-    WITNESS_PATH = 1
-    WITNESS_LINE = 2
-    WITNESS_TARGETS = 5
+    WITNESS_PATH: Final = 1
+    WITNESS_LINE: Final = 2
+    WITNESS_TARGETS: Final = 5
 
     def __init__(self, rows: list[Any] | None = None) -> None:
         self.rows: list[Any] = rows if rows is not None else []

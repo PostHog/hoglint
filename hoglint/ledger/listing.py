@@ -337,7 +337,9 @@ def parse_status(records: list[str]) -> list[StatusEntry]:
 def check_root(repo: Path) -> None:
     """The repo root must be the top of a git working tree: `git status` names paths from the
     top, `git ls-files` from where it runs, and the working tree's listing mixes the two."""
-    done = subprocess.run(["git", "-C", str(repo), "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    done = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False
+    )
     top = done.stdout.strip()
     if done.returncode != 0 or not top:
         raise RepoRootError(f"{repo} is not in a git working tree; hoglint needs the top of one as its repo root")

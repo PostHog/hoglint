@@ -31,6 +31,7 @@ import time
 import hashlib
 import sqlite3
 import datetime
+import contextlib
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -106,10 +107,8 @@ class MemoStore:
 
     def close(self) -> None:
         if self.conn is not None:
-            try:
+            with contextlib.suppress(sqlite3.Error):
                 self.conn.close()
-            except sqlite3.Error:
-                pass
             self.conn = None
 
     def connect(self) -> sqlite3.Connection | None:
@@ -211,10 +210,8 @@ class MemoStore:
                     )
             conn.execute("COMMIT")
         except sqlite3.Error as error:
-            try:
+            with contextlib.suppress(sqlite3.Error):
                 conn.execute("ROLLBACK")
-            except sqlite3.Error:
-                pass
             self.fail(error)
 
     @staticmethod

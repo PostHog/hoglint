@@ -19,8 +19,6 @@ KNOWN_FAILURES = {
         "the PostHog owners provider imports a package only the monorepo has"
     ),
 }
-# The diagnostics `ty check` reports on main. A change adds none; lower it when one is fixed.
-TY_BASELINE = 17
 
 
 def build(root: Path, log: Path, env: dict[str, str]) -> Path | None:
@@ -28,7 +26,9 @@ def build(root: Path, log: Path, env: dict[str, str]) -> Path | None:
     with open(log, "a") as handle:
         handle.write(f"$ bin/build in {root}\n")
         handle.flush()
-        done = subprocess.run(["bin/build"], cwd=root, env=env, stdout=subprocess.PIPE, stderr=handle, text=True)
+        done = subprocess.run(
+            ["bin/build"], cwd=root, env=env, stdout=subprocess.PIPE, stderr=handle, text=True, check=False
+        )
         handle.write(done.stdout + f"exit {done.returncode}\n")
     if done.returncode != 0:
         return None
@@ -154,22 +154,14 @@ class RuffFormat(CommandCheck):
         return [str(context.tool("ruff")), "format", "--check", "."]
 
 
-class Ty(Check):
-    """`ty check`: no more diagnostics than the baseline."""
+class Ty(CommandCheck):
+    """`ty check`: zero diagnostics."""
 
     name = "ty"
+    log_name = "ty"
 
-    def run(self, context: Context) -> list[Outcome]:
-        log = context.log("ty")
-        context.run(log, [str(context.tool("ty")), "check", "--output-format", "concise"], context.env("ty"))
-        found = re.findall(r"Found (\d+) diagnostics?", log.read_text())
-        count = int(found[-1]) if found else 0
-        if not found and "All checks passed" not in log.read_text():
-            return [Outcome(self.name, False, f"no count in {log}")]
-        line = f"{count} diagnostics, baseline {TY_BASELINE}"
-        if count < TY_BASELINE:
-            line += ": lower TY_BASELINE"
-        return [Outcome(self.name, count <= TY_BASELINE, line)]
+    def argv(self, context: Context) -> list[str]:
+        return [str(context.tool("ty")), "check", "--output-format", "concise"]
 
 
 class ModelRepoDumps:

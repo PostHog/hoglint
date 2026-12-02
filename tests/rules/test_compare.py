@@ -25,7 +25,8 @@ from hoglint.native import bridge
 from native.require import native_required
 
 RULE = "model-crossings"
-GROWTH = {RULE: (0, 2)}  # identity (target, consumer module, shape); growth by (target, shape)
+# Identity (target, consumer module, shape); growth by (target, shape).
+GROWTH: dict[str, GrowthColumns] = {RULE: (0, 2)}
 
 
 def coupling(key: tuple[str, str, str]) -> tuple[str, str, str, str, tuple[str, ...]]:
@@ -56,7 +57,7 @@ MOVED_BACK = {"billing.util": "alerts.util"}
 
 
 @pytest.mark.parametrize(
-    "base, head_base, renames, base_use, code, admitted",
+    ("base", "head_base", "renames", "base_use", "code", "admitted"),
     [
         # a consumer split in two keeps the sum per (target, shape): no growth
         (
@@ -108,7 +109,7 @@ def package_scan(lines: dict[tuple[str, str, str], int]) -> ScanSummary:
 
 
 @pytest.mark.parametrize(
-    "base, head_base, renames, code, admitted",
+    ("base", "head_base", "renames", "code", "admitted"),
     [
         # a coupling removed in one product never pays for a new one in another
         ({(INVOICE, "alerts.a", "write"): 1}, {(INVOICE, "crm.b", "write"): 1}, {}, 1, 0),
@@ -131,7 +132,7 @@ def test_growth_is_judged_per_source_package(
 
 
 @pytest.mark.parametrize(
-    "head_lines, head_envelope, rule_growth, shrink, causes",
+    ("head_lines", "head_envelope", "rule_growth", "shrink", "causes"),
     [
         # better detection finds old debt: rule growth, listed, passes
         ({"write": 1, "lock": 1}, Envelope(engine="new"), [("lock", 0, 1)], [], []),
@@ -167,7 +168,8 @@ def test_compare_pairs_swaps_and_labels_policy_changes() -> None:
     )
     report = Comparer(scans, base_ledger, head_ledger, base_policy, head_policy, {"core.b"}, Renames({})).report()
     assert [(s.removed[1][1], s.added[1][1]) for s in report.swaps] == [("core.a", "core.b")]
-    assert report.ledger_added == [] and report.ledger_removed == []
+    assert report.ledger_added == []
+    assert report.ledger_removed == []
     labels = {change.entry.split(" ")[0]: change.label for change in report.policy}
     assert labels == {"exception": "relax", f"rules.{RULE}": "relax"}
     assert [key for key, _ in report.touched_debt] == [(RULE, (INVOICE, "core.b", "write"))]
@@ -199,7 +201,7 @@ def test_a_rule_whose_findings_stop_blocking_relaxes(loosened: dict) -> None:
 
 
 @pytest.mark.parametrize(
-    "base, base_head, head_base, head, why",
+    ("base", "base_head", "head_base", "head", "why"),
     [
         # only the policy changes: the same two findings appear on base code and on head code
         ({}, {ONE: 1, TWO: 1}, {}, {ONE: 1, TWO: 1}, "2 findings appear"),
@@ -295,7 +297,7 @@ def hoglint(
     cache = repo.parent / f"{repo.name}-cache"
     full_env = {**os.environ, "PYTHONPATH": str(root), "XDG_CACHE_HOME": str(cache), **(env or {})}
     command = [sys.executable, "-m", "hoglint", "--repo", str(repo), *args]
-    return subprocess.run(command, capture_output=True, text=True, env=full_env, cwd=repo.parent)
+    return subprocess.run(command, capture_output=True, text=True, env=full_env, cwd=repo.parent, check=False)
 
 
 def write_files(root: Path, files: dict[str, str]) -> None:
@@ -354,19 +356,22 @@ def test_the_ledger_shrinks_freely_and_grows_only_with_a_person(tmp_path: Path) 
     (repo / "products/alerts/logic.py").write_text("from products.billing.facade import charge\n")
     (repo / "core/api.py").write_text("from products.billing.logic import charge\n")
     shrunk = hoglint(repo, "ledger", "shrink")
-    assert shrunk.returncode == 0 and "removed or lowered 1 lines" in shrunk.stdout, shrunk.stdout + shrunk.stderr
+    assert shrunk.returncode == 0, shrunk.stdout + shrunk.stderr
+    assert "removed or lowered 1 lines" in shrunk.stdout, shrunk.stdout + shrunk.stderr
     lines = (repo / "hoglint.ledger").read_text().splitlines()
     assert lines == [line for line in ledger.splitlines() if "alerts.logic" not in line] != ledger.splitlines()
     assert hoglint(repo, "check").returncode == 1
 
     # Recording the new line needs the switch, and the hook still blocks it with HEAD's policy.
     refused = hoglint(repo, "check", "--write-ledger")
-    assert refused.returncode == 1 and "not written: the scan adds 1 lines" in refused.stdout
+    assert refused.returncode == 1
+    assert "not written: the scan adds 1 lines" in refused.stdout
     assert (repo / "hoglint.ledger").read_text().splitlines() == lines
     assert hoglint(repo, "check", "--write-ledger", "--record-growth").returncode == 0
     git_in(repo, "add", "-A")
     hook = hoglint(repo, "check", "--index")
-    assert hook.returncode == 1 and "This change adds 1 line to hoglint.ledger, with no policy change." in hook.stdout
+    assert hook.returncode == 1
+    assert "This change adds 1 line to hoglint.ledger, with no policy change." in hook.stdout
 
     # A policy change in the same commit moves lines by design: compare judges them, not the hook.
     (repo / "hoglint.toml").write_text(config + 'doc = "changed"\n')
@@ -388,7 +393,7 @@ scope = "prod"
 
 @needs_extractor
 @pytest.mark.parametrize(
-    "review_by, hook, ci, says",
+    ("review_by", "hook", "ci", "says"),
     [
         ("", 1, 1, "missing review_by"),
         ('review_by = "2027-03-01"\n', 0, 0, "code growth a new exception allows (needs a person's review) (1)"),
@@ -445,7 +450,7 @@ FAKE_CRATE = {
 
 @needs_extractor
 @pytest.mark.parametrize(
-    "base_engine, code, says",
+    ("base_engine", "code", "says"),
     [
         # the base commit has no engine: nothing to attribute against, the growth check is skipped
         ("absent", 0, "growth check skipped: the base commit predates hoglint"),
@@ -516,7 +521,7 @@ SIGNALS_CALL = "config:undeclared-registry: core/more.py:3 calls core.loader.loa
 
 @needs_extractor
 @pytest.mark.parametrize(
-    "change, says",
+    ("change", "says"),
     [
         # a registry the policy declares makes the reading check old calls of its loader; a call
         # the change adds stays introduced
@@ -574,7 +579,7 @@ def test_compare_tells_unknowns_a_policy_or_engine_change_exposes_in_base_code(
 
 
 @pytest.mark.parametrize(
-    "lock, error",
+    ("lock", "error"),
     [
         (None, ""),
         # a lock the pin cannot be read from leaves the base engine unknown, never absent
@@ -700,7 +705,7 @@ def test_compare_installs_the_pinned_engine_and_runs_it_under_this_interpreter(
 
 @needs_extractor
 @pytest.mark.parametrize(
-    "pin, silent, code, says, asked",
+    ("pin", "silent", "code", "says", "asked"),
     [
         # the base pins the running version: this process scans it, nothing is installed
         (RUNNING_VERSION, False, 1, "code growth (fails) (1)", []),
@@ -762,7 +767,7 @@ def test_an_installed_engine_scans_the_base_with_the_version_the_base_pins(
 
 @needs_extractor
 @pytest.mark.parametrize(
-    "imported, code, says",
+    ("imported", "code", "says"),
     [
         # a summary exported by CI and imported by key replaces the base scan
         ("as exported", 1, "base summary: the stored summary {key}"),

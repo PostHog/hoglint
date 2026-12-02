@@ -14,6 +14,7 @@ import tempfile
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from hoglint.core.analysis import AnalysisOptions
 from hoglint.core.config import CoreConfig
@@ -113,7 +114,9 @@ class CrossingsPolicy:
                 continue
             value = row["v"]["args"][0] if "call" in row["v"] else row["v"]
             pairs = set()
-            for elt in sequence_items(value) or ():
+            # Fact JSON: each element is a tuple literal's value, a dict.
+            elements: list[Any] = sequence_items(value) or []
+            for elt in elements:
                 product, name = (str_literal(part) for part in elt["tuple"])
                 if product is not None and name is not None:
                     pairs.add((product, name))
@@ -130,7 +133,7 @@ class LegacyLedger:
     def owner_label(model_id: str, model_label: str) -> str:
         module = model_id.rpartition(".")[0]
         owner = product_of_module(module)
-        return owner if owner != CORE else model_label.split(".")[0]
+        return owner if owner != CORE else model_label.split(".", maxsplit=1)[0]
 
     def reverse_accessors(self) -> set[str]:
         out = set()

@@ -315,7 +315,8 @@ def test_lost_newest_rows_are_a_miss_never_another_entrys_facts(tmp_path: Path) 
     assert (imports(run), counts) == (["Thing"], (2, 1))
     assert corrupt_files(database) == []
     ids = stored_ids(database)
-    assert lost not in ids and max(ids) > lost
+    assert lost not in ids
+    assert max(ids) > lost
 
 
 def test_a_database_whose_store_breaks_a_constraint_is_moved_aside_and_stores_again(tmp_path: Path) -> None:
@@ -382,7 +383,7 @@ def other_database(directory: Path, name: str, opened_days_ago: float) -> list[P
 
 
 @pytest.mark.parametrize(
-    "opened_days_ago, max_bytes, deleted",
+    ("opened_days_ago", "max_bytes", "deleted"),
     [
         # over the size bound, a database some run opened today stays whole
         (0.1, 0, False),

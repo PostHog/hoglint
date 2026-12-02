@@ -6,19 +6,15 @@ from __future__ import annotations
 
 from collections.abc import Callable, Hashable, Iterable, Mapping
 from functools import cached_property
-from typing import Generic, TypeVar
 
 from hoglint.model import Edge, Graph, Resolution, set_handle
 from hoglint.selectors import split_list
-
-K = TypeVar("K", bound=Hashable)
-V = TypeVar("V")
 
 MODULE_SCOPE = "<module>"
 DECL_NAMES = {"def": "function", "async": "function"}
 
 
-class Memo(Generic[K, V]):
+class Memo[K: Hashable, V]:
     """A function with every answer kept. `None` is a cached answer like any other."""
 
     def __init__(self, compute: Callable[[K], V]) -> None:

@@ -124,7 +124,7 @@ class RowEdges:
 
     def edge(self, edge_id: int) -> Edge:
         if self.made is None:
-            self.made = dict(zip(self.ids, self.core.get(self.ids)))
+            self.made = dict(zip(self.ids, self.core.get(self.ids), strict=True))
         return self.made[edge_id]
 
     def witness_rows(self) -> dict[int, WitnessRow]:
@@ -132,7 +132,7 @@ class RowEdges:
             found = self.core.link.witness_rows(self.ids.tobytes())
             self.rows = {
                 at: (kind, path, line, column, surface, tuple(targets))
-                for at, (kind, path, line, column, surface, targets) in zip(self.ids, found)
+                for at, (kind, path, line, column, surface, targets) in zip(self.ids, found, strict=True)
             }
         return self.rows
 
@@ -225,10 +225,10 @@ class JudgedRows:
         "judgments",
         "label_at",
         "ledgerable",
-        "offer_at",
-        "origin_at",
         "modules",
         "no_place",
+        "offer_at",
+        "origin_at",
         "row_edges",
         "rule",
         "src_at",
@@ -273,7 +273,7 @@ class JudgedRows:
         self.alone_set = frozenset(self.alone)
         # The edges of the rows the rule reports by its own `report`, by id.
         ids = distinct_ids(self.edges[at] for at in self.alone)
-        self.alone_edges: dict[int, Edge] = dict(zip(ids, ctx.native.native.core.get(ids)))
+        self.alone_edges: dict[int, Edge] = dict(zip(ids, ctx.native.native.core.get(ids), strict=True))
 
     def judgment(self, at: int) -> Judgment:
         return self.judgments[self.judgment_at[at]]
@@ -585,7 +585,7 @@ class NativeRuleContext(RuleContext):
         with engine_errors():
             verdicts = [Truth(verdict) if verdict is not None else None for _, _, _, verdict, _ in found]
         ids = distinct_ids(edge for _, _, path, _, _ in found for edge, _ in path)
-        edges = dict(zip(ids, self.native.native.core.get(ids)))
+        edges = dict(zip(ids, self.native.native.core.get(ids), strict=True))
         out = []
         for (what, source, path, _, named), verdict in zip(found, verdicts, strict=True):
             walked = tuple(edges[edge] for edge, _ in path)

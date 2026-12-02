@@ -454,7 +454,7 @@ def judged_columns(rows: list[JudgedRow]) -> tuple[Any, ...]:
         columns[3].append(at(identities, tuple(identity)))
         columns[4].append(at(modules, src))
         columns[5].append(at(modules, dst) if dst is not None else place)
-        for column, word in zip(columns[6:], words):
+        for column, word in zip(columns[6:], words, strict=True):
             column.append(at(texts, word) if word is not None else place)
     edges, targets, judgment_at, identity_at, src_at, dst_at = (column.tobytes() for column in columns[:6])
     distinct = [list(identity) for identity in identities]
@@ -898,7 +898,8 @@ def test_an_export_rule_gives_the_same_rows_in_any_export_order_and_report_mode(
     base = {"primitive": "export", "identity": ["src.module", "dst.symbol"], "ledger": False}
     forward, _ = export_rows(world, "forward", {**base, "exports": ["facade", "adapter"]})
     backward, _ = export_rows(world, "backward", {**base, "exports": ["adapter", "facade"]})
-    assert sorted(forward) == sorted(backward) and forward
+    assert sorted(forward) == sorted(backward)
+    assert forward
     incomplete_mode = {**base, "on_unknown": "incomplete", "on_unresolved": "incomplete"}
     found, items = export_rows(world, "quiet", incomplete_mode)
     assert [row for row in forward if not row[2]] == found
@@ -1100,11 +1101,12 @@ def test_an_evaluator_error_is_an_engine_error(world: World, primitive: str) -> 
     config = world.config(rule_table("refused", spec))
     native = world.context(config)
     native.__dict__["evaluator"] = Refusing()
+    if primitive == "conflicts":
+        run = native.find_conflicts
+    else:
+        run = primitive_of(config.rules["refused"])(native, config.rules["refused"]).evaluate
     with pytest.raises(EngineError, match="refused"):
-        if primitive == "conflicts":
-            native.find_conflicts()
-        else:
-            primitive_of(config.rules["refused"])(native, config.rules["refused"]).evaluate()
+        run()
 
 
 def test_a_use_shape_rule_on_the_flow_shape_keeps_edges_whose_link_shape_differs(world: World) -> None:
@@ -1748,7 +1750,7 @@ def test_a_sampled_generated_config_gives_its_stored_run(world: World) -> None:
             continue
         found = json.loads(json.dumps(run_lines(world, mode, base, rules), ensure_ascii=False))
         if found != lines:
-            first = next((a, b) for a, b in zip([*found, None], [*lines, None]) if a != b)
+            first = next((a, b) for a, b in zip([*found, None], [*lines, None], strict=False) if a != b)
             moved.append(f"{mode}: given {first[0]}, stored {first[1]}")
     assert moved == []
 
@@ -1811,7 +1813,7 @@ def test_the_evaluator_reads_the_symbol_labels_the_python_labeler_reads(world: W
                 # A destination that is a module, or that does not resolve, has no symbol labels.
                 if symbol in ("-", "?", module) or module in ("-", "?"):
                     continue
-                for name, value in zip(fields, values):
+                for name, value in zip(fields, values, strict=True):
                     assert value == render_value(python.field_value(module, symbol, name)[0]), (symbol, name, base)
                     compared += 1
     assert compared >= 10_000
@@ -1861,7 +1863,8 @@ def test_a_coverage_rule_gives_its_stored_paths(world: World) -> None:
     native = world.context(config)
     native.results["named"] = primitive_of(config.rules["named"])(native, config.rules["named"]).evaluate()
     run = primitive_of(config.rules["covered"])(native, config.rules["covered"]).evaluate()
-    assert len(run.findings) > 3 and run.incomplete
+    assert len(run.findings) > 3
+    assert run.incomplete
 
 
 MODULE_COVERS = rule_table(
@@ -2106,7 +2109,8 @@ def test_a_group_that_claims_a_level_it_fails_fails_the_run_whatever_the_ledger(
     # One narrowed path of a package is enough for the package to claim the level.
     assert level.claims == {"alerts": "inputs.narrowed", "billing": "inputs.narrowed"}
     failed = dict(level.failed_claims())
-    assert sorted(failed) == sorted(set(level.claims) - set(level.passing)) and failed
+    assert sorted(failed) == sorted(set(level.claims) - set(level.passing))
+    assert failed
     assert all(failed[group] == level.failing[group] for group in failed)
     assert result.claims_failed()
 
@@ -2116,14 +2120,17 @@ def test_a_group_that_claims_a_level_it_passes_and_a_group_that_claims_nothing_f
     claimed = CLAIMED.replace('"products/billing", ', "")
     result = Engine(world.config(rules + claimed), world.graph, world.repo).evaluate(rewrite_ledger=True)
     level = result.levels["own"]
-    assert level.claims == {"alerts": "inputs.narrowed"} and "billing" in level.blocks
-    assert level.failed_claims() == [] and not result.claims_failed()
+    assert level.claims == {"alerts": "inputs.narrowed"}
+    assert "billing" in level.blocks
+    assert level.failed_claims() == []
+    assert not result.claims_failed()
 
 
 def test_a_level_claimed_through_an_input_the_run_cannot_read_fails_the_run(world: World) -> None:
     config = world.config(WITHIN_GROUP + CLAIMED)
     result = Engine(config, world.graph, None).evaluate(rewrite_ledger=True)
-    assert "no repo root" in result.levels["own"].claim_error and result.claims_failed()
+    assert "no repo root" in result.levels["own"].claim_error
+    assert result.claims_failed()
 
 
 FACADE_FILES = {
@@ -2202,7 +2209,8 @@ def test_a_conflict_only_a_level_meets_stops_the_run(world: World, level: str) -
     config = world.config(rules, LEAD_SET_TWO_WAYS)
     native = problems(world, config)
     assert_stored(world, f"level conflict {level}", rules, LEAD_SET_TWO_WAYS)
-    assert native and all("field 'lead' set differently" in problem for problem in native)
+    assert native
+    assert all("field 'lead' set differently" in problem for problem in native)
 
 
 def test_a_selection_part_reads_every_field_it_names_before_it_is_judged(world: World) -> None:
@@ -2211,7 +2219,8 @@ def test_a_selection_part_reads_every_field_it_names_before_it_is_judged(world: 
     # (src/link/rules/staged.rs).
     rule = {**EDGE, "kinds": ["import"], "select": "edge.kind == 'import' or src.lead == 'someone'"}
     found = outcome(world, world.config(rule_table("reads", rule), LEAD_SET_TWO_WAYS))
-    assert found and all("field 'lead' set differently" in problem for problem in found)
+    assert found
+    assert all("field 'lead' set differently" in problem for problem in found)
 
 
 EXPECTED_KINDS = CONFIG.replace(

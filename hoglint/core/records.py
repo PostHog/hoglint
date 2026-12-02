@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 import json
+from collections.abc import Mapping
+from typing import Any
 
 from hoglint.core.symbols import CLASS, FUNC
 
@@ -109,7 +111,7 @@ class RecordBodies:
     Index -1 is the module body. Built once per record, on first use.
     """
 
-    def __init__(self, record: dict) -> None:
+    def __init__(self, record: Mapping[str, Any]) -> None:
         self.record = record
         self.defs: list[dict] = record.get("defs", [])
         self.assigns_by: dict[int, list[dict]] | None = None

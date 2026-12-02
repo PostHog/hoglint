@@ -250,11 +250,11 @@ def setting_comparisons(selector: Selector | None) -> tuple[tuple[str, tuple[str
     """Each comparison of `edge.setting` in a selector, as (operator, the values it compares to)."""
     if selector is None:
         return ()
-    out = []
-    for leaf in leaves(selector.node):
-        if isinstance(leaf, Compare) and isinstance(leaf.left, Ref) and leaf.left.path == SETTING:
-            out.append((leaf.op, tuple(str(value) for value in literal_values(leaf.right))))
-    return tuple(out)
+    return tuple(
+        (leaf.op, tuple(str(value) for value in literal_values(leaf.right)))
+        for leaf in leaves(selector.node)
+        if isinstance(leaf, Compare) and isinstance(leaf.left, Ref) and leaf.left.path == SETTING
+    )
 
 
 def django_hooks(root: Path) -> frozenset[str]:
@@ -313,7 +313,8 @@ class HoglintCheck:
         answers it (a product with no narrowed inputs watches every file)."""
         spec = config.rules[WIRING_RULE]
         context = engine.context
-        assert context is not None and context.repo_root is not None
+        assert context is not None
+        assert context.repo_root is not None
         repo = context.repo_root
         adapter = REGISTRY.coverage_adapters[str(spec.input("adapter"))]
         options = {key: value for key, value in spec.inputs if key != "adapter"}
