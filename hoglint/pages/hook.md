@@ -12,6 +12,7 @@ A new problem blocks.
 - The ledger: it must equal the scan.
 - Ledger lines that this commit adds when the policy does not change. A line of a finding that only moved is no new debt. CI judges a move the same way.
 - The exceptions: each exception must be complete and must match a finding.
+- For a rule that keeps removal records (`removals`): a coupling the ledger records as removed may not come back, a package with no row of the rule may not take its first, and the ledger must hold the records of the couplings this commit removes.
 - A product that claims the Isolated level must pass it. A product claims the level where the config's `claimed_by` says, such as narrowed contract-check inputs or a key in its manifest.
 - New code that hoglint cannot judge (a new unknown).
 - Source files that hoglint cannot read.
@@ -35,6 +36,8 @@ A new problem blocks.
 | A group no longer passes a level that the ledger records | The group loses the level. Stop and tell the person. The person fixes the code so that the group passes again, or runs `hoglint ledger shrink --drop-levels` (or `hoglint check --write-ledger --drop-levels`). | Needs a person. |
 | Findings that moved | Run `hoglint check --write-ledger`, then stage `hoglint.ledger`. The command records the new places, refuses new debt, and keeps the level line of a group that no longer passes the level. | Safe. |
 | The commit adds ledger lines | Remove them. Fix the findings, or stop and tell the person. | Needs a person. |
+| Removal records the ledger must keep | Run `hoglint check --write-ledger`, then stage `hoglint.ledger`. It adds the records and never drops one. | Safe. |
+| A removed coupling comes back, or a clean package takes its first row | Use the export of the target. If the coupling must come back, stop and tell the person: a person writes an exception that names the whole coupling. | Needs care, or a person. |
 | A problem in `hoglint.exceptions.toml` | Stop and tell the person. A person writes and reviews exceptions. | Needs a person. |
 | A product fails the level that it claims | Do the fixes that the output gives. If the claim is narrowed inputs, such as a turbo.json, and a reason names a file that they do not watch, add the file to the watched inputs. If the claim is a key, such as `isolated: true`, hoglint derives the watched files, so fix each reason in the code. To remove the claim, stop and tell the person: the product is then no longer isolated. | Safe, needs care, or needs a person. |
 | New code that hoglint cannot judge | Use a literal name. Else stop and tell the person. | Safe, or needs a person. |

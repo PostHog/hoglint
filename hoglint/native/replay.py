@@ -118,7 +118,7 @@ from hoglint.rules.base import IncompleteItem
 GRAPH_OUTPUTS = (*LIST_OUTPUTS, "labels", "finding-files", "incomplete-files")
 CHECK_OUTPUTS = ("check-summary", "check-report", "check-exit")
 # The summary sections a stored summary stands in for a run with (`RunMemo.SECTIONS`).
-MEMO_SECTIONS = ("envelope", "incompletes", "findings", "levels", "locks")
+MEMO_SECTIONS = ("envelope", "incompletes", "findings", "levels", "removals")
 if set(MEMO_SECTIONS) != RunMemo.SECTIONS:
     raise ImportError(f"MEMO_SECTIONS {MEMO_SECTIONS} differs from RunMemo.SECTIONS {sorted(RunMemo.SECTIONS)}")
 # Edge rows: where the site path and the producer sit.
@@ -275,11 +275,13 @@ class RecordingCommands(Commands):
         grown: Any = None,
         view: Any = HOOK_VIEW,
         moved: Any = frozenset(),
-        locks: Any = None,
+        removals: Any = None,
     ) -> int:
         self.reported = summary
         self.against = attributed.against if attributed is not None else ""
-        return super().report(summary, config, policy_root, files_root, touched, attributed, grown, view, moved, locks)
+        return super().report(
+            summary, config, policy_root, files_root, touched, attributed, grown, view, moved, removals
+        )
 
     def reuse(self) -> dict[str, Any]:
         """The state of each store of the run (`RunStores.record`), and how many stored summaries

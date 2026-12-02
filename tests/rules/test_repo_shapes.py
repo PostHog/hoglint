@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -61,10 +62,11 @@ def test_posthog_preset_products_zones_exports_and_isolated(tmp_path: Path) -> N
     result = run_shape(tmp_path, "posthog", graph)
     assert found(result, "public-surface") == [
         ("products.alerts.backend.logic", "products.access_control.backend.logic", "import"),
-        ("products.billing.backend.logic.charge", "posthog.api.thing", "import"),
         ("products.billing.backend.logic.charge", "products.alerts.backend.presentation.views", "import"),
         ("products.billing.backend.models.Invoice", "products.alerts.backend.logic", "reference"),
     ]
+    # A core source naming a product object is core-internals', tests included (D139).
+    assert found(result, "core-internals") == [("products.billing.backend.logic.charge", "posthog.api.thing", "import")]
     assert found(result, "presentation-uses-facade") == [
         ("products.alerts.backend.presentation.views", "products.billing.backend.logic")
     ]
@@ -294,9 +296,17 @@ PUBLIC_SURFACE_CASES = [
         ],
     ),
     (
-        "a test's patch target is left to wiring-watched; a test's import stays",
+        "no dotted path in a test is judged, patch target or not; a test's import stays",
         [
-            ("dotted-path", "posthog.api.test.test_thing", "products.billing.backend.logic.charge", (Context.TEST,)),
+            (
+                "dotted-path",
+                "posthog.api.test.test_thing",
+                "products.billing.backend.logic.charge",
+                (Context.TEST,),
+                (("role", "patch-target"),),
+            ),
+            # A patch target held in a constant, or a test's data: no role the producer can tell.
+            ("dotted-path", "posthog.api.test.test_data", "products.billing.backend.logic.charge", (Context.TEST,)),
             ("import", "posthog.api.test.test_thing", "products.billing.backend.logic.charge", (Context.TEST,)),
             ("dotted-path", "posthog.api.thing", "products.billing.backend.logic.charge", (Context.PROD,)),
         ],
@@ -347,13 +357,18 @@ PUBLIC_SURFACE_CASES = [
 def test_posthog_preset_public_surface(
     tmp_path: Path,
     case: str,
-    edges: list[tuple[str, str, str, tuple[Context, ...]]],
+    edges: list[tuple[Any, ...]],
     expected: list[tuple[str, ...]],
 ) -> None:
+    # Core sources naming a product object are core-internals', which takes the same allowances:
+    # one rule owns each coupling, so the two rules' rows together are the crossings.
     builder = GraphBuilder().symbol("products.billing.backend.logic.charge", "def")
-    for kind, src, target, contexts in edges:
-        builder.module(src, target.rpartition(".")[0]).edge(kind, src, target, contexts=contexts)
-    assert found(run_shape(tmp_path, "posthog", builder.graph), "public-surface") == sorted(expected)
+    for kind, src, target, contexts, *attrs in edges:
+        builder.module(src, target.rpartition(".")[0]).edge(
+            kind, src, target, contexts=contexts, attrs=attrs[0] if attrs else ()
+        )
+    result = run_shape(tmp_path, "posthog", builder.graph)
+    assert sorted(found(result, "public-surface") + found(result, "core-internals")) == sorted(expected)
 
 
 MIXIN = "products.access_control.backend.presentation.access_control.AccessControlViewSetMixin"
@@ -588,9 +603,10 @@ def test_posthog_preset_leaves_receivers_in_tests_out_of_receiver_direction(tmp_
     assert found(result, "receiver-direction") == [(tile, "core", "posthog.models.remote_config")]
 
 
-def test_posthog_preset_offers_only_the_lock_rules_that_judge_a_name(tmp_path: Path) -> None:
-    # An offered row counts for no lock outside lock A's rules. A query on a model the facade
-    # exports is still a coupling, so the use-shape rules get no offers.
+def test_posthog_preset_splits_offered_rows_from_the_others(tmp_path: Path) -> None:
+    # One rule owns each coupling: facade-bypass keeps what an export offers, the rules that judge
+    # a name keep the rest. A query on a model the facade exports is still a coupling, so the
+    # use-shape rules filter nothing by offer.
     config = shape_config(tmp_path, "posthog")
-    offered = {name for name in config.locks.crossings if config.rules[name].offers}
-    assert offered == {"public-surface", "core-internals"}
+    offered = {name: rule.offered for name, rule in config.rules.items() if rule.offered is not None}
+    assert offered == {"facade-bypass": True, "public-surface": False, "core-internals": False}

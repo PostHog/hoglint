@@ -128,6 +128,7 @@ class RulePlan:
         modules = self.modules()
         return {
             "module_count": len(modules),
+            "group": config.roles.group or None,
             "modules": hashlib.sha256("\n".join(modules).encode()).hexdigest(),
             "fields": self.fields(),
             "assigns": self.assigns(),

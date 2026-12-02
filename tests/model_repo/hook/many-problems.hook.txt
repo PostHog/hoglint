@@ -1,8 +1,8 @@
 exit 2
-hoglint: this commit is blocked: 46 new findings, 3 other problems.
+hoglint: this commit is blocked: 47 new findings, 2 other problems.
 New findings by rule:
-    45  wiring-watched
-     1  public-surface
+    46  wiring-watched
+     1  core-internals
 Fix each finding, or stop and tell the person. Do not edit hoglint.ledger, hoglint.exceptions.toml, hoglint.toml or a preset to make this check pass.
 
 dynamic-imports: each of these 12 places goes through a value that hoglint does not follow (a computed name, a variable or a call).
@@ -17,21 +17,16 @@ dynamic-imports: each of these 12 places goes through a value that hoglint does 
   needs a person: If the code must compute the name, stop and tell the person. The config declares such patterns.
   see: hoglint explain dynamic-imports
 
-lock D, core takes a new product internal (fails):
-  posthog/api/price_badge.py:1 uses products.catalog.backend.logic.pricing.price_for, an internal of catalog
-  fix (needs care): Add a facade function to the target in this change that does what this code needs, in contract types, and call it. For a query or a write on a model, exporting the model is no fix.
-
 More problems:
 5 groups claim a level and fail it.
 
-The first finding of each rule (2 of 46 findings):
-public-surface: posthog.api.price_badge names products.catalog.backend.logic.pricing.price_for, which is not exported to it
+The first finding of each rule (2 of 47 findings):
+core-internals: posthog.api.price_badge names products.catalog.backend.logic.pricing.price_for, which is not exported to it
   at posthog/api/price_badge.py:1
-  why: Code outside a product must use the product only through its facade. A name from inside the product makes a coupling that the owners of the product cannot see.
-  fix (safe): If the facade of the product exports the same object, import it from the facade.
-  fix (needs care): If the code belongs to the product, move it into the product.
-  needs a person: If the facade must export a new name, stop and tell the person. The owners of the product decide what its facade exports.
-  see: hoglint explain public-surface
+  why: Core code that uses a product's internals depends on code the owners of the product can change at any time. A core module that re-exports the object hides the coupling but does not remove it.
+  fix (needs care): Add a function to the product's facade in this change that does what this code needs, in contract types, and call it. For a query or a write on a model, exporting the model is no fix.
+  needs a person: If the facade must export a new name and the change cannot add it, stop and tell the person.
+  see: hoglint explain core-internals
 
 wiring-watched: products/catalog/turbo.json does not watch products/catalog/backend/admin.py: the admin autodiscovery of Django imports this module
   why: Core or another package runs this file without an import that turbo can see. When the file changes, the full test suite must run.
@@ -44,5 +39,5 @@ wiring-watched: products/catalog/turbo.json does not watch products/catalog/back
 wiring-watched: products/catalog/turbo.json does not watch products/catalog/backend/digests/__init__.py: Django settings name this module
 wiring-watched: products/catalog/turbo.json does not watch products/catalog/backend/digests/tasks.py: the task autodiscovery of Celery imports this module
 
-Not shown: 40 more findings, 86 advisory rows, 10 advisory unknowns, 117 old unknowns, 241 old findings in the ledger. Show every row: hoglint check --index --all. Show one rule: hoglint check --index --rule <rule>.
+Not shown: 41 more findings, 62 advisory rows, 7 advisory unknowns, 120 old unknowns, 262 old findings in the ledger. Show every row: hoglint check --index --all. Show one rule: hoglint check --index --rule <rule>.
 What the hook checks and what to do: hoglint help hook.

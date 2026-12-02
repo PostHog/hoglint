@@ -301,12 +301,29 @@ ledger = false
         ),
         (OTHER_RULE + 'ways = "fix it"\n', "rules.other.ways: must be a list of { safety, text } tables"),
         (OTHER_RULE + 'example = { finding = "a" }\n', "rules.other.example: must be a table with exactly the keys"),
-        # lock D reads only the crossings rules judged at the origin; none would leave it judging nothing
+        # 0.4 removed `[locks]`: a config that still has it says what took its place
+        ("[locks]\ncrossings = ['other']\n", "locks: `[locks]` is gone. Lock A and lock D are rules"),
+        # removal records key on the source package: they need a rule with no ledger, the source
+        # module in the identity and a group role
         (
-            OTHER_RULE + "endpoint = 'surface'\nidentity = ['dst.symbol', 'src.module']\n"
-            "growth_key = ['dst.symbol', 'src.package']\n[roles]\ngroup = 'package'\n"
-            "[locks]\ncrossings = ['other']\ncore = { tier = 'core' }\n",
-            "locks.core: lock D judges the crossings rules with",
+            OTHER_RULE + "removals = true\nidentity = ['dst.symbol']\n",
+            "rules.other.removals: a removal record keys on the source module's package",
+        ),
+        (
+            OTHER_RULE + "removals = true\nidentity = ['dst.symbol', 'src.module']\n",
+            "rules.other.removals: a removal record keys on the source's package; set `[roles] group",
+        ),
+        (
+            "[rules.other]\nprimitive = 'edge'\nremovals = true\nidentity = ['dst.symbol', 'src.module']\n"
+            "growth_key = ['dst.symbol']\n",
+            "rules.other.removals: a rule with a ledger keeps its debt in its own lines",
+        ),
+        # `offered` filters the rows of a rule that judges a name at its import or surface
+        (OTHER_RULE + "offered = true\n", "rules.other: unknown key 'offered'"),
+        # a module's package is a module label: the engine reads it on modules, never on symbols
+        (
+            "[fields]\nsurface = { type = 'id', on = 'symbol' }\n\n[roles]\ngroup = 'surface'\n",
+            "roles.group: 'surface' lives on symbols; the group is a module's package, a field with `on = \"module\"`",
         ),
     ],
 )

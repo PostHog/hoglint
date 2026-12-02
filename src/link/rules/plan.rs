@@ -32,6 +32,10 @@ pub struct Plan {
     pub levels: Vec<LevelPlan>,
     /// (row, last row) of each edge a producer repeats: it takes its last row's ordinal.
     pub repeats: Vec<(u32, u32)>,
+    /// The field of `[roles] group`, a module's package: an export offers only objects of its
+    /// own module's package (`offers.rs`). None: of its own `within` root.
+    #[serde(default)]
+    pub group: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -302,9 +306,14 @@ pub struct JudgePlan {
     pub unknown_refs: UnknownRefsPlan,
     /// An entrypoint rule that judges a later use of an imported name at its import.
     pub uses_at_import: bool,
-    /// Whether each row names the export that hands its origin to its source (`offers.rs`).
+    /// Which rows the rule keeps by their offer (`offers.rs`): with `Some(true)` only the rows
+    /// an export offers, with `Some(false)` only those no export offers; each row then names its
+    /// offer. None: every row, and no offers.
     #[serde(default)]
-    pub offers: bool,
+    pub offered: Option<bool>,
+    /// Whether each row names its origin, the objects its edge resolves to (`Words.origin`).
+    #[serde(default)]
+    pub origins: bool,
 }
 
 /// Per selector, the paths of the refs it reads, each once, in its order.

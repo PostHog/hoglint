@@ -10,11 +10,6 @@ text = "bin.build_types names products.catalog.backend.logic.pricing.price_for, 
 
 [[finding]]
 rule = "public-surface"
-identity = ["products.legacy.backend.models.Widget", "ee.api.widgets", "import"]
-text = "ee.api.widgets names products.legacy.backend.models.Widget, which is not exported to it"
-
-[[finding]]
-rule = "public-surface"
 identity = ["products.legacy.backend.logic.widgets.widget_total", "livestream.bot", "import"]
 text = "livestream.bot names products.legacy.backend.logic.widgets.widget_total, which is not exported to it"
 
@@ -22,61 +17,6 @@ text = "livestream.bot names products.legacy.backend.logic.widgets.widget_total,
 rule = "public-surface"
 identity = ["products.legacy.backend.logic.widgets.widget_total", "manage", "import"]
 text = "manage names products.legacy.backend.logic.widgets.widget_total, which is not exported to it"
-
-[[finding]]
-rule = "public-surface"
-identity = ["products.legacy.backend.api.widgets.WidgetViewSet", "posthog.api", "import"]
-text = "posthog.api names products.legacy.backend.api.widgets.WidgetViewSet, which is not exported to it"
-
-[[finding]]
-rule = "public-surface"
-identity = ["products.shelf.backend.logic.labels.label_for", "posthog.api.shelf_labels", "import"]
-text = "posthog.api.shelf_labels names products.shelf.backend.logic.labels.label_for, which is not exported to it"
-
-[[finding]]
-rule = "public-surface"
-identity = ["products.legacy.backend.logic.widgets", "posthog.api.widget_report", "import"]
-text = "posthog.api.widget_report names products.legacy.backend.logic.widgets, which is not exported to it"
-
-[[finding]]
-rule = "public-surface"
-identity = ["products.legacy.backend.logic.widgets.widget_total", "posthog.api.widget_report", "import"]
-text = "posthog.api.widget_report names products.legacy.backend.logic.widgets.widget_total, which is not exported to it"
-
-[[finding]]
-rule = "public-surface"
-identity = ["products.catalog.backend.sql.ENTRY_TABLE_SQL", "posthog.clickhouse.schema", "import"]
-text = "posthog.clickhouse.schema names products.catalog.backend.sql.ENTRY_TABLE_SQL, which is not exported to it"
-
-[[finding]]
-rule = "public-surface"
-identity = ["products.batch_exports.backend.sql.EXPORT_TABLE_SQL", "posthog.clickhouse.test.test_schema", "import"]
-text = "posthog.clickhouse.test.test_schema names products.batch_exports.backend.sql.EXPORT_TABLE_SQL, which is not exported to it"
-
-[[finding]]
-rule = "public-surface"
-identity = ["products.catalog.backend.models.CatalogEntry", "posthog.models.resource_transfer.visitors", "import"]
-text = "posthog.models.resource_transfer.visitors names products.catalog.backend.models.CatalogEntry, which is not exported to it"
-
-[[finding]]
-rule = "public-surface"
-identity = ["products.inventory.backend.models.StockItem", "posthog.models.resource_transfer.visitors", "import"]
-text = "posthog.models.resource_transfer.visitors names products.inventory.backend.models.StockItem, which is not exported to it"
-
-[[finding]]
-rule = "public-surface"
-identity = ["products.legacy.backend.models.Widget", "posthog.models.resource_transfer.visitors", "import"]
-text = "posthog.models.resource_transfer.visitors names products.legacy.backend.models.Widget, which is not exported to it"
-
-[[finding]]
-rule = "public-surface"
-identity = ["products.access_control.backend.models.AccessRule", "posthog.test.test_auth", "import"]
-text = "posthog.test.test_auth names products.access_control.backend.models.AccessRule, which is not exported to it"
-
-[[finding]]
-rule = "public-surface"
-identity = ["products.legacy.backend.api.widgets.WidgetViewSet", "posthog.urls", "import"]
-text = "posthog.urls names products.legacy.backend.api.widgets.WidgetViewSet, which is not exported to it"
 
 [[finding]]
 rule = "public-surface"
@@ -200,23 +140,8 @@ text = "tools.viewkit.shapes names products.inventory.backend.models.StockItem, 
 
 [[finding]]
 rule = "public-surface"
-identity = ["products.inventory.backend.logic.reorder_points.reorder_point", "products.reports.backend.logic.stock_reach", "reference"]
-text = "products.reports.backend.logic.stock_reach names products.inventory.backend.logic.reorder_points.reorder_point, which is not exported to it"
-
-[[finding]]
-rule = "public-surface"
 identity = ["products.legacy.backend.models.Widget", "posthog.models.resource_transfer.registered_models", "reference"]
 text = "posthog.models.resource_transfer.registered_models names products.legacy.backend.models.Widget, which is not exported to it"
-
-[[finding]]
-rule = "public-surface"
-identity = ["products.inventory.backend.models.StockItem", "posthog.models.team.team", "dotted-path"]
-text = "posthog.models.team.team names products.inventory.backend.models.StockItem, which is not exported to it"
-
-[[finding]]
-rule = "public-surface"
-identity = ["products.inventory.backend.tasks.restock.restock", "products.reports.backend.restock_dispatch", "dotted-path"]
-text = "products.reports.backend.restock_dispatch names products.inventory.backend.tasks.restock.restock, which is not exported to it"
 
 [[finding]]
 rule = "public-surface"
@@ -230,11 +155,86 @@ text = "products.reports.backend.stock_names names products.inventory.backend.lo
 
 [[finding]]
 rule = "public-surface"
-identity = ["products.legacy.backend.logic.labeler.widget_label", "posthog.api.shelf_settings", "dotted-path"]
-text = "posthog.api.shelf_settings names products.legacy.backend.logic.labeler.widget_label, which is not exported to it"
+identity = ["settings.SHELF_RENDERERS", "posthog.api.shelf_settings", "dotted-path"]
+text = "posthog.api.shelf_settings names 'settings.SHELF_RENDERERS' in a string, which hoglint cannot find"
 
 [[finding]]
-rule = "public-surface"
+rule = "facade-bypass"
+identity = ["products.inventory.backend.logic.reorder_points.reorder_point", "posthog.api.relay_totals", "import"]
+text = "posthog.api.relay_totals names products.inventory.backend.logic.reorder_points.reorder_point through posthog.migrations._widget_totals.reorder_point; products.inventory.backend.facade.api.reorder_point hands it out to it"
+
+[[finding]]
+rule = "facade-bypass"
+identity = ["posthog.api.listed_later.*", "posthog.api.shelf_starred_unknown", "import"]
+text = "posthog.api.shelf_starred_unknown imports 'posthog.api.listed_later.*', which hoglint cannot find"
+
+[[finding]]
+rule = "facade-bypass"
+identity = ["products.legacy.backend.logic.widgets", "posthog.api.widget_report", "import"]
+text = "posthog.api.widget_report names products.legacy.backend.logic.widgets through products.legacy.backend.logic.widgets; products.legacy.backend.facade.labels.WIDGET_LIMIT hands it out to it"
+
+[[finding]]
+rule = "facade-bypass"
+identity = ["products.catalog.backend.models.CatalogEntry", "posthog.models.resource_transfer.visitors", "import"]
+text = "posthog.models.resource_transfer.visitors names products.catalog.backend.models.CatalogEntry through products.catalog.backend.models.CatalogEntry; products.catalog.backend.facade.aliases.Entry hands it out to it"
+
+[[finding]]
+rule = "facade-bypass"
+identity = ["products.gatekeeper.backend.facade.trail", "posthog.request_log", "import"]
+text = "posthog.request_log imports 'products.gatekeeper.backend.facade.trail', which hoglint cannot find"
+
+[[finding]]
+rule = "facade-bypass"
+identity = ["products.inventory.backend.logic.restock_alerts.send_restock_alert", "posthog.test.test_patch_targets", "import"]
+text = "posthog.test.test_patch_targets names products.inventory.backend.logic.restock_alerts.send_restock_alert through products.inventory.backend.logic.restock_alerts.send_restock_alert; products.inventory.backend.facade.api.send_restock_alert hands it out to it"
+
+[[finding]]
+rule = "facade-bypass"
+identity = ["posthog.models.ghost.Ghost", "products.catalog.backend.facade.api", "import"]
+text = "products.catalog.backend.facade.api imports 'posthog.models.ghost.Ghost', which hoglint cannot find"
+
+[[finding]]
+rule = "facade-bypass"
+identity = ["products.catalog.backend.logic.nowhere.MissingFailure", "products.catalog.backend.logic.errors", "import"]
+text = "products.catalog.backend.logic.errors imports 'products.catalog.backend.logic.nowhere.MissingFailure', which hoglint cannot find"
+
+[[finding]]
+rule = "facade-bypass"
+identity = ["......gone", "products.legacy.backend.facade.aboveworkers", "import"]
+text = "products.legacy.backend.facade.aboveworkers imports '......gone', which hoglint cannot find"
+
+[[finding]]
+rule = "facade-bypass"
+identity = ["posthog.models.scoping.gone_unscoped", "products.legacy.backend.facade.api_scope_gone", "import"]
+text = "products.legacy.backend.facade.api_scope_gone imports 'posthog.models.scoping.gone_unscoped', which hoglint cannot find"
+
+[[finding]]
+rule = "facade-bypass"
+identity = ["products.legacy.backend.temporal.gone.run_gone", "products.legacy.backend.facade.lazygoneworkers", "import"]
+text = "products.legacy.backend.facade.lazygoneworkers imports 'products.legacy.backend.temporal.gone.run_gone', which hoglint cannot find"
+
+[[finding]]
+rule = "facade-bypass"
+identity = ["products.inventory.backend.logic.reorder_points.reorder_point", "products.racks.backend.lab_use", "import"]
+text = "products.racks.backend.lab_use names products.inventory.backend.logic.reorder_points.reorder_point through products.racks.evals.bridge.reorder_point; products.inventory.backend.facade.api.reorder_point hands it out to it"
+
+[[finding]]
+rule = "facade-bypass"
+identity = ["products.inventory.backend.logic.reorder_points.reorder_point", "products.reports.backend.logic.relay_use", "import"]
+text = "products.reports.backend.logic.relay_use names products.inventory.backend.logic.reorder_points.reorder_point through products.reports.backend.migrations._helpers.reorder_point; products.inventory.backend.facade.api.reorder_point hands it out to it"
+
+[[finding]]
+rule = "facade-bypass"
+identity = ["products.inventory.backend.logic.reorder_points.reorder_point", "products.reports.backend.logic.stock_reach", "reference"]
+text = "products.reports.backend.logic.stock_reach names products.inventory.backend.logic.reorder_points.reorder_point through products.inventory.backend.logic.reorder_points.reorder_point; products.inventory.backend.facade.api.reorder_point hands it out to it"
+
+[[finding]]
+rule = "facade-bypass"
+identity = ["products.inventory.backend.tasks.restock.restock", "products.reports.backend.restock_dispatch", "dotted-path"]
+text = "products.reports.backend.restock_dispatch names products.inventory.backend.tasks.restock.restock through products.inventory.backend.tasks.restock.restock; products.inventory.backend.facade.tasks.restock hands it out to it"
+
+[[finding]]
+rule = "facade-bypass"
 identity = ["settings.SHELF_RENDERERS", "posthog.api.shelf_settings", "dotted-path"]
 text = "posthog.api.shelf_settings names 'settings.SHELF_RENDERERS' in a string, which hoglint cannot find"
 
@@ -247,11 +247,6 @@ text = "ee.api.widgets names products.legacy.backend.models.Widget, which is not
 rule = "core-internals"
 identity = ["products.legacy.backend.api.widgets.WidgetViewSet", "posthog.api", "import"]
 text = "posthog.api names products.legacy.backend.api.widgets.WidgetViewSet, which is not exported to it"
-
-[[finding]]
-rule = "core-internals"
-identity = ["products.inventory.backend.logic.reorder_points.reorder_point", "posthog.api.relay_totals", "import"]
-text = "posthog.api.relay_totals names posthog.migrations._widget_totals.reorder_point, which is not exported to it"
 
 [[finding]]
 rule = "core-internals"
@@ -270,11 +265,6 @@ text = "posthog.api.shelf_starred_unknown imports 'posthog.api.listed_later.*', 
 
 [[finding]]
 rule = "core-internals"
-identity = ["products.legacy.backend.logic.widgets", "posthog.api.widget_report", "import"]
-text = "posthog.api.widget_report names products.legacy.backend.logic.widgets, which is not exported to it"
-
-[[finding]]
-rule = "core-internals"
 identity = ["products.legacy.backend.logic.widgets.widget_total", "posthog.api.widget_report", "import"]
 text = "posthog.api.widget_report names products.legacy.backend.logic.widgets.widget_total, which is not exported to it"
 
@@ -287,11 +277,6 @@ text = "posthog.clickhouse.schema names products.catalog.backend.sql.ENTRY_TABLE
 rule = "core-internals"
 identity = ["products.batch_exports.backend.sql.EXPORT_TABLE_SQL", "posthog.clickhouse.test.test_schema", "import"]
 text = "posthog.clickhouse.test.test_schema names products.batch_exports.backend.sql.EXPORT_TABLE_SQL, which is not exported to it"
-
-[[finding]]
-rule = "core-internals"
-identity = ["products.catalog.backend.models.CatalogEntry", "posthog.models.resource_transfer.visitors", "import"]
-text = "posthog.models.resource_transfer.visitors names products.catalog.backend.models.CatalogEntry, which is not exported to it"
 
 [[finding]]
 rule = "core-internals"
@@ -312,6 +297,11 @@ text = "posthog.request_log imports 'products.gatekeeper.backend.facade.trail', 
 rule = "core-internals"
 identity = ["products.access_control.backend.models.AccessRule", "posthog.test.test_auth", "import"]
 text = "posthog.test.test_auth names products.access_control.backend.models.AccessRule, which is not exported to it"
+
+[[finding]]
+rule = "core-internals"
+identity = ["products.legacy.backend.logic.widgets.widget_total", "posthog.test.test_patch_targets", "import"]
+text = "posthog.test.test_patch_targets names products.legacy.backend.logic.widgets.widget_total, which is not exported to it"
 
 [[finding]]
 rule = "core-internals"
@@ -1565,6 +1555,11 @@ text = "products/inventory/turbo.json does not watch products/inventory/backend/
 
 [[finding]]
 rule = "wiring-watched"
+identity = ["products/inventory/backend/logic/restock_alerts.py"]
+text = "products/inventory/turbo.json does not watch products/inventory/backend/logic/restock_alerts.py: a test outside the product patches this module"
+
+[[finding]]
+rule = "wiring-watched"
 identity = ["products/inventory/backend/tasks/"]
 text = "products/inventory/turbo.json watches no file in products/inventory/backend/tasks/: core runs this location by name, and one watched file in it is enough"
 
@@ -1761,7 +1756,7 @@ text = "products/inventory/turbo.json does not watch products/inventory/backend/
 [[finding]]
 rule = "reached-watched"
 identity = ["products/inventory/backend/logic/restock_alerts.py"]
-text = "products/inventory/turbo.json does not watch products/inventory/backend/logic/restock_alerts.py: code outside the product reads a name that this file defines, through a facade"
+text = "products/inventory/turbo.json does not watch products/inventory/backend/logic/restock_alerts.py: code outside the product imports this file past the facade"
 
 [[finding]]
 rule = "reached-watched"
@@ -1880,19 +1875,37 @@ text = "selection reads unknown dst.package, dst.tier"
 rule = "public-surface"
 identity = ["sandbox.shapes|import|products.inventory.backend.models.StockItem"]
 kind = "unknown-label"
-text = "selection reads unknown src.package"
+text = "selection reads unknown src.package, src.tier"
 
 [[incomplete]]
 rule = "public-surface"
 identity = ["scripts.new_tool|import|products.legacy.backend.logic.widgets.widget_total"]
 kind = "unknown-label"
-text = "selection reads unknown src.package"
+text = "selection reads unknown src.package, src.tier"
 
 [[incomplete]]
 rule = "public-surface"
 identity = ["scripts.shapes|import|products.inventory.backend.models.StockItem"]
 kind = "unknown-label"
-text = "selection reads unknown src.package"
+text = "selection reads unknown src.package, src.tier"
+
+[[incomplete]]
+rule = "core-internals"
+identity = ["sandbox.shapes|import|products.inventory.backend.models.StockItem"]
+kind = "unknown-label"
+text = "selection reads unknown src.tier, src.package"
+
+[[incomplete]]
+rule = "core-internals"
+identity = ["scripts.new_tool|import|products.legacy.backend.logic.widgets.widget_total"]
+kind = "unknown-label"
+text = "selection reads unknown src.tier, src.package"
+
+[[incomplete]]
+rule = "core-internals"
+identity = ["scripts.shapes|import|products.inventory.backend.models.StockItem"]
+kind = "unknown-label"
+text = "selection reads unknown src.tier, src.package"
 
 [[incomplete]]
 rule = "facade-logic"

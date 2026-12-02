@@ -37,7 +37,7 @@ from hoglint.compare import Comparer, CompareReport, RawPolicy, Scans, new_limit
 from hoglint.config import CONFIG_FILE, Config, ConfigError, load_config
 from hoglint.config.explain import ConfigExplainer
 from hoglint.config.loader import PACK_PREFIX
-from hoglint.config.model import PYTHON_SLOT, TARGET_SLOT, VERSION_SLOT
+from hoglint.config.model import PYTHON_SLOT, TARGET_SLOT, VERSION_SLOT, RuleSpec
 from hoglint.config.schema import as_tuple
 from hoglint.facts import find_binary
 from hoglint.index import GraphIndex, index_of
@@ -74,10 +74,16 @@ from hoglint.ledger.file import (
 from hoglint.ledger.growth import AttributionCheck, Renames
 from hoglint.ledger.inputs import InputDigests, RunInputs, TreeFiles
 from hoglint.ledger.listing import TreeListing, WorktreeStatus, check_root, git, records
-from hoglint.ledger.locks import LockCheck, LockResult, RecordKey, crossings_by_target, record_line, records_of
-from hoglint.ledger.lockscan import LockScan, lock_scan
 from hoglint.ledger.obligations import attribute
-from hoglint.ledger.records import StoredFindings
+from hoglint.ledger.removals import (
+    RecordKey,
+    RemovalCheck,
+    RemovalResult,
+    RemovalScan,
+    record_line,
+    records_of,
+    rows_by_target,
+)
 from hoglint.ledger.scan import Obligation, ProtocolError, ScanSummary, source_columns
 from hoglint.ledger.store import ExtractorStore, SummaryStore, cache_root
 from hoglint.model import Finding, FindingStatus, Graph, IncompleteCause
@@ -88,7 +94,7 @@ from hoglint.outputs.tach_map import TachMap
 from hoglint.report import HOOK_VIEW, Attributed, CheckReport, Policy, ReadTimeOwners, View
 from hoglint.rules.base import EdgeRule
 from hoglint.rules.engine import Engine, RunResult, primitive_of
-from hoglint.rules.exceptions import ExceptionsFile, apply_exceptions
+from hoglint.rules.exceptions import ExceptionsFile
 from hoglint.rules.page import RulePage
 from hoglint.source import GraphSource
 from hoglint.stamp import Stamper
@@ -151,16 +157,23 @@ class Snapshots:
             entries = [extends] if isinstance(extends, str) else extends
             pending.extend(e for e in entries if isinstance(e, str) and not e.startswith(PACK_PREFIX))
 
-    def policy_of(self, tree: str) -> Path:
-        """The tree's policy, written alone into a scratch directory: the config and the files it
-        extends, then the ledger, the exceptions and the data files the policy names. The code is
-        read from the tree by blob id, so nothing else of the tree is written."""
+    def config_of(self, tree: str) -> tuple[TreeFiles, Path]:
+        """The tree's config and the files it extends, written alone into a scratch directory,
+        and the tree's files to write more from."""
         files = TreeFiles(TreeListing.of(self.repo, tree))
         target = Path(tempfile.mkdtemp(prefix="policy-", dir=self.work_dir))
         self.write_config(files, target)
+        return files, target
+
+    def policy_of(self, tree: str) -> Path:
+        """The tree's policy, written alone into a scratch directory: the config and the files it
+        extends, then the ledger, the exceptions and the data files the policy names. The code is
+        read from the tree by blob id, so nothing else of the tree is written. The config is read
+        here for those paths only (`historical`); a caller that checks the tree's policy loads it."""
+        files, target = self.config_of(tree)
         if not (target / CONFIG_FILE).is_file():
             return target
-        config = load_config(target, target / CONFIG_FILE)
+        config = load_config(target, target / CONFIG_FILE, historical=True)
         files.write(target, [config.ledger.file, config.ledger.exceptions, *PolicyFiles(config).paths()])
         return target
 
@@ -298,6 +311,7 @@ class Runner:
         tree: str = "",
         ledger: LedgerFile | None = None,
         files_root: Path | None = None,
+        historical: bool = False,
     ) -> Run:
         """Policy (config, ledger, exceptions) from one root, code from another, or both from one.
 
@@ -305,9 +319,10 @@ class Runner:
         reads the code and every side input from that git tree by blob id; without it they come
         from the code root's working tree as git sees it. `files_root` is the snapshot's root when
         the caller made one. `ledger` replaces the policy root's ledger. With `rewrite_ledger` the
-        run is judged against the ledger it would write, not the file."""
+        run is judged against the ledger it would write, not the file. `historical`: the policy is
+        a base commit's (`load_config`)."""
         code_root = code_root or policy_root
-        config = load_config(policy_root, policy_root / CONFIG_FILE)
+        config = load_config(policy_root, policy_root / CONFIG_FILE, historical=historical)
         files_root = files_root or self.files_root(code_root, tree, config)
         judged = PolicyFiles(config).anchored(policy_root, code_root, always=bool(tree))
         graph = self.source.build(code_root, judged, staged, tree)
@@ -428,10 +443,12 @@ class LocalEngine:
         policy = policy_digest(run.config, run.exceptions.raw, run.exceptions.problems, root)
         return Envelope(self.inputs(run.root, tree, run.config), self.id, policy, self.framework(run.config))
 
-    def envelope_at(self, policy_root: Path, repo: Path, tree: str) -> tuple[Envelope, Config]:
+    def envelope_at(
+        self, policy_root: Path, repo: Path, tree: str, historical: bool = False
+    ) -> tuple[Envelope, Config]:
         """The envelope a run of `tree` in `repo` under the policy at `policy_root` would have,
-        before the run."""
-        config = load_config(policy_root, policy_root / CONFIG_FILE)
+        before the run. `historical`: the policy is a base commit's (`load_config`)."""
+        config = load_config(policy_root, policy_root / CONFIG_FILE, historical=historical)
         exceptions = ExceptionsFile.read(policy_root / config.ledger.exceptions, config)
         policy = policy_digest(config, exceptions.raw, exceptions.problems, policy_root)
         return Envelope(self.inputs(repo, tree, config), self.id, policy, self.framework(config)), config
@@ -851,12 +868,12 @@ class Baselines:
 
     def head_scan(self, policy_root: Path, scope: frozenset[str], staged: bool, ref: str = "HEAD") -> ScanSummary:
         """HEAD's tree, or `ref`'s, under the run's policy with the couplings of `scope` and the
-        lock rows, from the store or from a run that is then stored: the base that a check judges
-        a move and the locks against."""
+        removal rows, from the store or from a run that is then stored: the base that a check
+        judges a move and the removal records against."""
         head_tree = self.snapshots.tree_of(ref)
         wanted, config = self.engine.envelope_at(policy_root, self.repo, head_tree)
-        stored = self.store.get(wanted, frozenset({"envelope", "findings", "couplings", "locks"}))
-        if stored is not None and stored.covers(scope) and stored.locks is not None:
+        stored = self.store.get(wanted, frozenset({"envelope", "findings", "couplings", "removals"}))
+        if stored is not None and stored.covers(scope) and stored.removals is not None:
             return stored
         summary = self.evaluate(policy_root, config.ledger.file, head_tree, wanted, staged, scope)
         gc.collect()  # frees HEAD's graph, as in `prepare`
@@ -867,6 +884,16 @@ class Baselines:
         head = summary.obligations()
         reference = head if baseline.is_self else baseline.reference
         return Attributed(attribute(head, reference), baseline.against)
+
+
+def offers_of_edge(evaluator: Any, at: int, spec: RuleSpec, handle: int) -> dict[int, tuple[str, bool, bool]]:
+    """Per destination of edge `handle` that rule `at` judges as a row, the row's offer (empty for
+    none), whether the rule keeps the row and whether its end did not resolve, for a rule with
+    `offered`; empty for any other rule."""
+    if spec.offered is None:
+        return {}
+    found = evaluator.edge_offers(at, handle)
+    return {target: (offer or "", kept, unresolved) for target, offer, kept, unresolved in found}
 
 
 class RunMemo:
@@ -884,7 +911,7 @@ class RunMemo:
     `--write-ledger`, a policy with outputs (they are written from the graph), and a summary with
     an extractor failure, which can be transient."""
 
-    SECTIONS = frozenset({"envelope", "incompletes", "findings", "levels", "locks"})
+    SECTIONS = frozenset({"envelope", "incompletes", "findings", "levels", "removals"})
 
     def __init__(self, snapshots: Snapshots, store: SummaryStore) -> None:
         self.snapshots = snapshots
@@ -964,12 +991,14 @@ class Commands:
         renames: Renames,
         scope: frozenset[str],
         staged: bool,
+        touched: frozenset[str],
     ) -> AttributionCheck:
-        """Compare's growth check of the run against HEAD, with the couplings of `scope`."""
+        """Compare's growth check of the run against HEAD, with the couplings of `scope`;
+        `touched` are the paths the run's tree changes against HEAD."""
         base = self.baselines.head_scan(policy_root, scope, staged)
         # HEAD's ledger lines stand in for HEAD's scan lines, so a line is judged against the recorded debt.
         recorded = dataclasses.replace(base, lines=head.lines)
-        return AttributionCheck(recorded, summary, summary, renames)
+        return AttributionCheck(recorded, summary, summary, renames, touched)
 
     def moved_lines(
         self,
@@ -979,14 +1008,18 @@ class Commands:
         renames: Renames | None,
         staged: bool,
         run: Run | None,
+        tree: str,
     ) -> frozenset[LineKey]:
-        """The lines of the run's scan above HEAD's ledger that only changed place, judged as
-        compare judges growth. Growth keys judge first. Only growth that is left, with a rename,
-        needs move admission, which reads the couplings of the renamed modules in `run` and in
-        HEAD's scan: a walk over every edge of both. A check that the memo serves has no rename."""
+        """The lines of the run's scan above HEAD's ledger that only changed place, or that an
+        export the change adds explains, judged as compare judges growth. Growth keys judge first.
+        Only growth that is left, with a rename, needs move admission, which reads the couplings
+        of the renamed modules in `run` and in HEAD's scan: a walk over every edge of both. A check
+        that the memo serves has no rename. `tree` is the tree the run read, empty for the working
+        tree."""
         if head is None or renames is None:
             return frozenset()
-        check = self.attribution(policy_root, head, summary, renames, frozenset(), staged)
+        touched = frozenset(self.snapshots.changed_paths(None, tree))
+        check = self.attribution(policy_root, head, summary, renames, frozenset(), staged, touched)
         moved = check.moved()
         grown = {line for lines in check.grown.values() for line in lines}
         if moved == grown or not renames.head_to_base or run is None:
@@ -996,7 +1029,7 @@ class Commands:
         scoped = dataclasses.replace(
             summary, scope=scope, couplings=couplings.counts(), witnesses=couplings.witnesses()
         )
-        return self.attribution(policy_root, head, scoped, renames, scope, staged).moved()
+        return self.attribution(policy_root, head, scoped, renames, scope, staged, touched).moved()
 
     @staticmethod
     def ledger_growth(head: LedgerFile | None, ledger: LedgerFile, moved: frozenset[LineKey]) -> list[LineChange]:
@@ -1019,7 +1052,8 @@ class Commands:
         exit code then. Without `drop_levels` it keeps the level line of a group that no longer
         passes the level, as `ledger shrink` does: a group that loses a level needs a person. It
         writes the rest, says which lines it kept, and returns 1. It writes `records`, the removal
-        records the locks expect, and keeps every record the file holds: no tool drops one."""
+        records the change owes (removals.py), and keeps every record the file holds: no tool drops
+        one."""
         path = self.repo / run.config.ledger.file
         before = LedgerFile.read(path)
         grown = grown_lines(before, run.ledger)
@@ -1100,7 +1134,8 @@ class Commands:
         """With `index`, the index is captured once as a git tree, and the run reads everything
         from that tree: code, policy, side inputs and the owners it prints. Without it, the run
         reads HEAD's tree when the working tree holds HEAD's inputs, else the working tree. The
-        locks judge the run against HEAD, or against the merge base with `base`."""
+        removal records and clean packages judge the run against HEAD, or against the merge base
+        with `base`."""
         policy_root = self.repo
         if index:
             tree = self.snapshots.write_tree()
@@ -1122,33 +1157,33 @@ class Commands:
             renames = None if stored is None else self.move_renames(head, ledger, stored.lines, config, tree)
             # A stored summary stands in without its couplings (`RunMemo.SECTIONS`), so a rename runs live.
             if stored is not None and (renames is None or not renames.head_to_base):
-                moved = self.moved_lines(policy_root, head, stored, renames, index, None)
+                moved = self.moved_lines(policy_root, head, stored, renames, index, None, tree)
                 attributed = self.baselines.attribute(baseline, stored)
                 grown = self.ledger_growth(head, ledger, moved)
-                locks = self.check_locks(policy_root, baseline.config, stored, ledger, tree, index, base)
+                removals = self.check_removals(policy_root, baseline.config, stored, ledger, tree, index, base)
                 return self.report(
-                    stored, baseline.config, policy_root, files_root, None, attributed, grown, view, moved, locks
+                    stored, baseline.config, policy_root, files_root, None, attributed, grown, view, moved, removals
                 )
         run = self.runner.run(
             policy_root, self.repo, staged=index, rewrite_ledger=write_ledger, tree=tree, files_root=files_root
         )
         summary: ScanSummary | None = None
         moved: frozenset[LineKey] = frozenset()
-        locks: LockResult | None = None
+        removals: RemovalResult | None = None
         if baseline is not None:
             summary = summary_of(run, baseline.envelope, with_triples=False)
             renames = self.move_renames(head, ledger, run.result.scan, config, tree)
-            moved = self.moved_lines(policy_root, head, summary, renames, index, run)
-            locks = self.check_locks(policy_root, run.config, summary, ledger, tree, index, base)
+            moved = self.moved_lines(policy_root, head, summary, renames, index, run, tree)
+            removals = self.check_removals(policy_root, run.config, summary, ledger, tree, index, base)
         if write_ledger:
             if index:
                 sys.stderr.write("--write-ledger writes the working tree file, not the index\n")
-            records = locks.expected_records if locks is not None else set()
+            records = removals.expected_records if removals is not None else set()
             refused = self.write_ledger(run, record_growth, moved, drop_levels, records)
             if refused is not None:
                 return refused
-            if locks is not None:
-                locks.missing_records = []
+            if removals is not None:
+                removals.missing_records = []
         self.write_outputs(run)
         if baseline is None or summary is None:  # --changed: advisory, so it always exits 0
             touched = set(self.snapshots.changed_paths(None, tree if index else ""))
@@ -1160,9 +1195,9 @@ class Commands:
             self.summaries.put(summary.envelope, summary)
         attributed = self.baselines.attribute(baseline, summary)
         grown = [] if write_ledger else self.ledger_growth(head, ledger, moved)
-        return self.report(summary, run.config, policy_root, files_root, None, attributed, grown, view, moved, locks)
+        return self.report(summary, run.config, policy_root, files_root, None, attributed, grown, view, moved, removals)
 
-    def check_locks(
+    def check_removals(
         self,
         policy_root: Path,
         config: Config,
@@ -1171,20 +1206,31 @@ class Commands:
         tree: str,
         staged: bool,
         base: str,
-    ) -> LockResult | None:
-        """The locks of a check: HEAD's tree, or the merge base with `base`, against the run, both
-        under the run's engine and policy, with the base commit's removal records and the run's
-        ledger's. None with no `[locks]`, or with no commit to judge against."""
-        if not config.locks.crossings or summary.locks is None:
+    ) -> RemovalResult | None:
+        """The removal records and clean packages of a check: HEAD's tree, or the merge base with
+        `base`, against the run, both under the run's engine and policy, with the records of the
+        ledger the base commit's own config names and the run's ledger's. None with no rule that
+        keeps removal records, or with no commit to judge against."""
+        if summary.removals is None or not summary.removals.rules:
             return None
         ref = self.snapshots.merge_base(base) if base else "HEAD"
-        if not self.snapshots.tree_of(ref):
+        ref_tree = self.snapshots.tree_of(ref)
+        if not ref_tree:
             return None
         before = self.baselines.head_scan(policy_root, frozenset(), staged, ref)
         renames = self.module_renames(ref, config, tree)
-        base_records = records_of(self.snapshots.ledger_at(ref, config.ledger.file).lines)
-        check = LockCheck(before.locks or LockScan(), summary.locks, renames, base_records, records_of(ledger.lines))
+        base_records = records_of(self.snapshots.ledger_at(ref, self.ledger_path_at(ref_tree, config)).lines)
+        check = RemovalCheck(
+            before.removals or RemovalScan(), summary.removals, renames, base_records, records_of(ledger.lines)
+        )
         return check.result()
+
+    def ledger_path_at(self, tree: str, config: Config) -> str:
+        """The ledger file the config of `tree` names; `config`'s when the tree has no config."""
+        _, root = self.snapshots.config_of(tree)
+        if not (root / CONFIG_FILE).is_file():
+            return config.ledger.file
+        return load_config(root, root / CONFIG_FILE, historical=True).ledger.file
 
     def report(
         self,
@@ -1197,14 +1243,14 @@ class Commands:
         grown: list[LineChange] | None = None,
         view: View = HOOK_VIEW,
         moved: frozenset[LineKey] = frozenset(),
-        locks: LockResult | None = None,
+        removals: RemovalResult | None = None,
     ) -> int:
         """Prints the check report of a summary and returns its exit code. Owners are read from
         `files_root`, the run's own files."""
         owners = ReadTimeOwners(PolicyFiles(config).anchored(policy_root, self.repo), summary.modules, files_root)
         today = self.runner.today or datetime.date.today()
         policy = Policy.of(config, CONFIG_FILE)
-        report = CheckReport(summary, owners, today, policy, view, touched, attributed, grown, moved, locks)
+        report = CheckReport(summary, owners, today, policy, view, touched, attributed, grown, moved, removals)
         sys.stdout.write(report.render())
         return report.exit_code()
 
@@ -1317,12 +1363,22 @@ class Commands:
                 continue
             with engine_errors():
                 found = labeler.evaluator.explain_edge(at, edge.handle)
+                offers = offers_of_edge(labeler.evaluator, at, spec, edge.handle)
             written = dict(spec.written)
-            for dst_symbol, dst_module, truths in found or ():
+            for place, (dst_symbol, dst_module, truths) in enumerate(found or ()):
                 parts = [
                     f"{name.rstrip('_')}: {getattr(spec, name).source} -> {truth}{policy_note(written, name)}"
                     for name, truth in truths
                 ]
+                if place in offers:
+                    offer, kept, unresolved = offers[place]
+                    why = f"the row's offer is {offer or 'none'}"
+                    if unresolved and spec.offered:
+                        # The filter keeps it for that, not for its offer.
+                        why = "the row's offer is unknown (its edge resolves to nothing)"
+                    parts.append(
+                        f"offered = {str(spec.offered).lower()}: {why}, so it is {'kept' if kept else 'dropped'}"
+                    )
                 sys.stdout.write(f"rule     {spec.id} (endpoint {spec.endpoint}, {dst_symbol or dst_module})\n")
                 sys.stdout.write("".join(f"           {part}\n" for part in parts))
         for finding in run.result.findings():
@@ -1403,7 +1459,9 @@ class Commands:
         head_key = self.engine.envelope(head, head_tree)
         scans = Scans(head=summary_of(head, head_key, renames.modules()))
         self.summaries.put(scans.head.envelope, scans.head)
-        base_config = load_config(base_root, base_root / CONFIG_FILE) if (base_root / CONFIG_FILE).is_file() else None
+        base_config = None
+        if (base_root / CONFIG_FILE).is_file():
+            base_config = load_config(base_root, base_root / CONFIG_FILE, historical=True)
         base_exceptions = ExceptionsFile()
         same_policy = False
         if base_config is not None:
@@ -1429,7 +1487,9 @@ class Commands:
         touched_paths = set(self.snapshots.changed_paths(base_sha))
         touched = {module for module, path in head.graph.modules.items() if path in touched_paths}
         base_files = PolicyFiles(base_config).digests(base_root) if base_config is not None else {}
-        base_ledger = LedgerFile.read(base_root / head.config.ledger.file)
+        # The base's own ledger file: a change that moves the ledger must not leave its records behind.
+        base_ledger_file = base_config.ledger.file if base_config is not None else head.config.ledger.file
+        base_ledger = LedgerFile.read(base_root / base_ledger_file)
         report: CompareReport = Comparer(
             scans,
             base_ledger,
@@ -1438,14 +1498,23 @@ class Commands:
             RawPolicy(head.config.expanded, head.exceptions.raw, PolicyFiles(head.config).digests(self.repo)),
             touched,
             renames,
+            frozenset(touched_paths),
         ).report()
         report.unwatched = self.unwatched(head, head_tree, base_root, base_tree, base_head)
         owners = ReadTimeOwners(head.config, scans.head.modules, head.files_root or head.root)
-        if head.config.locks.crossings:
-            bootstrap = None if base_head is None or base_graph is None else (base_graph, base_head)
-            report.locks = self.compare_locks(scans, bootstrap, head, renames, base_ledger)
-            report.locks_rerun = f"hoglint check --write-ledger --base {ref}"
-            report.new_crossings = crossings_by_target(report.locks.new_crossings, owners.of_module)
+        reference = scans.base_head if scans.base_head is not None else scans.base
+        if scans.head.removals is not None and scans.head.removals.rules and reference is not None:
+            # Base code and head code under the head's engine and policy: base_head, or the base
+            # scan when the base ran this engine and policy.
+            report.removals = RemovalCheck(
+                reference.removals or RemovalScan(),
+                scans.head.removals,
+                renames,
+                records_of(base_ledger.lines),
+                records_of(head.ledger.lines),
+            ).result()
+            report.removals_rerun = f"hoglint check --write-ledger --base {ref}"
+            report.new_crossings = rows_by_target(report.removals.new_rows, owners.of_module)
         base_scan = scans.base if scans.base is not None else scans.base_head
         report.new_limits = new_limit_sites(base_scan.limits if base_scan is not None else [], scans.head.limits)
         today = self.runner.today or datetime.date.today()
@@ -1456,35 +1525,6 @@ class Commands:
         sys.stdout.write(report.render_all() if view.all else report.render(code, head_view.rerun))
         sys.stdout.write(CheckReport(scans.head, owners, today, policy, head_view, attributed=attributed).render())
         return code
-
-    def compare_locks(
-        self,
-        scans: Scans,
-        bootstrap: tuple[Graph, RunResult] | None,
-        head: Run,
-        renames: Renames,
-        base_ledger: LedgerFile,
-    ) -> LockResult:
-        """The locks of compare. When the base summary has lock rows and the base policy names
-        locks, base code and head code under the base engine and policy, as growth is attributed;
-        a head row an exception of the head policy allows counts for no lock. Else base code and
-        head code under the head engine and policy, with the head's exceptions applied to base
-        code too: the change that adds the locks or pins the engine that has them."""
-        records = records_of(base_ledger.lines), records_of(head.ledger.lines)
-        base, head_base = scans.base, scans.head_base
-        if base is not None and head_base is not None and base.locks and base.locks.rules and head_base.locks:
-            allowed = scans.head.findings.allowed_keys()
-            check = LockCheck(base.locks, head_base.locks, renames, *records, allowed, mode="the base policy")
-            return check.result()
-        before = base.locks if base is not None and bootstrap is None else None
-        if bootstrap is not None:
-            graph, result = bootstrap
-            apply_exceptions(result.runs, head.exceptions, self.runner.today or datetime.date.today())
-            stored = scans.base_head.findings if scans.base_head is not None else StoredFindings()
-            before = lock_scan(result, graph, stored)
-        after = scans.head.locks or LockScan()
-        mode = "the head policy on both sides"
-        return LockCheck(before or LockScan(), after, renames, *records, mode=mode).result()
 
     def unwatched(
         self, head: Run, head_tree: str, base_root: Path, base_tree: str, base_head: RunResult | None
@@ -1556,7 +1596,7 @@ class Commands:
                 missing = "no CI summary was found" if os.environ.get("CI") else "no stored summary was found"
                 source = f"{missing} for {base_key.key()}, so the full base scan ran"
             if engine.in_process:
-                run = self.runner.run(base_root, tree=base_tree)
+                run = self.runner.run(base_root, tree=base_tree, historical=True)
                 base = summary_of(run, base_key, scope)
             else:
                 base = self.base_engines.scan(engine, base_root, base_root, base_tree, scope)
@@ -1568,7 +1608,7 @@ class Commands:
         head_base = self.stored(head_base_key, scope)
         if head_base is None:
             if engine.in_process:
-                run = self.runner.run(base_root, code_root=self.repo, tree=head_tree)
+                run = self.runner.run(base_root, code_root=self.repo, tree=head_tree, historical=True)
                 head_base = summary_of(run, head_base_key, scope, with_triples=False)
             else:
                 head_base = self.base_engines.scan(engine, base_root, self.repo, head_tree, scope)
@@ -1580,7 +1620,7 @@ class Commands:
         of a base engine (see `BaseEngines.scan`). `tree` is the code's git tree id, if it is one;
         then the run reads the code and its side inputs from that tree, through `code_root`'s git."""
         scope = frozenset(json.loads(scope_file.read_text())) if scope_file is not None else frozenset()
-        run = self.runner.run(self.repo, code_root=code_root, tree=tree)
+        run = self.runner.run(self.repo, code_root=code_root, tree=tree, historical=True)
         summary_of(run, self.engine.envelope(run, tree), scope).write(out)
         return 0
 
@@ -1618,18 +1658,18 @@ class Commands:
             raise EngineError(f"{ref} names no commit")
         root = self.repo if tree == self.snapshots.tree_of("HEAD") and self.snapshots.clean() else None
         root = root or self.snapshots.commit(ref)
-        key, config = self.engine.envelope_at(root, self.repo, tree)
+        key, config = self.engine.envelope_at(root, self.repo, tree, historical=True)
         engine_id = self.base_engines.id_of(root, config)
         if engine_id is None:
             raise EngineError(f"{ref} has no hoglint engine")
         return dataclasses.replace(key, engine=engine_id), root, tree
 
     def summarize(self, key: Envelope, root: Path, tree: str) -> ScanSummary:
-        engine = self.base_engines.of(root, load_config(root, root / CONFIG_FILE))
+        engine = self.base_engines.of(root, load_config(root, root / CONFIG_FILE, historical=True))
         if engine is None:
             raise EngineError("the commit has no hoglint engine")
         if engine.in_process:
-            run = self.runner.run(root, tree=tree)
+            run = self.runner.run(root, tree=tree, historical=True)
             summary = summary_of(run, key)
         else:
             summary = self.base_engines.scan(engine, root, root, tree, frozenset())
@@ -1688,8 +1728,8 @@ def parser() -> argparse.ArgumentParser:
     check.add_argument(
         "--base",
         default="",
-        help="judge the locks against the merge base with this ref, not HEAD; with --write-ledger it writes "
-        "the removal records a change owes since that base",
+        help="judge removal records and clean packages against the merge base with this ref, not HEAD; with "
+        "--write-ledger it writes the removal records a change owes since that base",
     )
     add_view_arguments(check)
     check.set_defaults(

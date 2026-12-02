@@ -3,6 +3,7 @@ from __future__ import annotations
 import shutil
 import datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -465,9 +466,9 @@ def count_runs(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
     runs: list[Path] = []
     run = Runner.run
 
-    def counted(self: Runner, policy_root: Path, *args: object, **kwargs: object) -> Run:
+    def counted(self: Runner, policy_root: Path, *args: Any, **kwargs: Any) -> Run:
         runs.append(policy_root)
-        return run(self, policy_root, *args, **kwargs)  # type: ignore[arg-type]
+        return run(self, policy_root, *args, **kwargs)
 
     monkeypatch.setattr(Runner, "run", counted)
     return runs

@@ -24,12 +24,12 @@ from typing import Any
 from hoglint.config.schema import canonical
 from hoglint.ledger.file import LedgerFile, LineKey, render_key
 from hoglint.ledger.growth import AttributionCheck, GrowthItem, GrowthKey, GrowthResult, Renames, growth_key
-from hoglint.ledger.locks import (
-    NEW_CROSSINGS_TITLE,
-    LockResult,
-    render as render_locks,
-)
 from hoglint.ledger.obligations import BLOCKING, Attribution, Labels, attribute, expose, rows
+from hoglint.ledger.removals import (
+    NEW_ROWS_TITLE,
+    RemovalResult,
+    render as render_removals,
+)
 from hoglint.ledger.scan import Obligation, ScanSummary, Triple
 from hoglint.model import IncompleteCause, IncompleteKind, LimitSite
 
@@ -110,6 +110,7 @@ def growth_row(item: GrowthItem) -> str:
     return f"{item.rule} {' '.join(item.key)}: {item.before} -> {item.after}"
 
 
+EXPORTS_TITLE = "old couplings an export this change adds makes findings, in files it does not touch (review)"
 LIMITS_TITLE = "new or changed limit sites: the reading does not follow them (a person's review; never blocks)"
 UNWATCHED_TITLE = "files that stop being watched (advisory: a change to one no longer runs the full suite)"
 
@@ -138,11 +139,12 @@ class CompareReport:
     # Sites where a written limit of the watched reading applies at the head and not at the base
     # (`new_limit_sites`): a person's review, never a failure.
     new_limits: list[str] = field(default_factory=list)
-    # What the four locks say of the change (hoglint/ledger/locks.py), and the command that writes
-    # the removal records it owes.
-    locks: LockResult = field(default_factory=LockResult)
-    locks_rerun: str = "hoglint check --write-ledger"
-    # The new crossings no lock blocks, by target, with the target's owners (`crossings_by_target`).
+    # What the removal records and clean packages say of the change (hoglint/ledger/removals.py),
+    # and the command that writes the records it owes.
+    removals: RemovalResult = field(default_factory=RemovalResult)
+    removals_rerun: str = "hoglint check --write-ledger"
+    # The new rows of a rule with removal records that nothing blocks, by target, with the
+    # target's owners (`rows_by_target`).
     new_crossings: list[str] = field(default_factory=list)
 
     def incomplete(self, label: Attribution) -> list[Obligation]:
@@ -169,7 +171,7 @@ class CompareReport:
     def exit_code(self, head_failed: bool, head_blocking: bool = False) -> int:
         if self.blocking or head_blocking:
             return 2
-        return 1 if head_failed or self.growth.failed or self.locks.failed else 0
+        return 1 if head_failed or self.growth.failed or self.removals.failed else 0
 
     def verdict(self, code: int) -> str:
         """What the comparison decides, and what fails in it."""
@@ -178,10 +180,10 @@ class CompareReport:
             fails.append("the base scan failed")
         if self.growth.code_growth:
             fails.append(f"{len(self.growth.code_growth)} growth keys grew from code")
-        if self.locks.hits:
-            fails.append(f"{len(self.locks.hits)} lock hits")
-        if self.locks.missing_records:
-            fails.append(f"{len(self.locks.missing_records)} removal records missing")
+        if self.removals.hits:
+            fails.append(f"{len(self.removals.hits)} removal-record or clean-package hits")
+        if self.removals.missing_records:
+            fails.append(f"{len(self.removals.missing_records)} removal records missing")
         unknowns = len(self.incomplete(Attribution.INTRODUCED)) + len(self.incomplete(Attribution.AMBIGUOUS))
         if unknowns:
             fails.append(f"{unknowns} new unknowns")
@@ -213,11 +215,12 @@ class CompareReport:
                 out.append(f"  and {len(rows) - SHOWN_ROWS} more: {rerun} --all")
 
         section("code growth (fails)", [growth_row(g) for g in self.growth.code_growth])
-        out.extend(render_locks(self.locks, self.locks_rerun, SHOWN_ROWS, f"{rerun} --all"))
+        out.extend(render_removals(self.removals, self.removals_rerun, SHOWN_ROWS, f"{rerun} --all"))
         for label, title in self.unknown_sections():
             section(title, [f"{rule}: {reason}" for rule, _, reason in self.incomplete(label)])
         review = [
             ("admitted moves (review)", [growth_row(g) for g in self.growth.admitted_moves]),
+            (EXPORTS_TITLE, [growth_row(g) for g in self.growth.admitted_exports]),
             (
                 "code growth a new exception allows (needs a person's review)",
                 [growth_row(g) for g in self.growth.excepted],
@@ -234,7 +237,7 @@ class CompareReport:
             for title, rows in review:
                 section(title, rows)
         section(UNWATCHED_TITLE, self.unwatched)
-        section(NEW_CROSSINGS_TITLE, self.new_crossings)
+        section(NEW_ROWS_TITLE, self.new_crossings)
         out.append(
             f"counts: findings new {len(self.new)}, resolved {len(self.resolved)}; ledger lines added "
             f"{len(self.ledger_added)}, removed {len(self.ledger_removed)}; zero-net swaps {len(self.swaps)}; "
@@ -278,11 +281,10 @@ class CompareReport:
         if self.growth.skipped:
             out.append(f"growth check skipped: {self.growth.skipped}")
         section("code growth (fails)", [growth_row(g) for g in self.growth.code_growth])
-        out.extend(render_locks(self.locks, self.locks_rerun))
-        if self.locks.mode:
-            out.append(f"locks judged under {self.locks.mode}")
-        section(NEW_CROSSINGS_TITLE, self.new_crossings)
+        out.extend(render_removals(self.removals, self.removals_rerun))
+        section(NEW_ROWS_TITLE, self.new_crossings)
         section("admitted moves (review)", [growth_row(g) for g in self.growth.admitted_moves])
+        section(EXPORTS_TITLE, [growth_row(g) for g in self.growth.admitted_exports])
         section(
             "code growth a new exception allows (needs a person's review)",
             [growth_row(g) for g in self.growth.excepted],
@@ -417,6 +419,7 @@ class Comparer:
         head_policy: RawPolicy,
         touched_modules: set[str],
         renames: Renames,
+        touched_paths: frozenset[str] = frozenset(),
     ) -> None:
         self.scans = scans
         self.base_ledger = base_ledger
@@ -425,6 +428,7 @@ class Comparer:
         self.head_policy = head_policy
         self.touched_modules = touched_modules
         self.renames = renames
+        self.touched_paths = touched_paths
 
     def report(self) -> CompareReport:
         report = CompareReport(
@@ -517,7 +521,9 @@ class Comparer:
         if self.scans.base is None or self.scans.head_base is None:
             report.growth = GrowthResult(skipped="the base commit predates hoglint")
             return
-        report.growth = AttributionCheck(self.scans.base, self.scans.head_base, self.scans.head, self.renames).run()
+        report.growth = AttributionCheck(
+            self.scans.base, self.scans.head_base, self.scans.head, self.renames, self.touched_paths
+        ).run()
 
     def incomplete(self, report: CompareReport) -> None:
         reference = self.reference()

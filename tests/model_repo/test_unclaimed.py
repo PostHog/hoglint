@@ -194,7 +194,9 @@ def test_a_product_that_stops_passing_needs_a_person(
 
 
 # (e) a core test that imports a product module that does not exist: reached-watched cannot place
-# it, and the unknown sits in core, which no product owns. A test, so no production rule finds it.
+# it, and the unknown sits in core, which no product owns. core-internals judges core tests at the
+# origin (D139), and an origin it cannot tell is an unknown finding, never clean. Whether an export
+# offers it is unknown too, so facade-bypass keeps the row as well (D142).
 CORE_READER = "posthog/test/test_audit_log.py"
 CORE_READER_TEXT = "from products.depot.backend.facade import journal\n\n\ndef test_record():\n    assert journal\n"
 
@@ -216,7 +218,9 @@ def test_a_new_unknown_that_no_product_owns_blocks_its_author(
         git(repo, "add", "-A")
         code, out = run(repo, tmp_path / "new", lambda c: c.check(False, False, False, True, every_row))
         assert code == 2, out
-        assert "new findings (0)" in out, out
+        assert "new findings (2)" in out, out
+        for rule in ("core-internals", "facade-bypass"):
+            assert f"{rule}: posthog.test.test_audit_log imports 'products.depot.backend.facade.journal'" in out
         new = [line for line in out.splitlines() if "facade.journal" in line and line.startswith("  reached-watched [")]
         assert new == [
             "  reached-watched [introduced, not-modelled] posthog.test.test_audit_log: cannot place "

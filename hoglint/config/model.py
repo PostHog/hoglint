@@ -254,7 +254,12 @@ class RuleSpec:
     exports: tuple[str, ...] = ()
     unknown_types: tuple[str, ...] = ()
     uses_at_import: bool = False  # entrypoint: a later use of an imported name is judged at its import
-    offers: bool = False  # set by `[locks]`: each row names the export that offers its origin
+    # entrypoint: keep only the rows an export offers (True) or only those none offers (False);
+    # each row then names its offer. None keeps every row.
+    offered: bool | None = None
+    # With `ledger = false`: the ledger keeps a removal record for each coupling of the rule that
+    # went away, and a source package with no row keeps none (hoglint/ledger/removals.py).
+    removals: bool = False
     through_denied: bool = False  # reach: the search goes on through a denied target and reports what lies past it
 
     slots_reported_by: tuple[str, ...] = ()  # export: the signature rules it leaves a slot to where they read its row
@@ -299,21 +304,6 @@ class LevelSpec:
 class LedgerSpec:
     file: str = "hoglint.ledger"
     exceptions: str = "hoglint.exceptions.toml"
-
-
-@dataclass(frozen=True, slots=True)
-class LockSpec:
-    """`[locks]`: the rules whose rows the four locks judge (hoglint/ledger/locks.py).
-
-    `crossings` are the rows lock B counts per source group and lock C keeps removal records for
-    (the ones with no ledger); lock D judges the core rows of the ones judged at the origin, so a
-    product object core names through a core re-export is the same coupling as through the
-    product's own path. `bypass` are the rows lock A judges for an exact offer. `core` names the
-    labels, as (field, value) pairs, that make a source module core for lock D. Empty: no locks."""
-
-    crossings: tuple[str, ...] = ()
-    bypass: tuple[str, ...] = ()
-    core: tuple[tuple[str, str], ...] = ()
 
 
 # What an install template holds where the pinned version, the directory to install into and this
@@ -366,7 +356,6 @@ class Config:
     rules: dict[str, RuleSpec] = field(default_factory=dict)
     levels: dict[str, LevelSpec] = field(default_factory=dict)
     ledger: LedgerSpec = LedgerSpec()
-    locks: LockSpec = LockSpec()
     engine: EngineSpec = EngineSpec()
     outputs: dict[str, OutputSpec] = field(default_factory=dict)
     identities: dict[str, tuple[str, ...]] = field(default_factory=dict)

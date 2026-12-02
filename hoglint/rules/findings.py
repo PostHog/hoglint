@@ -43,6 +43,10 @@ class RowSource(Protocol):
         """The export name that hands the row's origin to its source; empty for none."""
         ...
 
+    def origin(self, at: int) -> str:
+        """The dotted names the row's edge resolves to, joined by commas; empty for none."""
+        ...
+
     def parts(self, ats: Sequence[int]) -> tuple[list[tuple[WitnessRow, ...]], list[str], list[tuple[str, ...]]]:
         """The witness rows, owner module and subjects of rows `ats`, read in bulk."""
         ...
@@ -82,6 +86,9 @@ class ObjectRows:
         return self.objects[at].subjects
 
     def offer(self, at: int) -> str:
+        return ""
+
+    def origin(self, at: int) -> str:
         return ""
 
     def parts(self, ats: Sequence[int]) -> tuple[list[tuple[WitnessRow, ...]], list[str], list[tuple[str, ...]]]:
@@ -243,9 +250,15 @@ class FindingTable:
 
     def offers(self) -> list[str]:
         """Every row's offer, in order: the export name that hands its origin to its source, empty
-        for none. Only a rule that asks for offers (`RuleSpec.offers`) gets any."""
+        for none. Only a rule with `offered` (`RuleSpec.offered`) gets any."""
         sources, source_of, source_at = self.sources, self.source_of, self.source_at
         return [sources[source_of[row]].offer(source_at[row]) for row in range(len(self.identity_at))]
+
+    def origins(self) -> list[str]:
+        """Every row's origins, in order: the dotted names its edge resolves to, joined by commas,
+        empty for none. Only a rule with `removals` or `offered = true` gets any."""
+        sources, source_of, source_at = self.sources, self.source_of, self.source_at
+        return [sources[source_of[row]].origin(source_at[row]) for row in range(len(self.identity_at))]
 
     def statuses(self) -> list[FindingStatus]:
         """Every row's status, in order."""

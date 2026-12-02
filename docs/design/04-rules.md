@@ -211,13 +211,39 @@ Reading a package from `[discovery] external` still gives its models and the nam
   Only a Django signal's `connect` counts; a database driver's `connect` makes no hook.
 - The `surface` endpoint of an edge that resolves to library code reads as the graph module the code names, when one names it: a patch target `products....module.client.send` is the product module's, since the test depends on that module binding `client`.
 
+**Locks A and D are rules** (owner, Dec 2; D132).
+- `facade-bypass` (lock A; architect, D139): code outside a package names an object that the export of the object's own package hands to it, through some other module: the package's internals, a core module that re-exports it, or another package's export.
+  - Judged at the origin with `offered = true`, so respelling takes nothing new and a relay hides nothing: another product's facade (Dec 1 attack A2), a core re-export (the limit D129 kept), a module the rules leave out as history (A4).
+  - Allowed: the object's own package's export (`surface.exported and surface.package == dst.package`), and the allowances of `public-surface` (settings, registration points, permanent interfaces for core production code); a dotted path in a test and a registration (`registered`) are no rows.
+  - Blocking, with a ledger. The growth key is the identity, so every new bypass is growth and a removed one pays for none (attacks A6, c07).
+  - The fix is always safe and the author's alone: import the name from the export the finding names.
+  - The finding names the export: `<module> names <object> through <surface>; <export.name> hands it out to it`.
+- `core-internals` (lock D; architect, D139): core names a product object that no export of the product hands to it, judged at the origin (a core re-export is the same coupling as the product's path).
+  - Blocking, with a ledger; tests included (owner, Dec 1): a test's import of a product internal is a row.
+  - Neither rule judges a `dotted-path` edge in a test (`'test' in edge.context`), as 0.3.0 did not (architect, Dec 2; D143). A patch target names where the name is looked up, never an export, and the producer cannot tell a target held in a constant, or a test's data, from a loader's path. Verdict change: the narrowing to `edge.role == 'patch-target'` (attack D4) is undone, so a test's `import_module` of a product internal is no row either.
+  - `offered = false`: an object the product's export hands to core is `facade-bypass`'s, so one rule owns each coupling. A module object whose facade exports one of its names is then a bypass, never a free pass (D3).
+  - Allowed through the product's own export only, as `facade-bypass`; a relay through another product's export is a row.
+  - The growth key adds `src.testcode`, so a test's coupling never pays for a new one in production code (D8).
+  - A registration (`registered`, D130) is no row. Its fix is a facade function of the target added in the same change.
+  - It never becomes a ban on every core-to-product dependency: a use through the product's export is clean.
+- `public-surface` keeps its role with `offered = false`: what an export offers is `facade-bypass`'s.
+
+**`offered`** (architect, Dec 2; D139).
+An entrypoint rule with `offered = true` keeps only the rows an export offers (`src/link/rules/offers.rs`); with `false` only those no export offers; each row then names its offer.
+- The filter runs after `uses_at_import`, so an import row carries the offer of a use judged at it.
+- An export offers only objects of its own package (`[roles] group`), also one an assignment gives the package from outside its directory (attack A5); with no group role, objects under its own `within` root.
+- A row whose edge resolves to nothing has no offer, and both filters keep it: whether an export offers it is unknown, not no, so the rule's `on_unresolved` judges it (D142).
+  `facade-bypass` then reports an unresolved end too, beside `public-surface` or `core-internals`.
+- `explain edge:` prints each row's offer and whether the rule keeps it; it judges only the edges of the edge's own module, where every input of the row's offer lies.
+- `[roles] group` must be a module field (`on = "module"`): an offer reads each module's package, and the field gets its column even when no selector names it.
+
 **A model class registered into another package is a crossing** (the owner, D100; built Dec 1).
 A product that hands its model class to a core registry (`register_model("widget", Widget)` in its `ready()`) makes core work with the class without an import, so no rule saw the coupling.
 - A model class that a call of a declared hook hands on, in any argument and in a list or tuple of names, is a `reference` edge with the shape `registered`, from the hook's module and def to the model.
   Its site is the call: the caller's file and line, which is also the file whose item makes it.
   Its surface is the name as the caller wrote it, and `hook` and `caller` attrs name both ends.
 - So the crossing rules judge it as they would judge the hook's module naming the model: past the export, `public-surface` reports it and `model-crossings` leaves it there (one rule owns each coupling); through an export, `model-crossings` judges the shape `registered`, which no preset allows.
-- Lock D does not judge it through the PostHog preset's `core-internals` (D130): the product initiates the coupling, core does not reach in.
+- `core-internals` and `facade-bypass` do not judge it (D130): the product initiates the coupling, core does not reach in.
   A hook in the model's own package crosses nothing.
 - No config key turns it on: a model is never a callable, so the `callables` of a hook do not decide it, and the `[django] hooks` list already names the registration points.
 - A model is a class that subclasses Django's `Model`, read through the class index.

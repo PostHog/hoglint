@@ -47,7 +47,7 @@ use self::symbols::{KindSets, SymbolFacts};
 use self::use_shape::UseShape;
 use self::value::{Truth, Value, any_of, render};
 use super::Link;
-use super::intern::{Interner, Sid};
+use super::intern::{EMPTY, Interner, Sid};
 use super::scope::{Res, ctx};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -185,14 +185,16 @@ pub struct Row {
 
 /// What a message names of one destination besides its edge and modules: the dotted names of
 /// the two ends (`Endpoint.symbol`), the edge's label (`edge.label`), the refs the judgment
-/// read as unknown, joined as the message names them (empty for any other judgment), and the
-/// export name that hands the edge's origin to its source, for a rule that asks (`offers.rs`).
+/// read as unknown, joined as the message names them (empty for any other judgment), the
+/// export name that hands the edge's origin to its source, for a rule that asks (`offers.rs`),
+/// and the edge's origins, the dotted names it resolves to joined by commas, for a rule that asks.
 pub struct Words {
     pub src_symbol: Option<String>,
     pub dst_symbol: Option<String>,
     pub label: String,
     pub unknown: String,
     pub offer: Option<String>,
+    pub origin: Option<String>,
 }
 
 impl Words {
@@ -204,6 +206,7 @@ impl Words {
             label: render(&evaluate_ref(Ref::Edge(EdgeField::Label), env)),
             unknown,
             offer: None,
+            origin: None,
         }
     }
 }
@@ -370,8 +373,10 @@ pub struct Judged {
     verdict: Verdict,
     /// Whether a reference edge is left to the import edge of its module with the same surface.
     uses_at_import: bool,
-    /// Whether each row names its exact offer (`offers.rs`).
-    offers: bool,
+    /// Which rows the rule keeps by their offer (`offers.rs`); None keeps every row.
+    offered: Option<bool>,
+    /// Whether each row names its edge's origins.
+    origins: bool,
 }
 
 /// How a judged rule decides a selected destination.
@@ -497,6 +502,8 @@ pub struct Rules {
     pub unknown_attr: Sid,
     /// The first declared field that holds a zone.
     pub zone_field: Option<usize>,
+    /// The field of `[roles] group`, when the config names one.
+    pub group_field: Option<usize>,
 }
 
 fn role_of(name: &str) -> Result<Role, String> {
@@ -533,6 +540,9 @@ struct Compiled {
     rules: Vec<Rule>,
     shapes: Vec<Shape>,
     levels: Vec<Level>,
+    /// `[roles] group` when a rule keeps its rows by their offer: an offer reads each module's
+    /// package (`offers.rs`), whether or not any selector names the field.
+    offer_group: Option<Ref>,
 }
 
 impl Compiled {
@@ -595,6 +605,14 @@ impl Compiled {
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
+        let offered = plan
+            .rules
+            .iter()
+            .any(|rule| matches!(&rule.mode, ModePlan::Judge(judge) if judge.offered.is_some()));
+        let offer_group = match &plan.group {
+            Some(group) if offered => Some(entity.reference(std::slice::from_ref(group))),
+            _ => None,
+        };
         Ok(Compiled {
             names,
             fields,
@@ -602,6 +620,7 @@ impl Compiled {
             rules,
             shapes,
             levels,
+            offer_group,
         })
     }
 
@@ -625,6 +644,7 @@ impl Compiled {
             node.refs(&mut refs);
         }
         refs.extend(self.levels.iter().map(|level| level.field));
+        refs.extend(self.offer_group);
         let mut out: Vec<usize> = refs
             .into_iter()
             .filter_map(Ref::field)
@@ -651,6 +671,7 @@ impl Rules {
             rules,
             shapes,
             levels,
+            offer_group: _,
         } = compiled;
         let it = &link.core.it;
         let module_names: Vec<&str> = modules.iter().map(|module| it.s(*module)).collect();
@@ -713,6 +734,19 @@ impl Rules {
         let handed = Self::handed(link, &module_at, &directory_ids, &labels);
         let zone_field =
             (0..labels.fields.len()).find(|&field| labels.fields[field].kind == FieldKind::Zone);
+        let group_field = plan
+            .group
+            .as_ref()
+            .and_then(|group| field_names.iter().position(|name| name == group));
+        // An offer indexes the group's module column; a symbol field has none (the config refuses it).
+        if let Some(field) = group_field
+            && labels.fields[field].on_symbol
+        {
+            return Err(format!(
+                "[roles] group {} lives on symbols; the group is a module's package",
+                labels.fields[field].name
+            ));
+        }
         let mut out = Rules {
             endpoint_keys,
             modules,
@@ -747,6 +781,7 @@ impl Rules {
             directory_ids,
             unknown_attr,
             zone_field,
+            group_field,
         };
         out.tainted = out.provider_reads();
         out.values = out.module_values(link);
@@ -956,7 +991,8 @@ impl Rules {
                     VerdictPlan::Inventory => Verdict::Inventory,
                 },
                 uses_at_import: found.uses_at_import,
-                offers: found.offers,
+                offered: found.offered,
+                origins: found.origins,
             }),
             ModePlan::Reach(found) => RuleKind::Reach(Reach {
                 edges: edges(&found.edges)?,
@@ -1153,8 +1189,48 @@ impl Rules {
     }
 
     /// Every destination of every candidate edge that rule `index` does not judge clean, in rule
-    /// order (`Link::rule_order`).
+    /// order (`Link::rule_order`); a rule with `offered` keeps the rows its offer selects.
     pub fn judge(&self, link: &mut Link, index: usize) -> Result<Vec<Row>, String> {
+        let (mut rows, offered) = self.judged(link, index, None)?;
+        if let Some(wanted) = offered {
+            rows.retain(|row| keeps(wanted, row));
+        }
+        Ok(rows)
+    }
+
+    /// (destination, offer, kept, unresolved) of each row rule `index` judges at edge `edge`
+    /// before its `offered` keeps some: what `explain edge:` says of a row the offer drops, and
+    /// whether the row is kept because its end did not resolve. Empty for a rule with no `offered`.
+    pub fn edge_offers(
+        &self,
+        link: &mut Link,
+        index: usize,
+        edge: u32,
+    ) -> Result<Vec<EdgeOffer>, String> {
+        let (rows, offered) = self.judged(link, index, Some(edge))?;
+        let Some(wanted) = offered else {
+            return Ok(Vec::new());
+        };
+        Ok(rows
+            .into_iter()
+            .filter(|row| row.edge == edge)
+            .map(|row| {
+                let kept = keeps(wanted, &row);
+                let unresolved = row.judgment == Judgment::Unresolved;
+                (row.target, row.words.offer, kept, unresolved)
+            })
+            .collect())
+    }
+
+    /// The rows of rule `index` as `judge` gives them, before `offered` keeps some, and the
+    /// rule's `offered`. With `near`, only the edges of that edge's module are judged: every
+    /// input of a row's offer lies there (`uses_at_import` reads one module).
+    fn judged(
+        &self,
+        link: &mut Link,
+        index: usize,
+        near: Option<u32>,
+    ) -> Result<(Vec<Row>, Option<bool>), String> {
         let (rule_id, rule) = self.rule_as(index, "judge", |kind| match kind {
             RuleKind::Judge(found) => Some(found),
             _ => None,
@@ -1165,7 +1241,11 @@ impl Rules {
         if let Some(signature) = &rule.signature {
             ids = signature.seen(link, ids);
         }
-        let offers = if rule.offers {
+        if let Some(edge) = near {
+            let module = link.module_of_edge(edge);
+            ids.retain(|&id| link.module_of_edge(id) == module);
+        }
+        let offers = if rule.offered.is_some() {
             if self.offers.get().is_none() {
                 let inputs = self
                     .export_inputs
@@ -1196,6 +1276,9 @@ impl Rules {
                 if let Some(offers) = offers {
                     words.offer = offer.get_or_insert_with(|| offers.of(*cx, id, src)).clone();
                 }
+                if rule.origins {
+                    words.origin = origins_of(cx, id);
+                }
                 out.push(Row {
                     edge: id,
                     target: target as u32,
@@ -1207,6 +1290,8 @@ impl Rules {
                 });
             }
         });
+        // `offered` reads the rows after `uses_at_import`, so an import row carries the offer a
+        // use judged at it handed on.
         let rows = if rule.uses_at_import {
             uses_at_import(link, rows)
         } else {
@@ -1214,14 +1299,15 @@ impl Rules {
         };
         let rows = self.in_rule_order(link, rule_id, edges, rows, |row| row.edge)?;
         if !matches!(rule.verdict, Verdict::Inventory) {
-            return Ok(rows);
+            return Ok((rows, rule.offered));
         }
         // An edge inventory keeps the first destination with each identity.
         let mut seen: FxHashSet<Vec<String>> = FxHashSet::default();
-        Ok(rows
+        let rows = rows
             .into_iter()
             .filter(|row| row.judgment != Judgment::Violation || seen.insert(row.identity.clone()))
-            .collect())
+            .collect();
+        Ok((rows, rule.offered))
     }
 
     /// What export rule `index` reports, in order.
@@ -1437,6 +1523,27 @@ fn known_kinds(link: &Link, names: &[String]) -> Option<Vec<Sid>> {
     (!out.is_empty() || names.is_empty()).then_some(out)
 }
 
+/// The dotted names edge `id` resolves to, joined by commas in target order; None for an edge
+/// that resolves to nothing. A target that is a whole module is the module's name.
+fn origins_of(cx: &Cx<'_>, id: u32) -> Option<String> {
+    let edges = &cx.link.edges;
+    if edges.res_of(id) == Res::Unresolved {
+        return None;
+    }
+    let names: Vec<String> = edges
+        .targets_of(id)
+        .iter()
+        .map(|target| {
+            if target.s == EMPTY {
+                cx.text(target.m).to_string()
+            } else {
+                format!("{}.{}", cx.text(target.m), cx.text(target.s))
+            }
+        })
+        .collect();
+    (!names.is_empty()).then(|| names.join(","))
+}
+
 /// What an entrypoint rule sees past what every edge rule sees: `rows` less those of each
 /// reference edge whose module has an import edge the rule reports (a row is reported: it is not
 /// clean) with the same surface or a dotted prefix of it: a use through an imported module
@@ -1483,6 +1590,16 @@ fn uses_at_import(link: &Link, rows: Vec<Row>) -> Vec<Row> {
         row.words.offer = handed.get(&key).cloned();
     }
     kept
+}
+
+/// (destination, offer, kept, unresolved) of one row at an edge (`Rules::edge_offers`).
+pub type EdgeOffer = (u32, Option<String>, bool, bool);
+
+/// Whether a rule with `offered = wanted` keeps a row: one on its side of the offer, and every row
+/// whose end did not resolve, since whether an export offers it is unknown, not no; the rule's
+/// `on_unresolved` then judges it.
+fn keeps(wanted: bool, row: &Row) -> bool {
+    row.judgment == Judgment::Unresolved || row.words.offer.is_some() == wanted
 }
 
 /// Whether a reference edge's surface, or a dotted prefix of it, is the surface of a reported

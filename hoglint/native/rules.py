@@ -226,6 +226,7 @@ class JudgedRows:
         "label_at",
         "ledgerable",
         "offer_at",
+        "origin_at",
         "modules",
         "no_place",
         "row_edges",
@@ -240,7 +241,7 @@ class JudgedRows:
 
     def __init__(self, ctx: NativeRuleContext, rule: EdgeRule, raw: tuple[Any, ...]) -> None:
         edges, targets, names, judgment_at, identities, identity_at, modules, src_at, dst_at, words = raw
-        texts, src_symbol_at, dst_symbol_at, label_at, unknown_at, offer_at = words
+        texts, src_symbol_at, dst_symbol_at, label_at, unknown_at, offer_at, origin_at = words
         self.ctx = ctx
         self.rule = rule
         self.edges = u32s(edges)
@@ -259,6 +260,7 @@ class JudgedRows:
         self.label_at = u32s(label_at)
         self.unknown_at = u32s(unknown_at)
         self.offer_at = u32s(offer_at)
+        self.origin_at = u32s(origin_at)
         self.no_place: int = import_module().NO_PLACE
         self.found = rule.found()
         flags = [rule.flags(judgment) if judgment in self.found else (False, False) for judgment in self.judgments]
@@ -292,6 +294,7 @@ class JudgedRows:
             self.texts[self.label_at[at]],
             self.texts[self.unknown_at[at]],
             tuple(self.identities[self.identity_at[at]]),
+            self.offer(at),
         )
 
     def edge_rows(self) -> RowEdges:
@@ -314,6 +317,10 @@ class JudgedRows:
     def offer(self, at: int) -> str:
         """The export name that hands row `at`'s origin to its source; empty for none."""
         return self.text(self.offer_at[at]) or ""
+
+    def origin(self, at: int) -> str:
+        """The dotted names row `at`'s edge resolves to, joined by commas; empty for none."""
+        return self.text(self.origin_at[at]) or ""
 
     def src(self, at: int) -> str:
         return self.modules[self.src_at[at]]

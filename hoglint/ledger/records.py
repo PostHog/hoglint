@@ -240,6 +240,15 @@ class StoredFindings:
         allowed = FindingStatus.ALLOWED.value
         return {(row[self.RULE], tuple(row[self.IDENTITY])) for row in self.rows if row[self.STATUS] == allowed}
 
+    def witness_paths(self, rules: frozenset[str]) -> dict[LineKey, set[str]]:
+        """The files of the witnesses of each line of `rules`: where the code that makes it sits."""
+        out: dict[LineKey, set[str]] = {}
+        for row in self.rows:
+            if row[self.RULE] in rules:
+                paths = out.setdefault((row[self.RULE], tuple(row[self.IDENTITY])), set())
+                paths.update(witness[self.WITNESS_PATH] for witness in row[self.WITNESSES])
+        return out
+
     def source_module(self, row: Any, source_columns: dict[str, int]) -> str:
         """The module a row's line comes from: its identity's `src.module` column when its rule
         has one (`source_columns`: rule -> that column), else its owner module; empty for none."""

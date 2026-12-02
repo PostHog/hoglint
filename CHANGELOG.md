@@ -4,6 +4,41 @@
 
 **Evidence stamp.** `hoglint watched` adds `head` (the checkout's `git rev-parse HEAD`, null without git), `dirty` (a tracked scanned file differs from `head`; untracked files never count) and `inputs` (a digest of the scanned files' contents and the policy). The format stays 2.
 
+**`[locks]` is gone; the locks are rules and ledger records.** A config that still has `[locks]`
+fails and says what replaced it. Lock A is the PostHog preset's rule `facade-bypass` and lock D is
+`core-internals`; both block, with their existing debt in the ledger, so a new coupling is ordinary
+growth. Locks B and C are now `removals = true` on a rule with `ledger = false`, which PostHog's
+`public-surface` uses. A change that loosens policy is not judged under the base policy: the
+code-owner review of the policy files is that gate. Write the ledger once after the upgrade
+(`hoglint check --write-ledger --record-growth`) to record the debt of the two blocking rules.
+
+**`facade-bypass`.** A use of an object that its own package's export hands to the source, named
+through any other module (the package's internals, a core re-export, another product's facade),
+is a finding, judged at the object's origin. The message names the export to import from. Every
+new bypass counts as growth, so removing one does not pay for another. Adding an export makes the
+old imports of that object findings; growth lets those through for review when the change does
+not touch their files.
+
+**`core-internals` blocks.** Core naming a product object that the product's export does not hand
+to it is now a blocking, ledgered finding, core tests included. A test's patch target stays out,
+but a test that loads a product module by a dotted path counts. A test's coupling no longer pays
+for a new one in production code. An object the export does hand out belongs to `facade-bypass`.
+
+**`offered` rule key.** An entrypoint rule with `offered = true` keeps only the rows whose object
+an export of the object's own package hands to the source; `offered = false` keeps only the
+others. An export now offers objects its package owns outside its directory too. `explain edge:`
+prints each row's offer.
+
+**Removal records key on the coupling.** A record is now `removed:<rule> <package> <object>`: the
+source package and the object the code resolves to, so an alias, a re-export, a dotted path or an
+import of the object's module brings no removed coupling back unseen. A record that a change adds
+while the code still uses its coupling fails. The base ledger is read where the base config puts
+it. An exception of a rule with removal records must name every identity column. Records written
+by 0.3.0 are not read.
+
+**Summary protocol 8.** The stored summary drops the lock rows and keeps what removal records and
+clean packages read. The reader still reads protocols 6 and 7.
+
 ## 0.3.0
 
 **Locks on crossings.** A new `[locks]` config section turns four ratchets on the crossings rules

@@ -1,7 +1,7 @@
 # 2. Policy, exceptions and the ledger
 
 > Design record by topic, compiled Nov 11, 2026, from the decision log and the research.
-> Current as of Nov 11, 2026. D67 is decided but not built yet.
+> Current as of Dec 2, 2026. D67 is decided but not built yet.
 
 ## Decided
 
@@ -61,18 +61,61 @@ A move across products goes through move admission.
 
 **The count-based ledger is withdrawn; a rule gets an `off` state; the hook's messages never suggest regenerating the ledger** (architect, Nov 11).
 
-**Four locks on the crossings, blocking, with no switch** (owner, Dec 1; D127).
-- `[locks]` names the crossings rules (`crossings`), the rules judged for an exact export (`bypass`) and the labels of a core source (`core`).
-- A: a key that gains an identity with an offered row blocks. B: a source package with no row at the base blocks at its first; a package new at the head starts at zero unless it is a whole rename of a package gone at the head; no move is admitted. C: removal records, retained against the base ledger; a key with a record blocks when it has no row at the base and rows at the head (a comeback). D: a key of core rows of the crossings rules judged at the origin that gains an identity blocks unless its base rows were core too.
-- The locks judge couplings, not statements: an identity is one coupling however many rows make it, so one more import or mention of a name a module already uses is no growth (replay of November, D129).
-- Lock D judges at the origin (D129). The PostHog preset's `core-internals` rule names each product object core uses at its origin, whether the code names a core re-export (`posthog.models`) or the product's path, so respelling a coupling takes nothing new, and a new use through a core re-export is a new coupling. A row of a name rule whose object an export hands to its source counts for no lock, except in a bypass rule, where the offer is what lock A judges; a use-shape rule gets no offers. An exception allows a coupling in every crossings rule with the same identity columns.
-- Lock D does not judge a registration (D130): `core-internals` leaves out the shape `registered` (a product handing its model to a core registry, D100), so a product that registers its model instead of core importing it takes core nothing. `public-surface` and `model-crossings` still show the registration as a crossing, in the ledger as before.
-- Limits accepted after the replay (D129), each a new identity by design: a symbol moved between modules inside the target product; a move into a product, which is never admitted; an edge kind changed to a safer one.
-- `compare` judges the locks under the base engine and policy when the base summary has lock rows and the base policy names locks; else under the head engine and policy on both sides, with the head's exceptions on base code too. `check` judges HEAD, or the merge base with `--base`, against the run under the run's policy.
-- `check --write-ledger` writes the records the same `LockCheck` expects and keeps every record the file holds; `ledger shrink` keeps every record.
-- A needed comeback is a reviewed exception; the record stays.
-- The summary protocol is 7; a reader reads protocol 6 too, as a summary with no lock rows.
-- `compare --base-engine current` (or `HOGLINT_BASE_ENGINE=current`) scans the base with this engine, for a replay over commits that pin an older one.
+**The locks are rules and a ledger feature; `[locks]` is gone** (owner, Dec 2; D132).
+The owner's words: "A and D become blocking rules with the ledger; B and C a small ledger feature (removed: records)".
+One mechanism: rules, exceptions, the ledger and growth. No switch, level or per-product setting; nobody waits on another team; blocking from the day it ships.
+- Lock A is the PostHog preset's rule `facade-bypass` and lock D is `core-internals`, both blocking with a ledger (see `04-rules.md`).
+  Their existing debt goes into the ledger; a new coupling is code growth.
+- Locks B and C are a property of a rule with no ledger: `removals = true` (with `ledger = false`).
+  PostHog's `public-surface` is such a rule: its rows never block, and the ledger keeps what it has won.
+- A config that still has `[locks]` fails with a message that names what took its place.
+  A base commit's config is history: `compare`, the removal check and `summary` read it with the section left out, so the upgrade itself passes (D142).
+
+**Removal records** (lock C; architect, Dec 2; D136).
+- A coupling of a rule with `removals` that the base had and the head does not leaves a record `removed:<rule><TAB><package><TAB><origin><TAB>1`: the source package and the object the code resolved to, never the spelling.
+  An alias, a re-export inside the target, another edge kind or an import of the object's module is the same coupling (Dec 1 attack BC3).
+- A head row whose origin is the recorded object, or a module or package above it, uses the record.
+  The same rule decides that a base coupling went away: `from x.tools import helper` rewritten to `from x import tools` owes no record (D142).
+  A comeback is a head row that uses a base record no base row uses; it blocks.
+- A record the head ledger adds while a head row still uses it blocks: two changes that each pass alone, merged (BC6).
+  An old record a landed row uses blocks nothing again (D129).
+- Records follow verified renames: the origin through git's module renames, the package through whole-package renames.
+  A record whose object is gone stays.
+- Retention is judged against the base ledger, read at the path the base's own config names (BC2), never against the head ledger.
+  This reads stored history; it judges no code under the base policy.
+- A coupling that leaves the rule because an export now offers its object did not go away: it is a row of a rule with `offered = true`, and leaves no record.
+- An exception of a rule with `removals` matches every identity column: it lets one coupling come back and no later one (D138).
+- `check --write-ledger` writes the records `compare` expects and keeps every record the file holds; `ledger shrink` keeps every record; `--base <ref>` repairs a branch whose commit skipped one.
+- The written limit: canonical resolution is no permanent object identity.
+  An object deleted and later created again under the same name is the same coupling to the ledger; one that comes back under another name is a new one.
+
+**Clean packages** (lock B; architect, Dec 2; D137).
+- Per rule with `removals`: a source package with no row at the base has none at the head.
+  Computed from the base scan and the head scan; nothing is stored.
+- A row an exception allows at the base counts, and so does a row whose end the rule could not tell: neither is zero.
+  At the head an allowed row is a reviewed exception and passes.
+- A package new at the head starts at zero; only a verified whole-package rename keeps the old package's count.
+  Moves are never admitted: a file with rows moved into a clean package blocks.
+- Where it adds protection: only where the rule's own findings do not block. A ledgered blocking rule already fails any new row of a clean package as code growth.
+
+**Both sides under the head's engine and policy** (architect, Dec 2, under the owner's D133).
+Removal records and clean packages compare base code and head code under the head's engine and policy: `compare`'s base-code scan under the head policy, or the base scan when the base ran this engine and policy; `check` judges HEAD, or the merge base with `--base`, against the run.
+No base-policy judging is built for them (owner, Dec 2).
+
+**Export admission** (architect, Dec 2; D134).
+An export added to a facade makes the old imports of the same object `facade-bypass` findings, though no importing file changed.
+Growth of a rule with `offered = true` passes, listed for review, when no witness of a grown line sits in a file the change touches.
+A new caller sits in a touched file, so it fails.
+`check --write-ledger` records the admitted lines without `--record-growth`.
+
+**Move admission stays as it is; a product file moved into core is an admitted move** (architect, Dec 2; D135).
+0.3.0's lock D admitted a move only when the base row was core.
+Ordinary move admission counts every edge a rule's kinds and contexts read, reported or not, so a product file moved into core is admitted for `core-internals` and listed under "admitted moves (review)".
+Counting only a rule's rows would restore lock D's answer, and would also stop admitting a file moved into another product, which D67 and the existing tests admit: a change to move admission for every rule, left to the owner.
+
+**Summary protocol 8** (D132).
+The summary drops the 0.3.0 lock rows and keeps the removal scan and the rules with `offered = true`.
+A reader reads protocols 6 and 7 too, with no removal scan.
 
 ## Why
 
@@ -100,10 +143,16 @@ A move across products goes through move admission.
 | Baseline today's whole output | Grandfathers noise | Owner, D66; the second opinion agrees | `docs/research/second-opinion-ledger.md` |
 | Regenerate the ledger as the repair path | Erodes enforcement | Second opinion, Nov 11; architect decided | `docs/research/second-opinion-ledger.md` |
 | A general `[ratchets.*]` table with modes | One fixed set of locks covers the owner's direction; a language invites switches | Codex review of the locks plan, Dec 1 | not published |
+| A `[locks]` section beside the rules | Locks A and D are what a blocking rule with a ledger already does; one mechanism is simpler | Owner, Dec 2 (D132), after a blind design review | not published |
+| Judge a change that loosens policy under the base branch's policy | "introduces unnecessary complexity and iirc I was against it earlier already": a same-change policy change is caught by the code-owner review of the policy files | Owner, Dec 2 (D133) | not published |
+| Removal records keyed on the growth key (the spelling) | An alias, a re-export, another edge kind or a module import brought a removed coupling back unseen | Attackers, Dec 1; architect, Dec 2 (D136) | not published |
+| Removal records keyed on the package pair | Bans every future coupling between the two packages, not the one that went away; needs an owner's decision | Codex, Dec 2; architect | not published |
+| Clean packages counted across every crossings rule | Needs state across rules; per rule is simpler and stricter | Architect, Dec 2 (D137) | not published |
 | Lock C judged on the head ledger's records | A change can drop a record and bring the crossing back | Codex review, Dec 1 | not published |
 | Automatic deletion of stale records, or `--drop-removed` | A symbol deleted in one change and restored in the next would lose its protection | Codex review, Dec 1 | not published |
 | A new package inherits through any renamed file | Move one crossing-free file out of a dirty product, then add crossings in the new package | Codex review, Dec 1 | not published |
 | A shadow period before the locks block | The owner's direction: the gate is a full replay instead | Owner, Dec 1 | not published |
+| Block the change that adds an export until every old caller moves to it | Turns an export, a step forward, into work in other teams' files; the old couplings are not new | Architect, Dec 2 (D134) | not published |
 
 ## What would change the answer
 
