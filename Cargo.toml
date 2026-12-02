@@ -16,6 +16,15 @@ unsafe_code = "forbid"
 unreachable_pub = "warn"
 unused_qualifications = "warn"
 
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+undocumented_unsafe_blocks = "warn"
+allow_attributes_without_reason = "warn"
+allow_attributes = "warn"
+derive_partial_eq_without_eq = "warn"
+
 [lib]
 name = "hoglint_facts"
 path = "src/lib.rs"

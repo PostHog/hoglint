@@ -250,7 +250,7 @@ impl Recorder {
 // ── interfaces ──
 
 /// A keyed SipHash-2-4: stable across runs and Rust versions, unlike `DefaultHasher`.
-#[allow(deprecated)]
+#[expect(deprecated, reason = "SipHasher stays stable across Rust versions")]
 type Sip = std::hash::SipHasher;
 
 const KEY: (u64, u64) = (0x686f_676c_696e_7435, 0x7335_6e61_6d65_0001);
@@ -262,7 +262,7 @@ struct Digest<'a> {
 }
 
 impl<'a> Digest<'a> {
-    #[allow(deprecated)]
+    #[expect(deprecated, reason = "SipHasher stays stable across Rust versions")]
     fn new(it: &'a Interner) -> Digest<'a> {
         Digest {
             sip: Sip::new_with_keys(KEY.0, KEY.1),

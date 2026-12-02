@@ -44,7 +44,7 @@ pub struct Site {
     pub flags: u32,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Import {
     pub scope: i64,
     pub l: i64,
@@ -146,7 +146,7 @@ pub struct Assign {
 
 /// A use site of a tracked name. `origin` is the deriving scope of a local-derived name: set
 /// on `derived` rows only.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ref {
     pub site: Site,
     pub root: String,
@@ -165,7 +165,7 @@ pub struct WatchedCall {
 }
 
 /// A dotted-path string literal. `parts` is set for an implicit concatenation only.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DottedStr {
     pub site: Site,
     pub value: Option<String>,
@@ -174,7 +174,7 @@ pub struct DottedStr {
     pub parts: Option<Vec<Option<String>>>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tag {
     pub site: Site,
     pub name: String,
@@ -187,7 +187,7 @@ pub struct Tag {
 /// `name[...]`; empty when it is none. A call's argument that is an element of a literal of
 /// string literals in the loop's header gets no row: the walk repeats the call per string
 /// (`calls`).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Computed {
     pub site: Site,
     pub form: &'static str,
@@ -213,7 +213,7 @@ pub struct Branch {
 }
 
 /// Occurrences of one key in a scope: how many, and the first position.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Count<K> {
     pub key: K,
     pub count: i64,

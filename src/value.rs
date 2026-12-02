@@ -52,7 +52,7 @@ pub struct StrConst {
 }
 
 /// `{"o": what}`: a constant or node the tree does not spell out (`float`, `longstr`, `Lambda`).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Opaque {
     pub o: &'static str,
 }

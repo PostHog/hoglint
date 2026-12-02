@@ -322,7 +322,10 @@ impl Link {
     /// binding order as (name, binding), star import sources, lazy map in order). A binding is
     /// the `Binding` tuple of hoglint/core/symbols.py: ("class"|"def", def index, ""|"stub"), ("variable",),
     /// ("module", dotted), ("from", source, name) or ("alias", chain).
-    #[allow(clippy::type_complexity)]
+    #[expect(
+        clippy::type_complexity,
+        reason = "the row shape the Python side reads"
+    )]
     fn table<'py>(
         &mut self,
         py: Python<'py>,
@@ -461,7 +464,10 @@ impl Link {
     /// kept names, whether its `__all__` cannot be read, listed names it binds by nothing the
     /// engine can tell, private names it lists and defines, the assignments of no literal constant
     /// its handed-out names resolve to), in module name order.
-    #[allow(clippy::type_complexity)]
+    #[expect(
+        clippy::type_complexity,
+        reason = "the row shape the Python side reads"
+    )]
     fn hand_outs(
         &self,
     ) -> Vec<(
@@ -505,7 +511,6 @@ impl Link {
     /// Applies one producer's refinements to edges (D22): for each edge id, the shape and shape
     /// detail to set (None keeps the edge's) and attrs to add after the edge's own. Applies none of
     /// them when a field conflicts (`RefinedFields`), and returns the first conflict.
-    #[allow(clippy::type_complexity)]
     fn refine(
         &mut self,
         producer: &str,
@@ -579,7 +584,10 @@ impl Link {
 
     /// Refinements a link producer judged, as (edge ids, shapes, details, attrs): for the tests
     /// that read them.
-    #[allow(clippy::type_complexity)]
+    #[expect(
+        clippy::type_complexity,
+        reason = "the row shape the Python side reads"
+    )]
     fn staged_columns<'py>(
         &self,
         py: Python<'py>,
@@ -654,7 +662,10 @@ impl Link {
     /// per edge: kinds, producers, paths, modules, scopes, lines, columns, surfaces, targets
     /// ((module, symbol) pairs), resolutions, context bits, via pairs, uses, shapes, shape
     /// details, attrs. Returns the first new edge id.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one column per edge field, as Python passes them"
+    )]
     fn add_edges(
         &mut self,
         kinds: Vec<String>,
@@ -853,7 +864,10 @@ fn strings(spec: &serde_json::Value, key: &str) -> Vec<String> {
 /// hits, files extracted).
 #[pyfunction]
 #[pyo3(signature = (repo, blobs, external, extract, config, db=None, threads=0))]
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the keyword arguments of the Python entry point"
+)]
 pub(crate) fn link_blobs(
     py: Python<'_>,
     repo: &str,

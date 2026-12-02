@@ -1308,7 +1308,10 @@ impl<'a> Walk<'a> {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one argument per field of the finding row"
+    )]
     fn finding(
         &mut self,
         symbol: &str,

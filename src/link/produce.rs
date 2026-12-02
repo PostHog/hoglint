@@ -1485,7 +1485,10 @@ pub enum Held {
 pub type Sequences = FxHashMap<(Sid, Sid), Vec<Option<Ent>>>;
 
 impl Producers<'_> {
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one argument per field of the edge row"
+    )]
     fn push(
         &mut self,
         kind: u8,
@@ -2316,7 +2319,10 @@ impl Producers<'_> {
     /// it is formatted): `NAME[...]` and `NAME.copy()` hold NAME's items; `X + Y` both sides'; a
     /// list or tuple display with `*NAME` NAME's items and its other elements. Whether each is
     /// proved inert; None for any other value.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the recursion threads its row and state"
+    )]
     fn copied_items(
         &mut self,
         owner: usize,
@@ -3692,7 +3698,10 @@ impl Producers<'_> {
     /// an unread item when the rows do not read exactly and can hold something (a name bound
     /// twice, or in a block, to constants holds nothing either way), or when something the
     /// reading does not understand touches it.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the recursion threads its row and state"
+    )]
     fn name_items(
         &mut self,
         owner: usize,

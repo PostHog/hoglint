@@ -242,7 +242,10 @@ impl Link {
     }
 
     /// The lookup and the attribute names left over.
-    #[allow(clippy::type_complexity)]
+    #[expect(
+        clippy::type_complexity,
+        reason = "the row shape the Python side reads"
+    )]
     fn chain_lookup(
         &mut self,
         scope: u32,
