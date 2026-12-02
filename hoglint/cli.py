@@ -643,9 +643,10 @@ class EngineInstalls:
 
 
 class BaseEngines:
-    """Pins the engine a base commit's scan runs. An engine inside the repo runs the base's own
-    Python sources with an extractor built from the base's own extractor sources. An installed
-    engine runs the version the base pins in its lock file (D15), installed by `EngineInstalls`.
+    """Pins the engine a base commit's scan runs. A source checkout inside the repo runs the base's
+    own Python sources with an extractor built from the base's own extractor sources. An installed
+    engine, even one in a virtual environment inside the repo, runs the version the base pins in
+    its lock file (D15), installed by `EngineInstalls`.
     An engine that cannot run as pinned is an EngineError, which compare reports as incomplete
     (exit 2)."""
 
@@ -659,7 +660,11 @@ class BaseEngines:
         self.current = False
 
     def package(self) -> Path | None:
-        """The engine package relative to the repo; None when the engine is installed outside it."""
+        """The engine package relative to the repo when this engine is a source checkout inside
+        it. None for an installed engine wherever it sits: a virtual environment inside the
+        checkout holds an installed engine, which runs the version the base pins, as CI does."""
+        if self.installed():
+            return None
         repo = self.repo.resolve()
         return PACKAGE_DIR.relative_to(repo) if PACKAGE_DIR.is_relative_to(repo) else None
 
@@ -741,6 +746,21 @@ class BaseEngines:
         binary = self.binary(native_id_of(base_root / crate), crate)
         env = {**os.environ, "PYTHONPATH": str(base_root / crate), "HOGLINT_FACTS_BIN": str(binary)}
         return BaseEngine(engine_id, (sys.executable, "-m", "hoglint"), env)
+
+    def unscanned(self, base_root: Path, config: Config) -> str:
+        """Why `of` found no engine for a base that pins one; empty when the base pins none, so
+        it predates hoglint. Only a source checkout inside the repo gets here with a pin: it
+        looks for its own package in the base, while an installed engine runs the pin."""
+        try:
+            version = LockPin.read(base_root / config.engine.lock)
+        except EngineError as error:
+            return str(error)
+        if version is None:
+            return ""
+        return (
+            f"the base pins {DISTRIBUTION} {version} in {config.engine.lock}, but this {DISTRIBUTION} is a source "
+            f"checkout at {self.package()} in the repo, and the base holds no engine there"
+        )
 
     def check_local(self, crate: Path) -> None:
         """This checkout's extractor must be built from its own Rust sources (`[native]`; a Python
@@ -1480,6 +1500,8 @@ class Commands:
             except EngineError as error:
                 scans.base_failure = str(error)
             scans.drop_incomplete_base()
+            if scans.base is None and not scans.base_failure:
+                scans.base_unscanned = self.base_engines.unscanned(base_root, base_config)
         base_head: RunResult | None = None
         base_graph: Graph | None = None
         same_engine = scans.base is not None and scans.base.envelope.engine == scans.head.envelope.engine
@@ -1527,6 +1549,8 @@ class Commands:
         attributed = Attributed(report.labels, "the base")
         head_view = dataclasses.replace(view, rerun=f"hoglint compare --base {ref}")
         code = report.exit_code(head.result.failed(), bool(head.result.blocking_incomplete()))
+        if report.base_note:
+            sys.stderr.write(f"{report.base_note}\n")
         sys.stdout.write(report.render_all() if view.all else report.render(code, head_view.rerun))
         sys.stdout.write(CheckReport(scans.head, owners, today, policy, head_view, attributed=attributed).render())
         return code
