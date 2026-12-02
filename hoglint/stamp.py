@@ -15,6 +15,9 @@ from pathlib import Path
 
 from hoglint.ledger.listing import SOURCE_SUFFIXES, Listing, StatusEntry
 
+# Scanned files read at a time, so the bytes of the whole snapshot are never held at once.
+READ_CHUNK = 500
+
 
 def read_head(repo: Path) -> str | None:
     """`git rev-parse HEAD` at `repo`; None when `repo` is no git repository, has no commit yet, or
@@ -25,11 +28,6 @@ def read_head(repo: Path) -> str | None:
         return None
     head = done.stdout.strip()
     return head if done.returncode == 0 and head else None
-
-
-def blob_id(data: bytes) -> str:
-    """The id git gives a blob of these bytes, from the bytes as read: no filter, no line-ending change."""
-    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,33 +63,38 @@ class Stamper:
         deleted. An untracked file never counts: CI writes caches and generated files before a scan."""
         return any(not entry.untracked and self.scanned(entry.path) for entry in self.status)
 
-    def content_id(self, path: str, changed: set[str]) -> str | None:
-        """git's blob id of the bytes of `path` as the scan read them; None when they cannot be read.
-        A clean file's id is the index's; a changed file, or a link to one, is read from disk, through
-        its link."""
-        target = self.listing.target(path)
-        if target is None:
-            return None
-        known = self.listing.blob(path)
-        if known is not None and path not in changed and target not in changed:
-            return known
-        try:
-            return blob_id((self.repo / target).read_bytes())
-        except OSError:
-            return None
+    def read(self, paths: list[str]) -> dict[str, bytes]:
+        """path -> the bytes the scan read for it, from the same place: a blob of the snapshot, or
+        the working tree file, each through its link. A path whose bytes cannot be read has no entry."""
+        found = self.listing.read(paths)
+        for path in paths:
+            if path in found:
+                continue
+            on_disk = self.listing.disk_file(path)
+            if on_disk is None:
+                continue
+            try:
+                found[path] = (self.repo / on_disk).read_bytes()
+            except OSError:
+                continue
+        return found
 
     def inputs(self, policy: str) -> tuple[str | None, tuple[str, ...]]:
-        """The digest of (path, content id) of every scanned file in the snapshot, sorted by path,
-        and the policy digest; None, with the files that cannot be read, when a file cannot be read."""
-        changed = {entry.path for entry in self.status if self.scanned(entry.path)}
+        """The digest of (path, sha256 of its bytes) of every scanned file in the snapshot, sorted
+        by path, and the policy digest; None, with the files that cannot be read, when a file
+        cannot be read. The hash is sha256 whatever object format the repository uses."""
+        paths = sorted((path for path in self.listing.modes if self.scanned(path)), key=str.encode)
         hasher = hashlib.sha256()
         unreadable = []
-        for path in sorted((path for path in self.listing.modes if self.scanned(path)), key=str.encode):
-            content = self.content_id(path, changed)
-            if content is None:
-                unreadable.append(path)
-                continue
-            hasher.update(f"{path}\0{content}\n".encode())
+        for start in range(0, len(paths), READ_CHUNK):
+            chunk = paths[start : start + READ_CHUNK]
+            found = self.read(chunk)
+            for path in chunk:
+                data = found.get(path)
+                if data is None:
+                    unreadable.append(path)
+                    continue
+                hasher.update(f"{path}\0{hashlib.sha256(data).hexdigest()}\n".encode())
         if unreadable:
             return None, tuple(unreadable)
         hasher.update(f"policy\0{policy}\n".encode())

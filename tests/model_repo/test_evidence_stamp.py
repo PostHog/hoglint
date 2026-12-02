@@ -4,6 +4,7 @@ of the model repository."""
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -12,7 +13,7 @@ import pytest
 
 from hoglint.stamp import read_head
 
-from model_repo.harness import copy_tree
+from model_repo.harness import PRESET, PRESET_IN_TREE, TREE, copy_tree
 from model_repo.test_watched import DEPOT, lay_derived, watched
 
 TRACKED = f"{DEPOT}/backend/logic/restock_rules.py"
@@ -133,6 +134,41 @@ def test_inputs_hash_the_bytes_read_not_the_filtered_bytes(committed: Path, tmp_
     (committed / DEPOT / "backend" / "x.shout.py").write_text("value = 2\n")
     second = stamp(committed, tmp_path / "c")
     assert len({clean["inputs"], first["inputs"], second["inputs"]}) == 3
+
+
+def test_a_staged_file_with_a_clean_filter_keeps_inputs_when_committed(committed: Path, tmp_path: Path) -> None:
+    """The scan reads the index blob (the filtered bytes), so `inputs` describes those, not the
+    working tree's, and committing the same snapshot leaves it as it was."""
+    git(committed, "config", "filter.shout.clean", "tr a-z A-Z")
+    (committed / ".gitattributes").write_text("*.shout.py filter=shout\n")
+    (committed / DEPOT / "backend" / "x.shout.py").write_text("value = 1\n")
+    git(committed, "add", ".gitattributes", f"{DEPOT}/backend/x.shout.py")
+    staged = stamp(committed, tmp_path / "a")
+    commit_all(committed, "filtered")
+    git(committed, "add", ".gitattributes")
+    after = stamp(committed, tmp_path / "b")
+    assert staged["inputs"] is not None
+    assert after["inputs"] == staged["inputs"]
+
+
+def test_inputs_do_not_depend_on_the_object_format(tmp_path: Path) -> None:
+    """In a SHA-256 repository a committed file and a modified one hash the same way."""
+    repo = tmp_path / "repo"
+    shutil.copytree(TREE, repo)
+    (repo / PRESET_IN_TREE).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(PRESET, repo / PRESET_IN_TREE)
+    init = subprocess.run(["git", "init", "-q", "--object-format=sha256", str(repo)], capture_output=True)
+    if init.returncode != 0:
+        pytest.skip("git lacks SHA-256 repositories")
+    lay_derived(repo)
+    git(repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "m")
+    (repo / TRACKED).write_text((repo / TRACKED).read_text() + "\n# changed\n")
+    before = stamp(repo, tmp_path / "a")
+    commit_all(repo, "edit")
+    after = stamp(repo, tmp_path / "b")
+    assert len(before["head"]) == 64
+    assert before["inputs"] is not None
+    assert after["inputs"] == before["inputs"]
 
 
 def test_a_link_to_a_changed_file_hashes_the_target(committed: Path, tmp_path: Path) -> None:
