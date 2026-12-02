@@ -688,19 +688,6 @@ Ten findings on how core derives the slots of a contract surface. None shows on 
 - `core-internals` blocks with a ledger, tests included (owner, Dec 1); the dotted-path exclusion in tests is narrowed to patch targets (D4). Growth key `dst.symbol, edge.kind, src.package, src.testcode` (D8). Allowed only through the product's own export. Registrations stay out (D130). Its fix is a facade function of the target added in the same change; a use through the product's export is clean, so this is no ban on core depending on products.
 - `public-surface` leaves core sources naming a product object to `core-internals` (a registration aside), so one core coupling is one finding and needs one exception, not two as with 0.3.0's shared exceptions.
 
-
-**D142 (architect, Dec 2). Review fixes of the locks as rules: unknown offers are kept, a base config is history, removal uses the covering rule.**
-- From the bot reviews of the change (Codex and PostHog Review), on the owner's driver's list.
-- An `offered` rule keeps every row whose edge resolves to nothing, whichever side it keeps: the offer is unknown, not absent, and a filter that dropped the row left `on_unresolved` nothing to judge (principle 2). Verdict change: `facade-bypass` reports an unresolved end too, beside `public-surface` or `core-internals`.
-- A base commit's config is read with removed sections left out (`load_config(historical=True)`): `compare` against a 0.3.0 base and `check --write-ledger --record-growth` work while the base still has `[locks]`. The config being checked still fails on it.
-- A base coupling went away only when no head row of the rule uses it by the covering rule comebacks use (the object or a module above it). An offered row must still be the very object: comebacks never read offered rows, and a module import `facade-bypass` owns would otherwise swallow a record a removed direct import owes.
-- `[roles] group` on a symbol field is a config error; the group's column is read whenever a rule has `offered`.
-
-**D143 (architect, Dec 2). `facade-bypass` and `core-internals` judge no dotted path in a test.**
-- The November replay of the rebuilt rules found 12 false `facade-bypass` hits and 5 false `core-internals` hits, all dotted-path strings in tests: patch targets held in a module constant and passed to `patch` later, patch calls the producer does not see as one, and a guard test's data (serializer paths as dict keys).
-- Decided: both rules leave out a `dotted-path` edge whose source context is test (`not (edge.kind == 'dotted-path' and 'test' in edge.context)`), as 0.3.0 did. A test's `import` and `reference` edges stay judged (owner, Dec 1: core tests are covered).
-- Why: a patch target names the module where the name is looked up, so it can never use a facade; and the producer cannot tell a target in a constant, or a test's data, from a loader's path.
-- Verdict change, named: D139's narrowing to `edge.role == 'patch-target'` (attack D4) is undone, so a test's `import_module` or `import_string` of a product internal is no row of either rule. Model repository case `PS28`.
 ## Relays through modules no rule judges (Dec 2)
 
 **D140 (the architect, Dec 2, on the owner's direction "fix the engine reading gaps for all rules", with the locks as plain rules). A discovery-excluded module is no silent bridge: the engine says which modules discovery excludes and where a module's own code runs, and a rule asks where an import lands.**
@@ -719,6 +706,20 @@ Ten findings on how core derives the slots of a contract surface. None shows on 
 - Model repository: cases `RY01` to `RY03`; the root config excludes `products/*/evals/**` as the monorepo's does. `HZ06` and `RF05` gain an unknown row in the rule.
 - Left for the owner: whether tests that import the eval trees by design belong in the ledger (39 of the 53 lines), or the monorepo moves those tests into the trees or stops excluding them. The rule judges them on purpose; leaving tests out would reopen the relay for the test couplings `public-surface` judges.
 
+## The review fixes of the locks as rules (Dec 2)
+
+**D142 (architect, Dec 2). Review fixes of the locks as rules: unknown offers are kept, a base config is history, removal uses the covering rule.**
+- From the bot reviews of the change (Codex and PostHog Review), on the owner's driver's list.
+- An `offered` rule keeps every row whose edge resolves to nothing, whichever side it keeps: the offer is unknown, not absent, and a filter that dropped the row left `on_unresolved` nothing to judge (principle 2). Verdict change: `facade-bypass` reports an unresolved end too, beside `public-surface` or `core-internals`.
+- A base commit's config is read with removed sections left out (`load_config(historical=True)`): `compare` against a 0.3.0 base and `check --write-ledger --record-growth` work while the base still has `[locks]`. The config being checked still fails on it.
+- A base coupling went away only when no head row of the rule uses it by the covering rule comebacks use (the object or a module above it). An offered row must still be the very object: comebacks never read offered rows, and a module import `facade-bypass` owns would otherwise swallow a record a removed direct import owes.
+- `[roles] group` on a symbol field is a config error; the group's column is read whenever a rule has `offered`.
+
+**D143 (architect, Dec 2). `facade-bypass` and `core-internals` judge no dotted path in a test.**
+- The November replay of the rebuilt rules found 12 false `facade-bypass` hits and 5 false `core-internals` hits, all dotted-path strings in tests: patch targets held in a module constant and passed to `patch` later, patch calls the producer does not see as one, and a guard test's data (serializer paths as dict keys).
+- Decided: both rules leave out a `dotted-path` edge whose source context is test (`not (edge.kind == 'dotted-path' and 'test' in edge.context)`), as 0.3.0 did. A test's `import` and `reference` edges stay judged (owner, Dec 1: core tests are covered).
+- Why: a patch target names the module where the name is looked up, so it can never use a facade; and the producer cannot tell a target in a constant, or a test's data, from a loader's path.
+- Verdict change, named: D139's narrowing to `edge.role == 'patch-target'` (attack D4) is undone, so a test's `import_module` or `import_string` of a product internal is no row of either rule. Model repository case `PS28`.
 
 ## The stamp of the evidence document (Dec 2)
 
