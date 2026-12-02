@@ -14,6 +14,9 @@ version = 2
 # The licenses the dependency graph uses today. A new one is a decision, not an edit to pass CI.
 allow = [
     "Apache-2.0",
+    # target-lexicon, a build dependency of pyo3. The exception only waives Apache-2.0 terms for
+    # code compiled into a binary, so it is as permissive as plain Apache-2.0.
+    "Apache-2.0 WITH LLVM-exception",
     "MIT",
     "Unicode-3.0",
     "Unicode-DFS-2016",

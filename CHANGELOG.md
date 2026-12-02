@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+**The native module moves to patched pyo3 and SQLite.** `hoglint_native` now builds with pyo3
+0.29.0, which fixes an out-of-bounds read in list and tuple iterators (RUSTSEC-2026-0176) and a
+missing `Sync` bound on closures (RUSTSEC-2026-0177). Its bundled SQLite comes from rusqlite 0.41
+and is now 3.54.1, which fixes a read of uninitialized memory through a mismatched `-wal` file
+(RUSTSEC-2026-0459). The fact store and its stored rows do not change.
+
 ## 0.3.1
 
 **`[locks]` is gone; the locks are rules and ledger records.** A config that still has `[locks]`
