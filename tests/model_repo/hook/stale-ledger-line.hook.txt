@@ -1,5 +1,7 @@
 exit 1
-hoglint: this commit is blocked: 1 other problem.
+hoglint: this commit is blocked: 1 new finding, 1 other problem.
+New findings by rule:
+     1  core-internals
 Fix each finding, or stop and tell the person. Do not edit hoglint.ledger, hoglint.exceptions.toml, hoglint.toml or a preset to make this check pass.
 
 hoglint.ledger records 2 findings that the code no longer has.
@@ -8,5 +10,13 @@ hoglint.ledger records 2 findings that the code no longer has.
   why: the ledger must equal the scan, so a fixed finding leaves the ledger.
   fix (safe): run `hoglint ledger shrink`, then stage hoglint.ledger. It removes stale lines and never adds one.
 
-Not shown: 24 advisory rows, 7 advisory unknowns, 118 old unknowns, 236 old findings in the ledger. Show every row: hoglint check --index --all. Show one rule: hoglint check --index --rule <rule>.
+The first finding of each rule (1 of 1 findings):
+core-internals: posthog.api.widget_report names products.legacy.backend.facade.api.widget_page, which is not exported to it
+  at posthog/api/widget_report.py:1
+  why: Core code that uses a product's internals depends on code the owners of the product can change at any time. A core module that re-exports the object hides the coupling but does not remove it.
+  fix (needs care): Add a function to the product's facade in this change that does what this code needs, in contract types, and call it. For a query or a write on a model, exporting the model is no fix.
+  needs a person: If the facade must export a new name and the change cannot add it, stop and tell the person.
+  see: hoglint explain core-internals
+
+Not shown: 25 advisory rows, 7 advisory unknowns, 120 old unknowns, 260 old findings in the ledger. Show every row: hoglint check --index --all. Show one rule: hoglint check --index --rule <rule>.
 What the hook checks and what to do: hoglint help hook.

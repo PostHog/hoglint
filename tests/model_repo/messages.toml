@@ -140,11 +140,6 @@ text = "tools.viewkit.shapes names products.inventory.backend.models.StockItem, 
 
 [[finding]]
 rule = "public-surface"
-identity = ["products.inventory.backend.logic.reorder_points.reorder_point", "products.reports.backend.logic.stock_reach", "reference"]
-text = "products.reports.backend.logic.stock_reach names products.inventory.backend.logic.reorder_points.reorder_point, which is not exported to it"
-
-[[finding]]
-rule = "public-surface"
 identity = ["products.legacy.backend.models.Widget", "posthog.models.resource_transfer.registered_models", "reference"]
 text = "posthog.models.resource_transfer.registered_models names products.legacy.backend.models.Widget, which is not exported to it"
 
@@ -157,6 +152,21 @@ text = "products.reports.backend.skill_build names products.inventory.backend.lo
 rule = "public-surface"
 identity = ["products.inventory.backend.logic.stock", "products.reports.backend.stock_names", "dotted-path"]
 text = "products.reports.backend.stock_names names products.inventory.backend.logic.stock, which is not exported to it"
+
+[[finding]]
+rule = "public-surface"
+identity = ["settings.SHELF_RENDERERS", "posthog.api.shelf_settings", "dotted-path"]
+text = "posthog.api.shelf_settings names 'settings.SHELF_RENDERERS' in a string, which hoglint cannot find"
+
+[[finding]]
+rule = "facade-bypass"
+identity = ["products.inventory.backend.logic.reorder_points.reorder_point", "posthog.api.relay_totals", "import"]
+text = "posthog.api.relay_totals names products.inventory.backend.logic.reorder_points.reorder_point through posthog.migrations._widget_totals.reorder_point; products.inventory.backend.facade.api.reorder_point hands it out to it"
+
+[[finding]]
+rule = "facade-bypass"
+identity = ["posthog.api.listed_later.*", "posthog.api.shelf_starred_unknown", "import"]
+text = "posthog.api.shelf_starred_unknown imports 'posthog.api.listed_later.*', which hoglint cannot find"
 
 [[finding]]
 rule = "facade-bypass"
@@ -205,16 +215,26 @@ text = "products.legacy.backend.facade.lazygoneworkers imports 'products.legacy.
 
 [[finding]]
 rule = "facade-bypass"
+identity = ["products.inventory.backend.logic.reorder_points.reorder_point", "products.racks.backend.lab_use", "import"]
+text = "products.racks.backend.lab_use names products.inventory.backend.logic.reorder_points.reorder_point through products.racks.evals.bridge.reorder_point; products.inventory.backend.facade.api.reorder_point hands it out to it"
+
+[[finding]]
+rule = "facade-bypass"
+identity = ["products.inventory.backend.logic.reorder_points.reorder_point", "products.reports.backend.logic.relay_use", "import"]
+text = "products.reports.backend.logic.relay_use names products.inventory.backend.logic.reorder_points.reorder_point through products.reports.backend.migrations._helpers.reorder_point; products.inventory.backend.facade.api.reorder_point hands it out to it"
+
+[[finding]]
+rule = "facade-bypass"
+identity = ["products.inventory.backend.logic.reorder_points.reorder_point", "products.reports.backend.logic.stock_reach", "reference"]
+text = "products.reports.backend.logic.stock_reach names products.inventory.backend.logic.reorder_points.reorder_point through products.inventory.backend.logic.reorder_points.reorder_point; products.inventory.backend.facade.api.reorder_point hands it out to it"
+
+[[finding]]
+rule = "facade-bypass"
 identity = ["products.inventory.backend.tasks.restock.restock", "products.reports.backend.restock_dispatch", "dotted-path"]
 text = "products.reports.backend.restock_dispatch names products.inventory.backend.tasks.restock.restock through products.inventory.backend.tasks.restock.restock; products.inventory.backend.facade.tasks.restock hands it out to it"
 
 [[finding]]
-rule = "public-surface"
-identity = ["products.legacy.backend.logic.labeler.widget_label", "posthog.api.shelf_settings", "dotted-path"]
-text = "posthog.api.shelf_settings names products.legacy.backend.logic.labeler.widget_label, which is not exported to it"
-
-[[finding]]
-rule = "public-surface"
+rule = "facade-bypass"
 identity = ["settings.SHELF_RENDERERS", "posthog.api.shelf_settings", "dotted-path"]
 text = "posthog.api.shelf_settings names 'settings.SHELF_RENDERERS' in a string, which hoglint cannot find"
 
@@ -227,11 +247,6 @@ text = "ee.api.widgets names products.legacy.backend.models.Widget, which is not
 rule = "core-internals"
 identity = ["products.legacy.backend.api.widgets.WidgetViewSet", "posthog.api", "import"]
 text = "posthog.api names products.legacy.backend.api.widgets.WidgetViewSet, which is not exported to it"
-
-[[finding]]
-rule = "core-internals"
-identity = ["products.inventory.backend.logic.reorder_points.reorder_point", "posthog.api.relay_totals", "import"]
-text = "posthog.api.relay_totals names posthog.migrations._widget_totals.reorder_point, which is not exported to it"
 
 [[finding]]
 rule = "core-internals"

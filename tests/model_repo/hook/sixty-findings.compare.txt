@@ -13,7 +13,7 @@ code growth (fails) (55)
   core-internals products.inventory.backend.logic.stock.log_restock import core : 0 -> 1
   core-internals products.inventory.backend.logic.stock.move_stock import core : 0 -> 1
   and 45 more: hoglint compare --base base --all
-counts: findings new 57, resolved 0; ledger lines added 0, removed 0; zero-net swaps 0; rule growth 0; new group edges 1; old unknowns 118. Show every section: hoglint compare --base base --all.
+counts: findings new 57, resolved 0; ledger lines added 0, removed 0; zero-net swaps 0; rule growth 0; new group edges 1; old unknowns 120. Show every section: hoglint compare --base base --all.
 
 hoglint: this commit is blocked: 64 new findings.
 New findings by rule:
@@ -28,7 +28,7 @@ New findings by rule:
 Fix each finding, or stop and tell the person. Do not edit hoglint.ledger, hoglint.exceptions.toml, hoglint.toml or a preset to make this check pass.
 
 The first finding of each rule (6 of 64 findings):
-public-surface: products.reports.backend.logic.fixtures_in_prod names products.catalog.backend.tests.factories.*, which is not exported to it
+public-surface: products.reports.backend.logic.fixtures_in_prod names products.catalog.backend.tests.factories, which is not exported to it
   at products/reports/backend/logic/fixtures_in_prod.py:1
   why: Code outside a product must use the product only through its facade. A name from inside the product makes a coupling that the owners of the product cannot see.
   fix (safe): If the facade of the product exports the same object, import it from the facade.
@@ -83,5 +83,5 @@ public-surface: products.reports.backend.presentation.bulk names products.catalo
 public-surface: products.reports.backend.presentation.bulk names products.catalog.backend.logic.pricing.manager, which is not exported to it
   at products/reports/backend/presentation/bulk.py:4
 
-Not shown: 54 more findings, 24 advisory rows, 7 advisory unknowns, 118 old unknowns, 238 old findings in the ledger. Show every row: hoglint compare --base base --all. Show one rule: hoglint compare --base base --rule <rule>.
+Not shown: 54 more findings, 25 advisory rows, 7 advisory unknowns, 120 old unknowns, 262 old findings in the ledger. Show every row: hoglint compare --base base --all. Show one rule: hoglint compare --base base --rule <rule>.
 What the hook checks and what to do: hoglint help hook.
