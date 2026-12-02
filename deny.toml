@@ -1,0 +1,35 @@
+# cargo-deny checks the dependency graph of both crates: known advisories, licenses, duplicate
+# versions and where crates come from. CI runs `cargo deny check` in the Rust job.
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+# Unmaintained and unsound crates fail like vulnerabilities do; an exception names its id here.
+ignore = []
+
+[licenses]
+version = 2
+# The licenses the dependency graph uses today. A new one is a decision, not an edit to pass CI.
+allow = [
+    "Apache-2.0",
+    "MIT",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "Zlib",
+]
+confidence-threshold = 0.9
+
+[licenses.private]
+# Both crates are `publish = false` and carry no license field.
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
