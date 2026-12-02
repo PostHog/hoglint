@@ -72,31 +72,38 @@ exclude = [".git", "target", "tests/model_repo/repo", "tests/model_repo/site"]
 ignore = [
     "B017",
     "B904",
-    "B905",
     "C901",
     "E501",
     "E722",
     "E731",
     "F541",
+    # Reads any `.keys()` call as a dict's; ledger rows and the traced maps of the tests define their own.
+    "SIM118",
+    # Reads an UPPER_CASE attribute such as `module.NATIVE_ID` as a constant and flips a plain comparison.
+    "SIM300",
     "UP007",
     "UP032",
     "UP045",
-    "UP046",
-    "UP047",
     "UP042",
 ]
 select = [
     "B",
+    "BLE",
     "C4",
     "C9",
     "E",
     "F",
+    "FURB",
     "I",
-    "PLC0415",
-    "RUF005",
-    "RUF013",
-    "RUF015",
-    "RUF019",
+    "PERF",
+    "PIE",
+    "PLC",
+    "PLE",
+    "PLW",
+    "PT",
+    "RET",
+    "RUF",
+    "SIM",
     "T100",
     "T2",
     "TRY201",
@@ -117,10 +124,6 @@ section-order = ["future", "standard-library", "testing", "third-party", "first-
 
 [tool.ruff.lint.isort.sections]
 "testing" = ["pytest", "unittest"]
-
-[tool.ruff.lint.per-file-ignores]
-# One lazy import predates this repo; the monorepo exempted the whole tools/ tree.
-"hoglint/source.py" = ["PLC0415"]
 
 [tool.ty.src]
 include = ["hoglint", "tests"]
