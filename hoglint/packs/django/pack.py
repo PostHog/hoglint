@@ -42,7 +42,7 @@ from hoglint.packs.django.relations import (
     RelationEdges,
     RelationItems,
 )
-from hoglint.packs.django.setting_loads import LOADER_NAMES, SETTING_LOADS_PRODUCER, SettingLoads
+from hoglint.packs.django.setting_loads import LOADER_NAMES, LOADERS, SETTING_LOADS_PRODUCER, SettingLoads
 from hoglint.packs.django.setting_names import SETTINGS_PRODUCER, SettingNames
 from hoglint.packs.django.signals import SIGNALS_PRODUCER, SignalItems, SignalProducer, SignalValues
 from hoglint.packs.django.uses import GET_MODEL_PRODUCER, USES_PRODUCER, GetModelItems, GetModelProducer
@@ -58,6 +58,7 @@ FACT_NEEDS = FactNeeds(
     kinds=frozenset({"imports", "defs", "assigns", "refs", "derived", "uses", "calls", "callees", "mentions"}),
     watch_callees=frozenset({"get_model", "setdefault", "append", "connect", "autodiscover_tasks", *LOADER_NAMES}),
     watch_mentions=frozenset({"autodiscover_tasks"}),
+    watch_aliased=LOADERS,
 )
 
 

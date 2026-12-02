@@ -8,9 +8,10 @@ object cannot be told is an unresolved edge, never no edge.
 - `getattr(<module>, "name")` and `getattr(importlib.import_module("m"), "name")`, read as
   `<module>.name` and `m.name`;
 - a star import of a first-party module: one `import` edge per name it binds, a name the
-  importing module binds itself left out; an unreadable set of names is one unresolved edge.
-
-The settings-fed loaders are the Django pack's (`tests/model_repo`, case `RF05`).
+  importing module binds itself left out; an unreadable set of names is one unresolved edge;
+- a loader fed a setting by name (the Django pack): `import_string(settings.X)`, under an import
+  alias too, is a `dotted-path` edge to what the one literal `X` is bound to, else unresolved
+  (`tests/model_repo`, case `RF05`, has it next to the rules).
 """
 
 from __future__ import annotations
@@ -170,3 +171,99 @@ def test_a_read_past_an_import_is_an_edge_to_what_it_reaches(
     text, expected = CASES[case]
     out = dump_repo(tmp_path, {**BASE, USE: text}, monkeypatch)
     assert sorted(read_edges(out)) == sorted(expected)
+
+
+DJANGO_CONFIG = """
+schema = 1
+extends = ["hoglint:django"]
+
+[discovery]
+source_roots = ["."]
+first_party = ["core", "products", "proj"]
+
+[django]
+settings = ["proj.settings"]
+"""
+SETTINGS = "proj/settings.py"
+HANDLER = "products.shop.backend.logic.charges.charge"
+LOAD_HANDLER = (
+    "from django.conf import settings\nfrom django.utils.module_loading import import_string\n\n\n"
+    "def f():\n    return import_string(settings.HANDLER)()\n"
+)
+RESOLVED = [("dotted-path", HANDLER, [CHARGE], "resolved")]
+UNRESOLVED = [("dotted-path", "settings.HANDLER", [], "unresolved")]
+# (the settings module's text, the use file's text, the setting-fed edges of the use file:
+# (kind, surface, targets, resolution))
+SETTING_CASES = {
+    "a setting bound to one literal": (f'HANDLER = "{HANDLER}"\n', LOAD_HANDLER, RESOLVED),
+    "a setting bound to one literal with an annotation": (f'HANDLER: str = "{HANDLER}"\n', LOAD_HANDLER, RESOLVED),
+    "a setting bound twice, once with an annotation": (
+        f'HANDLER: str = "{HANDLER}"\nHANDLER = "core.relay.own"\n',
+        LOAD_HANDLER,
+        UNRESOLVED,
+    ),
+    "a setting rebound by unpacking": (
+        f'HANDLER = "{HANDLER}"\nHANDLER, OTHER = choose()\n',
+        LOAD_HANDLER,
+        UNRESOLVED,
+    ),
+    "a setting rebound by a starred unpacking": (
+        f'HANDLER = "{HANDLER}"\nFIRST, *HANDLER = choose()\n',
+        LOAD_HANDLER,
+        UNRESOLVED,
+    ),
+    "a setting rebound by a nested unpacking": (
+        f'HANDLER = "{HANDLER}"\n(HANDLER, OTHER), LAST = choose()\n',
+        LOAD_HANDLER,
+        UNRESOLVED,
+    ),
+    "a setting next to an unpacking that binds other names": (
+        f'HANDLER = "{HANDLER}"\nFIRST, *REST = choose()\n',
+        LOAD_HANDLER,
+        RESOLVED,
+    ),
+    "an aliased import_string": (
+        f'HANDLER = "{HANDLER}"\n',
+        "from django.conf import settings\nfrom django.utils.module_loading import import_string as load\n\n\n"
+        "def f():\n    return load(settings.HANDLER)()\n",
+        RESOLVED,
+    ),
+    "an aliased import_module": (
+        'MODULE = "core.relay"\n',
+        "from django.conf import settings\nfrom importlib import import_module as load\n\n\n"
+        "def f():\n    return load(settings.MODULE).own()\n",
+        [("dotted-path", "core.relay", ["core.relay"], "resolved")],
+    ),
+    # Clean neighbours: a callee of a loader's name, or under a loader's alias, that is no loader.
+    "a local function named import_string": (
+        f'HANDLER = "{HANDLER}"\n',
+        "from django.conf import settings\n\n\ndef import_string(path):\n    return path\n\n\n"
+        "def f():\n    return import_string(settings.HANDLER)\n",
+        [],
+    ),
+    "another function imported as load": (
+        f'HANDLER = "{HANDLER}"\n',
+        "from django.conf import settings\nfrom os.path import join as load\n\n\n"
+        "def f():\n    return load(settings.HANDLER)\n",
+        [],
+    ),
+}
+
+
+def read_setting_edges(out: Path) -> list[tuple[str, str, list[str], str]]:
+    rows = read_lines(out / "edges.jsonl")
+    return [
+        (row[0], row[6], row[7], row[8])
+        for row in rows
+        if row[1] == USE and row[0] == "dotted-path" and "setting" in dict(row[15])
+    ]
+
+
+@pytest.mark.parametrize("case", SETTING_CASES)
+def test_a_loader_fed_a_setting_is_an_edge_to_what_the_setting_holds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    settings, text, expected = SETTING_CASES[case]
+    tree = {**BASE, "hoglint.toml": DJANGO_CONFIG, "proj/__init__.py": "", SETTINGS: settings, USE: text}
+    out = dump_repo(tmp_path, tree, monkeypatch)
+    assert sorted(read_setting_edges(out)) == sorted(expected)

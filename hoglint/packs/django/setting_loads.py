@@ -2,12 +2,14 @@
 
 Such a call loads what the setting's value names, so the calling module depends on it, not only
 the settings module that spells the path. When the settings modules bind `X` once, at module
-level, to one string literal, the call is a `dotted-path` edge from the caller to what that
-literal names, with the setting's name in its `setting` attr. Any other setting cannot be told:
-one bound twice or more (two settings modules, a branch), bound to anything but one literal (a
-list, an `os.environ` read, a call), changed by `+=`, or bound by no settings module and not by
-Django's own defaults (`django.conf.global_settings`, when the run reads Django's sources). Its
-call is an unresolved `dotted-path` edge, so a rule that reads paths cannot pass the call by.
+level, to one string literal (annotated or not), the call is a `dotted-path` edge from the
+caller to what that literal names, with the setting's name in its `setting` attr. A loader
+imported under another name (`import_string as load`) is the loader. Any other setting cannot be
+told: one bound twice or more (two settings modules, a branch, an unpacking), bound to anything
+but one literal (a list, an `os.environ` read, a call), changed by `+=`, or bound by no settings
+module and not by Django's own defaults (`django.conf.global_settings`, when the run reads
+Django's sources). Its call is an unresolved `dotted-path` edge, so a rule that reads paths
+cannot pass the call by.
 
 A written limit: a value set at run time (`override_settings`, a test's `settings` fixture, an
 environment-specific settings module the config does not name) is not followed. So is a setting
@@ -19,6 +21,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from hoglint.core.records import bound_names
 from hoglint.core.sites import FileScope
 from hoglint.model import Edge, Resolution
 from hoglint.plugins import PackReader
@@ -49,12 +52,14 @@ class SettingValues:
             for row in record.get("assigns", ()):
                 if row["s"] != -1:
                     continue
+                value = row.get("v")
+                literal = row.get("op") in ("=", ":") and isinstance(value, dict) and set(value) == {"s"}
                 for target in row["t"]:
-                    if isinstance(target, str) and "." not in target:
-                        value = row.get("v")
-                        literal = row.get("op") == "=" and isinstance(value, dict) and set(value) == {"s"}
-                        known = literal and target not in values
-                        values[target] = value["s"] if known else None
+                    # A name an unpacking binds (`HANDLER, OTHER = choose()`) holds no literal.
+                    plain = isinstance(target, str)
+                    for name in bound_names([target]):
+                        known = plain and literal and name not in values
+                        values[name] = value["s"] if known else None
         return values
 
     def value(self, name: str) -> str | None:
@@ -119,9 +124,22 @@ class SettingLoads:
             attrs=(("setting", setting), ("loader", loader)),
         )
 
+    def callee_names(self) -> set[str]:
+        """The last names a loader's call can be written with: its own, and each name an import
+        binds it to (`from importlib import import_module as load`)."""
+        names = set(LOADER_NAMES)
+        for _, row in self.reader.importing(LOADER_NAMES):
+            asname = row[7]
+            if asname:
+                names.add(asname)
+        return names
+
     def produce(self) -> list[Edge]:
+        """A candidate call is picked by its written name, and kept when the name resolves to a
+        loader, so a function of a loader's name, or another function under a loader's alias,
+        is left out."""
         out: list[Edge] = []
-        for scope, rows in self.reader.calls_named(self.files(), "calls", LOADER_NAMES):
+        for scope, rows in self.reader.calls_named(self.files(), "calls", self.callee_names()):
             for row in rows:
                 at_scope, _, line, _, _, callee, args, _ = row
                 if not args:
