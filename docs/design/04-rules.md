@@ -231,8 +231,10 @@ Reading a package from `[discovery] external` still gives its models and the nam
 An entrypoint rule with `offered = true` keeps only the rows an export offers (`src/link/rules/offers.rs`); with `false` only those no export offers; each row then names its offer.
 - The filter runs after `uses_at_import`, so an import row carries the offer of a use judged at it.
 - An export offers only objects of its own package (`[roles] group`), also one an assignment gives the package from outside its directory (attack A5); with no group role, objects under its own `within` root.
-- A row whose edge resolves to nothing has no offer: `facade-bypass` leaves an unresolved end to the rules that keep it.
-- `explain edge:` prints each row's offer and whether the rule keeps it.
+- A row whose edge resolves to nothing has no offer, and both filters keep it: whether an export offers it is unknown, not no, so the rule's `on_unresolved` judges it (D140).
+  `facade-bypass` then reports an unresolved end too, beside `public-surface` or `core-internals`.
+- `explain edge:` prints each row's offer and whether the rule keeps it; it judges only the edges of the edge's own module, where every input of the row's offer lies.
+- `[roles] group` must be a module field (`on = "module"`): an offer reads each module's package, and the field gets its column even when no selector names it.
 
 **A model class registered into another package is a crossing** (the owner, D100; built Dec 1).
 A product that hands its model class to a core registry (`register_model("widget", Widget)` in its `ready()`) makes core work with the class without an import, so no rule saw the coupling.

@@ -689,6 +689,12 @@ Ten findings on how core derives the slots of a contract surface. None shows on 
 - `public-surface` leaves core sources naming a product object to `core-internals` (a registration aside), so one core coupling is one finding and needs one exception, not two as with 0.3.0's shared exceptions.
 
 
+**D140 (architect, Dec 2). Review fixes of the locks as rules: unknown offers are kept, a base config is history, removal uses the covering rule.**
+- From the bot reviews of the change (Codex and PostHog Review), on the owner's driver's list.
+- An `offered` rule keeps every row whose edge resolves to nothing, whichever side it keeps: the offer is unknown, not absent, and a filter that dropped the row left `on_unresolved` nothing to judge (principle 2). Verdict change: `facade-bypass` reports an unresolved end too, beside `public-surface` or `core-internals`.
+- A base commit's config is read with removed sections left out (`load_config(historical=True)`): `compare` against a 0.3.0 base and `check --write-ledger --record-growth` work while the base still has `[locks]`. The config being checked still fails on it.
+- A base coupling went away only when no head row of the rule uses it by the covering rule comebacks use (the object or a module above it). An offered row must still be the very object: comebacks never read offered rows, and a module import `facade-bypass` owns would otherwise swallow a record a removed direct import owes.
+- `[roles] group` on a symbol field is a config error; the group's column is read whenever a rule has `offered`.
 ## Relays through modules no rule judges (Dec 2)
 
 **D140 (the architect, Dec 2, on the owner's direction "fix the engine reading gaps for all rules", with the locks as plain rules). A discovery-excluded module is no silent bridge: the engine says which modules discovery excludes and where a module's own code runs, and a rule asks where an import lands.**
