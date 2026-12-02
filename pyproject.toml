@@ -52,6 +52,8 @@ dev = [
 
 [tool.uv]
 package = false
+# Wait a week before resolving a newly published version, so a malicious or broken release has time to be pulled.
+exclude-newer = "7 days"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
