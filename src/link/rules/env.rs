@@ -452,23 +452,20 @@ impl<'a> Cx<'a> {
     /// Whether discovery excludes a graph module: its file has no scope, since only analyzed files
     /// get one. None outside the graph (a third-party module, a directory without `__init__.py`).
     pub fn excluded(&self, at: Option<u32>) -> Value<'a> {
-        match at {
-            Some(at) => {
-                let file = self.rules.module_file(at);
-                Value::Bool(!self.link.scope_of_file.contains_key(&file))
-            }
-            None => Value::None,
-        }
+        let Some(at) = at else {
+            return Value::None;
+        };
+        let file = self.rules.module_file(at);
+        Value::Bool(!self.link.scope_of_file.contains_key(&file))
     }
 
     /// The context of a graph module's own code, from its path; none outside the graph.
     pub fn module_context(&self, at: Option<u32>) -> Value<'a> {
-        match at {
-            Some(at) => {
-                Value::Contexts(self.link.file_contexts[self.rules.module_file(at) as usize])
-            }
-            None => Value::None,
-        }
+        let Some(at) = at else {
+            return Value::None;
+        };
+        let file = self.rules.module_file(at);
+        Value::Contexts(self.link.file_contexts[file as usize])
     }
 
     /// The registry whose declared loader is `symbol`, else none.
