@@ -268,7 +268,8 @@ ENDPOINT_FIELDS: dict[str, FieldInfo] = {
 }
 BUILTIN_NAMES = frozenset({*ENTITY_FIELDS, *ENDPOINT_FIELDS, "kind", "exported", "subject"})
 CORE_SECTIONS = ("assign", "zones", "vocabulary", "ledger", "engine", "roles", "conditions")
-# A section a release removed, and what took its place: a config that still has one fails with this.
+# A section a release removed, and what took its place: a config being checked that still has one
+# fails with this; a base commit's config is read without it (`build_config`'s `historical`).
 REMOVED_SECTIONS = {
     "locks": "`[locks]` is gone. Lock A and lock D are rules: one with `offered = true` keeps only the rows "
     "an export offers (`facade-bypass` in the PostHog preset), and `core-internals` blocks with a ledger. "
@@ -374,9 +375,11 @@ class PolicySelectors:
 class SchemaBuilder:
     """Turns one merged table into a Config, collecting every problem before failing."""
 
-    def __init__(self, merged: MergedConfig) -> None:
+    def __init__(self, merged: MergedConfig, historical: bool = False) -> None:
         self.merged = merged
         self.raw = merged.data
+        if historical:
+            self.raw = {name: value for name, value in merged.data.items() if name not in REMOVED_SECTIONS}
         self.problems: list[str] = []
         self.fields: dict[str, FieldSpec] = {}
         self.zone_names: tuple[str, ...] = ()
@@ -1477,5 +1480,7 @@ def policy_hash(raw: dict[str, Any]) -> str:
     return hashlib.sha256(canonical(raw).encode()).hexdigest()[:16]
 
 
-def build_config(merged: MergedConfig) -> Config:
-    return SchemaBuilder(merged).build()
+def build_config(merged: MergedConfig, historical: bool = False) -> Config:
+    """`historical`: the config of a commit already made, read for its ledger path and its policy.
+    A section a release removed is left out, not refused; the config being checked still fails."""
+    return SchemaBuilder(merged, historical).build()

@@ -481,6 +481,26 @@ def test_a_duplicate_of_a_coupling_the_file_already_has_passes(tmp_path: Path) -
     assert code == 0, out
 
 
+@needs_extractor
+def test_a_base_whose_config_still_has_locks_reads_during_the_upgrade(tmp_path: Path) -> None:
+    # The base's config is history, read for its ledger path and its policy; only the config being
+    # checked must drop `[locks]`.
+    repo = committed(tmp_path, FILES)
+    locks = "\n[locks]\ncrossings = ['public-surface']\nbypass = ['public-surface']\ncore = { tier = 'core' }\n"
+    change(repo, {"hoglint.toml": CONFIG + locks})
+    git_in(repo, "commit", "-qm", "the config of 0.3.0")
+    git_in(repo, "branch", "-f", "base")
+    change(repo, {"hoglint.toml": CONFIG})
+    written = hoglint(repo, "check", "--write-ledger", "--record-growth")
+    assert written.returncode == 0, written.stdout + written.stderr
+    git_in(repo, "add", "-A")
+    code, out = compare(repo)
+    assert code == 0, out
+    change(repo, {"hoglint.toml": CONFIG + locks})
+    staged = hoglint(repo, "check", "--index")
+    assert staged.returncode == 2 and "`[locks]` is gone" in staged.stderr, staged.stdout + staged.stderr
+
+
 def test_summaries_of_protocols_6_and_7_read_with_no_removals() -> None:
     data = json.loads(json.dumps(ScanSummary().to_json()))
     del data["removals"]

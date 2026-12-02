@@ -160,13 +160,14 @@ class Snapshots:
     def policy_of(self, tree: str) -> Path:
         """The tree's policy, written alone into a scratch directory: the config and the files it
         extends, then the ledger, the exceptions and the data files the policy names. The code is
-        read from the tree by blob id, so nothing else of the tree is written."""
+        read from the tree by blob id, so nothing else of the tree is written. The config is read
+        here for those paths only (`historical`); a caller that checks the tree's policy loads it."""
         files = TreeFiles(TreeListing.of(self.repo, tree))
         target = Path(tempfile.mkdtemp(prefix="policy-", dir=self.work_dir))
         self.write_config(files, target)
         if not (target / CONFIG_FILE).is_file():
             return target
-        config = load_config(target, target / CONFIG_FILE)
+        config = load_config(target, target / CONFIG_FILE, historical=True)
         files.write(target, [config.ledger.file, config.ledger.exceptions, *PolicyFiles(config).paths()])
         return target
 
@@ -304,6 +305,7 @@ class Runner:
         tree: str = "",
         ledger: LedgerFile | None = None,
         files_root: Path | None = None,
+        historical: bool = False,
     ) -> Run:
         """Policy (config, ledger, exceptions) from one root, code from another, or both from one.
 
@@ -311,9 +313,10 @@ class Runner:
         reads the code and every side input from that git tree by blob id; without it they come
         from the code root's working tree as git sees it. `files_root` is the snapshot's root when
         the caller made one. `ledger` replaces the policy root's ledger. With `rewrite_ledger` the
-        run is judged against the ledger it would write, not the file."""
+        run is judged against the ledger it would write, not the file. `historical`: the policy is
+        a base commit's (`load_config`)."""
         code_root = code_root or policy_root
-        config = load_config(policy_root, policy_root / CONFIG_FILE)
+        config = load_config(policy_root, policy_root / CONFIG_FILE, historical=historical)
         files_root = files_root or self.files_root(code_root, tree, config)
         judged = PolicyFiles(config).anchored(policy_root, code_root, always=bool(tree))
         graph = self.source.build(code_root, judged, staged, tree)
@@ -434,10 +437,12 @@ class LocalEngine:
         policy = policy_digest(run.config, run.exceptions.raw, run.exceptions.problems, root)
         return Envelope(self.inputs(run.root, tree, run.config), self.id, policy, self.framework(run.config))
 
-    def envelope_at(self, policy_root: Path, repo: Path, tree: str) -> tuple[Envelope, Config]:
+    def envelope_at(
+        self, policy_root: Path, repo: Path, tree: str, historical: bool = False
+    ) -> tuple[Envelope, Config]:
         """The envelope a run of `tree` in `repo` under the policy at `policy_root` would have,
-        before the run."""
-        config = load_config(policy_root, policy_root / CONFIG_FILE)
+        before the run. `historical`: the policy is a base commit's (`load_config`)."""
+        config = load_config(policy_root, policy_root / CONFIG_FILE, historical=historical)
         exceptions = ExceptionsFile.read(policy_root / config.ledger.exceptions, config)
         policy = policy_digest(config, exceptions.raw, exceptions.problems, policy_root)
         return Envelope(self.inputs(repo, tree, config), self.id, policy, self.framework(config)), config
@@ -1217,7 +1222,7 @@ class Commands:
         root = self.snapshots.policy_of(tree)
         if not (root / CONFIG_FILE).is_file():
             return config.ledger.file
-        return load_config(root, root / CONFIG_FILE).ledger.file
+        return load_config(root, root / CONFIG_FILE, historical=True).ledger.file
 
     def report(
         self,
@@ -1441,7 +1446,9 @@ class Commands:
         head_key = self.engine.envelope(head, head_tree)
         scans = Scans(head=summary_of(head, head_key, renames.modules()))
         self.summaries.put(scans.head.envelope, scans.head)
-        base_config = load_config(base_root, base_root / CONFIG_FILE) if (base_root / CONFIG_FILE).is_file() else None
+        base_config = None
+        if (base_root / CONFIG_FILE).is_file():
+            base_config = load_config(base_root, base_root / CONFIG_FILE, historical=True)
         base_exceptions = ExceptionsFile()
         same_policy = False
         if base_config is not None:
@@ -1576,7 +1583,7 @@ class Commands:
                 missing = "no CI summary was found" if os.environ.get("CI") else "no stored summary was found"
                 source = f"{missing} for {base_key.key()}, so the full base scan ran"
             if engine.in_process:
-                run = self.runner.run(base_root, tree=base_tree)
+                run = self.runner.run(base_root, tree=base_tree, historical=True)
                 base = summary_of(run, base_key, scope)
             else:
                 base = self.base_engines.scan(engine, base_root, base_root, base_tree, scope)
@@ -1588,7 +1595,7 @@ class Commands:
         head_base = self.stored(head_base_key, scope)
         if head_base is None:
             if engine.in_process:
-                run = self.runner.run(base_root, code_root=self.repo, tree=head_tree)
+                run = self.runner.run(base_root, code_root=self.repo, tree=head_tree, historical=True)
                 head_base = summary_of(run, head_base_key, scope, with_triples=False)
             else:
                 head_base = self.base_engines.scan(engine, base_root, self.repo, head_tree, scope)
@@ -1600,7 +1607,7 @@ class Commands:
         of a base engine (see `BaseEngines.scan`). `tree` is the code's git tree id, if it is one;
         then the run reads the code and its side inputs from that tree, through `code_root`'s git."""
         scope = frozenset(json.loads(scope_file.read_text())) if scope_file is not None else frozenset()
-        run = self.runner.run(self.repo, code_root=code_root, tree=tree)
+        run = self.runner.run(self.repo, code_root=code_root, tree=tree, historical=True)
         summary_of(run, self.engine.envelope(run, tree), scope).write(out)
         return 0
 
@@ -1638,18 +1645,18 @@ class Commands:
             raise EngineError(f"{ref} names no commit")
         root = self.repo if tree == self.snapshots.tree_of("HEAD") and self.snapshots.clean() else None
         root = root or self.snapshots.commit(ref)
-        key, config = self.engine.envelope_at(root, self.repo, tree)
+        key, config = self.engine.envelope_at(root, self.repo, tree, historical=True)
         engine_id = self.base_engines.id_of(root, config)
         if engine_id is None:
             raise EngineError(f"{ref} has no hoglint engine")
         return dataclasses.replace(key, engine=engine_id), root, tree
 
     def summarize(self, key: Envelope, root: Path, tree: str) -> ScanSummary:
-        engine = self.base_engines.of(root, load_config(root, root / CONFIG_FILE))
+        engine = self.base_engines.of(root, load_config(root, root / CONFIG_FILE, historical=True))
         if engine is None:
             raise EngineError("the commit has no hoglint engine")
         if engine.in_process:
-            run = self.runner.run(root, tree=tree)
+            run = self.runner.run(root, tree=tree, historical=True)
             summary = summary_of(run, key)
         else:
             summary = self.base_engines.scan(engine, root, root, tree, frozenset())

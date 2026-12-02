@@ -19,13 +19,16 @@ def plugin_modules(merged: MergedConfig) -> list[str]:
     ]
 
 
-def load_config(repo_root: Path, config_file: Path | None = None, packs_dir: Path = PACKS_DIR) -> Config:
+def load_config(
+    repo_root: Path, config_file: Path | None = None, packs_dir: Path = PACKS_DIR, historical: bool = False
+) -> Config:
+    """`historical` reads a base commit's config (`build_config`)."""
     path = config_file if config_file is not None else repo_root / CONFIG_FILE
     merged = ConfigLoader(repo_root, packs_dir).load(path)
     problems = import_plugins(plugin_modules(merged))
     if problems:
         raise ConfigError(problems)
-    return build_config(merged)
+    return build_config(merged, historical)
 
 
 __all__ = ["CONFIG_FILE", "Config", "ConfigError", "ConfigLoader", "MergedConfig", "build_config", "load_config"]
