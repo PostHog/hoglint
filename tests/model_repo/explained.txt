@@ -134,6 +134,10 @@ rule     thin-commands (endpoint origin, products.legacy.backend.logic.widgets)
 rule     prod-imports-test (endpoint origin, products.legacy.backend.logic.widgets)
            from: src.testcode != true -> true
            deny: dst.testcode == true -> false
+rule     unjudged-imports (endpoint surface, products.legacy.backend.logic.widgets)
+           from: src.history != true -> true
+           select: not (edge.kind == 'dotted-path' and 'test' in edge.context) -> true
+           deny: 'migration' in dst.module_context or dst.history == true or dst.excluded == true -> false
 rule     sources-vendors-use-sdk (endpoint surface, products.legacy.backend.logic.widgets)
            from: sources-member -> false
            deny: dst.tier in ['core', 'product'] and not in-sources-tree -> true
@@ -181,6 +185,10 @@ rule     facade-no-state (endpoint origin, products.catalog.backend.models.Catal
            from: facade-code and src.testcode != true -> false
            select: (dst.kind == 'model' and edge.shape != none) or (edge.resolution in ['resolved', 'external'] and dst.symbol in ['django.db.transaction.atomic', 'posthog.models.scoping.unscoped']) -> true
            deny: facade-writes or facade-opens-transaction or facade-leaves-team-scope -> false
+rule     unjudged-imports (endpoint surface, products.catalog.backend.facade.models.CatalogEntry)
+           from: src.history != true -> true
+           select: not (edge.kind == 'dotted-path' and 'test' in edge.context) -> true
+           deny: 'migration' in dst.module_context or dst.history == true or dst.excluded == true -> false
 rule     model-crossings (endpoint origin, products.catalog.backend.models.CatalogEntry)
            select: dst.kind == 'model' and dst.tier == 'product' and crosses-package and edge.shape != none and not public-surface-reports -> true
 rule     no-new-package-cycles (endpoint origin, products.catalog.backend.models.CatalogEntry)
@@ -283,6 +291,10 @@ rule     thin-commands (endpoint origin, posthog.models.ghost.Ghost)
 rule     prod-imports-test (endpoint origin, posthog.models.ghost.Ghost)
            from: src.testcode != true -> true
            deny: dst.testcode == true -> unknown
+rule     unjudged-imports (endpoint surface, posthog.models.ghost.Ghost)
+           from: src.history != true -> true
+           select: not (edge.kind == 'dotted-path' and 'test' in edge.context) -> true
+           deny: 'migration' in dst.module_context or dst.history == true or dst.excluded == true -> false
 rule     sources-vendors-use-sdk (endpoint surface, posthog.models.ghost.Ghost)
            from: sources-member -> false
            deny: dst.tier in ['core', 'product'] and not in-sources-tree -> true
@@ -342,6 +354,10 @@ rule     thin-commands (endpoint origin, scripts.helpers.slug)
 rule     prod-imports-test (endpoint origin, scripts.helpers.slug)
            from: src.testcode != true -> true
            deny: dst.testcode == true -> false
+rule     unjudged-imports (endpoint surface, scripts.helpers.slug)
+           from: src.history != true -> true
+           select: not (edge.kind == 'dotted-path' and 'test' in edge.context) -> true
+           deny: 'migration' in dst.module_context or dst.history == true or dst.excluded == true -> false
 rule     sources-vendors-use-sdk (endpoint surface, scripts.helpers.slug)
            from: sources-member -> false
            deny: dst.tier in ['core', 'product'] and not in-sources-tree -> unknown
@@ -399,6 +415,10 @@ rule     thin-commands (endpoint origin, common.hogvm.stl.quote)
 rule     prod-imports-test (endpoint origin, common.hogvm.stl.quote)
            from: src.testcode != true -> true
            deny: dst.testcode == true -> false
+rule     unjudged-imports (endpoint surface, common.hogvm.stl.quote)
+           from: src.history != true -> true
+           select: not (edge.kind == 'dotted-path' and 'test' in edge.context) -> true
+           deny: 'migration' in dst.module_context or dst.history == true or dst.excluded == true -> false
 rule     sources-vendors-use-sdk (endpoint surface, common.hogvm.stl.quote)
            from: sources-member -> true
            deny: dst.tier in ['core', 'product'] and not in-sources-tree -> true
@@ -457,6 +477,10 @@ rule     thin-commands (endpoint origin, products.inventory.backend.facade.api.g
 rule     prod-imports-test (endpoint origin, products.inventory.backend.facade.api.get_stock)
            from: src.testcode != true -> true
            deny: dst.testcode == true -> false
+rule     unjudged-imports (endpoint surface, products.inventory.backend.facade.api.get_stock)
+           from: src.history != true -> true
+           select: not (edge.kind == 'dotted-path' and 'test' in edge.context) -> true
+           deny: 'migration' in dst.module_context or dst.history == true or dst.excluded == true -> false
 rule     sources-vendors-use-sdk (endpoint surface, products.inventory.backend.facade.api.get_stock)
            from: sources-member -> false
            deny: dst.tier in ['core', 'product'] and not in-sources-tree -> true

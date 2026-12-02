@@ -250,6 +250,11 @@ text = "posthog.api names products.legacy.backend.api.widgets.WidgetViewSet, whi
 
 [[finding]]
 rule = "core-internals"
+identity = ["products.inventory.backend.logic.reorder_points.reorder_point", "posthog.api.relay_totals", "import"]
+text = "posthog.api.relay_totals names posthog.migrations._widget_totals.reorder_point, which is not exported to it"
+
+[[finding]]
+rule = "core-internals"
 identity = ["products.shelf.backend.logic.labels.label_for", "posthog.api.shelf_labels", "import"]
 text = "posthog.api.shelf_labels names products.shelf.backend.logic.labels.label_for, which is not exported to it"
 
@@ -1045,6 +1050,41 @@ text = "products.legacy.backend.tasks.cleanup imports products.legacy.backend.te
 
 [[finding]]
 rule = "prod-imports-test"
+identity = ["posthog.api.shelf_settings", "?"]
+text = "posthog.api.shelf_settings names 'settings.SHELF_RENDERERS' in a string, which hoglint cannot find"
+
+[[finding]]
+rule = "unjudged-imports"
+identity = ["posthog.api.relay_totals", "posthog.clickhouse.migrations.helpers"]
+text = "posthog.api.relay_totals imports posthog.clickhouse.migrations.helpers.count_wrapper"
+
+[[finding]]
+rule = "unjudged-imports"
+identity = ["posthog.api.relay_totals", "posthog.migrations._widget_totals"]
+text = "posthog.api.relay_totals imports posthog.migrations._widget_totals.reorder_point"
+
+[[finding]]
+rule = "unjudged-imports"
+identity = ["products.legacy.backend.facade.aboveworkers", "?"]
+text = "products.legacy.backend.facade.aboveworkers imports '......gone', which hoglint cannot find"
+
+[[finding]]
+rule = "unjudged-imports"
+identity = ["products.racks.backend.lab_use", "products.racks.evals.bridge"]
+text = "products.racks.backend.lab_use imports products.racks.evals.bridge.reorder_point"
+
+[[finding]]
+rule = "unjudged-imports"
+identity = ["products.racks.backend.tests.test_runner", "products.racks.evals.runner"]
+text = "products.racks.backend.tests.test_runner imports products.racks.evals.runner.run"
+
+[[finding]]
+rule = "unjudged-imports"
+identity = ["products.reports.backend.logic.relay_use", "products.reports.backend.migrations._helpers"]
+text = "products.reports.backend.logic.relay_use imports products.reports.backend.migrations._helpers.reorder_point"
+
+[[finding]]
+rule = "unjudged-imports"
 identity = ["posthog.api.shelf_settings", "?"]
 text = "posthog.api.shelf_settings names 'settings.SHELF_RENDERERS' in a string, which hoglint cannot find"
 

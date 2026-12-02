@@ -306,10 +306,10 @@ identity = ["products.legacy.backend.facade.contracts", "django.conf"]
 # core-internals
 
 [[row]]
-case = "RF05"
+case = "RL02"
 rule = "core-internals"
 verdict = "finding"
-identity = ["products.legacy.backend.logic.labeler.widget_label", "posthog.api.shelf_settings", "dotted-path"]
+identity = ["products.inventory.backend.logic.reorder_points.reorder_point", "posthog.api.relay_totals", "import"]
 
 [[row]]
 case = "DP03"
@@ -414,6 +414,12 @@ case = "RF04"
 rule = "core-internals"
 verdict = "unknown"
 identity = ["posthog.api.listed_later.*", "posthog.api.shelf_starred_unknown", "import"]
+
+[[row]]
+case = "RF05"
+rule = "core-internals"
+verdict = "finding"
+identity = ["products.legacy.backend.logic.labeler.widget_label", "posthog.api.shelf_settings", "dotted-path"]
 
 [[row]]
 case = "RF05"
@@ -1772,12 +1778,6 @@ identity = ["scripts.shapes"]
 # public-surface
 
 [[row]]
-case = "RF05"
-rule = "public-surface"
-verdict = "finding"
-identity = ["products.legacy.backend.logic.labeler.widget_label", "posthog.api.shelf_settings", "dotted-path"]
-
-[[row]]
 case = "DO01"
 rule = "public-surface"
 verdict = "finding"
@@ -2026,6 +2026,12 @@ identity = ["products.inventory.backend.logic.reorder_points.reorder_point", "pr
 [[row]]
 case = "RF05"
 rule = "public-surface"
+verdict = "finding"
+identity = ["products.legacy.backend.logic.labeler.widget_label", "posthog.api.shelf_settings", "dotted-path"]
+
+[[row]]
+case = "RF05"
+rule = "public-surface"
 verdict = "unknown"
 identity = ["settings.SHELF_RENDERERS", "posthog.api.shelf_settings", "dotted-path"]
 
@@ -2090,12 +2096,6 @@ verdict = "incomplete"
 identity = ["scripts.shapes|import|products.inventory.backend.models.StockItem"]
 
 # reached-watched
-
-[[row]]
-case = "RF05"
-rule = "reached-watched"
-verdict = "finding"
-identity = ["products/legacy/backend/logic/labeler.py"]
 
 [[row]]
 case = "CE01"
@@ -2312,6 +2312,12 @@ case = "OR11"
 rule = "reached-watched"
 verdict = "finding"
 identity = ["products/inventory/backend/logic/restock_alerts.py"]
+
+[[row]]
+case = "RF05"
+rule = "reached-watched"
+verdict = "finding"
+identity = ["products/legacy/backend/logic/labeler.py"]
 
 [[row]]
 case = "RF05"
@@ -2546,6 +2552,50 @@ rule = "thin-commands"
 verdict = "finding"
 identity = ["products.legacy.backend.management.commands.sync_widgets", "products.legacy.backend.tasks.cleanup"]
 
+# unjudged-imports
+
+[[row]]
+case = "RL02"
+rule = "unjudged-imports"
+verdict = "finding"
+identity = ["posthog.api.relay_totals", "posthog.clickhouse.migrations.helpers"]
+
+[[row]]
+case = "RL02"
+rule = "unjudged-imports"
+verdict = "finding"
+identity = ["posthog.api.relay_totals", "posthog.migrations._widget_totals"]
+
+[[row]]
+case = "RL03"
+rule = "unjudged-imports"
+verdict = "finding"
+identity = ["products.racks.backend.lab_use", "products.racks.evals.bridge"]
+
+[[row]]
+case = "RL03"
+rule = "unjudged-imports"
+verdict = "finding"
+identity = ["products.racks.backend.tests.test_runner", "products.racks.evals.runner"]
+
+[[row]]
+case = "RL01"
+rule = "unjudged-imports"
+verdict = "finding"
+identity = ["products.reports.backend.logic.relay_use", "products.reports.backend.migrations._helpers"]
+
+[[row]]
+case = "RF05"
+rule = "unjudged-imports"
+verdict = "unknown"
+identity = ["posthog.api.shelf_settings", "?"]
+
+[[row]]
+case = "HZ06"
+rule = "unjudged-imports"
+verdict = "unknown"
+identity = ["products.legacy.backend.facade.aboveworkers", "?"]
+
 # webhook-consumers-use-facade
 
 [[row]]
@@ -2555,12 +2605,6 @@ verdict = "finding"
 identity = ["products.legacy.backend.webhook_consumers", "products.legacy.backend.logic.widgets"]
 
 # wiring-watched
-
-[[row]]
-case = "RF05"
-rule = "wiring-watched"
-verdict = "finding"
-identity = ["products/legacy/backend/logic/labeler.py"]
 
 [[row]]
 case = "AD01"
@@ -2693,6 +2737,12 @@ case = "RD08"
 rule = "wiring-watched"
 verdict = "incomplete"
 identity = ["products.racks.backend.team_listeners|<expression>"]
+
+[[row]]
+case = "RF05"
+rule = "wiring-watched"
+verdict = "finding"
+identity = ["products/legacy/backend/logic/labeler.py"]
 
 [[row]]
 case = "UI01"
