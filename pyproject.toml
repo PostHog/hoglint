@@ -72,7 +72,6 @@ exclude = [".git", "target", "tests/model_repo/repo", "tests/model_repo/site"]
 ignore = [
     "B017",
     "B904",
-    "C901",
     "E501",
     "E722",
     "E731",
@@ -113,7 +112,7 @@ select = [
 ]
 
 [tool.ruff.lint.mccabe]
-max-complexity = 10
+max-complexity = 15
 
 [tool.ruff.lint.isort]
 combine-as-imports = true
