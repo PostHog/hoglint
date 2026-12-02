@@ -8,7 +8,7 @@ lock C, removal records the ledger must keep (fails) (1)
   run `hoglint check --write-ledger --base base`, then stage the ledger. The records only make the policy stricter.
 new crossings, by target (for the target's owners; passes) (1)
   inventory [no owners]: products/inventory/backend/apps.py:21 uses products.inventory.backend.models.StockItem (public-surface, from core)
-counts: findings new 1, resolved 2; ledger lines added 0, removed 0; zero-net swaps 0; rule growth 0; new group edges 1; old unknowns 115. Show every section: hoglint compare --base base --all.
+counts: findings new 1, resolved 2; ledger lines added 0, removed 0; zero-net swaps 0; rule growth 0; new group edges 1; old unknowns 117. Show every section: hoglint compare --base base --all.
 
 hoglint: this commit is blocked: 1 new finding, 1 other problem.
 New findings by rule:
@@ -29,5 +29,5 @@ public-surface: posthog.models.resource_transfer.registered_models names product
   needs a person: If the facade must export a new name, stop and tell the person. The owners of the product decide what its facade exports.
   see: hoglint explain public-surface
 
-Not shown: 37 advisory rows, 10 advisory unknowns, 115 old unknowns, 228 old findings in the ledger. Show every row: hoglint compare --base base --all. Show one rule: hoglint compare --base base --rule <rule>.
+Not shown: 46 advisory rows, 10 advisory unknowns, 117 old unknowns, 233 old findings in the ledger. Show every row: hoglint compare --base base --all. Show one rule: hoglint compare --base base --rule <rule>.
 What the hook checks and what to do: hoglint help hook.

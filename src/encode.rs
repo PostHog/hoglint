@@ -13,6 +13,8 @@ struct Line<'r> {
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     assigns: &'r [Assign],
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    binds: &'r [Count<TextKey>],
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
     branches: &'r [Branch],
     bytes: usize,
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
@@ -57,6 +59,7 @@ pub fn record_line(record: &FileRecord, cfg: &str, path: &str) -> serde_json::Re
     let facts = &record.facts;
     let line = Line {
         assigns: &facts.assigns,
+        binds: &facts.binds,
         branches: &facts.branches,
         bytes: record.bytes,
         callees: &facts.callees,

@@ -77,5 +77,5 @@ public-surface: posthog.api.bulk_report names products.catalog.backend.logic.pri
 public-surface: posthog.api.bulk_report names products.catalog.backend.logic.pricing.owner, which is not exported to it
   at posthog/api/bulk_report.py:5
 
-Not shown: 54 more findings, 67 advisory rows, 10 advisory unknowns, 115 old unknowns, 229 old findings in the ledger. Show every row: hoglint check --index --all. Show one rule: hoglint check --index --rule <rule>.
+Not shown: 54 more findings, 76 advisory rows, 10 advisory unknowns, 117 old unknowns, 234 old findings in the ledger. Show every row: hoglint check --index --all. Show one rule: hoglint check --index --rule <rule>.
 What the hook checks and what to do: hoglint help hook.

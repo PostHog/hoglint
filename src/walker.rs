@@ -6652,6 +6652,58 @@ impl<'a> ScopeNames<'a> {
     }
 }
 
+/// Every binding of a name in the module's scope, by name: how many, and the first binding
+/// statement's position (`binds` rows). It counts each binding form of the module's own
+/// statements and blocks (`statement_bindings`), and each binding that a function or class body
+/// anywhere makes of a name it declares `global`. A star import names no binding, so it is not
+/// counted.
+pub fn module_bindings(body: &[Stmt], lines: &LineIndex) -> Counts<TextKey> {
+    let mut out = Counts::new();
+    count_bindings(body, None, lines, &mut out);
+    out
+}
+
+/// `module_bindings` in one scope's body: every name it binds for the module itself (`global`
+/// None), else the names it binds that `global` holds. A function or class body inside it is a
+/// scope of its own, read for the names it declares `global`.
+fn count_bindings(
+    body: &[Stmt],
+    global: Option<&HashSet<&str>>,
+    lines: &LineIndex,
+    out: &mut Counts<TextKey>,
+) {
+    // A function or class body with no `global` binds nothing of the module's.
+    let counts_any = global.is_none_or(|global| !global.is_empty());
+    let mut stack = vec![body];
+    while let Some(suite) = stack.pop() {
+        for stmt in suite {
+            if counts_any {
+                let mut names = Vec::new();
+                statement_bindings(stmt, &mut names);
+                names.retain(|name| global.is_none_or(|global| global.contains(name)));
+                let (l, c) = lines.pos(stmt.range().start());
+                for name in names {
+                    let key = TextKey {
+                        scope: -1,
+                        header: -1,
+                        text: name.to_string(),
+                    };
+                    count(out, key, l, c);
+                }
+            }
+            let scope_body = match stmt {
+                Stmt::FunctionDef(f) => Some(&f.body),
+                Stmt::ClassDef(c) => Some(&c.body),
+                _ => None,
+            };
+            if let Some(inner) = scope_body {
+                count_bindings(inner, Some(&declared_global(inner)), lines, out);
+            }
+            stack.extend(nested_bodies(stmt));
+        }
+    }
+}
+
 /// Every name one statement binds in its own scope, by every form the language has, not
 /// counting the statements of its blocks or the bodies of a function or a class: the names its
 /// targets store or delete (an assignment, an annotated name, `for`, `with`, `del`), a walrus in

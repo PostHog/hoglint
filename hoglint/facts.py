@@ -21,6 +21,7 @@ PACKAGED_BINARY = Path(__file__).resolve().parent / "bin" / BINARY_NAME
 FACT_KINDS = frozenset(
     {
         "assigns",
+        "binds",
         "branches",
         "callees",
         "calls",

@@ -142,8 +142,9 @@ def sixty(repo: Path) -> None:
     write(
         repo,
         "products/reports/backend/logic/fixtures_in_prod.py",
-        "from products.catalog.backend.tests.factories import *  # noqa: F403\n"
-        "from products.reports.backend.tests.test_widget_query import *  # noqa: F403\n",
+        "from products.catalog.backend.tests import factories\n"
+        "from products.reports.backend.tests import test_widget_query\n\n\n"
+        "FIXTURES = [factories, test_widget_query]\n",
     )
     api = repo / "products/inventory/backend/facade/api.py"
     api.write_text(

@@ -142,9 +142,10 @@ class CoreConfig:
       value to one of those callees, a string that names a module is a dotted-path edge. Anywhere
       else a string is text, whatever it names.
     - reference_names: full dotted names whose every use makes a reference edge, one per scope
-      and attribute chain, at its first use. Core makes one for each use of a first-party class
-      and none for a third-party name or a first-party function, since most of those no rule
-      reads; a rule that reads where such a name is used (a transaction opened, a scope left)
+      and attribute chain, at its first use. Core makes one for each use of a first-party class,
+      and for a name read through a module alias that lives in a module the file does not import
+      itself (D131), and none for a third-party name or another first-party function, since most
+      of those no rule reads; a rule that reads where such a name is used (a transaction opened, a scope left)
       names it here. A use counts when the name resolves to it, also through an alias or a
       re-export. An entry that names nothing, or names a re-export, is a `config:stale-name` item.
     - contract_surfaces: the files of exports whose signatures are part of their contract. Their

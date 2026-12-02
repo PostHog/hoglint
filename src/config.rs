@@ -15,6 +15,7 @@ pub const ENGINE_ID: &str = env!("HOGLINT_ENGINE_ID");
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Assigns,
+    Binds,
     Branches,
     Callees,
     Calls,
@@ -35,8 +36,9 @@ pub enum Kind {
 
 impl Kind {
     /// In name order, which is also the order `cfg` lists them in.
-    pub const ALL: [Kind; 17] = [
+    pub const ALL: [Kind; 18] = [
         Kind::Assigns,
+        Kind::Binds,
         Kind::Branches,
         Kind::Callees,
         Kind::Calls,
@@ -58,6 +60,7 @@ impl Kind {
     pub fn name(self) -> &'static str {
         match self {
             Kind::Assigns => "assigns",
+            Kind::Binds => "binds",
             Kind::Branches => "branches",
             Kind::Callees => "callees",
             Kind::Calls => "calls",

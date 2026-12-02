@@ -613,12 +613,13 @@ def load():
 "#;
     let full = line_with(source, &config());
     // Every kind, `mentions` included, names this `cfg`.
-    assert_eq!(full["cfg"], "ca8f517c");
+    assert_eq!(full["cfg"], "4482c9fa");
     assert_eq!(
         kinds_of(&full),
         // `escapes`: `x = Thing.objects` binds a value that may be a module (`!` rows, round 9).
         strings(&[
-            "callees", "calls", "defs", "derived", "escapes", "imports", "refs", "strs", "uses"
+            "binds", "callees", "calls", "defs", "derived", "escapes", "imports", "refs", "strs",
+            "uses"
         ])
     );
     let cases: [(&[Kind], &str, &[&str]); 2] = [
@@ -659,4 +660,27 @@ fn files_cpython_rejects_get_a_status_and_no_facts() {
         assert_eq!(record.status, status);
         assert!(record.facts.defs.is_empty() && record.facts.assigns.is_empty());
     }
+}
+
+#[test]
+fn binds_counts_every_binding_of_a_module_level_name_and_no_other_scope() {
+    let source = r#"from app.base import *
+HANDLER = "a.b"
+for HANDLER in []:
+    pass
+
+class Config:
+    OTHER = 1
+
+def rebind():
+    global HANDLER
+    HANDLER = "c.d"
+    local = 1
+
+ITEMS = [name for name in []]
+"#;
+    assert_eq!(
+        facts(source, "binds"),
+        r#"[[-1,-1,"HANDLER",3,2,0],[-1,-1,"Config",1,6,0],[-1,-1,"rebind",1,9,0],[-1,-1,"ITEMS",1,14,0]]"#
+    );
 }

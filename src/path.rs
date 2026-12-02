@@ -54,7 +54,14 @@ impl Frame<'_> {
             Frame::Attr(a) => (format!(".{a}"), false),
             Frame::CallFunc(_) => ("()".to_string(), false),
             Frame::SubValue(_) => ("[]".to_string(), false),
-            Frame::Arg(call, i) => (format!("arg:{i}:{}", callee_text(call)), false),
+            // `getattr(x, "name")` reads as `x.name` (`climb`), here too.
+            Frame::Arg(call, i) => {
+                let getattr = if *i == 0 { getattr_literal(call) } else { None };
+                match getattr {
+                    Some(name) => (format!(".{name}"), false),
+                    None => (format!("arg:{i}:{}", callee_text(call)), false),
+                }
+            }
             Frame::Kw(call, name) => (
                 format!("kw:{}:{}", name.unwrap_or("**"), callee_text(call)),
                 false,
