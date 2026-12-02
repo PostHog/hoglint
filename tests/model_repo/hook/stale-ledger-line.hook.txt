@@ -33,5 +33,5 @@ public-surface: posthog.api.widget_report names products.legacy.backend.facade.a
 public-surface: posthog.api.widget_report names products.legacy.backend.facade.api.widget_page, which is not exported to it
   at posthog/api/widget_report.py:1
 
-Not shown: 46 advisory rows, 10 advisory unknowns, 117 old unknowns, 232 old findings in the ledger. Show every row: hoglint check --index --all. Show one rule: hoglint check --index --rule <rule>.
+Not shown: 47 advisory rows, 10 advisory unknowns, 117 old unknowns, 239 old findings in the ledger. Show every row: hoglint check --index --all. Show one rule: hoglint check --index --rule <rule>.
 What the hook checks and what to do: hoglint help hook.

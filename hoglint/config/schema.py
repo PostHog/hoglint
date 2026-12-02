@@ -257,6 +257,12 @@ ENDPOINT_FIELDS: dict[str, FieldInfo] = {
     "scope": FieldInfo(FieldType.STRING),
     "external": FieldInfo(FieldType.STRING),
     "context": FieldInfo(FieldType.ENUM, CONTEXTS),
+    # The context of the module's own code, from its path (`[discovery] tests`, `migrations`): what
+    # `context` is for the edges that start there.
+    "module_context": FieldInfo(FieldType.ENUM, CONTEXTS),
+    # Whether `[discovery] exclude` holds the module's file: names resolve through it, and no edge
+    # starts there, so no rule judges what it imports.
+    "excluded": FieldInfo(FieldType.BOOL),
     # The registry whose declared loader is the function or method the edge sits in, else none.
     "registry_loader": FieldInfo(FieldType.STRING),
 }

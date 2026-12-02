@@ -43,6 +43,10 @@ Some words have two meanings; the entry names both.
   A name the file never loads, or loads in any other way, has no attr.
 - **Context** (rule key `contexts = { include, exclude }`).
   Where the code of an edge runs: `prod`, `test`, `type_only`, `function_local` or `migration`.
+- **Module context, excluded** (built-in endpoint attributes, as in `dst.module_context`, `dst.excluded`; D140, D141).
+  The module context is where a module's own code runs, from its path and `[discovery] tests` and `migrations`: what `edge.context` starts from for the edges in that file.
+  `excluded` is true when `[discovery] exclude` holds the module's file: names resolve through it, and no edge starts there.
+  Both read the path and the config only; a third-party module reads `none`.
 - **Resolution, unresolved** (edge field `resolution`).
   Whether an edge's name was found: `resolved`, `candidates`, `unresolved`, `external` or `not-applicable`.
   A rule reports an unresolved edge as its `on_unresolved` key says: `finding`, `block` or `incomplete`.

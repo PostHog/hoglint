@@ -5,7 +5,8 @@ extends = ["hoglint:django", "hoglint:posthog", "tools/hoglint/presets/posthog.t
 [discovery]
 source_roots = ["."]
 first_party  = ["posthog", "ee", "common", "products", "tools", "services", "packages", "sandbox"]
-exclude      = ["docs/**"]
+# Planted (case RY03): an excluded tree, as the monorepo excludes its eval trees.
+exclude      = ["docs/**", "products/*/evals/**"]
 external     = ["django", "rest_framework", "tokens"]
 # Planted (cases NS17 to NS19): a listed name that resolves and has no use, one that names nothing,
 # and one that names a re-export.

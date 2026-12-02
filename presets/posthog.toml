@@ -835,6 +835,27 @@ deny       = "dst.testcode == true"
 identity   = "module-pair"
 growth_key = ["dst.module", "src.package"]
 
+# The rules leave out migrations (by context) and frozen history (by label), and discovery leaves
+# out excluded files: a helper there can import any product's internals, and code that imports the
+# helper takes them in where no rule looks. A test's patch target is wiring-watched's.
+[rules.unjudged-imports]
+primitive  = "edge"
+doc        = "Code the rules judge does not import a module whose own imports no rule judges: a migration, a module labelled history, or a file discovery excludes. Migrations and history may import each other; a test's patch target is not judged here."
+why        = "No rule judges what a migration, a history module or an excluded file imports. Code that imports such a module takes on those couplings where no rule sees them."
+ways       = [
+  { safety = "care", text = "Move the shared code out of the migration, history or excluded module into a module the rules judge. Import it from there in both places." },
+  { safety = "person", text = "If the code must import that module, stop and tell the person." },
+]
+example    = { finding = "from products.billing.backend.migrations._helpers import charge  # in backend/logic/", fixed = "from products.billing.backend.logic.charges import charge" }
+kinds      = ["import", "reference", "dotted-path"]
+contexts   = { exclude = ["migration"] }
+from       = "src.history != true"
+select     = "not (edge.kind == 'dotted-path' and 'test' in edge.context)"
+endpoint   = "surface"
+deny       = "'migration' in dst.module_context or dst.history == true or dst.excluded == true"
+identity   = "module-pair"
+growth_key = ["dst.module", "src.package"]
+
 # The rules of three import-linter contracts. A rule reads every import, in tests, under
 # TYPE_CHECKING and inside functions too, as import-linter does.
 

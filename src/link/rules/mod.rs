@@ -1019,8 +1019,13 @@ impl Rules {
         })
     }
 
+    /// The file id of graph module `at`.
+    pub fn module_file(&self, at: u32) -> u32 {
+        self.module_files[at as usize]
+    }
+
     pub fn module_path<'l>(&self, link: &'l Link, at: u32) -> &'l str {
-        &link.core.facts.files[self.module_files[at as usize] as usize].path
+        &link.core.facts.files[self.module_file(at) as usize].path
     }
 
     pub fn module_name<'l>(&self, link: &'l Link, at: u32) -> &'l str {

@@ -142,6 +142,24 @@ Each is now an edge of an existing kind from the reading module to the object it
   A loader handed a computed value outside these forms keeps its existing reading: `importlib.import_module` is a `dynamic-imports` item; `import_string` makes the file's module-naming strings path places, and no item.
 - The model repository's cases: `RF01` to `RF05`; `tests/native/test_read_gaps.py` holds each form and its clean neighbour.
 
+**A module whose own imports no rule judges is no relay** (the architect, D140 and D141, Dec 2, on the owner's direction "fix the engine reading gaps for all rules", with the locks as plain rules).
+The rules leave a migration out by context and frozen history by label, and discovery leaves an excluded file out of every rule.
+A helper there may import any product's internals, and code that imports the helper took them in where no rule looked: the attackers of 0.3.0 passed every lock with a `_helpers.py` in a product's migrations package, a ClickHouse migration helper, a `_` module in a core Django migrations package and a file in an excluded eval tree.
+- **The engine reads two facts of a module** (D140): `excluded`, true when `[discovery] exclude` holds its file, and `module_context`, where its own code runs (`test`, `migration` or `prod`, with `type_only` for a stub), from its path and `[discovery] tests` and `migrations`.
+  Both are built-in endpoint attributes that read the path and the config only, as `door` does, so the change predictor needs nothing new.
+  Core names no framework: the migration context is core's `[discovery] migrations` list.
+- An excluded file stays what it was: names resolve through it and no edge starts there.
+  An import of it was always an edge; what it lacked was a rule that asks where it lands.
+- **The PostHog preset's `unjudged-imports`** (D141), blocking and ledgered: code outside the migration context and not labelled history may not import a module in the migration context, labelled history or excluded (`import`, `reference` and `dotted-path` edges, judged at the module the code names).
+  Migrations and history may import each other; a test's patch target is `wiring-watched`'s, as in `public-surface`.
+  Tests are judged, since `public-surface` judges them too and a relay in a test passes the same rules.
+  An unresolved import is an unknown row here, as in `prod-imports-test`: the module it names cannot be told.
+- One rule for both classes: an excluded file and a migration are the same hole, a module whose own imports no rule judges, so they get one question.
+- A config that excludes files and has no rule that reads `excluded` still has the bridge: a written limit of exclusion, as for a context a rule leaves out.
+- On the PostHog snapshot of Dec 2 the rule adds 53 ledger lines in 21 modules and moves nothing else: 48 into the excluded eval trees (39 from tests), 4 into `posthog/rbac/migrations`, 1 into `posthog/clickhouse/migrations`.
+  Whether tests that import the eval trees by design belong in the ledger is open for the owner.
+- The model repository's cases: `RY01` to `RY03`; `tests/native/test_relays.py` holds each relay and its clean neighbour.
+
 **Writes the Django pack reads on a model use** (the architect, Nov 17, for D115).
 - The write vocabulary holds the async twin of each write (`abulk_update`, `aget_or_create` and `aupdate_or_create` were missing).
 - `save` and `asave` write one instance and no manager chain has them, so the flow shape (`flow_shape`) does not show them.
@@ -280,6 +298,11 @@ Never `ignore` (architect default, Nov 4).
 | Leave out a star-bound name an export module binds itself too, as outside export modules (D131) | An export module's hand-outs read every star edge today; changing that moves export rows no attacker needed | Architect, D131, Dec 2 | `docs/history/decision-log-3.md` |
 | `import_string` as a core dynamic loader, so every computed call is a `dynamic-imports` item (D131) | A framework name in core; and a far wider change than the settings-fed form, left for the owner | Architect, D131, Dec 2 | `docs/history/decision-log-3.md` |
 | Fix the forms in the locks (offers, origin rules) instead of the edges | Every rule that reads names was blind to them, not only the locks; and the locks' own design may change (Codex v4, decision 1) | Architect, D131, Dec 2 | `docs/history/decision-log-3.md` |
+| An import of an excluded first-party module as an unknown or incomplete row in core (D140) | The engine knows where the import lands (it resolves names through the file); an unresolved edge would drop that, and the rules that read an unresolved edge as incomplete (the cycle and direction rules) would fail every PostHog run on the tests and commands that import its eval trees by design. A fact the rules read, and a rule that asks the question, keep the destination and make a row | Architect, D140, Dec 2 | `docs/history/decision-log-3.md` |
+| Keep excluded files in the graph and drop them only as rule sources (D140) | The relay's own import would still be judged by no rule, so a rule judged at the module the code names still passes the bridge; and every excluded file's edges would join every table, with a source filter in every primitive | Architect, D140, Dec 2 | `docs/history/decision-log-3.md` |
+| Give the migration context only to the files Django loads (the numbered migrations) | A file that holds a `Migration` class keeps the context whatever its name, a ClickHouse helper is history by label, not by context, and the helpers migrations share would move into every crossing rule as new rows | Architect, D141, Dec 2 | `docs/history/decision-log-3.md` |
+| Label the migration packages `history` too, so the rule reads one preset field | The same globs in two lists of the preset; a migrations path added to one only would pass silently | Architect, D141, Dec 2 | `docs/history/decision-log-3.md` |
+| Count migration-context rows of modules with no `Migration` class in the locks | The hole is every rule's, not only the locks'; a ClickHouse helper and an excluded file would stay open; and the locks' own design may change | Architect, D141, Dec 2 | `docs/history/decision-log-3.md` |
 | The registered edge sited in the hook's file | The hook's file never names the model, the caller's file is what a person changes, and the caller's item makes the edge | Builder, D100, Dec 1 | `docs/history/decision-log-3.md` |
 
 ## What would change the answer

@@ -42,6 +42,12 @@ pub enum EndField {
     HandoutZones,
     /// Whether an export's `within` holds the endpoint's module (`Labeler.door`).
     Door,
+    /// Whether discovery excludes the endpoint's module: a repo file the link reads names from
+    /// and never analyzes, so no edge starts there.
+    Excluded,
+    /// The context of the endpoint module's own code, from its path: `test`, `migration` or
+    /// `prod`, with `type_only` for a stub. `Context` is the edge's.
+    ModuleContext,
     Context,
     Exported,
     /// A declared field, and the edge attr (`src.<name>` or `dst.<name>`) that overrides it.
@@ -329,6 +335,8 @@ impl Compiler<'_> {
             "registry_loader" => EndField::RegistryLoader,
             "handout_zones" => EndField::HandoutZones,
             "door" => EndField::Door,
+            "excluded" => EndField::Excluded,
+            "module_context" => EndField::ModuleContext,
             "context" => EndField::Context,
             "exported" => EndField::Exported,
             other => {
