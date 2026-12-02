@@ -196,7 +196,7 @@ def test_a_product_that_stops_passing_needs_a_person(
 # (e) a core test that imports a product module that does not exist: reached-watched cannot place
 # it, and the unknown sits in core, which no product owns. core-internals judges core tests at the
 # origin (D139), and an origin it cannot tell is an unknown finding, never clean. Whether an export
-# offers it is unknown too, so facade-bypass keeps the row as well (D140).
+# offers it is unknown too, so facade-bypass keeps the row as well (D142).
 CORE_READER = "posthog/test/test_audit_log.py"
 CORE_READER_TEXT = "from products.depot.backend.facade import journal\n\n\ndef test_record():\n    assert journal\n"
 

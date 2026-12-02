@@ -237,7 +237,7 @@ def test_a_core_test_s_coupling_does_not_pay_for_one_in_production_code(tmp_path
 
 @needs_extractor
 def test_a_core_test_s_dotted_paths_are_not_judged_and_its_import_is(tmp_path: Path) -> None:
-    # The PostHog preset's shape (D140): a patch target names where the name is looked up, never an
+    # The PostHog preset's shape (D143): a patch target names where the name is looked up, never an
     # export, so no dotted path in a test is judged, by literal or through a constant; 0.3.0 skipped
     # them too. A test's import stays judged (the owner, Dec 1: core tests are covered).
     config = CONFIG.replace(

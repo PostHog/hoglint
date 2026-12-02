@@ -220,7 +220,7 @@ Reading a package from `[discovery] external` still gives its models and the nam
   - The finding names the export: `<module> names <object> through <surface>; <export.name> hands it out to it`.
 - `core-internals` (lock D; architect, D139): core names a product object that no export of the product hands to it, judged at the origin (a core re-export is the same coupling as the product's path).
   - Blocking, with a ledger; tests included (owner, Dec 1): a test's import of a product internal is a row.
-  - Neither rule judges a `dotted-path` edge in a test (`'test' in edge.context`), as 0.3.0 did not (architect, Dec 2; D141). A patch target names where the name is looked up, never an export, and the producer cannot tell a target held in a constant, or a test's data, from a loader's path. Verdict change: the narrowing to `edge.role == 'patch-target'` (attack D4) is undone, so a test's `import_module` of a product internal is no row either.
+  - Neither rule judges a `dotted-path` edge in a test (`'test' in edge.context`), as 0.3.0 did not (architect, Dec 2; D143). A patch target names where the name is looked up, never an export, and the producer cannot tell a target held in a constant, or a test's data, from a loader's path. Verdict change: the narrowing to `edge.role == 'patch-target'` (attack D4) is undone, so a test's `import_module` of a product internal is no row either.
   - `offered = false`: an object the product's export hands to core is `facade-bypass`'s, so one rule owns each coupling. A module object whose facade exports one of its names is then a bypass, never a free pass (D3).
   - Allowed through the product's own export only, as `facade-bypass`; a relay through another product's export is a row.
   - The growth key adds `src.testcode`, so a test's coupling never pays for a new one in production code (D8).
@@ -232,7 +232,7 @@ Reading a package from `[discovery] external` still gives its models and the nam
 An entrypoint rule with `offered = true` keeps only the rows an export offers (`src/link/rules/offers.rs`); with `false` only those no export offers; each row then names its offer.
 - The filter runs after `uses_at_import`, so an import row carries the offer of a use judged at it.
 - An export offers only objects of its own package (`[roles] group`), also one an assignment gives the package from outside its directory (attack A5); with no group role, objects under its own `within` root.
-- A row whose edge resolves to nothing has no offer, and both filters keep it: whether an export offers it is unknown, not no, so the rule's `on_unresolved` judges it (D140).
+- A row whose edge resolves to nothing has no offer, and both filters keep it: whether an export offers it is unknown, not no, so the rule's `on_unresolved` judges it (D142).
   `facade-bypass` then reports an unresolved end too, beside `public-surface` or `core-internals`.
 - `explain edge:` prints each row's offer and whether the rule keeps it; it judges only the edges of the edge's own module, where every input of the row's offer lies.
 - `[roles] group` must be a module field (`on = "module"`): an offer reads each module's package, and the field gets its column even when no selector names it.

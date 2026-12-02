@@ -69,13 +69,13 @@ One mechanism: rules, exceptions, the ledger and growth. No switch, level or per
 - Locks B and C are a property of a rule with no ledger: `removals = true` (with `ledger = false`).
   PostHog's `public-surface` is such a rule: its rows never block, and the ledger keeps what it has won.
 - A config that still has `[locks]` fails with a message that names what took its place.
-  A base commit's config is history: `compare`, the removal check and `summary` read it with the section left out, so the upgrade itself passes (D140).
+  A base commit's config is history: `compare`, the removal check and `summary` read it with the section left out, so the upgrade itself passes (D142).
 
 **Removal records** (lock C; architect, Dec 2; D136).
 - A coupling of a rule with `removals` that the base had and the head does not leaves a record `removed:<rule><TAB><package><TAB><origin><TAB>1`: the source package and the object the code resolved to, never the spelling.
   An alias, a re-export inside the target, another edge kind or an import of the object's module is the same coupling (Dec 1 attack BC3).
 - A head row whose origin is the recorded object, or a module or package above it, uses the record.
-  The same rule decides that a base coupling went away: `from x.tools import helper` rewritten to `from x import tools` owes no record (D140).
+  The same rule decides that a base coupling went away: `from x.tools import helper` rewritten to `from x import tools` owes no record (D142).
   A comeback is a head row that uses a base record no base row uses; it blocks.
 - A record the head ledger adds while a head row still uses it blocks: two changes that each pass alone, merged (BC6).
   An old record a landed row uses blocks nothing again (D129).
