@@ -18,6 +18,11 @@ still runs without a base scan, it says so on the line under the verdict and on 
 note when the base predates hoglint, and a warning with the cause and the remedy when the base pins
 an engine that this run could not find. Exit codes do not change.
 
+**Django's default settings resolve.** A setting that no settings module binds now reads Django's
+default, because third-party files now carry `binds` facts. So `import_string(settings.X)` of
+such a setting is an edge to what the default names, not an unknown. The fact cache extracts
+third-party files again once.
+
 ## 0.3.1
 
 **`[locks]` is gone; the locks are rules and ledger records.** A config that still has `[locks]`
