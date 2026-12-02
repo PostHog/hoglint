@@ -8,6 +8,16 @@ missing `Sync` bound on closures (RUSTSEC-2026-0177). Its bundled SQLite comes f
 and is now 3.54.1, which fixes a read of uninitialized memory through a mismatched `-wal` file
 (RUSTSEC-2026-0459). The fact store and its stored rows do not change.
 
+**`compare` scans the base with the pinned engine from a virtual environment inside the checkout.**
+An installed hoglint in a venv inside the repo (PostHog's dev environment puts one under `.flox/`)
+counted as an engine inside the repo. `compare` then looked for that package in the base commit,
+did not find it, and skipped the base scan as if the base predated hoglint. Without a base scan the
+growth check is skipped and no unknown counts as exposed, so a local `compare` could pass where CI
+blocks. An installed engine now always runs the version the base pins, as in CI. When `compare`
+still runs without a base scan, it says so on the line under the verdict and on stderr: a short
+note when the base predates hoglint, and a warning with the cause and the remedy when the base pins
+an engine that this run could not find. Exit codes do not change.
+
 ## 0.3.1
 
 **`[locks]` is gone; the locks are rules and ledger records.** A config that still has `[locks]`

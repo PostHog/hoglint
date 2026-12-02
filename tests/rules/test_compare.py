@@ -448,25 +448,40 @@ FAKE_CRATE = {
 }
 
 
+PREDATES = "note: the base commit predates hoglint, so it was not scanned."
+UNSCANNED = (
+    "WARNING: the base was not scanned: unknowns cannot be told apart from new ones, so this result may pass "
+    "where CI blocks. Why: the base pins hoglint 0.1.0 in uv.lock, but this hoglint is a source checkout at "
+    "tools/hoglint/hoglint in the repo, and the base holds no engine there. Remedy: run an installed hoglint, "
+    "as CI does, or pass --base-engine current to scan the base with this engine."
+)
+
+
 @needs_extractor
 @pytest.mark.parametrize(
-    ("base_engine", "code", "says"),
+    ("base_engine", "code", "says", "warns"),
     [
-        # the base commit has no engine: nothing to attribute against, the growth check is skipped
-        ("absent", 0, "growth check skipped: the base commit predates hoglint"),
+        # the base commit has no engine and pins none: nothing to attribute against, the growth
+        # check is skipped, with a short note
+        ("absent", 0, "growth check skipped: the base commit predates hoglint", PREDATES),
+        # the base pins an engine this source checkout cannot find there: the same skip, but a
+        # local result that may pass where CI blocks, so it warns
+        ("pinned", 0, "growth check skipped: the base was not scanned", UNSCANNED),
         # the base engine exists but cannot run: incomplete, never a skip
-        ("broken", 2, "base scan failed (blocks): the base engine failed"),
+        ("broken", 2, "base scan failed (blocks): the base engine failed", ""),
     ],
 )
 def test_compare_tells_a_base_without_engine_from_a_base_engine_that_fails(
-    tmp_path: Path, base_engine: str, code: int, says: str
+    tmp_path: Path, base_engine: str, code: int, says: str, warns: str
 ) -> None:
     repo = tmp_path / "repo"
     write_files(repo, {**FILES, "hoglint.toml": CONFIG.replace("[fields]", 'exclude = ["tools/**"]\n\n[fields]')})
-    package = Path(__file__).resolve().parents[2] / "hoglint"
+    crate = Path(__file__).resolve().parents[2]
     env = {}
+    if base_engine == "pinned":
+        write_files(repo, {"uv.lock": 'version = 1\n\n[[package]]\nname = "hoglint"\nversion = "0.1.0"\n'})
     if base_engine == "broken":
-        shutil.copytree(package, repo / ENGINE_PACKAGE, ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(crate / "hoglint", repo / ENGINE_PACKAGE, ignore=shutil.ignore_patterns("__pycache__"))
         (repo / ENGINE_PACKAGE / "__main__.py").write_text("raise SystemExit('broken base engine')\n")
         write_files(repo, FAKE_CRATE)
         fake_binary = tmp_path / "base-facts"
@@ -480,14 +495,23 @@ def test_compare_tells_a_base_without_engine_from_a_base_engine_that_fails(
     git_in(repo, "commit", "-qm", "base")
     git_in(repo, "branch", "base")
 
+    # The head engine is a source checkout inside the repo: its crate sits next to its package.
     shutil.rmtree(repo / "tools", ignore_errors=True)
-    shutil.copytree(package, repo / ENGINE_PACKAGE, ignore=shutil.ignore_patterns("__pycache__"))
     head_engine = repo / "tools/hoglint"
+    shutil.copytree(crate, head_engine, ignore=shutil.ignore_patterns("__pycache__", "target", ".*"))
     assert hoglint(repo, "check", "--write-ledger", "--record-growth", package_root=head_engine).returncode == 0
     git_in(repo, "add", "-A")
     compared = hoglint(repo, "compare", "--base", "base", package_root=head_engine, env=env)
     assert compared.returncode == code, compared.stdout + compared.stderr
     assert says in compared.stdout
+    if not warns:
+        assert "was not scanned" not in compared.stdout + compared.stderr
+        return
+    # Second line, under the verdict, so a CI step summary shows it; and on stderr.
+    assert compared.stdout.splitlines()[1] == warns, compared.stdout
+    assert warns in compared.stderr
+    listed = hoglint(repo, "compare", "--base", "base", "--all", package_root=head_engine, env=env)
+    assert listed.stdout.splitlines()[0] == warns, listed.stdout
 
 
 @needs_extractor
@@ -705,33 +729,38 @@ def test_compare_installs_the_pinned_engine_and_runs_it_under_this_interpreter(
 
 @needs_extractor
 @pytest.mark.parametrize(
-    ("pin", "silent", "code", "says", "asked"),
+    ("pin", "silent", "in_repo", "code", "says", "asked"),
     [
         # the base pins the running version: this process scans it, nothing is installed
-        (RUNNING_VERSION, False, 1, "code growth (fails) (1)", []),
+        (RUNNING_VERSION, False, False, 1, "code growth (fails) (1)", []),
         # another version: it is installed, gives its id, then scans base and head
-        ("0.1.0", False, 1, "code growth (fails) (1)", ["install", "engine-id", "scan", "scan"]),
+        ("0.1.0", False, False, 1, "code growth (fails) (1)", ["install", "engine-id", "scan", "scan"]),
+        # an engine installed in a virtual environment inside the checkout is still an installed
+        # engine: it runs the version the base pins, as CI does, never looks for itself in the base
+        ("0.1.0", False, True, 1, "code growth (fails) (1)", ["install", "engine-id", "scan", "scan"]),
         # no pin: the base predates hoglint
-        (None, False, 0, "growth check skipped: the base commit predates hoglint", []),
+        (None, False, False, 0, "growth check skipped: the base commit predates hoglint", []),
         # an engine that prints no summary is a base engine that failed
         (
             "0.1.0",
             True,
+            False,
             2,
             "base scan failed (blocks): the base engine failed (exit 0)",
             ["install", "engine-id", "scan"],
         ),
     ],
-    ids=["same version", "other version", "no pin", "no summary"],
+    ids=["same version", "other version", "other version from a venv in the repo", "no pin", "no summary"],
 )
 def test_an_installed_engine_scans_the_base_with_the_version_the_base_pins(
-    tmp_path: Path, pin: str | None, silent: bool, code: int, says: str, asked: list[str]
+    tmp_path: Path, pin: str | None, silent: bool, in_repo: bool, code: int, says: str, asked: list[str]
 ) -> None:
-    site = installed_engine(tmp_path)
-    install = stub_install(tmp_path, site, silent)
     repo = tmp_path / "repo"
+    site = installed_engine(repo / ".venv" if in_repo else tmp_path)
+    install = stub_install(tmp_path, site, silent)
     lock = f'version = 1\n\n[[package]]\nname = "hoglint"\nversion = "{pin}"\n' if pin else "version = 1\n"
-    write_files(repo, {**FILES, "uv.lock": lock, "hoglint.toml": CONFIG + f"\n[engine]\ninstall = '{install}'\n"})
+    config = CONFIG + f"\n[engine]\ninstall = '{install}'\n"
+    write_files(repo, {**FILES, ".gitignore": ".venv/\n", "uv.lock": lock, "hoglint.toml": config})
     git_in(repo, "init", "-q")
     assert hoglint(repo, "check", "--write-ledger", "--record-growth", package_root=site).returncode == 0
     git_in(repo, "add", "-A")

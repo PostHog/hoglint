@@ -12,7 +12,8 @@ It lists apart:
   incomplete results split into introduced, ambiguous, exposed and inherited.
 
 A base that has hoglint but whose engine cannot run, or fails a producer that the head runs, is
-incomplete (exit 2), never a skip. Only a base that predates hoglint skips the growth check.
+incomplete (exit 2), never a skip. Only a base that predates hoglint skips the growth check, or
+a base whose pinned engine a source checkout in the repo cannot find, which warns.
 """
 
 from __future__ import annotations
@@ -80,7 +81,8 @@ def producer_failures(summary: ScanSummary) -> list[str]:
 class Scans:
     """head: head code, head policy. base_head: base code, head policy (same engine as head).
     base and head_base use the base engine and base policy; None when the base has no hoglint or
-    its engine could not run fully (`base_failure` says which)."""
+    its engine could not run fully (`base_failure` says which). `base_unscanned`: why a base that
+    pins an engine was not scanned; empty when it pins none."""
 
     head: ScanSummary
     base_head: ScanSummary | None = None
@@ -88,6 +90,7 @@ class Scans:
     head_base: ScanSummary | None = None
     base_failure: str = ""
     base_source: str = ""
+    base_unscanned: str = ""
 
     def drop_incomplete_base(self) -> None:
         """A scan of the base engine with a producer failure that the head scan does not have is
@@ -113,6 +116,15 @@ def growth_row(item: GrowthItem) -> str:
 EXPORTS_TITLE = "old couplings an export this change adds makes findings, in files it does not touch (review)"
 LIMITS_TITLE = "new or changed limit sites: the reading does not follow them (a person's review; never blocks)"
 UNWATCHED_TITLE = "files that stop being watched (advisory: a change to one no longer runs the full suite)"
+# What compare says on top of its output and on stderr when it ran without a base scan and no base
+# failure blocks. Without a base scan the growth check is skipped and no unknown counts as exposed,
+# so a run that skips a base with a pinned engine may pass where CI blocks.
+BASE_PREDATES = "note: the base commit predates hoglint, so it was not scanned."
+BASE_UNSCANNED = (
+    "WARNING: the base was not scanned: unknowns cannot be told apart from new ones, so this result may pass "
+    "where CI blocks. Why: {why}. Remedy: run an installed hoglint, as CI does, or pass --base-engine current "
+    "to scan the base with this engine."
+)
 
 
 @dataclass(frozen=False, slots=True)
@@ -120,6 +132,8 @@ class CompareReport:
     reference: str = ""
     base_failure: str = ""
     base_source: str = ""
+    # BASE_PREDATES or BASE_UNSCANNED when there is no base scan and no base failure; else empty.
+    base_note: str = ""
     resolved: list[LineKey] = field(default_factory=list)
     new: list[LineKey] = field(default_factory=list)
     ledger_added: list[tuple[LineKey, int]] = field(default_factory=list)
@@ -199,6 +213,8 @@ class CompareReport:
         """The comparison as CI's reader needs it: the verdict, what fails, what a person reviews,
         and one line of counts. Each section shows its first rows; `render_all` shows them all."""
         out: list[str] = [self.verdict(code)]
+        if self.base_note:
+            out.append(self.base_note)
         if self.base_failure:
             out.append(f"base scan failed (blocks): {self.base_failure}")
         if self.base_source:
@@ -247,7 +263,7 @@ class CompareReport:
         return "\n".join(out) + "\n\n"
 
     def render_all(self) -> str:
-        out: list[str] = []
+        out: list[str] = [self.base_note] if self.base_note else []
 
         def section(title: str, rows: list[str]) -> None:
             out.append(f"{title} ({len(rows)})")
@@ -441,7 +457,15 @@ class Comparer:
         self.triples(report)
         self.growth(report)
         self.incomplete(report)
+        report.base_note = self.base_note()
         return report
+
+    def base_note(self) -> str:
+        if self.scans.base is not None or self.scans.base_failure:
+            return ""
+        if self.scans.base_unscanned:
+            return BASE_UNSCANNED.format(why=self.scans.base_unscanned)
+        return BASE_PREDATES
 
     def reference(self) -> ScanSummary | None:
         """Base code under base policy when the base engine ran, else under the head policy."""
@@ -517,6 +541,9 @@ class Comparer:
     def growth(self, report: CompareReport) -> None:
         if self.scans.base_failure:
             report.growth = GrowthResult(skipped="the base engine could not run, so growth is unknown")
+            return
+        if self.scans.base_unscanned:
+            report.growth = GrowthResult(skipped="the base was not scanned")
             return
         if self.scans.base is None or self.scans.head_base is None:
             report.growth = GrowthResult(skipped="the base commit predates hoglint")
