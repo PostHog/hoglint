@@ -129,6 +129,11 @@ section-order = ["future", "standard-library", "testing", "third-party", "first-
 include = ["hoglint", "tests"]
 exclude = ["tests/model_repo/repo", "tests/model_repo/site"]
 
+# owners_yaml ships only in the PostHog monorepo; the owners provider imports it when it opens,
+# so CI here, which does not install it, cannot resolve it.
+[tool.ty.analysis]
+allowed-unresolved-imports = ["owners_yaml"]
+
 # CI and bin/prove run plain `ty check`: a warning fails it as an error does.
 [tool.ty.terminal]
 error-on-warning = true
