@@ -128,3 +128,7 @@ section-order = ["future", "standard-library", "testing", "third-party", "first-
 [tool.ty.src]
 include = ["hoglint", "tests"]
 exclude = ["tests/model_repo/repo", "tests/model_repo/site"]
+
+# CI and bin/prove run plain `ty check`: a warning fails it as an error does.
+[tool.ty.terminal]
+error-on-warning = true

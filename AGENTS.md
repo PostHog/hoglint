@@ -64,7 +64,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 .venv/bin/ruff check .
 .venv/bin/ruff format --check .
-.venv/bin/ty check --output-format concise  # some diagnostics exist on main; compare, and add none
+.venv/bin/ty check --output-format concise  # zero diagnostics
 bin/prove                                   # all of the above side by side, plus the model repository, determinism and store modes
 ```
 
