@@ -10,6 +10,7 @@ import re
 import json
 import hashlib
 import dataclasses
+from collections.abc import Collection, Iterable
 from typing import TYPE_CHECKING, Any
 
 from hoglint import adapters  # noqa: F401 - registers the builtin coverage adapters and providers
@@ -1221,6 +1222,63 @@ class SchemaBuilder:
             return None
         return PolicySelectors(policy)
 
+    def read_classify(self, key: str, table: dict[str, Any]) -> str:
+        classify = table.get("classify", "")
+        if isinstance(classify, str):
+            return classify
+        self.fail(key, f"`classify` is the path of a classification file, not {classify!r}")
+        return ""
+
+    def check_known(self, key: str, what: str, names: Iterable[str], known: Collection[str]) -> None:
+        for name in names:
+            if name not in known:
+                self.fail(key, f"unknown {what} {name!r}{suggest(name, known)}")
+
+    def check_growth_key(
+        self, key: str, ledgered: bool, identity: tuple[str, ...], growth_key: tuple[str, ...]
+    ) -> None:
+        if ledgered and not identity:
+            self.fail(key, "a ledgered rule needs `identity` (or `ledger = false`)")
+        if ledgered and not growth_key:
+            self.fail(key, "a ledgered rule needs `growth_key`: the identity columns the growth check sums over")
+        for column in growth_key:
+            if identity and column not in identity and not self.source_label(column, identity):
+                self.fail(
+                    key,
+                    f"growth_key column {column!r} is not an identity column ({', '.join(identity)}),"
+                    " nor `src.<field>` of an identity with `src.module`",
+                )
+
+    def check_use_shapes(self, key: str, table: dict[str, Any]) -> None:
+        for shape in (*as_tuple(table.get("allow_shapes")), *as_tuple(table.get("deny_shapes"))):
+            base = shape.split("(", 1)[0]
+            if base not in self.use_shapes:
+                self.fail(key, f"unknown use shape {shape!r}{suggest(base, self.use_shapes)}")
+
+    def read_producer_options(self, key: str, table: dict[str, Any]) -> tuple[tuple[str, str], ...]:
+        producer_options = []
+        for option, allowed in PRODUCER_OPTION_KEYS.items():
+            if option in table:
+                producer_options.append((option, self.check_enum(f"{key}.{option}", table[option], allowed)))
+        return tuple(producer_options)
+
+    def read_rule_inputs(self, key: str, primitive: str, table: dict[str, Any]) -> Any:
+        inputs = table.get("inputs", {})
+        # A coverage rule with no inputs records the paths it needs and judges none (`hoglint watched`).
+        if primitive != "coverage" or "inputs" not in table:
+            return inputs
+        inputs = self.read_inputs(f"{key}.inputs", inputs)
+        adapter = REGISTRY.coverage_adapters.get(str(inputs.get("adapter")))
+        if getattr(adapter, "claims_only", False):
+            self.fail(f"{key}.inputs", f"the {inputs.get('adapter')} adapter answers a level's claimed_by only")
+        return inputs
+
+    def check_required_files(self, key: str, table: dict[str, Any]) -> None:
+        for entry in as_tuple(table.get("files")):
+            _, decl = required_file(entry)
+            if decl and decl not in FILE_DECLS:
+                self.fail(key, f"files entry {entry!r} names {decl!r}; a required file defines one of {FILE_DECLS}")
+
     def read_rules(
         self,
         registries: dict[str, RegistrySpec],
@@ -1276,10 +1334,7 @@ class SchemaBuilder:
             self.fail(key, f"unknown primitive {primitive!r}{suggest(str(primitive), RULE_KEYS)}")
             return None
         self.check_keys(key, table, RULE_KEYS[primitive], RENAMED_RULE_KEYS.get(primitive))
-        classify = table.get("classify", "")
-        if not isinstance(classify, str):
-            self.fail(key, f"`classify` is the path of a classification file, not {classify!r}")
-            classify = ""
+        classify = self.read_classify(key, table)
         rule = rule_type_of(primitive, bool(classify))
         self.check_read_keys(key, table, rule)
         entity_rule = rule.ENTITIES
@@ -1289,9 +1344,7 @@ class SchemaBuilder:
         from_catalog = self.module_catalog() if primitive in ("reach", "export") else self.edge_catalog(("src", "edge"))
 
         kinds = as_tuple(table.get("kinds"))
-        for kind in kinds:
-            if kind not in self.edge_kinds:
-                self.fail(key, f"unknown edge kind {kind!r}{suggest(kind, self.edge_kinds)}")
+        self.check_known(key, "edge kind", kinds, self.edge_kinds)
         include, exclude = self.read_contexts(f"{key}.contexts", table.get("contexts"))
         on_unresolved = table.get("on_unresolved", "finding")
         if on_unresolved == "ignore":
@@ -1300,43 +1353,14 @@ class SchemaBuilder:
         identity_name, identity = self.read_rule_identity(key, table, entity_rule)
         ledgered = bool(table.get("ledger", True))
         growth_key = as_tuple(table.get("growth_key"))
-        if ledgered and not identity:
-            self.fail(key, "a ledgered rule needs `identity` (or `ledger = false`)")
-        if ledgered and not growth_key:
-            self.fail(key, "a ledgered rule needs `growth_key`: the identity columns the growth check sums over")
-        for column in growth_key:
-            if identity and column not in identity and not self.source_label(column, identity):
-                self.fail(
-                    key,
-                    f"growth_key column {column!r} is not an identity column ({', '.join(identity)}),"
-                    " nor `src.<field>` of an identity with `src.module`",
-                )
-        for shape in (*as_tuple(table.get("allow_shapes")), *as_tuple(table.get("deny_shapes"))):
-            base = shape.split("(", 1)[0]
-            if base not in self.use_shapes:
-                self.fail(key, f"unknown use shape {shape!r}{suggest(base, self.use_shapes)}")
+        self.check_growth_key(key, ledgered, identity, growth_key)
+        self.check_use_shapes(key, table)
         registry = as_tuple(table.get("registry"))
-        for name in registry:
-            if name not in registries:
-                self.fail(key, f"unknown registry {name!r}{suggest(name, registries)}")
-        for export in as_tuple(table.get("exports")):
-            if export not in exports:
-                self.fail(key, f"unknown export {export!r}{suggest(export, exports)}")
-        producer_options = []
-        for option, allowed in PRODUCER_OPTION_KEYS.items():
-            if option in table:
-                producer_options.append((option, self.check_enum(f"{key}.{option}", table[option], allowed)))
-        inputs = table.get("inputs", {})
-        # A coverage rule with no inputs records the paths it needs and judges none (`hoglint watched`).
-        if primitive == "coverage" and "inputs" in table:
-            inputs = self.read_inputs(f"{key}.inputs", inputs)
-            adapter = REGISTRY.coverage_adapters.get(str(inputs.get("adapter")))
-            if getattr(adapter, "claims_only", False):
-                self.fail(f"{key}.inputs", f"the {inputs.get('adapter')} adapter answers a level's claimed_by only")
-        for entry in as_tuple(table.get("files")):
-            _, decl = required_file(entry)
-            if decl and decl not in FILE_DECLS:
-                self.fail(key, f"files entry {entry!r} names {decl!r}; a required file defines one of {FILE_DECLS}")
+        self.check_known(key, "registry", registry, registries)
+        self.check_known(key, "export", as_tuple(table.get("exports")), exports)
+        producer_options = self.read_producer_options(key, table)
+        inputs = self.read_rule_inputs(key, primitive, table)
+        self.check_required_files(key, table)
         if primitive == "inventory" and not (classify or table.get("exactly_one")):
             self.fail(key, "an inventory needs `classify` (edges) or `exactly_one` (entities)")
         select = self.parse(f"{key}.select", table.get("select"), predicate_catalog)
@@ -1398,7 +1422,7 @@ class SchemaBuilder:
             removals=self.check_bool(f"{key}.removals", table.get("removals", False)),
             through_denied=self.check_bool(f"{key}.through_denied", table.get("through_denied", False)),
             slots_reported_by=self.read_slot_owners(f"{key}.slots_reported_by", table.get("slots_reported_by")),
-            producer_options=tuple(producer_options),
+            producer_options=producer_options,
             shape=str(table.get("shape", "")),
             written=written.notes(str(table.get("shape"))) if written is not None else (),
             source=self.source(key),
