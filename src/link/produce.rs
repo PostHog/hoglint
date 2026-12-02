@@ -1819,8 +1819,11 @@ impl Producers<'_> {
             );
             // A star import binds every name its source hands out: one edge each, so a name it
             // re-exports is judged where it comes from. A third-party source is not read.
+            if row.name != Some(self.settings.k.star) {
+                continue;
+            }
             let first_party = !self.core.is_external(source) && self.core.exists(source);
-            if row.name == Some(self.settings.k.star) && (export || first_party) {
+            if export || first_party {
                 self.star_name_edges(owner, row, source, ctx, export);
             }
         }
@@ -4540,8 +4543,9 @@ impl Producers<'_> {
                 &attrs,
             );
         }
-        self.alias_references(owner);
-        self.named_references(owner);
+        let imported = self.imported_modules(owner);
+        self.alias_references(owner, &imported);
+        self.named_references(owner, &imported);
     }
 
     /// The first-party modules the file's own imports name: the module of `import a.b`, a module
@@ -4570,42 +4574,45 @@ impl Producers<'_> {
         out
     }
 
-    /// What a `uses` row reads through a module alias when the read is a reference edge of its
-    /// own: the lookup it reaches and how many attributes that took. Through an alias of an
-    /// export module, every name past the module is one (round 2, Nov 17). Through any other
-    /// first-party module alias, a read is one when what it reaches lives in a first-party module
-    /// the file does not import itself (`imported`): a submodule reached through a parent package
-    /// (`import products.x` and then `products.x.backend.logic.f()`), or a name the module
-    /// re-exports from elsewhere (`labels.label_for`, where `labels` imports `label_for`). A name
-    /// the module defines is a use of the module's own import, which stands for it. A read that
-    /// resolves to nothing makes no edge: the module's import stands for it too. An import of
-    /// the home module stands for the read only when the read sees it and the import's edge is
-    /// in no context the read is not in: an import under `if TYPE_CHECKING:`, or in another
-    /// function, does not run before a read at run time.
+    /// What a `uses` row reads through a module alias (`first`, the lookup of its root) when
+    /// the read is a reference edge of its own: the lookup it reaches and how many attributes
+    /// that took. Through an alias of an export module, every name past the module is one
+    /// (round 2, Nov 17). Through any other first-party module alias, a read is one when what
+    /// it reaches lives in a first-party module the file does not import itself (`imported`): a
+    /// submodule reached through a parent package (`import products.x` and then
+    /// `products.x.backend.logic.f()`), or a name the module re-exports from elsewhere
+    /// (`labels.label_for`, where `labels` imports `label_for`). A name the module defines is a
+    /// use of the module's own import, which stands for it. A read that resolves to nothing
+    /// makes no edge: the module's import stands for it too. An import of the home module
+    /// stands for the read only when the read sees it and the import's edge is in no context
+    /// the read is not in: an import under `if TYPE_CHECKING:`, or in another function, does
+    /// not run before a read at run time.
     fn alias_reach(
         &mut self,
         owner: usize,
-        root: Sid,
+        first: Lookup,
         attrs: Sid,
-        at: (i32, u32),
+        at_scope: i32,
         imported: &ImportsOf,
     ) -> Option<(Lookup, usize)> {
         let core = &mut *self.core;
         let scope = &mut self.scopes[owner];
-        let first = core.name_lookup(&self.settings.names, scope, root, at.0, at.1);
         let module = first.hit.filter(|&hit| core.kind(hit) == HitKind::Module)?;
         let module = core.origin(module).m;
         if core.is_external(module) {
+            return None;
+        }
+        let written: Vec<String> = (core.it.s(attrs).split('.'))
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .collect();
+        if written.is_empty() {
             return None;
         }
         let export = core.module_path(module).is_some_and(|path| {
             (self.settings.export_surfaces.iter())
                 .any(|surface| surface.covered_root(path).is_some())
         });
-        let written: Vec<String> = (core.it.s(attrs).split('.'))
-            .filter(|name| !name.is_empty())
-            .map(str::to_string)
-            .collect();
         let names: Vec<Sid> = written.iter().map(|name| core.it.intern(name)).collect();
         let (found, used) = core.names_descend(first, &names);
         let hit = found.hit?;
@@ -4620,11 +4627,11 @@ impl Producers<'_> {
         if core.is_external(home) {
             return None;
         }
-        let read_ctx = core.contexts(scope, 0, at.0);
+        let read_ctx = core.contexts(scope, 0, at_scope);
         let defs = &core.facts.files[scope.file as usize].defs;
         let covered = imported.get(&home).is_some_and(|imports| {
             (imports.iter()).any(|&(import_scope, ctx)| {
-                ctx & !read_ctx == 0 && sees_scope(defs, import_scope, at.0)
+                ctx & !read_ctx == 0 && sees_scope(defs, import_scope, at_scope)
             })
         });
         (!covered).then_some((found, used))
@@ -4634,11 +4641,10 @@ impl Producers<'_> {
     /// one reference edge per scope and attribute chain, at its first use. Elsewhere the module's
     /// import stands for it. A `uses` row has no statement flags, so the edge's context comes from
     /// its scope alone.
-    fn alias_references(&mut self, owner: usize) {
+    fn alias_references(&mut self, owner: usize, imported: &ImportsOf) {
         let facts = self.core.facts.clone();
         let k = &self.settings.k;
         let file = self.scopes[owner].file as usize;
-        let imported = self.imported_modules(owner);
         for row in &facts.files[file].uses {
             let core = &mut *self.core;
             let scope = &mut self.scopes[owner];
@@ -4667,8 +4673,8 @@ impl Producers<'_> {
             if attrs.is_empty() || attrs.starts_with(".?") {
                 continue;
             }
-            let at = (row.scope, row.line);
-            let Some((found, used)) = self.alias_reach(owner, row.root, row.attrs, at, &imported)
+            let Some((found, used)) =
+                self.alias_reach(owner, first, row.attrs, row.scope, imported)
             else {
                 continue;
             };
@@ -4704,27 +4710,26 @@ impl Producers<'_> {
     /// edge says where such a name is used. A use counts when its name resolves to a listed one,
     /// through an alias or a re-export too. The position of the use is not recorded: its `use` is
     /// `attribute` when the code reads an attribute of the name, else `other`.
-    fn named_references(&mut self, owner: usize) {
+    fn named_references(&mut self, owner: usize, imported: &ImportsOf) {
         if self.settings.reference_names.is_empty() {
             return;
         }
         let facts = self.core.facts.clone();
         let k = &self.settings.k;
         let file = self.scopes[owner].file as usize;
-        let imported = self.imported_modules(owner);
         for row in &facts.files[file].uses {
+            let scope = &mut self.scopes[owner];
+            let first =
+                (self.core).name_lookup(&self.settings.names, scope, row.root, row.scope, row.line);
             // A name read through a module alias that `alias_references` reads has its edge.
-            let at = (row.scope, row.line);
-            if (self.alias_reach(owner, row.root, row.attrs, at, &imported)).is_some() {
+            if (self.alias_reach(owner, first, row.attrs, row.scope, imported)).is_some() {
+                continue;
+            }
+            if first.hit.is_none() {
                 continue;
             }
             let core = &mut *self.core;
             let scope = &mut self.scopes[owner];
-            let first =
-                core.name_lookup(&self.settings.names, scope, row.root, row.scope, row.line);
-            if first.hit.is_none() {
-                continue;
-            }
             let names: Vec<String> = (core.it.s(row.attrs).split('.'))
                 .filter(|name| !name.is_empty())
                 .map(str::to_string)

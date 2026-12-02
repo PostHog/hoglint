@@ -24,6 +24,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Sequence
 
+from hoglint.core.records import str_literal
 from hoglint.core.sites import FileScope
 from hoglint.model import Edge, Resolution
 from hoglint.plugins import PackReader
@@ -60,20 +61,19 @@ class SettingValues:
             for _, _, name, count, _, _ in record.get("binds", ()):
                 bindings[name] += count
             for row in record.get("assigns", ()):
-                value = row.get("v")
-                literal = row.get("op") in ("=", ":") and isinstance(value, dict) and set(value) == {"s"}
-                if row["s"] != -1 or not literal:
+                if row["s"] != -1 or row.get("op") not in ("=", ":"):
+                    continue
+                literal = str_literal(row.get("v"))
+                if literal is None:
                     continue
                 for target in row["t"]:
                     if isinstance(target, str) and "." not in target:
-                        literals[target] = value["s"]
+                        literals[target] = literal
         names = bindings.keys() | literals.keys()
         return {name: literals.get(name) if bindings[name] == 1 else None for name in names}
 
     def value(self, name: str) -> str | None:
-        if name in self.values:
-            return self.values[name]
-        return self.defaults.get(name)
+        return self.values.get(name, self.defaults.get(name))
 
 
 class SettingLoads:

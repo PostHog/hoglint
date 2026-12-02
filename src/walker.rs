@@ -6672,14 +6672,17 @@ fn count_bindings(
     lines: &LineIndex,
     out: &mut Counts<TextKey>,
 ) {
+    // A function or class body with no `global` binds nothing of the module's.
+    let counts_any = global.is_none_or(|global| !global.is_empty());
     let mut stack = vec![body];
     while let Some(suite) = stack.pop() {
         for stmt in suite {
-            let mut names = Vec::new();
-            statement_bindings(stmt, &mut names);
-            let (l, c) = lines.pos(stmt.range().start());
-            for name in names {
-                if global.is_none_or(|global| global.contains(name)) {
+            if counts_any {
+                let mut names = Vec::new();
+                statement_bindings(stmt, &mut names);
+                names.retain(|name| global.is_none_or(|global| global.contains(name)));
+                let (l, c) = lines.pos(stmt.range().start());
+                for name in names {
                     let key = TextKey {
                         scope: -1,
                         header: -1,
@@ -6688,14 +6691,13 @@ fn count_bindings(
                     count(out, key, l, c);
                 }
             }
-            match stmt {
-                Stmt::FunctionDef(f) => {
-                    count_bindings(&f.body, Some(&declared_global(&f.body)), lines, out);
-                }
-                Stmt::ClassDef(c) => {
-                    count_bindings(&c.body, Some(&declared_global(&c.body)), lines, out);
-                }
-                _ => {}
+            let scope_body = match stmt {
+                Stmt::FunctionDef(f) => Some(&f.body),
+                Stmt::ClassDef(c) => Some(&c.body),
+                _ => None,
+            };
+            if let Some(inner) = scope_body {
+                count_bindings(inner, Some(&declared_global(inner)), lines, out);
             }
             stack.extend(nested_bodies(stmt));
         }
