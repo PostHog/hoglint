@@ -486,12 +486,16 @@ class RemovalCheck:
     def expected_records(self) -> set[RecordKey]:
         """The records the head ledger must hold, in head names: every base record, and every
         coupling of a base row that no head row uses, renames translated first. A head row uses a
-        coupling as a comeback does (`covered`): an import of the object's module still uses it."""
+        coupling as a comeback does (`covered`): an import of the object's module still uses it. A
+        coupling an export now offers must be that very object (`present`)."""
         head_keys = {self.translation.back(key) for row in self.after.rows for key in row.keys()}
-        head_keys.update(
-            (rule, *self.translation.back(("", *pair))[1:]) for rule in self.after.rules for pair in self.after.present
-        )
-        gone = {key for row in self.before.rows for key in row.keys() if not covered(key, head_keys)}
+        present = {self.translation.back(("", *pair))[1:] for pair in self.after.present}
+        gone = {
+            key
+            for row in self.before.rows
+            for key in row.keys()
+            if not covered(key, head_keys) and (key[1], key[2]) not in present
+        }
         return {self.translation.forward(key) for key in self.base_records | gone}
 
 

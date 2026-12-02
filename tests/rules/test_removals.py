@@ -168,16 +168,10 @@ def test_a_renamed_use_mints_no_record_that_blocks_itself() -> None:
 TOOLS = "products.billing.tools"
 
 
-@pytest.mark.parametrize(
-    "after",
-    [
-        pytest.param(scan([Use("products.alerts.use", origin=TOOLS, symbol=TOOLS)]), id="module import"),
-        pytest.param(scan([], ALERTS, present={("alerts", TOOLS)}), id="module import an export offers"),
-    ],
-)
-def test_a_module_import_that_still_reaches_the_object_owes_no_record(after: RemovalScan) -> None:
+def test_a_module_import_that_still_reaches_the_object_owes_no_record() -> None:
     # `from products.billing.tools import helper` becomes `from products.billing import tools`. The
     # module covers the object, as a comeback reads it, so a record here would block its own code.
+    after = scan([Use("products.alerts.use", origin=TOOLS, symbol=TOOLS)])
     found = check(scan([Use("products.alerts.use", origin=f"{TOOLS}.helper")]), after)
     assert found.expected_records() == set()
     assert not found.result().failed
