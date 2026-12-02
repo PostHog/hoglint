@@ -9,7 +9,7 @@ use ruff_text_size::TextSize;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy)]
-pub enum DefNode<'a> {
+pub(crate) enum DefNode<'a> {
     Func(&'a ast::StmtFunctionDef),
     Class(&'a ast::StmtClassDef),
 }
@@ -32,21 +32,21 @@ impl DefNode<'_> {
 }
 
 impl<'a> DefNode<'a> {
-    pub fn decorators(&self) -> &'a [ast::Decorator] {
+    pub(crate) fn decorators(&self) -> &'a [ast::Decorator] {
         match self {
             DefNode::Func(f) => &f.decorator_list,
             DefNode::Class(c) => &c.decorator_list,
         }
     }
 
-    pub fn type_params(&self) -> Option<&'a ast::TypeParams> {
+    pub(crate) fn type_params(&self) -> Option<&'a ast::TypeParams> {
         match self {
             DefNode::Func(f) => f.type_params.as_deref(),
             DefNode::Class(c) => c.type_params.as_deref(),
         }
     }
 
-    pub fn body(&self) -> &'a [Stmt] {
+    pub(crate) fn body(&self) -> &'a [Stmt] {
         match self {
             DefNode::Func(f) => &f.body,
             DefNode::Class(c) => &c.body,
@@ -55,7 +55,7 @@ impl<'a> DefNode<'a> {
 }
 
 /// Every parameter with its kind (`po`, `a`, `va`, `ko`, `kw`), in that order.
-pub fn parameter_kinds(
+pub(crate) fn parameter_kinds(
     p: &ast::Parameters,
 ) -> impl Iterator<Item = (AnyParameterRef<'_>, &'static str)> {
     let with_default =
@@ -69,7 +69,7 @@ pub fn parameter_kinds(
     po.chain(a).chain(va).chain(ko).chain(kw)
 }
 
-pub struct DefEntry<'a> {
+pub(crate) struct DefEntry<'a> {
     pub node: DefNode<'a>,
     pub parent: i64,
     pub l: i64,
@@ -78,7 +78,7 @@ pub struct DefEntry<'a> {
 }
 
 /// Every def / async def / class sorted by keyword position. Index = scope id; -1 = module.
-pub struct DefTable<'a> {
+pub(crate) struct DefTable<'a> {
     pub entries: Vec<DefEntry<'a>>,
     index: HashMap<u32, usize>,
 }
@@ -88,7 +88,7 @@ pub struct DefTable<'a> {
 /// that binds it imports: the module and, for `from module import member`, the member (`module`
 /// is empty for a relative import).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Binding<'a> {
+pub(crate) struct Binding<'a> {
     pub class_like: bool,
     pub first_party: bool,
     pub hook_alias: bool,
@@ -98,7 +98,7 @@ pub struct Binding<'a> {
 
 impl Binding<'_> {
     /// The full name the binding stands for (`sys`, `sys.modules`), or None for a relative import.
-    pub fn origin(&self) -> Option<String> {
+    pub(crate) fn origin(&self) -> Option<String> {
         match (self.module, self.member) {
             ("", _) => None,
             (module, "") => Some(module.to_string()),
@@ -110,7 +110,7 @@ impl Binding<'_> {
 /// Bound name -> binding; a name bound twice ORs both flags and keeps the first origin.
 /// Shadowing is ignored here: a use site asks whether an import binds the name in its scope
 /// (`Walker::import_visible`).
-pub type Bound<'a> = HashMap<&'a str, Binding<'a>>;
+pub(crate) type Bound<'a> = HashMap<&'a str, Binding<'a>>;
 
 fn skip_back_blank(src: &[u8], mut at: usize) -> usize {
     while at > 0 && matches!(src[at - 1], b' ' | b'\t' | b'\x0c' | b'\n' | b'\\') {
@@ -134,7 +134,7 @@ fn keyword_start(src: &str, node: DefNode) -> TextSize {
 }
 
 /// A body that is an optional docstring plus only `pass` and `...`.
-pub fn is_stub_body(body: &[Stmt]) -> bool {
+pub(crate) fn is_stub_body(body: &[Stmt]) -> bool {
     let mut rest = body;
     if let Some(Stmt::Expr(e)) = body.first()
         && e.value.is_string_literal_expr()
@@ -197,21 +197,30 @@ impl<'a> Collector<'a, '_> {
                 for alias in &i.names {
                     let name = alias.name.as_str();
                     let head = name.split('.').next().unwrap_or("");
-                    let bound = alias.asname.as_ref().map(|a| a.as_str()).unwrap_or(head);
+                    let bound = alias
+                        .asname
+                        .as_ref()
+                        .map_or(head, ruff_python_ast::Identifier::as_str);
                     let first_party = self.config.is_first_party(name);
                     let module = if alias.asname.is_some() { name } else { head };
                     self.bind(bound, false, first_party, (module, ""));
                 }
             }
             Stmt::ImportFrom(i) => {
-                let module = i.module.as_ref().map(|m| m.as_str()).unwrap_or("");
+                let module = i
+                    .module
+                    .as_ref()
+                    .map_or("", ruff_python_ast::Identifier::as_str);
                 let first_party = i.level > 0 || self.config.is_first_party(module);
                 for alias in &i.names {
                     let name = alias.name.as_str();
                     if name == "*" {
                         continue;
                     }
-                    let bound = alias.asname.as_ref().map(|a| a.as_str()).unwrap_or(name);
+                    let bound = alias
+                        .asname
+                        .as_ref()
+                        .map_or(name, ruff_python_ast::Identifier::as_str);
                     let class_like = name.starts_with(|c: char| c.is_ascii_uppercase());
                     let module = if i.level > 0 { "" } else { module };
                     self.bind(bound, class_like, first_party, (module, name));
@@ -255,7 +264,7 @@ impl<'a> Collector<'a, '_> {
 }
 
 impl<'a> DefTable<'a> {
-    pub fn build(
+    pub(crate) fn build(
         suite: &'a [Stmt],
         src: &str,
         lines: &LineIndex,
@@ -282,7 +291,7 @@ impl<'a> DefTable<'a> {
             .iter()
             .map(|(node, owner, (l, c))| DefEntry {
                 node: *node,
-                parent: owner.map(|o| index[&o] as i64).unwrap_or(-1),
+                parent: owner.map_or(-1, |o| index[&o] as i64),
                 l: *l,
                 c: *c,
                 e: lines.line(node.end()),
@@ -291,17 +300,17 @@ impl<'a> DefTable<'a> {
         (DefTable { entries, index }, collector.bound)
     }
 
-    pub fn idx(&self, node: DefNode) -> usize {
+    pub(crate) fn idx(&self, node: DefNode) -> usize {
         self.index[&node.start().to_u32()]
     }
 
-    pub fn is_class(&self, idx: i64) -> bool {
+    pub(crate) fn is_class(&self, idx: i64) -> bool {
         idx >= 0 && matches!(self.entries[idx as usize].node, DefNode::Class(_))
     }
 
     /// The name of the innermost class around scope `idx`, `idx` itself when it is a class: the
     /// class Python mangles private names by.
-    pub fn class_around(&self, mut idx: i64) -> Option<&'a str> {
+    pub(crate) fn class_around(&self, mut idx: i64) -> Option<&'a str> {
         while idx != -1 {
             let entry = &self.entries[idx as usize];
             if let DefNode::Class(c) = entry.node {
@@ -313,7 +322,7 @@ impl<'a> DefTable<'a> {
     }
 
     /// `idx`, then each enclosing def, then -1.
-    pub fn ancestry(&self, mut idx: i64) -> Vec<i64> {
+    pub(crate) fn ancestry(&self, mut idx: i64) -> Vec<i64> {
         let mut out = vec![idx];
         while idx != -1 {
             idx = self.entries[idx as usize].parent;
@@ -325,7 +334,7 @@ impl<'a> DefTable<'a> {
 
 /// Every name the file stores to anywhere. A local can only be derived from a tracked use
 /// when it is assigned, so loads of other names never need a use-site row.
-pub fn stored_names(suite: &[Stmt]) -> HashSet<&str> {
+pub(crate) fn stored_names(suite: &[Stmt]) -> HashSet<&str> {
     let mut collector = StoredNames::default();
     collector.visit_body(suite);
     collector.names
@@ -341,13 +350,13 @@ pub fn stored_names(suite: &[Stmt]) -> HashSet<&str> {
 /// which may be any module. A reader or a loader reached through such a name, or through any
 /// name after the last, is no longer the one its import names.
 #[derive(Default)]
-pub struct Patched<'a> {
+pub(crate) struct Patched<'a> {
     pub heads: HashSet<&'a str>,
     pub items: HashSet<&'a str>,
     pub builtins: bool,
 }
 
-pub fn patched_names(suite: &[Stmt]) -> Patched<'_> {
+pub(crate) fn patched_names(suite: &[Stmt]) -> Patched<'_> {
     let mut collector = Patched::default();
     collector.visit_body(suite);
     collector

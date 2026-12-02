@@ -16,6 +16,7 @@ impl Truth {
         if value { Truth::True } else { Truth::False }
     }
 
+    #[must_use]
     pub fn negate(self) -> Truth {
         match self {
             Truth::False => Truth::True,

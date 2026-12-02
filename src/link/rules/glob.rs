@@ -70,12 +70,11 @@ impl Glob {
                         return Err(format!("glob {pattern:?} opens a capture it never closes"));
                     };
                     let name: String = rest[1..end].iter().collect();
-                    match names.iter().position(|known| *known == name) {
-                        Some(index) => tokens.push(Token::Again(index)),
-                        None => {
-                            tokens.push(Token::Capture(names.len()));
-                            names.push(name);
-                        }
+                    if let Some(index) = names.iter().position(|known| *known == name) {
+                        tokens.push(Token::Again(index));
+                    } else {
+                        tokens.push(Token::Capture(names.len()));
+                        names.push(name);
                     }
                     at += end + 1;
                     continue;
@@ -258,13 +257,12 @@ pub fn fill(template: &str, captures: &[(String, String)]) -> String {
             rest = after;
             continue;
         }
-        match capture(captures, name) {
-            Some(value) => out.push_str(value),
-            None => {
-                out.push('{');
-                out.push_str(name);
-                out.push('}');
-            }
+        if let Some(value) = capture(captures, name) {
+            out.push_str(value);
+        } else {
+            out.push('{');
+            out.push_str(name);
+            out.push('}');
         }
         rest = &after[close + 1..];
     }

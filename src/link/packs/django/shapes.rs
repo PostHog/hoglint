@@ -482,7 +482,7 @@ mod tests {
     use super::*;
 
     fn names(items: &[&str]) -> Vec<String> {
-        items.iter().map(|item| item.to_string()).collect()
+        items.iter().map(ToString::to_string).collect()
     }
 
     /// A vocabulary with the names these cases read: the product's comes from Python.

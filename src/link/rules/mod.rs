@@ -201,8 +201,12 @@ impl Words {
     fn of(env: &Env, unknown: String) -> Words {
         let cx = env.cx;
         Words {
-            src_symbol: cx.symbol_text(env.src.symbol).map(|name| name.into_owned()),
-            dst_symbol: cx.symbol_text(env.dst.symbol).map(|name| name.into_owned()),
+            src_symbol: cx
+                .symbol_text(env.src.symbol)
+                .map(std::borrow::Cow::into_owned),
+            dst_symbol: cx
+                .symbol_text(env.dst.symbol)
+                .map(std::borrow::Cow::into_owned),
             label: render(&evaluate_ref(Ref::Edge(EdgeField::Label), env)),
             unknown,
             offer: None,
@@ -657,6 +661,10 @@ impl Compiled {
 }
 
 impl Rules {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the build steps in their order, sharing local state"
+    )]
     pub fn new(link: &mut Link, text: &str, threads: usize) -> Result<Rules, String> {
         let plan = Plan::parse(text)?;
         let (modules, module_files) = Self::graph_modules(link);
@@ -946,6 +954,10 @@ impl Rules {
         (modules, files)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the build steps in their order, sharing local state"
+    )]
     fn compile(
         edge: &Compiler,
         entity: &Compiler,
@@ -1120,7 +1132,7 @@ impl Rules {
     }
 
     /// The kinds a rule reads as interned names, in its order; every kind when it names none.
-    fn kind_sids(&self, link: &Link, rule: &Edges) -> Vec<Sid> {
+    fn kind_sids(link: &Link, rule: &Edges) -> Vec<Sid> {
         if rule.kinds.is_empty() {
             return link.kind_order();
         }
@@ -1128,7 +1140,7 @@ impl Rules {
     }
 
     /// The edges a rule sees, in id order.
-    fn candidates(&self, link: &mut Link, rule: &Edges) -> Vec<u32> {
+    fn candidates(link: &mut Link, rule: &Edges) -> Vec<u32> {
         match known_kinds(link, &rule.kinds) {
             Some(kinds) => link.candidates(&kinds, rule.include, rule.exclude),
             None => Vec::new(),
@@ -1172,7 +1184,6 @@ impl Rules {
     /// `rows`, which come grouped by edge in id order, with the edges in the order rule `id`
     /// judges them; an edge's rows keep their order.
     fn in_rule_order<T>(
-        &self,
         link: &mut Link,
         id: &str,
         rule: &Edges,
@@ -1181,7 +1192,7 @@ impl Rules {
     ) -> Result<Vec<T>, String> {
         let mut edges: Vec<u32> = rows.iter().map(&edge_of).collect();
         edges.dedup();
-        let kinds = self.kind_sids(link, rule);
+        let kinds = Self::kind_sids(link, rule);
         let order = link
             .rule_order(&edges, &kinds)
             .ok_or_else(|| format!("rule {id}: an edge whose kind is not among its kinds"))?;
@@ -1237,7 +1248,7 @@ impl Rules {
         })?;
         let edges = &rule.edges;
         self.read_sources(link, edges);
-        let mut ids = self.candidates(link, edges);
+        let mut ids = Self::candidates(link, edges);
         if let Some(signature) = &rule.signature {
             ids = signature.seen(link, ids);
         }
@@ -1274,7 +1285,9 @@ impl Rules {
                 let unknown = rule.unknown_refs.text(judgment, &env);
                 let mut words = Words::of(&env, unknown);
                 if let Some(offers) = offers {
-                    words.offer = offer.get_or_insert_with(|| offers.of(*cx, id, src)).clone();
+                    words
+                        .offer
+                        .clone_from(offer.get_or_insert_with(|| offers.of(*cx, id, src)));
                 }
                 if rule.origins {
                     words.origin = origins_of(cx, id);
@@ -1297,7 +1310,7 @@ impl Rules {
         } else {
             rows
         };
-        let rows = self.in_rule_order(link, rule_id, edges, rows, |row| row.edge)?;
+        let rows = Self::in_rule_order(link, rule_id, edges, rows, |row| row.edge)?;
         if !matches!(rule.verdict, Verdict::Inventory) {
             return Ok((rows, rule.offered));
         }

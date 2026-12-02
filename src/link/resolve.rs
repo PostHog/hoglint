@@ -360,7 +360,7 @@ fn c3_merge(mut sequences: Vec<Vec<Ent>>) -> Vec<Ent> {
             }
         }
         result.push(head);
-        for seq in sequences.iter_mut() {
+        for seq in &mut sequences {
             if seq.first() == Some(&head) {
                 seq.remove(0);
             }
@@ -498,7 +498,7 @@ impl Core {
         let rec = &mut self.rec;
         self.index
             .is_external(&mut self.it, module, &mut |kind, read| {
-                rec.read(kind, read, EMPTY)
+                rec.read(kind, read, EMPTY);
             })
     }
 
@@ -508,7 +508,7 @@ impl Core {
         let rec = &mut self.rec;
         self.index
             .longest_module(&mut self.it, dotted, &mut |kind, read| {
-                rec.read(kind, read, EMPTY)
+                rec.read(kind, read, EMPTY);
             })
     }
 
@@ -516,6 +516,10 @@ impl Core {
 
     /// Module-level names of one record: later bindings win, except that a conditional def or
     /// assignment never replaces an import (`except ImportError: Bar = None` is a fallback).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one ordered pass whose steps share local state; a split is a redesign"
+    )]
     fn collect(&mut self, table: &mut ModuleTable, file: u32, stub: bool) {
         let module = table.name;
         let is_package = table.is_package;
@@ -642,6 +646,10 @@ impl Core {
     ///
     /// Third, the names `__getattr__` (the record's def `getattr`) imports itself
     /// (`getattr_imports`), each at its import, after the names a dict gives.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one ordered pass whose steps share local state; a split is a redesign"
+    )]
     fn lazy_map(
         &mut self,
         module: Sid,
@@ -716,14 +724,14 @@ impl Core {
                     out.insert(*key, found);
                     found_at.insert(*key, (row.l, row.c));
                     resolves = true;
-                } else if !is_identifier(self.it.s(*key)) {
-                    continue;
-                } else if let Some(path) = anchored {
-                    unresolved.push((*key, path, false));
-                } else if let Some(path) = first
-                    && is_module_path(&tail)
-                {
-                    unresolved.push((*key, path, tail.contains('.')));
+                } else if is_identifier(self.it.s(*key)) {
+                    if let Some(path) = anchored {
+                        unresolved.push((*key, path, false));
+                    } else if let Some(path) = first
+                        && is_module_path(&tail)
+                    {
+                        unresolved.push((*key, path, tail.contains('.')));
+                    }
                 }
             }
             for (name, path, dotted) in unresolved {
@@ -961,18 +969,18 @@ impl Core {
     }
 
     pub fn ent_text(&self, e: Ent) -> String {
-        if e.s != EMPTY {
-            format!("{}.{}", self.it.s(e.m), self.it.s(e.s))
-        } else {
+        if e.s == EMPTY {
             self.it.s(e.m).to_string()
+        } else {
+            format!("{}.{}", self.it.s(e.m), self.it.s(e.s))
         }
     }
 
     pub fn ent_sid(&mut self, e: Ent) -> Sid {
-        if e.s != EMPTY {
-            self.it.join(e.m, e.s)
-        } else {
+        if e.s == EMPTY {
             e.m
+        } else {
+            self.it.join(e.m, e.s)
         }
     }
 
@@ -1210,9 +1218,10 @@ impl Core {
     /// The record that defines the def or class (`kind`) a module table binds a name to, and the
     /// def's index in it.
     pub fn located_def(&mut self, module: Sid, name: Sid, kind: HitKind) -> Option<(u32, u32)> {
-        let idx = match (kind, self.binding_of(module, name)?) {
-            (HitKind::Class, Binding::Class(idx, _)) | (HitKind::Def, Binding::Def(idx, _)) => idx,
-            _ => return None,
+        let ((HitKind::Class, Binding::Class(idx, _)) | (HitKind::Def, Binding::Def(idx, _))) =
+            (kind, self.binding_of(module, name)?)
+        else {
+            return None;
         };
         Some((self.binding_file(module, name)?, idx))
     }

@@ -16,7 +16,7 @@ const UNSPELLED: &str = "unspelled";
 
 /// The attribute assignments on the first positional parameter of `f`, in its body and the
 /// blocks in it.
-pub fn self_attrs(f: &ast::StmtFunctionDef, src: &str, lines: &LineIndex) -> Vec<SelfAttr> {
+pub(crate) fn self_attrs(f: &ast::StmtFunctionDef, src: &str, lines: &LineIndex) -> Vec<SelfAttr> {
     let p = &f.parameters;
     let Some(first) = p.posonlyargs.iter().chain(p.args.iter()).next() else {
         return Vec::new();

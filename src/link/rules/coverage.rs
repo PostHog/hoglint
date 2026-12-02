@@ -129,6 +129,10 @@ pub struct Required {
 pub type CoverInputs = Vec<Option<Vec<u32>>>;
 
 /// What the covers need, over the inputs Python gathered (`CoverInputs`).
+#[expect(
+    clippy::too_many_lines,
+    reason = "one ordered pass whose steps share local state; a split is a redesign"
+)]
 pub fn required(cx: Cx, covers: &[Cover], inputs: &CoverInputs) -> Required {
     let mut out = Required::default();
     let mut found: FxHashMap<String, (u32, Option<String>)> = FxHashMap::default();
@@ -200,7 +204,7 @@ pub fn required(cx: Cx, covers: &[Cover], inputs: &CoverInputs) -> Required {
                     if *chain {
                         cx.dst_endpoints(id, Role::Surface, &mut named);
                     }
-                    for dst in dsts.iter() {
+                    for dst in &dsts {
                         let mut dst = dst;
                         // An origin the link cannot name, inside a module of the graph (a name
                         // only a module's `__getattr__` serves), is judged as that module's.
@@ -453,7 +457,7 @@ fn registered(cx: Cx, id: u32, src: &Endpoint, dst: &Endpoint) -> Registered {
             (_, Some(module)) => loaded_list(cx, id, module),
             _ => Registered::Nothing,
         },
-        _ => Registered::Nothing,
+        Symbol::Name(_) => Registered::Nothing,
     }
 }
 

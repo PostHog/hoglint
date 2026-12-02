@@ -1,4 +1,4 @@
-//! Sets HOGLINT_FACTS_ID, HOGLINT_NATIVE_ID and HOGLINT_ENGINE_ID: the ids of the `[facts]`,
+//! Sets `HOGLINT_FACTS_ID`, `HOGLINT_NATIVE_ID` and `HOGLINT_ENGINE_ID`: the ids of the `[facts]`,
 //! `[native]` and `[engine]` source sets that engine-sources.txt defines (see src/sources.rs).
 //! They hash source text, never a built binary, so every platform agrees. The fact cache keys on
 //! the facts id, so a link or Python change never re-extracts; a loaded module must report the

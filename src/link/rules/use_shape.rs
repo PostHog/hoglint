@@ -10,6 +10,10 @@ pub struct UseShape {
     pub(super) allow: Vec<String>,
     pub(super) deny: Vec<String>,
     /// The interned name of the `flow_shape` attr, with `flow = "def-use"`.
+    #[expect(
+        clippy::option_option,
+        reason = "None without `flow = \"def-use\"`; the inner None is a name no edge carries"
+    )]
     pub(super) flow: Option<Option<Sid>>,
 }
 

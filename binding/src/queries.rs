@@ -322,7 +322,10 @@ impl Link {
     /// name`), in fact order: (file id, (scope, line, column, flags, module or None, level,
     /// name, asname or None)), from the link's own rows. The first call indexes every such row
     /// by name, so later calls cost only what they find.
-    #[allow(clippy::type_complexity)]
+    #[expect(
+        clippy::type_complexity,
+        reason = "the row shape the Python side reads"
+    )]
     fn import_rows_named(
         &mut self,
         names: Vec<String>,
@@ -394,7 +397,10 @@ impl Link {
     /// `uses` rows with attributes whose root a first-party import binds and whose chain
     /// resolves to a class among `targets` (`Link::uses_to`): (scope, at scope, line, column,
     /// count, (surface, hit, local)) in scope order.
-    #[allow(clippy::type_complexity)]
+    #[expect(
+        clippy::type_complexity,
+        reason = "the row shape the Python side reads"
+    )]
     fn uses_to(
         &mut self,
         targets: Vec<Pair>,
@@ -511,7 +517,6 @@ impl Link {
     /// What a stored summary keeps of each edge `ids` names as a finding's witness
     /// (`ledger.records.WitnessRecord`): (kind, path, line, column, surface, targets written as
     /// `EntityId` writes them), with no Edge made.
-    #[allow(clippy::type_complexity)]
     fn witness_rows<'py>(&self, py: Python<'py>, ids: &[u8]) -> PyResult<Vec<WitnessRow<'py>>> {
         let ids = ids_from(ids)?;
         let link = &self.inner;

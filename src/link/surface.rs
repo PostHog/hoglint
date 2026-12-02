@@ -706,7 +706,7 @@ impl HandedOut {
         let star = core.star();
         let facts = core.facts.clone();
         let mut bound: FxHashSet<Sid> = FxHashSet::default();
-        for row in facts.files[scope.file as usize].imports.iter() {
+        for row in &facts.files[scope.file as usize].imports {
             if !binds_at_run_time(row) {
                 continue;
             }

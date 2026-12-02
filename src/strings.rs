@@ -8,7 +8,7 @@ fn is_word_char(ch: char) -> bool {
 }
 
 /// At least two dot-separated parts, each non-empty, of word chars or `*`.
-pub fn is_dotted_path(value: &str) -> bool {
+pub(crate) fn is_dotted_path(value: &str) -> bool {
     let mut parts = 0;
     for part in value.split('.') {
         if part.is_empty() || !part.chars().all(|c| is_word_char(c) || c == '*') {
@@ -24,7 +24,7 @@ fn is_camel_name(value: &str) -> bool {
 }
 
 /// A dotted path or a CamelCase name, at most `MAX_SYMBOLIC` code points, without surrogates.
-pub fn is_symbolic(value: &str, surrogate: bool) -> bool {
+pub(crate) fn is_symbolic(value: &str, surrogate: bool) -> bool {
     if value.is_empty() || surrogate || value.chars().count() > MAX_SYMBOLIC {
         return false;
     }
@@ -32,7 +32,7 @@ pub fn is_symbolic(value: &str, surrogate: bool) -> bool {
 }
 
 /// Matches of `<([A-Z]\w*)\b` (Python `re`, Unicode `\w`).
-pub fn tag_names(value: &str) -> Vec<&str> {
+pub(crate) fn tag_names(value: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut rest = value;
     while let Some(at) = rest.find('<') {
@@ -51,14 +51,14 @@ pub fn tag_names(value: &str) -> Vec<&str> {
 }
 
 /// `[A-Za-z_][A-Za-z0-9_]*`.
-pub fn is_identifier(value: &str) -> bool {
+pub(crate) fn is_identifier(value: &str) -> bool {
     let mut chars = value.chars();
     matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// `(\.\w+)*` at the start of a chain.
-pub fn leading_attrs(chain: &str) -> &str {
+pub(crate) fn leading_attrs(chain: &str) -> &str {
     let bytes = chain.as_bytes();
     let mut end = 0;
     let mut i = 0;

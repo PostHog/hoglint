@@ -129,7 +129,7 @@ impl Enc<'_> {
             }
             V::Bin(pipe, l, r) => {
                 self.u8(11);
-                self.u8(*pipe as u8);
+                self.u8(u8::from(*pipe));
                 self.v(l);
                 self.v(r);
             }
@@ -155,6 +155,10 @@ impl Enc<'_> {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one pass over the record format, field by field in format order"
+    )]
     fn file(&mut self, f: &FileFacts, line_start: usize) {
         self.u32(f.keys.len() as u32);
         for (key, range) in &f.keys {
@@ -183,16 +187,16 @@ impl Enc<'_> {
             self.u8(d.kind as u8);
             self.sid(d.n);
             self.values(&d.bases);
-            self.u8(d.keywords as u8);
+            self.u8(u8::from(d.keywords));
             self.values(&d.dec);
             self.u32(d.params.len() as u32);
             for p in &d.params {
                 self.sid(p.name);
                 self.ov(p.annotation.as_ref());
-                self.u8(p.positional as u8);
+                self.u8(u8::from(p.positional));
             }
             self.ov(d.ret.as_ref());
-            self.u8(d.stub as u8);
+            self.u8(u8::from(d.stub));
             self.u32(d.attrs.len() as u32);
             for a in &d.attrs {
                 self.u32(a.line);
@@ -536,6 +540,14 @@ pub fn facts_strings(it: &mut Interner, blob: &[u8]) -> Result<(Vec<Sid>, usize)
 /// The facts of a body. `map` holds the interned strings of its table; `line_start` is where
 /// its JSON text (`json_len` bytes) starts in the fact set; `path` is the snapshot's path for
 /// the blob.
+#[expect(
+    clippy::many_single_char_names,
+    reason = "the short names follow the record's own keys (`s`, `l`, `c`)"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pass over the record format, field by field in format order"
+)]
 pub fn decode_body(
     map: &[Sid],
     body: &[u8],

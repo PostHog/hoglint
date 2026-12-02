@@ -3,7 +3,7 @@
 use crate::{ExtractConfig, FileRecord, Kind, Kinds, Status, extract, record_line, sha256_hex};
 
 fn strings(items: &[&str]) -> Vec<String> {
-    items.iter().map(|item| item.to_string()).collect()
+    items.iter().map(ToString::to_string).collect()
 }
 
 /// `--first-party app --watch-callees import_module,get_model --watch-prefixes register_
@@ -33,7 +33,7 @@ fn line_with(source: &str, config: &ExtractConfig) -> serde_json::Value {
 /// The JSON of one fact list of the record for `source`, or "" when the list is empty.
 fn facts(source: &str, kind: &str) -> String {
     let value = line_with(source, &config());
-    value.get(kind).map(|v| v.to_string()).unwrap_or_default()
+    value.get(kind).map(ToString::to_string).unwrap_or_default()
 }
 
 /// The fact list keys of a record line.
@@ -81,7 +81,7 @@ class Box(Base, metaclass=Meta):
 
 #[test]
 fn methods_record_what_they_assign_to_their_first_parameter() {
-    let source = r#"class Menu:
+    let source = r"class Menu:
     family: Family
 
     def __init__(self, kind):
@@ -103,7 +103,7 @@ fn methods_record_what_they_assign_to_their_first_parameter() {
 
 def outside(self):
     self.free = 1
-"#;
+";
     let defs: Vec<String> = line_with(source, &config())["defs"]
         .as_array()
         .unwrap()

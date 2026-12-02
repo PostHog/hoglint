@@ -24,6 +24,10 @@ fn frozen_keyword(keywords: &Bound<'_, PyAny>) -> PyResult<bool> {
 }
 
 /// A JSON-like Python value tree (what `orjson` makes of a fact) as the link's V.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per Python value type the config holds"
+)]
 fn py_value(it: &mut Interner, obj: &Bound<'_, PyAny>) -> PyResult<V> {
     if obj.is_none() {
         return Ok(V::Null);
@@ -242,7 +246,10 @@ impl Link {
     }
 
     /// The lookup and the attribute names left over.
-    #[allow(clippy::type_complexity)]
+    #[expect(
+        clippy::type_complexity,
+        reason = "the row shape the Python side reads"
+    )]
     fn chain_lookup(
         &mut self,
         scope: u32,

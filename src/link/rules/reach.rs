@@ -75,7 +75,7 @@ impl<'a> Hops<'a> {
         let rules = cx.rules;
         let edges = &self.rule.edges;
         if rules.touch && edges.staged.src_module_level && self.sources.contains(&module) {
-            rules.read_source(&cx, edges, module);
+            Rules::read_source(&cx, edges, module);
         }
         let mut out = Vec::new();
         let mut dsts = Vec::with_capacity(2);
@@ -118,7 +118,7 @@ impl Rules {
             RuleKind::Reach(found) => Some(found),
             _ => None,
         })?;
-        let kinds = self.kind_sids(link, &rule.edges);
+        let kinds = Self::kind_sids(link, &rule.edges);
         let mut starts: Vec<Sid> = Vec::new();
         let mut ids: FxHashMap<Sid, Vec<u32>> = FxHashMap::default();
         for &kind in &kinds {
@@ -141,20 +141,20 @@ impl Rules {
         };
         let mut out = Vec::new();
         for module in starts {
-            let truth = self.start_truth(&cx, rule, module);
+            let truth = Self::start_truth(&cx, rule, module);
             if truth == Truth::False || hops.of(module).is_empty() {
                 continue;
             }
             match truth {
                 Truth::Unknown => out.push(Found::UnknownStart { module }),
-                _ => self.search(&cx, rule, &mut hops, module, &mut out),
+                _ => Self::search(&cx, rule, &mut hops, module, &mut out),
             }
         }
         Ok(out)
     }
 
     /// Whether the rule searches from a module: its `from`, read of the module alone.
-    fn start_truth(&self, cx: &Cx, rule: &Reach, module: Sid) -> Truth {
+    fn start_truth(cx: &Cx, rule: &Reach, module: Sid) -> Truth {
         let Some(start) = &rule.start else {
             return Truth::True;
         };
@@ -163,7 +163,6 @@ impl Rules {
 
     /// The search from one start module.
     fn search<'a>(
-        &self,
         cx: &Cx<'a>,
         rule: &Reach,
         hops: &mut Hops<'a>,

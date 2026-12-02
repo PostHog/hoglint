@@ -33,7 +33,7 @@ impl Rules {
         })?;
         let (edges, (src_group, dst_group)) = (&rule.edges, rule.group);
         self.read_sources(link, edges);
-        let ids = self.candidates(link, edges);
+        let ids = Self::candidates(link, edges);
         let rows = self.over_candidates(link, &ids, |cx, id, dsts, out| {
             let src = cx.src_endpoint(id);
             cx.dst_endpoints(id, edges.role, dsts);
@@ -76,7 +76,7 @@ impl Rules {
                 });
             }
         });
-        let mut rows = self.in_rule_order(link, rule_id, edges, rows, |row| row.edge)?;
+        let mut rows = Self::in_rule_order(link, rule_id, edges, rows, |row| row.edge)?;
         // The finding of a pair takes its identity, owner and subjects from its first row.
         let mut first: FxHashSet<(String, String)> = FxHashSet::default();
         for row in &mut rows {

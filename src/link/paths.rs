@@ -1,4 +1,4 @@
-//! Path globs, module names for paths, and the module index (hoglint/core/config.py PathGlobs,
+//! Path globs, module names for paths, and the module index (hoglint/core/config.py `PathGlobs`,
 //! hoglint/core/modules.py).
 
 use super::facts::FactSet;
@@ -150,7 +150,7 @@ impl ModuleNamer {
         path
     }
 
-    /// (dotted module, is_package).
+    /// (dotted module, `is_package`).
     pub fn module_of(&self, path: &str) -> (String, bool) {
         let rel = self.relative(path);
         let stem = match rel.strip_suffix(".pyi") {

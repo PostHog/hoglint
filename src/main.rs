@@ -3,7 +3,7 @@
 //!
 //! Usage:
 //!   hoglint-facts --facts-id | --native-id | --build-id
-//!   hoglint-facts <repo_root> <file_list|-> [--jobs N] [--first-party a,b]
+//!   hoglint-facts <`repo_root`> <`file_list`|-> [--jobs N] [--first-party a,b]
 //!      [--watch-callees a,b] [--watch-prefixes a,b] [--watch-keys a,b] [--watch-hooks a,b]
 //!      [--watch-aliased a,b] [--watch-mentions a,b] [--kinds k,k] [--lite-list PATH] [--lite-kinds k,k]
 //!      [--mode stream|cache] [--out PATH] [--cache DIR] [--timing]
@@ -23,7 +23,7 @@
 //! Modes: `stream` writes JSON lines to --out (default stdout); `cache` keeps one record per
 //! source sha256 under --cache and only parses files whose content has no entry yet (records
 //! still stream to --out). The cache directory name holds the schema version, the extractor id
-//! (FACTS_ID) and the record `cfg`. `--facts-id`, `--native-id` and `--build-id` print the ids of
+//! (`FACTS_ID`) and the record `cfg`. `--facts-id`, `--native-id` and `--build-id` print the ids of
 //! the `[facts]`, `[native]` and `[engine]` sources (see build.rs).
 //!
 //! A file that cannot be read gets a `read_error` record and the run goes on. Bad arguments and
@@ -386,7 +386,7 @@ impl<'o> Runner<'o> {
         let record = self.extract(raw, sha256, profile);
         let body = self.encode(&record, &profile.cfg, "")?;
         self.timed(Stage::CacheIo, || {
-            self.store(dir, &record.sha256, &entry, &body)
+            self.store(dir, &record.sha256, &entry, &body);
         });
         with_path(&body, rel)
     }
@@ -409,7 +409,7 @@ fn with_path(body: &str, rel: &str) -> Result<String, ShellError> {
     Ok(body.replacen(PATH_PLACEHOLDER, &format!("\"path\":{quoted}"), 1))
 }
 
-fn writer(out: &Option<PathBuf>) -> Result<Box<dyn Write>, ShellError> {
+fn writer(out: Option<&PathBuf>) -> Result<Box<dyn Write>, ShellError> {
     Ok(match out {
         Some(p) => {
             let file =
@@ -420,7 +420,7 @@ fn writer(out: &Option<PathBuf>) -> Result<Box<dyn Write>, ShellError> {
     })
 }
 
-fn write_lines(out: &Option<PathBuf>, lines: &[String]) -> Result<usize, ShellError> {
+fn write_lines(out: Option<&PathBuf>, lines: &[String]) -> Result<usize, ShellError> {
     let mut w = writer(out)?;
     let mut total = 0;
     for line in lines {
@@ -447,7 +447,7 @@ fn run_extract(opts: &Options) -> Result<(), ShellError> {
         .par_iter()
         .map(|rel| runner.line(rel))
         .collect::<Result<_, _>>()?;
-    let written = write_lines(&opts.out, &lines)?;
+    let written = write_lines(opts.out.as_ref(), &lines)?;
     if opts.timing {
         runner.report(started.elapsed().as_secs_f64(), written);
     }

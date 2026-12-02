@@ -257,8 +257,6 @@ pub struct RulePlan {
 }
 
 /// How the evaluator treats a rule, as the rule's Python class states it (`RuleType.NATIVE_MODE`).
-// Decoded once per rule: the size of the largest variant costs nothing.
-#[allow(clippy::large_enum_variant)]
 #[derive(Deserialize)]
 #[serde(tag = "mode", rename_all = "lowercase")]
 pub enum ModePlan {
@@ -332,8 +330,10 @@ pub struct SignaturePlan {
 }
 
 /// How a judged rule decides a selected destination.
-// Decoded once per rule: the size of the largest variant costs nothing.
-#[allow(clippy::large_enum_variant)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "decoded once per rule, so its size costs nothing"
+)]
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum VerdictPlan {

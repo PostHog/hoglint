@@ -28,13 +28,13 @@ fn derived_names(up: &str) -> Option<Vec<&str>> {
     plain.then_some(names)
 }
 
-pub struct Derivation<'d, 'a> {
+pub(crate) struct Derivation<'d, 'a> {
     defs: &'d DefTable<'a>,
     derived: HashMap<i64, HashSet<String>>,
 }
 
 impl<'d, 'a> Derivation<'d, 'a> {
-    pub fn new(defs: &'d DefTable<'a>) -> Self {
+    pub(crate) fn new(defs: &'d DefTable<'a>) -> Self {
         Derivation {
             defs,
             derived: HashMap::new(),
@@ -71,7 +71,7 @@ impl<'d, 'a> Derivation<'d, 'a> {
     }
 
     /// The `derived` rows: the active candidates, each with its deriving scope as `origin`.
-    pub fn resolve(mut self, tracked: &[Ref], candidates: Vec<Ref>) -> Vec<Ref> {
+    pub(crate) fn resolve(mut self, tracked: &[Ref], candidates: Vec<Ref>) -> Vec<Ref> {
         let mut queue: Vec<String> = Vec::new();
         for row in tracked {
             self.note(row.site.scope, &row.up, &mut queue);

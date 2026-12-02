@@ -1,13 +1,14 @@
 //! The source sets `engine-sources.txt` defines, and their ids, as that file's header specifies.
-//! build.rs includes this file to make FACTS_ID and NATIVE_ID; hoglint/ledger/envelope.py
+//! build.rs includes this file to make `FACTS_ID` and `NATIVE_ID`; hoglint/ledger/envelope.py
 //! computes the same ids in Python. Pure: callers list the files and read their bytes.
 
 use sha2::{Digest, Sha256};
+use std::fmt::Write as _;
 
-pub const SECTIONS: [&str; 3] = ["facts", "native", "engine"];
-pub const FACTS: usize = 0;
-pub const NATIVE: usize = 1;
-pub const ENGINE: usize = 2;
+pub(crate) const SECTIONS: [&str; 3] = ["facts", "native", "engine"];
+pub(crate) const FACTS: usize = 0;
+pub(crate) const NATIVE: usize = 1;
+pub(crate) const ENGINE: usize = 2;
 const PROTOCOL_LINE: &str = "protocol ";
 const DIGEST_BYTES: usize = 8;
 
@@ -15,12 +16,12 @@ type Pattern = Vec<Vec<char>>;
 
 /// One section: the files it adds match one of its patterns and none of its `!` patterns.
 #[derive(Default)]
-pub struct Section {
+pub(crate) struct Section {
     patterns: Vec<Pattern>,
     excludes: Vec<Pattern>,
 }
 
-pub struct SourceList {
+pub(crate) struct SourceList {
     pub protocol: String,
     pub sections: [Section; 3],
 }
@@ -87,7 +88,7 @@ impl Section {
 }
 
 impl SourceList {
-    pub fn parse(text: &str) -> Result<SourceList, String> {
+    pub(crate) fn parse(text: &str) -> Result<SourceList, String> {
         let mut list = SourceList {
             protocol: String::new(),
             sections: Default::default(),
@@ -122,7 +123,7 @@ impl SourceList {
 
     /// The files of `section` among `paths` (crate-relative, `/`-separated): those any section
     /// up to it adds, sorted by path bytes.
-    pub fn files(&self, section: usize, paths: &[String]) -> Vec<String> {
+    pub(crate) fn files(&self, section: usize, paths: &[String]) -> Vec<String> {
         let mut out: Vec<String> = paths
             .iter()
             .filter(|rel| {
@@ -137,7 +138,7 @@ impl SourceList {
     }
 
     /// The id of `section` over its files, given as (path, bytes) in `files` order.
-    pub fn digest(&self, section: usize, files: &[(String, Vec<u8>)]) -> String {
+    pub(crate) fn digest(&self, section: usize, files: &[(String, Vec<u8>)]) -> String {
         let mut hasher = Sha256::new();
         if section == ENGINE {
             hasher.update(format!("{PROTOCOL_LINE}{}", self.protocol).as_bytes());
@@ -149,11 +150,17 @@ impl SourceList {
             hasher.update(bytes);
             hasher.update([0]);
         }
-        hasher.finalize()[..DIGEST_BYTES]
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect()
+        hex(&hasher.finalize()[..DIGEST_BYTES])
     }
+}
+
+/// `bytes` as lowercase hex, two digits each.
+fn hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
 }
 
 #[cfg(test)]
@@ -162,7 +169,7 @@ mod tests {
 
     const LIST: &str = "[facts]\nsrc/**/*.rs\n!src/link/**\nCargo.toml\nCargo.lock\n\n[native]\nsrc/link/**\nbinding/**\n\n[engine]\nprotocol 1\nhoglint/**/*.py\n";
 
-    /// The files and input spellings of hoglint's tests/rules/test_attribution.py.
+    /// The files and input spellings of hoglint's `tests/rules/test_attribution.py`.
     const FILES: [(&str, &str); 11] = [
         ("engine-sources.txt", LIST),
         ("Cargo.toml", "[package]"),
@@ -178,10 +185,7 @@ mod tests {
     ];
 
     fn spelled(input: &[u8]) -> String {
-        Sha256::digest(input)[..DIGEST_BYTES]
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect()
+        hex(&Sha256::digest(input)[..DIGEST_BYTES])
     }
 
     fn id(section: usize) -> String {

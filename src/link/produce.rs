@@ -113,7 +113,7 @@ pub struct PackRow {
     pub kind: Sid,
     pub producer: Sid,
     pub path: Sid,
-    /// The record whose path is `path`, or NO_FILE.
+    /// The record whose path is `path`, or `NO_FILE`.
     pub file: u32,
     pub module: Sid,
     pub scope: Sid,
@@ -130,7 +130,7 @@ pub struct PackRow {
     pub attrs: (u32, u32),
 }
 
-/// Every edge of a snapshot: core rows (ids 0..rows.len()), then pack rows.
+/// Every edge of a snapshot: core rows (ids `0..rows.len()`), then pack rows.
 #[derive(Default)]
 pub struct EdgeStore {
     pub rows: Vec<EdgeRow>,
@@ -235,7 +235,7 @@ impl EdgeStore {
     /// `contexts_of` reads it in Python. Core edges always have a base context.
     pub fn seen_ctx(&self, id: u32) -> u8 {
         match self.ctx_of(id) {
-            0 => super::scope::ctx::PROD,
+            0 => ctx::PROD,
             bits => bits,
         }
     }
@@ -309,10 +309,10 @@ impl EdgeStore {
 #[derive(Default)]
 pub struct Symbols {
     pub order: Vec<(Sid, u8, u32)>,
-    pub at: rustc_hash::FxHashMap<Sid, usize>,
+    pub at: FxHashMap<Sid, usize>,
     /// The facts packs wrote, as (key, value) pairs per symbol: they replace the symbol's facts
     /// whole, as `NativeSymbols.update` does.
-    pub added: rustc_hash::FxHashMap<Sid, Vec<(Sid, Sid)>>,
+    pub added: FxHashMap<Sid, Vec<(Sid, Sid)>>,
 }
 
 impl Symbols {
@@ -322,12 +322,11 @@ impl Symbols {
     }
 
     fn set(&mut self, name: Sid, kind: u8, file: u32) {
-        match self.at.get(&name) {
-            Some(&i) => self.order[i] = (name, kind, file),
-            None => {
-                self.at.insert(name, self.order.len());
-                self.order.push((name, kind, file));
-            }
+        if let Some(&i) = self.at.get(&name) {
+            self.order[i] = (name, kind, file);
+        } else {
+            self.at.insert(name, self.order.len());
+            self.order.push((name, kind, file));
         }
     }
 }
@@ -450,6 +449,10 @@ impl Producing {
             .collect()
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the build steps in their order, sharing local state"
+    )]
     pub fn new(
         it: &mut Interner,
         config: &LinkConfig,
@@ -710,7 +713,7 @@ pub fn chain_tokens(chain: &str) -> Vec<&str> {
                 .map(char::len_utf8)
                 .sum();
             if len > 0 {
-                out.push(&rest[..1 + len]);
+                out.push(&rest[..=len]);
                 rest = &after[len..];
                 continue;
             }
@@ -972,6 +975,10 @@ struct Mention {
 /// generic it is an argument of, as written (EMPTY for none). An item with `unread` stands for a
 /// part of the alias's value hoglint cannot read as types, and names nothing.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts of one alias item"
+)]
 pub struct Expanded {
     value: Sid,
     top: bool,
@@ -1212,6 +1219,10 @@ const MAX_REGISTRABLE_DEPTH: usize = 16;
 struct AssignText {
     facts: Arc<FactSet>,
     file: usize,
+    #[expect(
+        clippy::option_option,
+        reason = "None until first use; the inner None is rows that cannot be read"
+    )]
     rows: Option<Option<Vec<Box<RawValue>>>>,
     values: FxHashMap<usize, Option<J>>,
 }
@@ -1357,7 +1368,8 @@ fn unread_cause(rows: &[Touching]) -> Option<&'static str> {
     if bindings > 1 {
         return Some("bound");
     }
-    let rebound = |t: &&Touching| t.touch == Touch::Other && std::ptr::eq(t.row, &REBOUND);
+    let rebound =
+        |t: &&Touching| t.touch == Touch::Other && std::ptr::eq(t.row, &raw const REBOUND);
     rows.iter().any(|t| rebound(&t)).then_some("rebound")
 }
 
@@ -1485,7 +1497,10 @@ pub enum Held {
 pub type Sequences = FxHashMap<(Sid, Sid), Vec<Option<Ent>>>;
 
 impl Producers<'_> {
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one argument per field of the edge row"
+    )]
     fn push(
         &mut self,
         kind: u8,
@@ -2040,11 +2055,11 @@ impl Producers<'_> {
         self.foreign_rebinds(owner, &mut out);
         self.import_rebinds(owner, record, &mut out);
         self.loader_namespace(owner, record, &mut out);
-        self.aliases(&mut out, links.clone());
+        Self::aliases(&mut out, links.clone());
         // A read that relied on bindings (`?`) is judged once every other touch is in, aliases'
         // too (round 11: `$OTHER` reads another name's touches); what it escapes spreads again.
         if self.relied_touches(owner, relied, &mut out) {
-            self.aliases(&mut out, links);
+            Self::aliases(&mut out, links);
         }
         if !all_classes {
             let module = self.scopes[owner].module;
@@ -2150,9 +2165,7 @@ impl Producers<'_> {
                         self.plain_record(owner, &rows)
                     });
                 let proved = classes && self.callees_proved(owner, scope, escape.line, callees);
-                if !(proved && copied && scope == -1) {
-                    (held, Touch::Escaped)
-                } else {
+                if proved && copied && scope == -1 {
                     for target in targets.split(',') {
                         for holder in self.target_keys(owner, scope, target, out) {
                             let link = |&held| Link {
@@ -2166,6 +2179,7 @@ impl Producers<'_> {
                     }
                     continue;
                 }
+                (held, Touch::Escaped)
             } else {
                 (self.escape_keys(owner, scope, &text, out), Touch::Escaped)
             };
@@ -2316,7 +2330,10 @@ impl Producers<'_> {
     /// it is formatted): `NAME[...]` and `NAME.copy()` hold NAME's items; `X + Y` both sides'; a
     /// list or tuple display with `*NAME` NAME's items and its other elements. Whether each is
     /// proved inert; None for any other value.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the recursion threads its row and state"
+    )]
     fn copied_items(
         &mut self,
         owner: usize,
@@ -2862,6 +2879,10 @@ impl Producers<'_> {
     /// class or def reached through a dunder attribute, is touched for every file
     /// (`touched_modules`). The file's own list is the reading file's evidence for its records
     /// (`callees_proved`).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one ordered pass whose steps share local state; a split is a redesign"
+    )]
     fn values(&mut self, owner: usize) {
         let facts = self.core.facts.clone();
         let record = &facts.files[self.scopes[owner].file as usize];
@@ -3555,7 +3576,7 @@ impl Producers<'_> {
     /// any holder that escapes or is bound again by a form the reading does not read, makes the
     /// name `Other`; a record bound a second time does too (D126). An alias of an alias is an
     /// alias.
-    fn aliases(&self, out: &mut Touches, links: Vec<Link>) {
+    fn aliases(out: &mut Touches, links: Vec<Link>) {
         loop {
             let mut changed = false;
             for link in &links {
@@ -3692,7 +3713,10 @@ impl Producers<'_> {
     /// an unread item when the rows do not read exactly and can hold something (a name bound
     /// twice, or in a block, to constants holds nothing either way), or when something the
     /// reading does not understand touches it.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the recursion threads its row and state"
+    )]
     fn name_items(
         &mut self,
         owner: usize,
@@ -4683,7 +4707,7 @@ impl Producers<'_> {
             let remaining: String = (core.it.s(row.attrs).split('.'))
                 .filter(|name| !name.is_empty())
                 .skip(used)
-                .map(|name| format!(".{name}"))
+                .flat_map(|name| [".", name])
                 .collect();
             let attrs = [(k.chain, core.it.intern(&remaining))];
             let use_ = core.it.intern("attribute");
@@ -4745,7 +4769,7 @@ impl Producers<'_> {
             }
             let remaining: String = names[used..]
                 .iter()
-                .map(|name| format!(".{name}"))
+                .flat_map(|name| [".", name.as_str()])
                 .collect();
             let use_ = core.it.intern(if remaining.is_empty() {
                 "other"
@@ -5160,7 +5184,7 @@ impl Producers<'_> {
 
     /// Depth first, the names in an alias's value, each alias in it followed once per place (top
     /// or nested). A cycle stops at the alias that closes it; an alias deeper than
-    /// MAX_ALIAS_DEPTH stays a marker, because a type left unread is unknown.
+    /// `MAX_ALIAS_DEPTH` stays a marker, because a type left unread is unknown.
     fn expand_into(&mut self, value: &V, at: SlotLookup, top: bool, expansion: &mut Expansion) {
         if self.unread(value) {
             expansion.write(Expanded {
@@ -5675,12 +5699,11 @@ impl Producers<'_> {
                     .value
                     .as_ref()
             });
-            match self.binding_classes(module, name, binding, value, seen) {
-                Some(classes) => found.extend(classes),
-                None => {
-                    known = false;
-                    break;
-                }
+            if let Some(classes) = self.binding_classes(module, name, binding, value, seen) {
+                found.extend(classes);
+            } else {
+                known = false;
+                break;
             }
         }
         seen.pop();
@@ -6043,6 +6066,10 @@ impl Producers<'_> {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one ordered pass whose steps share local state; a split is a redesign"
+    )]
     fn declarations(&mut self, owner: usize) {
         let facts = self.core.facts.clone();
         let file = self.scopes[owner].file as usize;

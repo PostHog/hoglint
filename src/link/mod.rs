@@ -166,7 +166,7 @@ use serde_json::{Value as J, json};
 use std::sync::Arc;
 use std::time::Instant;
 
-/// What the link needs to know about a repo (hoglint/core/config.py CoreConfig), plus the
+/// What the link needs to know about a repo (hoglint/core/config.py `CoreConfig`), plus the
 /// inputs Python computes: the analyzed files, site-packages paths and builtin names.
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct LinkConfig {
@@ -363,13 +363,12 @@ pub struct DataclassKinds {
 /// (module, scope name) of the site of edge `id`, from the parts of a link, so a caller can
 /// hold its index mutably at the same time.
 fn edge_site(edges: &EdgeStore, scopes: &[Scope], module_scope: Sid, id: u32) -> (Sid, Sid) {
-    match edges.pack_row(id) {
-        Some(pack) => (pack.module, pack.scope),
-        None => {
-            let row = &edges.rows[id as usize];
-            let scope = &scopes[row.owner as usize];
-            (scope.module, scope.scope_name(row.scope, module_scope))
-        }
+    if let Some(pack) = edges.pack_row(id) {
+        (pack.module, pack.scope)
+    } else {
+        let row = &edges.rows[id as usize];
+        let scope = &scopes[row.owner as usize];
+        (scope.module, scope.scope_name(row.scope, module_scope))
     }
 }
 
@@ -397,6 +396,10 @@ fn base_contexts(path: &str, tests: &PathGlobs, migrations: &PathGlobs) -> u8 {
 }
 
 impl Link {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the build steps in their order, sharing local state"
+    )]
     pub fn build(config: &LinkConfig, mut it: Interner, facts: FactSet) -> Result<Link, String> {
         let mut timings = Timings::default();
         let started = Instant::now();
@@ -690,12 +693,11 @@ impl Link {
 
     /// (line, column) of the site of edge `id`.
     pub fn line_col(&self, id: u32) -> (u32, u32) {
-        match self.edges.pack_row(id) {
-            Some(pack) => (pack.line, pack.col),
-            None => {
-                let row = &self.edges.rows[id as usize];
-                (row.line, row.col)
-            }
+        if let Some(pack) = self.edges.pack_row(id) {
+            (pack.line, pack.col)
+        } else {
+            let row = &self.edges.rows[id as usize];
+            (row.line, row.col)
         }
     }
 
@@ -933,7 +935,7 @@ impl Link {
         }
         let mut out: Vec<(&'static str, usize)> = heap::KINDS.into_iter().zip(kinds).collect();
         out.extend(self.core.heap());
-        let scopes = heap::vec(&self.scopes) + self.scopes.iter().map(|s| s.heap()).sum::<usize>();
+        let scopes = heap::vec(&self.scopes) + self.scopes.iter().map(Scope::heap).sum::<usize>();
         out.push(("scopes", scopes + heap::map(&self.scope_of_file)));
         let edges = &self.edges;
         out.push(("edges.rows", heap::vec(&edges.rows)));

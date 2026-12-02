@@ -182,12 +182,12 @@ impl Rules {
             return;
         }
         let mut modules = Vec::new();
-        for kind in self.kind_sids(link, rule) {
+        for kind in Self::kind_sids(link, rule) {
             modules.extend(link.source_modules(kind));
         }
         let cx = Cx { link, rules: self };
         for module in modules {
-            self.read_source(&cx, rule, module);
+            Self::read_source(&cx, rule, module);
         }
     }
 
@@ -207,7 +207,7 @@ impl Rules {
     }
 
     /// The `src` parts judged on one module, for the reads they make.
-    pub(super) fn read_source(&self, cx: &Cx, rule: &Edges, module: Sid) {
+    pub(super) fn read_source(cx: &Cx, rule: &Edges, module: Sid) {
         let endpoint = cx.module_endpoint(module);
         parts_truth(rule.staged.src(), &Env::new(*cx, None, endpoint, endpoint));
     }

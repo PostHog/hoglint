@@ -84,7 +84,7 @@ impl Rules {
                 .enumerate()
                 .map(|(at, module)| (it.s(*module), *module, at as u32))
                 .collect();
-            modules.sort();
+            modules.sort_unstable();
             return modules
                 .into_iter()
                 .map(|(name, module, at)| (Some(module), Some(at), None, name.to_string()))
@@ -153,31 +153,28 @@ impl Rules {
             if selected != Truth::True {
                 continue;
             }
-            let count = match entities.exactly_one {
-                Some(field) => {
-                    let count = match env.resolve(field) {
-                        Value::Unknown => {
-                            out.push(("unknown-value", subject, module_name, 0, Vec::new()));
-                            continue;
-                        }
-                        Value::Set(items) => items.len() as u32,
-                        _ => 0,
-                    };
-                    if count == 1 {
+            let count = if let Some(field) = entities.exactly_one {
+                let count = match env.resolve(field) {
+                    Value::Unknown => {
+                        out.push(("unknown-value", subject, module_name, 0, Vec::new()));
                         continue;
                     }
-                    count
+                    Value::Set(items) => items.len() as u32,
+                    _ => 0,
+                };
+                if count == 1 {
+                    continue;
                 }
-                None => {
-                    let verdict = match &entities.require {
-                        Some(node) => evaluate(node, &env),
-                        None => Truth::False,
-                    };
-                    if verdict == Truth::True {
-                        continue;
-                    }
-                    0
+                count
+            } else {
+                let verdict = match &entities.require {
+                    Some(node) => evaluate(node, &env),
+                    None => Truth::False,
+                };
+                if verdict == Truth::True {
+                    continue;
                 }
+                0
             };
             let identity = entities
                 .identity
@@ -253,7 +250,7 @@ impl Rules {
             .map(|path| {
                 found
                     .get(path.as_str())
-                    .map(|decls| decls.iter().map(|decl| decl.to_string()).collect())
+                    .map(|decls| decls.iter().map(ToString::to_string).collect())
             })
             .collect()
     }

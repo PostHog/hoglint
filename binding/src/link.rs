@@ -237,7 +237,7 @@ impl Link {
         self.inner.scopes.iter().map(|s| s.file).collect()
     }
 
-    /// Analyzed files in scope order: (file id, module, is_package, path context bits).
+    /// Analyzed files in scope order: (file id, module, `is_package`, path context bits).
     fn scopes(&self) -> Vec<(u32, String, bool, u8)> {
         let it = &self.inner.core.it;
         self.inner
@@ -318,11 +318,14 @@ impl Link {
         Ok(self.inner.core.facts.has_rows(file, key))
     }
 
-    /// A module's table, or None when the module does not exist: (is_package, names in
+    /// A module's table, or None when the module does not exist: (`is_package`, names in
     /// binding order as (name, binding), star import sources, lazy map in order). A binding is
     /// the `Binding` tuple of hoglint/core/symbols.py: ("class"|"def", def index, ""|"stub"), ("variable",),
     /// ("module", dotted), ("from", source, name) or ("alias", chain).
-    #[allow(clippy::type_complexity)]
+    #[expect(
+        clippy::type_complexity,
+        reason = "the row shape the Python side reads"
+    )]
     fn table<'py>(
         &mut self,
         py: Python<'py>,
@@ -461,7 +464,10 @@ impl Link {
     /// kept names, whether its `__all__` cannot be read, listed names it binds by nothing the
     /// engine can tell, private names it lists and defines, the assignments of no literal constant
     /// its handed-out names resolve to), in module name order.
-    #[allow(clippy::type_complexity)]
+    #[expect(
+        clippy::type_complexity,
+        reason = "the row shape the Python side reads"
+    )]
     fn hand_outs(
         &self,
     ) -> Vec<(
@@ -505,7 +511,6 @@ impl Link {
     /// Applies one producer's refinements to edges (D22): for each edge id, the shape and shape
     /// detail to set (None keeps the edge's) and attrs to add after the edge's own. Applies none of
     /// them when a field conflicts (`RefinedFields`), and returns the first conflict.
-    #[allow(clippy::type_complexity)]
     fn refine(
         &mut self,
         producer: &str,
@@ -537,7 +542,7 @@ impl Link {
     }
 
     /// Judges the `django.uses@1` refinements of the analyzed files `files` (file ids, in the
-    /// producer's order) onto `models` in the link (hoglint/packs/django/native_uses.py), with no
+    /// producer's order) onto `models` in the link (`hoglint/packs/django/native_uses.py`), with no
     /// Python object per use, reading the shape code's names from `vocabulary` (the tables of
     /// hoglint/packs/django/shapes.py by name). Nothing is applied: `refine_staged` applies them.
     fn django_uses(
@@ -579,7 +584,10 @@ impl Link {
 
     /// Refinements a link producer judged, as (edge ids, shapes, details, attrs): for the tests
     /// that read them.
-    #[allow(clippy::type_complexity)]
+    #[expect(
+        clippy::type_complexity,
+        reason = "the row shape the Python side reads"
+    )]
     fn staged_columns<'py>(
         &self,
         py: Python<'py>,
@@ -635,7 +643,7 @@ impl Link {
     }
 
     /// The inherit (`owner_attr` "class") or decorate ("decorated") facts of every edge, core
-    /// and pack, for SymbolFacts: [(owner symbol, surface, names, frozen, called, resolved,
+    /// and pack, for `SymbolFacts`: [(owner symbol, surface, names, frozen, called, resolved,
     /// classes)] in
     /// graph order.
     fn class_facts(&mut self, kind: &str, owner_attr: &str) -> Vec<ClassFact> {
@@ -654,7 +662,10 @@ impl Link {
     /// per edge: kinds, producers, paths, modules, scopes, lines, columns, surfaces, targets
     /// ((module, symbol) pairs), resolutions, context bits, via pairs, uses, shapes, shape
     /// details, attrs. Returns the first new edge id.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one column per edge field, as Python passes them"
+    )]
     fn add_edges(
         &mut self,
         kinds: Vec<String>,
@@ -848,12 +859,15 @@ fn strings(spec: &serde_json::Value, key: &str) -> Vec<String> {
 
 /// Links a snapshot given as blobs: (path, blob oid, read from the working tree) in discovery
 /// order, then third-party files as (record path, file). Facts come from the fact database `db`
-/// (a SQLite file, one per facts id) or are extracted in process. `extract` is the extractor's options as JSON: first_party,
-/// kinds, watch_callees, watch_prefixes, watch_keys, watch_hooks, lite_kinds. Returns the link and (cache
+/// (a SQLite file, one per facts id) or are extracted in process. `extract` is the extractor's options as JSON: `first_party`,
+/// kinds, `watch_callees`, `watch_prefixes`, `watch_keys`, `watch_hooks`, `lite_kinds`. Returns the link and (cache
 /// hits, files extracted).
 #[pyfunction]
 #[pyo3(signature = (repo, blobs, external, extract, config, db=None, threads=0))]
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the keyword arguments of the Python entry point"
+)]
 pub(crate) fn link_blobs(
     py: Python<'_>,
     repo: &str,

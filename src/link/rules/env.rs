@@ -316,7 +316,7 @@ impl<'a> Cx<'a> {
             Role::Surface => {
                 let external =
                     res == Res::External && self.name_owner(self.text(surface)).is_none();
-                out.push(self.symbol_endpoint(Symbol::Name(surface), external))
+                out.push(self.symbol_endpoint(Symbol::Name(surface), external));
             }
             Role::Origin => {
                 let targets = edges.targets_of(id);

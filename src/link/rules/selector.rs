@@ -416,20 +416,19 @@ mod tests {
                 panic!("a row needs five columns: {line}");
             };
             let left_operand = operand(left, left_field);
-            let node = match op {
-                "bare" => Node::Bare(left_operand),
-                _ => {
-                    let op = match op {
-                        "==" => Op::Equals,
-                        "!=" => Op::NotEquals,
-                        "in" => Op::In,
-                        "not-in" => Op::NotIn,
-                        "startswith" => Op::Starts,
-                        "subset_of" => Op::Subset,
-                        other => panic!("an operator the table does not know: {other}"),
-                    };
-                    Node::Compare(op, left_operand, operand(right, right_field))
-                }
+            let node = if op == "bare" {
+                Node::Bare(left_operand)
+            } else {
+                let op = match op {
+                    "==" => Op::Equals,
+                    "!=" => Op::NotEquals,
+                    "in" => Op::In,
+                    "not-in" => Op::NotIn,
+                    "startswith" => Op::Starts,
+                    "subset_of" => Op::Subset,
+                    other => panic!("an operator the table does not know: {other}"),
+                };
+                Node::Compare(op, left_operand, operand(right, right_field))
             };
             let sides = Sides {
                 left: left.to_string(),

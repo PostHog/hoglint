@@ -339,7 +339,7 @@ impl Rules {
         let bound = self.link.bind(py).borrow();
         match self.inner.handout_zones(&bound.inner, module) {
             Value::Unknown => ("unknown", Vec::new()),
-            Value::Set(items) => ("set", items.iter().map(|item| item.to_string()).collect()),
+            Value::Set(items) => ("set", items.iter().map(ToString::to_string).collect()),
             _ => ("none", Vec::new()),
         }
     }
@@ -461,7 +461,10 @@ impl Rules {
     /// cannot place). `witnesses` holds, per cover, the witness edge ids of the findings of the
     /// rule it reads (little-endian u32s), or None when that rule did not run; an edge cover's
     /// entry is ignored.
-    #[allow(clippy::type_complexity)]
+    #[expect(
+        clippy::type_complexity,
+        reason = "the row shape the Python side reads"
+    )]
     fn coverage(
         &self,
         py: Python<'_>,
@@ -486,7 +489,10 @@ impl Rules {
     /// What a layout rule or an entity inventory reports on its entities, in order, as data the
     /// rule's Python class words: (what, subject, module, count, identity), what "finding",
     /// "unknown-selection" or "unknown-value".
-    #[allow(clippy::type_complexity)]
+    #[expect(
+        clippy::type_complexity,
+        reason = "the row shape the Python side reads"
+    )]
     fn entities(
         &self,
         py: Python<'_>,
@@ -590,7 +596,7 @@ impl Rules {
                 Cell::None => ("none", Vec::new()),
                 Cell::Text(text) => ("text", vec![text.to_string()]),
                 Cell::Bool(flag) => ("bool", vec![if *flag { "True" } else { "False" }.into()]),
-                Cell::Set(items) => ("set", items.iter().map(|item| item.to_string()).collect()),
+                Cell::Set(items) => ("set", items.iter().map(ToString::to_string).collect()),
                 Cell::Zone(code) => ("zone", vec![zones[*code as usize].name.clone()]),
             })
             .collect();

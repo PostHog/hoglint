@@ -31,6 +31,7 @@ use serde_json::value::RawValue;
 use sha1::{Digest, Sha1};
 use sha2::Sha256;
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -40,13 +41,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// One source file of a snapshot: its path, blob oid, and whether its bytes come from the
 /// working tree (dirty or untracked) rather than from git's object store.
-pub struct Blob {
+pub(crate) struct Blob {
     pub path: String,
     pub oid: String,
     pub from_disk: bool,
 }
 
-pub struct BlobRequest {
+pub(crate) struct BlobRequest {
     pub repo: PathBuf,
     pub blobs: Vec<Blob>,
     /// (path as the records name it, file to read): third-party sources.
@@ -59,7 +60,7 @@ pub struct BlobRequest {
 
 /// Counts of what one run read, and seconds per loading stage.
 #[derive(Default, Debug)]
-pub struct BlobStats {
+pub(crate) struct BlobStats {
     pub hits: usize,
     pub extracted: usize,
     pub stages: Vec<(&'static str, f64)>,
@@ -72,7 +73,7 @@ pub struct BlobStats {
 
 /// What the extractor watches (`ExtractConfig`): callees by last name and by prefix, dict keys,
 /// hook names, full names watched through any import alias, and names watched as mentions.
-pub struct Watch {
+pub(crate) struct Watch {
     pub callees: Vec<String>,
     pub prefixes: Vec<String>,
     pub keys: Vec<String>,
@@ -81,7 +82,7 @@ pub struct Watch {
     pub mentions: Vec<String>,
 }
 
-pub fn configs(
+pub(crate) fn configs(
     first_party: Vec<String>,
     kinds: &[String],
     watch: Watch,
@@ -114,7 +115,11 @@ fn git_blob_id(bytes: &[u8], like: &str) -> String {
             .finalize()
             .to_vec()
     };
-    digest.iter().map(|b| format!("{b:02x}")).collect()
+    let mut out = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
 }
 
 static WARNED: AtomicBool = AtomicBool::new(false);
@@ -194,7 +199,7 @@ fn cat_blobs(repo: &Path, oids: &[&str]) -> Result<Vec<Option<Vec<u8>>>, String>
         .spawn()
         .map_err(|e| format!("git cat-file: {e}"))?;
     let mut stdin = child.stdin.take().expect("piped stdin");
-    let request: String = oids.iter().map(|oid| format!("{oid}\n")).collect();
+    let request: String = oids.iter().flat_map(|oid| [*oid, "\n"]).collect();
     let writer = std::thread::spawn(move || stdin.write_all(request.as_bytes()));
     let mut reader = BufReader::new(child.stdout.take().expect("piped stdout"));
     let mut out = Vec::with_capacity(oids.len());
@@ -572,13 +577,12 @@ impl StoredRecords {
                 return use_text(json);
             }
         }
-        let json = match self.read(stored, 0..stored.json_len) {
-            Some(json) => json,
-            None => {
-                let json = extract_again(&self.again, stored)?;
-                self.repair(stored, &json);
-                json.into_bytes()
-            }
+        let json = if let Some(json) = self.read(stored, 0..stored.json_len) {
+            json
+        } else {
+            let json = extract_again(&self.again, stored)?;
+            self.repair(stored, &json);
+            json.into_bytes()
         };
         let found = use_text(&json);
         *self.last.lock().map_err(|e| e.to_string())? = Some((file, json));
@@ -743,7 +747,7 @@ fn decode(slots: &[Slot], bodies: &[u8]) -> Result<Decoded, String> {
 /// The fact set of a snapshot, its blobs then its third-party files, with the interner of its
 /// strings. New entries are stored on the way out. The JSON text is read only when something
 /// asks for it (`FactSet::text`).
-pub fn load(request: &BlobRequest) -> Result<(Interner, FactSet, BlobStats), String> {
+pub(crate) fn load(request: &BlobRequest) -> Result<(Interner, FactSet, BlobStats), String> {
     let clock = std::time::Instant::now();
     let mut marks: Vec<(&'static str, f64)> = Vec::new();
     let mut mark = |name: &'static str| marks.push((name, clock.elapsed().as_secs_f64()));
