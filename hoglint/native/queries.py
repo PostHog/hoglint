@@ -196,9 +196,13 @@ class NativePackQueries:
         ids = array("I", self.link.ids_to(kind, [(target.module, target.symbol) for target in targets]))
         names = ["target_module" if name == "target" else name for name in columns]
         found = self.link.columns(ids.tobytes(), names) if ids else [[] for _ in columns]
-        batch = EdgeBatch(list(ids), dict(zip(columns, found)))
+        batch = EdgeBatch(list(ids), dict(zip(columns, found, strict=True)))
         if "target" in batch.columns:
-            pairs = zip(batch.columns["target"], self.link.columns(ids.tobytes(), ["target_symbol"])[0] if ids else [])
+            pairs = zip(
+                batch.columns["target"],
+                self.link.columns(ids.tobytes(), ["target_symbol"])[0] if ids else [],
+                strict=True,
+            )
             batch.columns["target"] = [
                 maker.entity(module, symbol) if module is not None else None for module, symbol in pairs
             ]

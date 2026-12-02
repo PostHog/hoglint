@@ -85,17 +85,23 @@ class StaleNames:
     def items(self) -> list[IncompleteItem]:
         out: list[IncompleteItem] = []
         for assignment in self.config.assigns:
-            for path in (*assignment.match, *assignment.except_paths):
-                if GLOB_CHARACTERS.isdisjoint(path) and path not in self.paths:
-                    out.append(self.item(path, f"{path} is named by {assignment.label()} but no file has it"))
+            out.extend(
+                self.item(path, f"{path} is named by {assignment.label()} but no file has it")
+                for path in (*assignment.match, *assignment.except_paths)
+                if GLOB_CHARACTERS.isdisjoint(path) and path not in self.paths
+            )
             if assignment.symbols is not None:
-                for name in assignment.symbols.names:
-                    if not self.known(name):
-                        out.append(self.item(name, f"{name} is named by {assignment.label()} but no symbol has it"))
+                out.extend(
+                    self.item(name, f"{name} is named by {assignment.label()} but no symbol has it")
+                    for name in assignment.symbols.names
+                    if not self.known(name)
+                )
         for export in self.config.exports.values():
-            for name in export.symbols:
-                if not self.known(name):
-                    out.append(self.item(name, f"{name} is named by {export.label()} but no symbol has it"))
+            out.extend(
+                self.item(name, f"{name} is named by {export.label()} but no symbol has it")
+                for name in export.symbols
+                if not self.known(name)
+            )
         for name, found in self.reference_definitions():
             if found is None:
                 out.append(self.item(name, f"{name} is named by [discovery] reference_names but no symbol has it"))

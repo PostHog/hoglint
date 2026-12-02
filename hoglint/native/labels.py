@@ -102,7 +102,7 @@ class NativeLabeler(Labeler):
         if self.evaluator is None:
             return rows
         out = []
-        for name, value, source in rows:
+        for name, _, source in rows:
             if name == HANDOUT_ZONES:
                 with engine_errors():
                     kind, items = self.evaluator.handout_zones(module)

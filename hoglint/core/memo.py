@@ -1019,8 +1019,7 @@ class PackMemo:
         if not self.stats_path or not self.stats:
             return
         with open(self.stats_path, "ab") as handle:
-            for stats in self.stats:
-                handle.write(orjson.dumps(stats.row()) + b"\n")
+            handle.writelines(orjson.dumps(stats.row()) + b"\n" for stats in self.stats)
         self.stats.clear()
 
 

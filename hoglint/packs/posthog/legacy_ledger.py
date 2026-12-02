@@ -130,7 +130,7 @@ class LegacyLedger:
     def owner_label(model_id: str, model_label: str) -> str:
         module = model_id.rpartition(".")[0]
         owner = product_of_module(module)
-        return owner if owner != CORE else model_label.split(".")[0]
+        return owner if owner != CORE else model_label.split(".", maxsplit=1)[0]
 
     def reverse_accessors(self) -> set[str]:
         out = set()

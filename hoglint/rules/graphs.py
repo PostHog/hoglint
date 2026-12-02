@@ -172,7 +172,7 @@ class CyclePrimitive(EdgeRule):
                 if seen[row.pair] > WITNESSES:
                     continue
             wanted.append(row.edge)
-        edges = dict(zip(wanted, self.ctx.index.edges_at(wanted)))
+        edges = dict(zip(wanted, self.ctx.index.edges_at(wanted), strict=True))
         pairs: dict[tuple[str, str], Pair] = {}
         for row in rows:
             words = None

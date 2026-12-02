@@ -108,7 +108,7 @@ class UseReading:
         batch = self.reader.batch_to("reference", models, USE_COLUMNS)
         columns = batch.columns
         by_file: dict[str, list[int]] = defaultdict(list)
-        rows = zip(columns["producer"], columns["path"], columns["target"])
+        rows = zip(columns["producer"], columns["path"], columns["target"], strict=True)
         for at, (producer, path, target) in enumerate(rows):
             if producer == CORE_REFERENCE_PRODUCER and target in models:
                 by_file[path].append(at)
@@ -134,7 +134,7 @@ class UseReading:
         sources = LocalSources()
         positions = [self.shaped_position(uses.chains[row], uses.ups[row]) for row in rows]
         locals_: set[str] = set()
-        for index, (row, found) in enumerate(zip(rows, positions)):
+        for index, (row, found) in enumerate(zip(rows, positions, strict=True)):
             if found.local is not None:
                 sources.assign(uses.scopes[row], found.local, uses.lines[row], uses.columns[row], index)
                 locals_.add(found.local)
@@ -156,7 +156,7 @@ class UseReading:
             refined = self.shapes.refine(positions[index].position, flows)
             if refined is not None and refined != positions[index].shape:
                 flow_shapes[index] = refined.text()
-        for index, (row, found) in enumerate(zip(rows, positions)):
+        for index, (row, found) in enumerate(zip(rows, positions, strict=True)):
             attrs: list[tuple[str, str]] = []
             if index in flow_shapes:
                 attrs.append(("flow_shape", flow_shapes[index]))

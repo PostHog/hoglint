@@ -463,14 +463,14 @@ class RemovalCheck:
         for row in self.head_rows:
             by_package.setdefault((row.rule, row.package), []).append(row)
         out = []
-        for (rule, package), rows in sorted(by_package.items()):
+        for (rule, package), package_rows in sorted(by_package.items()):
             if package in self.before.packages:
                 before = base_counts[(rule, package)]
             else:
                 before = base_counts[(rule, self.translation.packages.get(package, ""))]
             if before:
                 continue
-            rows = sorted(rows, key=lambda row: (row.path, row.line))
+            rows = sorted(package_rows, key=lambda row: (row.path, row.line))
             sites = ", ".join(f"{found.site()} ({found.symbol})" for found in rows[:ROWS_NAMED])
             more = f" and {len(rows) - ROWS_NAMED} more" if len(rows) > ROWS_NAMED else ""
             out.append(

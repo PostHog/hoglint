@@ -28,10 +28,7 @@ TYPE_CHECKING_BRANCHES = frozenset({Context.TYPE_ONLY, Context.TYPE_CHECKING_ELS
 def is_potential_module_path(value: str) -> bool:
     if not value:
         return False
-    for part in value.split("."):
-        if not part or not all(char.isalnum() or char in "_*" for char in part):
-            return False
-    return True
+    return all(part and all(char.isalnum() or char in "_*" for char in part) for part in value.split("."))
 
 
 class TachResolver:

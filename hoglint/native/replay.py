@@ -364,8 +364,7 @@ class TreeCheck:
                 continue
             moved = table.with_name(f"{table.name}.tmp")
             with open(table) as source, open(moved, "w") as target:
-                for line in source:
-                    target.write(scratch.sub(r"<work>/\1", line) if marker in line else line)
+                target.writelines(scratch.sub(r"<work>/\1", line) if marker in line else line for line in source)
             moved.replace(table)
 
     @staticmethod
@@ -752,7 +751,9 @@ class DumpIndex:
 
     def incomplete(self) -> RowCounts:
         out = RowCounts()
-        pairs = zip(row_texts(self.dump / "incomplete.jsonl"), row_texts(self.dump / "incomplete-files.jsonl"))
+        pairs = zip(
+            row_texts(self.dump / "incomplete.jsonl"), row_texts(self.dump / "incomplete-files.jsonl"), strict=True
+        )
         for text, files_text in pairs:
             files = json.loads(files_text)
             out.add(text, files[0] if files else "", files, json.loads(text)[0])

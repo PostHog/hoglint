@@ -197,8 +197,8 @@ class LayoutPrimitive(EntityRule):
                     resolve,
                 )
                 continue
-            for member in facts.get(attribute, "members").split(","):
-                member = member.strip()
+            for raw in facts.get(attribute, "members").split(","):
+                member = raw.strip()
                 if not member or not base:
                     continue
                 ancestors, complete = facts.ancestors(member)

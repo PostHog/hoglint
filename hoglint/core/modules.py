@@ -116,7 +116,7 @@ class ModuleIndex:
         path = self.path_of.get(module)
         if path is not None:
             return path in self.site_paths
-        return module.split(".")[0] not in self.repo_heads
+        return module.split(".", maxsplit=1)[0] not in self.repo_heads
 
     def longest_module(self, dotted: str) -> str | None:
         """The longest prefix of `dotted` that is a module or a namespace package."""

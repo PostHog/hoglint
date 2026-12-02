@@ -131,7 +131,7 @@ class Snapshots:
             shutil.copyfile(index, copy)
         env = {**os.environ, "GIT_INDEX_FILE": str(copy)}
         command = ["git", "-C", str(self.repo), "write-tree"]
-        completed = subprocess.run(command, capture_output=True, text=True, env=env)
+        completed = subprocess.run(command, capture_output=True, text=True, env=env, check=False)
         if completed.returncode == 0:
             return completed.stdout.strip()
         if "unmerged" in completed.stderr:
@@ -187,7 +187,9 @@ class Snapshots:
     def close(self) -> None:
         for target in self.worktrees:
             subprocess.run(
-                ["git", "-C", str(self.repo), "worktree", "remove", "--force", str(target)], capture_output=True
+                ["git", "-C", str(self.repo), "worktree", "remove", "--force", str(target)],
+                capture_output=True,
+                check=False,
             )
         self.worktrees.clear()
 
@@ -575,7 +577,8 @@ class EngineInstalls:
         a space stays one word."""
         slots = {VERSION_SLOT: version, TARGET_SLOT: str(target), PYTHON_SLOT: sys.executable}
         words = []
-        for word in shlex.split(template):
+        for template_word in shlex.split(template):
+            word = template_word
             for slot, value in slots.items():
                 word = word.replace(slot, value)
             words.append(word)
@@ -597,7 +600,7 @@ class EngineInstalls:
         """An install that does not run, fails or leaves a file out is an EngineError."""
         command = self.command(template, version, target)
         try:
-            completed = subprocess.run(command, cwd=self.repo, capture_output=True, text=True)
+            completed = subprocess.run(command, cwd=self.repo, capture_output=True, text=True, check=False)
         except OSError as error:
             shutil.rmtree(target, ignore_errors=True)
             raise EngineError(
@@ -671,7 +674,9 @@ class BaseEngines:
         """Runs the base engine's `hoglint` with `args`; a command that does not start is an EngineError."""
         command = [*engine.command, *args]
         try:
-            return subprocess.run(command, env=dict(engine.env), cwd=engine.cwd, capture_output=True, text=True)
+            return subprocess.run(
+                command, env=dict(engine.env), cwd=engine.cwd, capture_output=True, text=True, check=False
+            )
         except OSError as error:
             raise EngineError(f"the base engine did not start ({' '.join(engine.command)}): {error}") from error
 

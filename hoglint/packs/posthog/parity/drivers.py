@@ -74,7 +74,7 @@ def tach_check() -> dict[str, Any]:
         if len(blocks) != len(tables):
             raise RuntimeError(f"the product lint reads {len(blocks)} interface blocks, tomlkit {len(tables)}")
         removed = []
-        for (_, from_patterns, permanent), table in zip(blocks, tables):
+        for (_, from_patterns, permanent), table in zip(blocks, tables, strict=True):
             if permanent or not all(isolation.names_from_pattern(p) for p in from_patterns):
                 continue
             patterns = [str(p) for p in table["expose"]]
@@ -213,15 +213,23 @@ def watch_requirements() -> dict[str, Any]:
                 continue
             if (product_dir / prefix.rstrip("/")).exists():
                 required.append({"location": prefix, "kind": "wiring-location"})
-        for prefix in isolation.MODEL_SURFACE_PREFIXES:
-            if prefix == "backend/migrations/" or (product_dir / prefix.rstrip("/")).exists():
-                required.append({"location": prefix, "kind": "model-surface"})
-        for module in status.permanent_exposures:
-            required.append({"location": module.replace(".", "/"), "kind": "permanent-exposure"})
-        for module in sorted(isolation.facade_carveout_modules(backend, product_dir.name)):
-            required.append({"location": module, "kind": "carve-out"})
-        for channel in status.channel_modules:
-            required.append({"location": channel.path, "kind": f"channel:{channel.kind}", "source": channel.source})
+        required.extend(
+            {"location": prefix, "kind": "model-surface"}
+            for prefix in isolation.MODEL_SURFACE_PREFIXES
+            if prefix == "backend/migrations/" or (product_dir / prefix.rstrip("/")).exists()
+        )
+        required.extend(
+            {"location": module.replace(".", "/"), "kind": "permanent-exposure"}
+            for module in status.permanent_exposures
+        )
+        required.extend(
+            {"location": module, "kind": "carve-out"}
+            for module in sorted(isolation.facade_carveout_modules(backend, product_dir.name))
+        )
+        required.extend(
+            {"location": channel.path, "kind": f"channel:{channel.kind}", "source": channel.source}
+            for channel in status.channel_modules
+        )
         if (backend / "webhook_consumers.py").exists():
             required.append({"location": "backend/webhook_consumers.py", "kind": "webhook-consumers"})
         if isolation.has_routes_module(backend):

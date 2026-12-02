@@ -146,22 +146,23 @@ def render_difference(difference: Difference) -> str:
 def verdict_table(comparisons: list[Comparison]) -> str:
     header = ("tool", "verdict", "old", "hoglint", "matched", "differ", "unexplained", "less", "seconds")
     rows = [header]
-    for c in comparisons:
-        rows.append(
-            (
-                c.tool,
-                c.verdict_text(),
-                str(c.old_items),
-                str(c.hoglint_items),
-                str(c.matched),
-                str(len(c.differences)),
-                str(len(c.unexplained)),
-                str(len(c.less)),
-                f"{c.seconds:.1f}",
-            )
+    rows.extend(
+        (
+            c.tool,
+            c.verdict_text(),
+            str(c.old_items),
+            str(c.hoglint_items),
+            str(c.matched),
+            str(len(c.differences)),
+            str(len(c.unexplained)),
+            str(len(c.less)),
+            f"{c.seconds:.1f}",
         )
+        for c in comparisons
+    )
     widths = [max(len(row[i]) for row in rows) for i in range(len(header))]
-    return "\n".join("  ".join(cell.ljust(width) for cell, width in zip(row, widths)).rstrip() for row in rows) + "\n"
+    lines = ["  ".join(cell.ljust(width) for cell, width in zip(row, widths, strict=True)).rstrip() for row in rows]
+    return "\n".join(lines) + "\n"
 
 
 def write_files(comparisons: list[Comparison], out: Path) -> None:

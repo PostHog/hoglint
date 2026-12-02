@@ -179,11 +179,11 @@ class Merger:
             self.fail(f"`{section}` must be an array of tables ([[{section}]])")
             return
         entries = self.merged.data.setdefault(section, [])
-        for entry in value:
-            if not isinstance(entry, dict):
+        for raw in value:
+            if not isinstance(raw, dict):
                 self.fail(f"each [[{section}]] must be a table")
                 continue
-            entry = dict(entry)
+            entry = dict(raw)
             entry["__source__"] = self.source
             self.merged.note(f"{section}[{len(entries)}]", self.source)
             entries.append(entry)
@@ -212,7 +212,8 @@ class Merger:
             self.fail(f"`{section}` must be a table of named entries")
             return
         target = self.merged.data.setdefault(section, {})
-        for name, entry in value.items():
+        for name, raw in value.items():
+            entry = raw
             if not isinstance(entry, dict):
                 if section == "identities" and isinstance(entry, list):
                     entry = {"columns": entry}

@@ -112,10 +112,7 @@ class TraceConfig:
 
     @staticmethod
     def of(config: Any) -> TraceConfig:
-        folded = []
-        for spec in config.rules.values():
-            if primitive_of(spec).FOLDS or spec.view in FOLDING_VIEWS:
-                folded.append(spec.id)
+        folded = [spec.id for spec in config.rules.values() if primitive_of(spec).FOLDS or spec.view in FOLDING_VIEWS]
         policy = ConfigInputs.of(config).predicted_policy()
         return TraceConfig(
             side=RunInputs.of(config).side(),

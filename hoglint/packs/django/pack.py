@@ -253,7 +253,9 @@ class DjangoRun:
     def symbols(self) -> list[Edge]:
         """Model and app symbols. Rules on model edges read them through `dst.kind`, so a failure
         here makes those edge kinds incomplete."""
-        assert self.registry is not None and self.apps is not None and self.aliases is not None
+        assert self.registry is not None
+        assert self.apps is not None
+        assert self.aliases is not None
         self.sink.add_symbols(ModelFacts(self.registry, self.apps).symbols(self.aliases))
         return []
 

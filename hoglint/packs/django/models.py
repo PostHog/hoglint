@@ -588,11 +588,11 @@ class RelationBuilder:
         return f"{UNRESOLVED_PREFIX}{value_text(expr)}"
 
     def concrete_parents(self, ref: EntityId) -> list[EntityId]:
-        out = []
-        for base in self.index.mro(ref)[1:]:
-            if self.index.is_model(base) and not self.index.is_abstract(base) and not self.index.is_proxy(base):
-                out.append(base)
-        return out
+        return [
+            base
+            for base in self.index.mro(ref)[1:]
+            if self.index.is_model(base) and not self.index.is_abstract(base) and not self.index.is_proxy(base)
+        ]
 
     def ptr_fields(self, ref: EntityId) -> list[tuple[str, EntityId]]:
         explicit = {
@@ -614,7 +614,7 @@ class RelationBuilder:
         target_ref = self.resolve_target(decl, contributed)
         resolved = self.registry.target_info(target_ref) if isinstance(target_ref, EntityId) else None
         if resolved is None:
-            concrete_target = str(target_ref) if not isinstance(target_ref, EntityId) else str(target_ref)
+            concrete_target = str(target_ref)
             if not concrete_target.startswith(UNRESOLVED_PREFIX):
                 concrete_target = f"{UNRESOLVED_PREFIX}{concrete_target}"
             target_label = None

@@ -95,7 +95,7 @@ class LinkEdges:
         out: list[Edge] = []
         for start in range(0, len(wanted), BATCH):
             chunk = wanted[start : start + BATCH]
-            out.extend(self.maker.edge(row, i) for i, row in zip(chunk, self.link.edges(chunk.tobytes())))
+            out.extend(self.maker.edge(row, i) for i, row in zip(chunk, self.link.edges(chunk.tobytes()), strict=True))
         return out
 
 
@@ -191,7 +191,9 @@ class NativeSymbols(Mapping[str, Mapping[str, str]]):
         """The core's symbols whose kind is one of `kinds` and whose facts no pack replaced, in
         insertion order, found in the kind column."""
         codes = {code for code, kind in enumerate(SYMBOL_KINDS) if kind in kinds}
-        return [name for name, code in zip(self.names, self.kinds) if code in codes and name not in self.added]
+        return [
+            name for name, code in zip(self.names, self.kinds, strict=True) if code in codes and name not in self.added
+        ]
 
     def __contains__(self, name: object) -> bool:
         return name in self.added or name in self.at

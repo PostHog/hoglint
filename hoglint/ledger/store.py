@@ -53,8 +53,8 @@ from hoglint.facts import BINARY_NAME
 from hoglint.ledger.cache import (
     EXTRACTOR_STORE,
     EXTRACTORS,
-    FACTS as FACTS,  # the replay reads the store directories from here
-    MEMO as MEMO,
+    FACTS as FACTS,  # noqa: PLC0414 - an explicit re-export: the replay reads the store directories from here
+    MEMO as MEMO,  # noqa: PLC0414 - an explicit re-export, as FACTS
     STORES,
     SUMMARIES,
     SUMMARY_STORE,

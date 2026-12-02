@@ -157,10 +157,7 @@ class ModuleView:
         for row in self.record.get("callees", ()):
             if row[0] == -1 and row[1] == -1 and row[2] in wanted:
                 return True
-        for row in self.bodies.assigns(-1):
-            if row["op"] not in ("=", ":", "type") and row["t"] == [name]:
-                return True
-        return False
+        return any(row["op"] not in ("=", ":", "type") and row["t"] == [name] for row in self.bodies.assigns(-1))
 
     def annotation_names(self, value: object, expanding: frozenset[str] = frozenset()) -> list[str]:
         """Every qualified name a typed V value names, aliases expanded in this module."""

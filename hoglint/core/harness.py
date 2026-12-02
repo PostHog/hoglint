@@ -5,7 +5,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from typing import TypeVar
 
 from hoglint.core.memo import NULL_TRACER, ItemOutput, ItemRun, Items, Output, PackMemo, StepItems, Tracer
 from hoglint.core.sites import FileScope
@@ -13,9 +12,6 @@ from hoglint.model import Context, Edge, Resolution, Site
 from hoglint.plugins import PackReader, PackSink, ProducerFailure, Refinements
 
 PRODUCER_ERROR = "producer-error"
-
-Item = TypeVar("Item")
-Made = TypeVar("Made", Edge, Output)  # what a producer makes per item: edges, or edges and refinements
 
 
 def failure_text(error: Exception) -> str:
@@ -36,7 +32,8 @@ def failure_edge(kind: str, producer: str, site: Site, contexts: frozenset[Conte
     )
 
 
-def each_item(
+# Made is what a producer makes per item: edges, or edges and refinements.
+def each_item[Item, Made: (Edge, Output)](
     items: Iterable[Item],
     edges_for: Callable[[Item], Iterable[Made]],
     on_error: Callable[[Item, Exception], Edge],
