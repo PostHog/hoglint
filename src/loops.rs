@@ -149,7 +149,7 @@ impl<'a> Visitor<'a> for Bindings<'a, '_> {
     fn visit_expr(&mut self, expr: &'a Expr) {
         match expr {
             Expr::Name(n) if matches!(n.ctx, ExprContext::Store | ExprContext::Del) => {
-                self.bind(n.id.as_str())
+                self.bind(n.id.as_str());
             }
             Expr::Attribute(a) => {
                 if let Expr::Name(n) = &*a.value {

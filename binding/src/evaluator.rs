@@ -339,7 +339,7 @@ impl Rules {
         let bound = self.link.bind(py).borrow();
         match self.inner.handout_zones(&bound.inner, module) {
             Value::Unknown => ("unknown", Vec::new()),
-            Value::Set(items) => ("set", items.iter().map(|item| item.to_string()).collect()),
+            Value::Set(items) => ("set", items.iter().map(ToString::to_string).collect()),
             _ => ("none", Vec::new()),
         }
     }
@@ -596,7 +596,7 @@ impl Rules {
                 Cell::None => ("none", Vec::new()),
                 Cell::Text(text) => ("text", vec![text.to_string()]),
                 Cell::Bool(flag) => ("bool", vec![if *flag { "True" } else { "False" }.into()]),
-                Cell::Set(items) => ("set", items.iter().map(|item| item.to_string()).collect()),
+                Cell::Set(items) => ("set", items.iter().map(ToString::to_string).collect()),
                 Cell::Zone(code) => ("zone", vec![zones[*code as usize].name.clone()]),
             })
             .collect();

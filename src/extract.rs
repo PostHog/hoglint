@@ -16,7 +16,7 @@ use ruff_python_ast::{self as ast, Expr, Parameters};
 use ruff_python_parser::Mode;
 use std::collections::HashSet;
 
-/// Builds the record for one file's bytes and their `sha256_hex`. Never fails: a file CPython
+/// Builds the record for one file's bytes and their `sha256_hex`. Never fails: a file `CPython`
 /// rejects gets a status.
 pub fn extract(raw: &[u8], sha256: String, config: &ExtractConfig) -> FileRecord {
     let bytes = raw.len();
@@ -47,7 +47,7 @@ pub fn extract(raw: &[u8], sha256: String, config: &ExtractConfig) -> FileRecord
 }
 
 /// The use reading's inventory of one file's bytes (`Walker::inventory`), for the test against
-/// CPython's symbol table; None when the file does not parse.
+/// `CPython`'s symbol table; None when the file does not parse.
 pub fn inventory(raw: &[u8]) -> Option<Vec<(String, String)>> {
     let text = source_text(raw).ok()?;
     let parsed = parse_py314(&text, Mode::Module);
@@ -232,9 +232,7 @@ impl<'s, 'c> FileFacts<'s, 'c> {
     }
 
     fn default_value(&self, enc: &Encoder, default: Option<&Expr>) -> Value {
-        default
-            .map(|d| enc.shallow(d, self.src))
-            .unwrap_or(Value::Null)
+        default.map_or(Value::Null, |d| enc.shallow(d, self.src))
     }
 
     fn def_record(&self, defs: &DefTable, flags: &[u32], idx: usize) -> Def {
@@ -280,11 +278,11 @@ impl<'s, 'c> FileFacts<'s, 'c> {
             DefNode::Class(c) => {
                 def.n = c.name.to_string();
                 if let Some(arguments) = &c.arguments {
-                    for base in arguments.args.iter() {
+                    for base in &arguments.args {
                         def.bases
                             .push(self.header_value(&mut enc, Some(base), false));
                     }
-                    for k in arguments.keywords.iter() {
+                    for k in &arguments.keywords {
                         let value = self.header_value(&mut enc, Some(&k.value), false);
                         def.kw.push(Keyword(keyword_name(k), value));
                     }

@@ -47,7 +47,7 @@ impl Rules {
 
     /// Whether the rule sees each edge of `ids`, with what a signature or entrypoint rule adds.
     fn sees(&self, link: &mut Link, seeing: &Seeing, ids: &[u32]) -> Vec<bool> {
-        let candidates = self.candidates(link, seeing.edges);
+        let candidates = Self::candidates(link, seeing.edges);
         let mut seen: Vec<bool> = ids
             .iter()
             .map(|id| candidates.binary_search(id).is_ok())
@@ -101,7 +101,7 @@ impl Rules {
             let src = cx.src_endpoint(id);
             cx.dst_endpoints(id, rule.edges.role, &mut dsts);
             if dsts.iter().any(|dst| {
-                decide(rule, &self.env(cx, Some(rule), id, src, *dst)) != Judgment::Clean
+                decide(rule, &Self::env(cx, Some(rule), id, src, *dst)) != Judgment::Clean
             }) {
                 out.insert(key);
             }
@@ -111,7 +111,6 @@ impl Rules {
 
     /// The environment of one destination as the rule reads it: a use-shape rule's own shape.
     fn env<'a>(
-        &self,
         cx: Cx<'a>,
         rule: Option<&'a Judged>,
         id: u32,
@@ -150,7 +149,7 @@ impl Rules {
             cx.dst_endpoints(id, role, &mut dsts);
             let read_all = dsts
                 .iter()
-                .map(|dst| read(&self.env(cx, seeing.judged, id, src, *dst)))
+                .map(|dst| read(&Self::env(cx, seeing.judged, id, src, *dst)))
                 .collect();
             out.push(Some(read_all));
         }
@@ -169,7 +168,8 @@ impl Rules {
         let mut found = self.seen_envs(link, index, &[id], |env| {
             let cx = env.cx;
             (
-                cx.symbol_text(env.dst.symbol).map(|name| name.into_owned()),
+                cx.symbol_text(env.dst.symbol)
+                    .map(std::borrow::Cow::into_owned),
                 env.dst.module.map(|module| cx.text(module).to_string()),
                 selectors
                     .iter()

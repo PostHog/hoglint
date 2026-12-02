@@ -570,6 +570,10 @@ enum Element<'a> {
     Other,
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent switches of one walk"
+)]
 pub(crate) struct Walker<'a, 'w> {
     src: &'a str,
     lines: &'w LineIndex,
@@ -738,7 +742,7 @@ impl<'a, 'w> Walker<'a, 'w> {
         self.star_import = others.star;
     }
 
-    /// The inventory alone, for the test against CPython's symbol table: each module-level or
+    /// The inventory alone, for the test against `CPython`'s symbol table: each module-level or
     /// class-body binding identity as (the class's dotted name, empty for the module; the name),
     /// sorted.
     pub(crate) fn inventory(mut self, suite: &'a [Stmt]) -> Vec<(String, String)> {
@@ -879,7 +883,7 @@ impl<'a, 'w> Walker<'a, 'w> {
         let through_dict = |head: &str| {
             self.bound
                 .get(head)
-                .and_then(|b| b.origin())
+                .and_then(super::defs::Binding::origin)
                 .is_some_and(|origin| {
                     origin.ends_with(".__dict__") || origin.ends_with(".__globals__")
                 })
@@ -979,14 +983,17 @@ impl<'a, 'w> Walker<'a, 'w> {
                     }
                 }
                 Stmt::ImportFrom(i) => {
-                    let module = i.module.as_ref().map(|m| m.as_str()).unwrap_or("");
+                    let module = i
+                        .module
+                        .as_ref()
+                        .map_or("", ruff_python_ast::Identifier::as_str);
                     let star = i.names.iter().any(|alias| alias.name.as_str() == "*");
                     if star && (i.level > 0 || self.config.is_first_party(module)) {
                         self.star_first_party = true;
                     }
                 }
                 Stmt::FunctionDef(f) => {
-                    self.survey_function(&f.body, false, &mut Vec::new(), found)
+                    Self::survey_function(&f.body, false, &mut Vec::new(), found);
                 }
                 _ => {}
             }
@@ -1018,7 +1025,6 @@ impl<'a, 'w> Walker<'a, 'w> {
     /// function's name, which is the module's). The functions and classes it holds are read the
     /// same way.
     fn survey_function(
-        &mut self,
         body: &'a [Stmt],
         class_body: bool,
         outer: &mut Vec<&'a str>,
@@ -1045,8 +1051,8 @@ impl<'a, 'w> Walker<'a, 'w> {
                     outer.extend(declared.iter().copied());
                 }
                 match stmt {
-                    Stmt::FunctionDef(f) => self.survey_function(&f.body, false, outer, found),
-                    Stmt::ClassDef(c) => self.survey_function(&c.body, true, outer, found),
+                    Stmt::FunctionDef(f) => Self::survey_function(&f.body, false, outer, found),
+                    Stmt::ClassDef(c) => Self::survey_function(&c.body, true, outer, found),
                     _ => {}
                 }
                 outer.truncate(before);
@@ -1304,18 +1310,18 @@ impl<'a, 'w> Walker<'a, 'w> {
                     }
                 })
             }
-            Expr::ListComp(c) if is(&c.elt) => self.element_kept(kind),
-            Expr::SetComp(c) if is(&c.elt) => self.element_kept(kind),
-            Expr::Generator(c) if is(&c.elt) => self.element_kept(kind),
+            Expr::ListComp(c) if is(&c.elt) => Self::element_kept(kind),
+            Expr::SetComp(c) if is(&c.elt) => Self::element_kept(kind),
+            Expr::Generator(c) if is(&c.elt) => Self::element_kept(kind),
             Expr::DictComp(c) if is(&c.value) || c.key.as_deref().is_some_and(is) => {
-                self.element_kept(kind)
+                Self::element_kept(kind)
             }
             _ => None,
         }
     }
 
     /// A comprehension's element it keeps: an item, whose sources the comprehension holds.
-    fn element_kept(&self, kind: &Shape) -> Option<Shape> {
+    fn element_kept(kind: &Shape) -> Option<Shape> {
         (kind.part == Part::Whole && kind.item).then(|| Shape::holding(true, &kind.sources))
     }
 
@@ -1563,7 +1569,7 @@ impl<'a, 'w> Walker<'a, 'w> {
             return None;
         }
         let mut fields = Vec::new();
-        for item in dict.items.iter() {
+        for item in &dict.items {
             let Some(Expr::StringLiteral(key)) = &item.key else {
                 return None;
             };
@@ -1576,7 +1582,7 @@ impl<'a, 'w> Walker<'a, 'w> {
             fields.push((key.to_string(), ann, l, c));
         }
         let mut kw = Vec::new();
-        for k in call.arguments.keywords.iter() {
+        for k in &call.arguments.keywords {
             kw.push(Keyword(keyword_name(k), self.value(Some(&k.value), false)));
         }
         let (l, c) = self.lines.pos(a.range.start());
@@ -1593,15 +1599,16 @@ impl<'a, 'w> Walker<'a, 'w> {
         })
     }
 
+    #[expect(clippy::too_many_lines, reason = "one arm per kind of syntax node")]
     fn stmt(&mut self, stmt: &'a Stmt, at: At) {
         match stmt {
             Stmt::FunctionDef(f) => {
                 self.definition(&f.name, at);
-                self.visit_def(DefNode::Func(f), at)
+                self.visit_def(DefNode::Func(f), at);
             }
             Stmt::ClassDef(c) => {
                 self.definition(&c.name, at);
-                self.visit_def(DefNode::Class(c), at)
+                self.visit_def(DefNode::Class(c), at);
             }
             Stmt::Import(i) => {
                 for alias in &i.names {
@@ -1609,7 +1616,7 @@ impl<'a, 'w> Walker<'a, 'w> {
                 }
             }
             Stmt::ImportFrom(i) => {
-                let module = i.module.as_ref().map(|m| m.as_str());
+                let module = i.module.as_ref().map(ruff_python_ast::Identifier::as_str);
                 for alias in &i.names {
                     let name = Some(alias.name.as_str());
                     self.push_import(alias, at, module, i.level, name);
@@ -1697,7 +1704,7 @@ impl<'a, 'w> Walker<'a, 'w> {
             }
             Stmt::Global(g) => {
                 let names = self.globals.entry(at.scope).or_default();
-                names.extend(g.names.iter().map(|name| name.to_string()));
+                names.extend(g.names.iter().map(ToString::to_string));
             }
             Stmt::Return(r) => self.opt_child(Frame::Terminal("return"), r.value.as_deref(), at),
             Stmt::Delete(d) => {
@@ -1706,7 +1713,7 @@ impl<'a, 'w> Walker<'a, 'w> {
                 }
             }
             Stmt::If(i) => {
-                self.visit_if(&i.test, &i.body, i.range.start(), &i.elif_else_clauses, at)
+                self.visit_if(&i.test, &i.body, i.range.start(), &i.elif_else_clauses, at);
             }
             Stmt::For(f) => {
                 self.child(Frame::Terminal("for-target"), &f.target, at);
@@ -1828,7 +1835,7 @@ impl<'a, 'w> Walker<'a, 'w> {
             header: -1,
             flags,
         };
-        if !(keeps && module_builtin && operand) || !self.wants(Kind::Assigns) {
+        if !(keeps && module_builtin && operand && self.wants(Kind::Assigns)) {
             let pos = self.lines.pos(target.range.start());
             self.out.escapes.push(Tag {
                 site: module.site(pos),
@@ -1949,7 +1956,7 @@ impl<'a, 'w> Walker<'a, 'w> {
         }
     }
 
-    /// An `if` and its `elif` chain read as CPython's nested `If` in `orelse`.
+    /// An `if` and its `elif` chain read as `CPython`'s nested `If` in `orelse`.
     fn visit_if(
         &mut self,
         test: &'a Expr,
@@ -1963,7 +1970,7 @@ impl<'a, 'w> Walker<'a, 'w> {
             && self.wants(Kind::Branches)
         {
             let (l, c) = self.lines.pos(start);
-            let last = body.last().map(|s| s.range().end()).unwrap_or(start);
+            let last = body.last().map_or(start, |s| s.range().end());
             let test_value = self.value(Some(test), false);
             self.out.branches.push(Branch {
                 site: at.site((l, c)),
@@ -2004,7 +2011,7 @@ impl<'a, 'w> Walker<'a, 'w> {
         }
         let flag = match node {
             DefNode::Func(f) => {
-                for param in f.parameters.iter() {
+                for param in &f.parameters {
                     let name = param.name().as_str();
                     self.opt_child(Frame::ParamAnn(name), param.annotation(), header);
                     self.opt_child(Frame::ParamDefault(name), param.default(), header);
@@ -2017,8 +2024,8 @@ impl<'a, 'w> Walker<'a, 'w> {
                     for (i, base) in args.args.iter().enumerate() {
                         self.child(Frame::Base(i), base, header);
                     }
-                    for kw in args.keywords.iter() {
-                        let name = kw.arg.as_ref().map(|a| a.as_str());
+                    for kw in &args.keywords {
+                        let name = kw.arg.as_ref().map(ruff_python_ast::Identifier::as_str);
                         self.child(Frame::ClassKw(name), &kw.value, header);
                     }
                 }
@@ -2064,7 +2071,7 @@ impl<'a, 'w> Walker<'a, 'w> {
             module: module.map(str::to_string),
             level,
             name: name.map(str::to_string),
-            asname: alias.asname.as_ref().map(|a| a.to_string()),
+            asname: alias.asname.as_ref().map(ToString::to_string),
         });
     }
 
@@ -2288,6 +2295,10 @@ impl<'a, 'w> Walker<'a, 'w> {
     /// it, goes then (`carry`, `consume`) decides for its sources: when it escapes, each source
     /// escapes, so an escape lands on every root list. A use in an `if TYPE_CHECKING:` branch
     /// never runs, so it is none.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one ordered pass whose steps share local state; a split is a redesign"
+    )]
     fn emit_use(&mut self, name: &'a ast::ExprName, at: At) {
         if !self.wants(Kind::Escapes) {
             return;
@@ -2875,7 +2886,7 @@ impl<'a, 'w> Walker<'a, 'w> {
         };
         fstring.value.iter().all(|part| match part {
             ast::FStringPartRef::FString(fs) => self.fields_inert(&fs.elements, site, scope),
-            _ => true,
+            ast::FStringPartRef::Literal(_) => true,
         })
     }
 
@@ -3194,7 +3205,7 @@ impl<'a, 'w> Walker<'a, 'w> {
         // A module patched under another name (`import copy as c; c.copy = f`) is patched for
         // every name that reaches it.
         let patched = (self.patched_heads.iter())
-            .filter_map(|head| self.bound.get(head).and_then(|b| b.origin()))
+            .filter_map(|head| self.bound.get(head).and_then(super::defs::Binding::origin))
             .any(|module| full == module || full.starts_with(&format!("{module}.")));
         (!patched).then_some(full)
     }
@@ -3205,7 +3216,7 @@ impl<'a, 'w> Walker<'a, 'w> {
     fn builtins_patched(&self) -> bool {
         self.patched_any
             || (self.patched_heads.iter()).any(|head| {
-                let origin = self.bound.get(head).and_then(|b| b.origin());
+                let origin = self.bound.get(head).and_then(super::defs::Binding::origin);
                 origin.is_some_and(|o| o == "builtins" || o.starts_with("builtins."))
             })
     }
@@ -3252,6 +3263,7 @@ impl<'a, 'w> Walker<'a, 'w> {
         self.stack.pop();
     }
 
+    #[expect(clippy::too_many_lines, reason = "one arm per kind of syntax node")]
     fn walk_expr(&mut self, expr: &'a Expr, at: At) {
         self.emit_mention(expr, at);
         self.emit_module_reads(expr, at);
@@ -3264,8 +3276,8 @@ impl<'a, 'w> Walker<'a, 'w> {
                 for (i, arg) in call.arguments.args.iter().enumerate() {
                     self.child(Frame::Arg(call, i), arg, at);
                 }
-                for kw in call.arguments.keywords.iter() {
-                    let name = kw.arg.as_ref().map(|a| a.as_str());
+                for kw in &call.arguments.keywords {
+                    let name = kw.arg.as_ref().map(ruff_python_ast::Identifier::as_str);
                     self.child(Frame::Kw(call, name), &kw.value, at);
                 }
             }
@@ -3273,7 +3285,7 @@ impl<'a, 'w> Walker<'a, 'w> {
             Expr::Name(n) => self.emit_ref(n, at),
             Expr::Dict(d) => {
                 self.emit_watched(d, at);
-                for item in d.items.iter() {
+                for item in &d.items {
                     if let Some(key) = &item.key {
                         self.child(Frame::Step("dict:key"), key, at);
                     }
@@ -3364,14 +3376,14 @@ impl<'a, 'w> Walker<'a, 'w> {
                 }
             }
             Expr::FString(f) => {
-                for part in f.value.iter() {
+                for part in &f.value {
                     if let ast::FStringPartRef::FString(fs) = part {
                         self.interpolations(&fs.elements, "fstr", at);
                     }
                 }
             }
             Expr::TString(t) => {
-                for ts in t.value.iter() {
+                for ts in &t.value {
                     self.interpolations(&ts.elements, "tstr", at);
                 }
             }
@@ -3406,7 +3418,7 @@ impl<'a, 'w> Walker<'a, 'w> {
         }
     }
 
-    /// A format spec is a JoinedStr in CPython: nested fields step `fstr`. An f-string spec slot
+    /// A format spec is a `JoinedStr` in `CPython`: nested fields step `fstr`. An f-string spec slot
     /// is transparent; a t-string `Interpolation.format_spec` slot adds its own `tstr` step.
     fn interpolations(
         &mut self,
@@ -3666,6 +3678,7 @@ impl<'a, 'w> Walker<'a, 'w> {
     /// module values (round 9b, `follow`): a literal names the module, anything else may be any
     /// module. A store into `sys.modules[key]` replaces the module a literal key names (every
     /// read of it is unread), the file's own for `__name__`, any for another key.
+    #[expect(clippy::too_many_lines, reason = "one arm per kind of syntax node")]
     fn emit_computed_value(&mut self, expr: &'a Expr, at: At) {
         if !self.wants(Kind::Escapes) || at.flags & TYPE_ONLY != 0 {
             return;
@@ -3819,7 +3832,7 @@ impl<'a, 'w> Walker<'a, 'w> {
                             if !(attr.starts_with("__") && attr.ends_with("__"))
                                 || PLAIN_DUNDERS.contains(&attr) =>
                         {
-                            index -= 1
+                            index -= 1;
                         }
                         _ => break,
                     }
@@ -3930,7 +3943,7 @@ impl<'a, 'w> Walker<'a, 'w> {
         };
         let names = self.key_names.borrow().clone();
         for key in keys {
-            *self.key_names.borrow_mut() = names.clone();
+            self.key_names.borrow_mut().clone_from(&names);
             let row = self.keyed(format!("+{}:*", key.unwrap_or_default()));
             self.emit_value_row(at, pos, row);
         }
@@ -3980,8 +3993,11 @@ impl<'a, 'w> Walker<'a, 'w> {
             Some(values) => self.display_keys(values, scope),
             None => Vec::new(),
         };
-        for keyword in call.arguments.keywords.iter() {
-            let name = keyword.arg.as_ref().map(|arg| arg.as_str());
+        for keyword in &call.arguments.keywords {
+            let name = keyword
+                .arg
+                .as_ref()
+                .map(ruff_python_ast::Identifier::as_str);
             if !matches!(name, Some("values" | "clear")) {
                 keys.push(name.map(str::to_string));
             }
@@ -4075,7 +4091,7 @@ impl<'a, 'w> Walker<'a, 'w> {
     /// the builtin it names (`builtin_rows`); of shared import machinery, every first-party name.
     fn patch_target(&self, text: &str, at: At) -> Vec<String> {
         let target = match self.path.last() {
-            Some(Frame::Arg(call, 0)) | Some(Frame::Kw(call, Some("target"))) => {
+            Some(Frame::Arg(call, 0) | Frame::Kw(call, Some("target"))) => {
                 let callee = callee_text(call);
                 matches!(
                     callee.rsplit('.').next(),
@@ -4091,7 +4107,7 @@ impl<'a, 'w> Walker<'a, 'w> {
             return Vec::new();
         };
         match object_of_origin(owner) {
-            Some(Object::Builtins) => self.builtin_rows(name, at),
+            Some(Object::Builtins) => Self::builtin_rows(name, at),
             Some(Object::Machinery) => vec!["^hooks".to_string(), "+:*".to_string()],
             // `sys.modules` by a string is `emit_computed_value`'s; the hooks are `named` above.
             Some(Object::Sys) | None => Vec::new(),
@@ -4183,6 +4199,10 @@ impl<'a, 'w> Walker<'a, 'w> {
     /// `sys`, a change of an import-system attribute (the hooks, `modules`, an unknown name) or a
     /// handoff is; of `builtins`, a change of a name is that builtin's (`builtin_rows`), and a
     /// handoff or an unknown name is every builtin and every first-party name.
+    #[expect(
+        clippy::match_same_arms,
+        reason = "the arms go one object at a time, in the order the doc comment names them"
+    )]
     fn object_rows(&self, object: Object, used: Use<'a>, at: At) -> Vec<String> {
         let any = || vec!["^hooks".to_string(), "+:*".to_string()];
         // Limit 9's round 9b sentence, widened to `sys` and `builtins` (round 11, droppable, the
@@ -4213,7 +4233,7 @@ impl<'a, 'w> Walker<'a, 'w> {
                 Vec::new()
             }
             (Object::Sys, _) => any(),
-            (Object::Builtins, Use::Changed(Some(name))) => self.builtin_rows(name, at),
+            (Object::Builtins, Use::Changed(Some(name))) => Self::builtin_rows(name, at),
             (Object::Builtins, _) => {
                 let mut rows = any();
                 rows.push("^builtin:*".to_string());
@@ -4226,7 +4246,7 @@ impl<'a, 'w> Walker<'a, 'w> {
     /// the link bases on the original (`staticmethod`, `classmethod`, `property`, a builtin
     /// default); every first-party name too for one the walker's own proofs trust
     /// (`TRUSTED_BUILTINS`) or a dunder, and the import system's rows for `__import__`.
-    fn builtin_rows(&self, name: &str, _at: At) -> Vec<String> {
+    fn builtin_rows(name: &str, _at: At) -> Vec<String> {
         let mut rows = vec![format!("^builtin:{name}")];
         if name == "__import__" {
             rows.push("^hooks".to_string());
@@ -4373,6 +4393,16 @@ impl<'a, 'w> Walker<'a, 'w> {
     /// package's search locations: `M.__path__`, `S.submodule_search_locations`, `None`, or a
     /// name bound only to those or a conditional of them, with no `*` or `**` argument.
     fn path_finder_lookup(&self, call: &'a ast::ExprCall, scope: i64) -> bool {
+        fn search(expr: &Expr) -> bool {
+            match expr {
+                Expr::Attribute(a) => {
+                    matches!(a.attr.as_str(), "__path__" | "submodule_search_locations")
+                }
+                Expr::NoneLiteral(_) => true,
+                Expr::If(c) => search(&c.body) && search(&c.orelse),
+                _ => false,
+            }
+        }
         if has_star_arguments(call) || !call.arguments.keywords.is_empty() {
             return false;
         }
@@ -4414,16 +4444,6 @@ impl<'a, 'w> Walker<'a, 'w> {
             }),
             _ => false,
         };
-        fn search(expr: &Expr) -> bool {
-            match expr {
-                Expr::Attribute(a) => {
-                    matches!(a.attr.as_str(), "__path__" | "submodule_search_locations")
-                }
-                Expr::NoneLiteral(_) => true,
-                Expr::If(c) => search(&c.body) && search(&c.orelse),
-                _ => false,
-            }
-        }
         let places = match locations {
             Expr::Name(n) => {
                 let values = bindings(n.id.as_str());
@@ -4459,6 +4479,10 @@ impl<'a, 'w> Walker<'a, 'w> {
     ///   a member of machinery (`MODULE_MUTATORS`, `MACHINERY_CHANGERS`);
     /// - handed: anything else (an argument, an element, a returned or yielded value, `vars`,
     ///   `getattr` with a computed name).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one ordered pass whose steps share local state; a split is a redesign"
+    )]
     fn protected_use(&self, protected: Protected<'a>, expr: &'a Expr, at: At) -> Use<'a> {
         let n = self.stack.len();
         let parent = n.checked_sub(2).map(|i| self.stack[i].0);
@@ -4604,9 +4628,11 @@ impl<'a, 'w> Walker<'a, 'w> {
             return false;
         }
         match self.path.last() {
-            Some(Frame::Terminal("expr" | "if-test" | "while-test" | "assert" | "for-iter"))
-            | Some(Frame::Step("ifexp:test" | "comp:if" | "comp:iter"))
-            | Some(Frame::Op("unary:", "not")) => true,
+            Some(
+                Frame::Terminal("expr" | "if-test" | "while-test" | "assert" | "for-iter")
+                | Frame::Step("ifexp:test" | "comp:if" | "comp:iter")
+                | Frame::Op("unary:", "not"),
+            ) => true,
             Some(Frame::Operand("cmp:", _, Expr::Compare(compare))) => {
                 compare.ops.iter().all(|op| {
                     matches!(
@@ -4638,6 +4664,10 @@ impl<'a, 'w> Walker<'a, 'w> {
     ///    (round 11, family 5). A loop in a class body is no read.
     ///
     /// None when the call is no read; `Some(None)` for a target local to its scope.
+    #[expect(
+        clippy::option_option,
+        reason = "None is no read and `Some(None)` a local target, as the doc comment says"
+    )]
     fn iter_modules_read(
         &self,
         path: &'a Expr,
@@ -4811,11 +4841,11 @@ impl<'a, 'w> Walker<'a, 'w> {
     /// (`literal_text`) and each keyword's name; None for any other key or argument.
     fn dict_keys(&self, call: &ast::ExprCall, scope: i64) -> Vec<Option<String>> {
         let mut keys = Vec::new();
-        for argument in call.arguments.args.iter() {
+        for argument in &call.arguments.args {
             keys.extend(self.display_keys(argument, scope));
         }
-        for keyword in call.arguments.keywords.iter() {
-            keys.push(keyword.arg.as_ref().map(|name| name.to_string()));
+        for keyword in &call.arguments.keywords {
+            keys.push(keyword.arg.as_ref().map(ToString::to_string));
         }
         keys
     }
@@ -4846,7 +4876,7 @@ impl<'a, 'w> Walker<'a, 'w> {
         };
         let names = self.key_names.borrow().clone();
         for key in keys {
-            *self.key_names.borrow_mut() = names.clone();
+            self.key_names.borrow_mut().clone_from(&names);
             let row = self.keyed(format!("+{}:*", key.unwrap_or_default()));
             self.emit_value_row(at, pos, row);
         }
@@ -5079,6 +5109,10 @@ impl<'a, 'w> Walker<'a, 'w> {
     }
 
     /// `follow` from the expression at `index` of `stack` (a call that gives the module).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one ordered pass whose steps share local state; a split is a redesign"
+    )]
     fn follow_at(&mut self, tracked: Tracked, at: At, pos: (i64, i64), mut index: usize) {
         let mut member = tracked.member.clone();
         let mut method: Option<&'a str> = None;
@@ -5102,7 +5136,9 @@ impl<'a, 'w> Walker<'a, 'w> {
                         }
                     }
                 }
-                Expr::Subscript(s) if std::ptr::eq(&*s.value, child) && s.ctx.is_load() => {
+                Expr::Subscript(s)
+                    if std::ptr::eq(&raw const *s.value, child) && s.ctx.is_load() =>
+                {
                     method = None;
                     match (&member, &*s.slice) {
                         (Member::Namespace, Expr::StringLiteral(key)) => {
@@ -5460,7 +5496,10 @@ impl<'a, 'w> Walker<'a, 'w> {
             Some((head, rest)) => (head, Some(rest)),
             None => (text.as_str(), None),
         };
-        match (self.bound.get(head).and_then(|b| b.origin()), rest) {
+        match (
+            self.bound.get(head).and_then(super::defs::Binding::origin),
+            rest,
+        ) {
             (Some(base), Some(rest)) => format!("{base}.{rest}"),
             (Some(base), None) => base,
             (None, _) => text.clone(),
@@ -5816,7 +5855,7 @@ impl<'a, 'w> Walker<'a, 'w> {
                 let origin = self
                     .bound
                     .get(id)
-                    .and_then(|b| b.origin())
+                    .and_then(super::defs::Binding::origin)
                     .unwrap_or_default();
                 self.push_computed(at, pos, "use", origin);
                 self.emit_everything(pos);
@@ -5878,9 +5917,8 @@ impl<'a, 'w> Walker<'a, 'w> {
                 let id = name.id.as_str();
                 match self.bound.get(id) {
                     Some(binding) if !binding.member.is_empty() => binding.member,
-                    Some(_) => return None,
                     None if self.resolve(id).as_deref() == Some("builtins.__import__") => id,
-                    None => return None,
+                    _ => return None,
                 }
             }
             _ => return None,
@@ -5930,10 +5968,12 @@ impl<'a, 'w> Walker<'a, 'w> {
         let n = path.len();
         let frame = |back: usize| n.checked_sub(back).map(|i| path[i]);
         match frame(1) {
-            Some(Frame::Operand("cmp:", "in" | "notin", _)) => true,
-            Some(Frame::Terminal("if-test" | "while-test" | "assert" | "for-iter")) => true,
-            Some(Frame::Step("comp:iter" | "comp:if" | "ifexp:test")) => true,
-            Some(Frame::Op("unary:", "not")) => true,
+            Some(
+                Frame::Operand("cmp:", "in" | "notin", _)
+                | Frame::Terminal("if-test" | "while-test" | "assert" | "for-iter")
+                | Frame::Step("comp:iter" | "comp:if" | "ifexp:test")
+                | Frame::Op("unary:", "not"),
+            ) => true,
             Some(Frame::Arg(call, 0)) => {
                 call.arguments.args.len() == 1
                     && call.arguments.keywords.is_empty()
@@ -6322,7 +6362,7 @@ impl<'a, 'w> Walker<'a, 'w> {
         if !self.wants(Kind::Watched) || self.config.watch_keys.is_empty() {
             return;
         }
-        for item in dict.items.iter() {
+        for item in &dict.items {
             let Some(Expr::StringLiteral(key)) = &item.key else {
                 continue;
             };
@@ -6375,7 +6415,7 @@ fn dotted_name(expr: &Expr) -> Option<String> {
 }
 
 /// The attribute a parent frame reads of the value: `.name`, or `getattr(value, "name")`.
-fn attribute_of<'f>(frame: Frame<'f>) -> Option<&'f str> {
+fn attribute_of(frame: Frame<'_>) -> Option<&str> {
     match frame {
         Frame::Attr(attribute) => Some(attribute),
         Frame::Arg(call, 0) => getattr_literal(call),
@@ -6497,11 +6537,11 @@ fn has_star_arguments(call: &ast::ExprCall) -> bool {
 /// field is in it.
 fn fstring_text(fstring: &ast::ExprFString) -> Option<String> {
     let mut text = String::new();
-    for part in fstring.value.iter() {
+    for part in &fstring.value {
         match part {
             ast::FStringPartRef::Literal(literal) => text.push_str(&literal.value),
             ast::FStringPartRef::FString(fs) => {
-                for element in fs.elements.iter() {
+                for element in &fs.elements {
                     let InterpolatedStringElement::Literal(literal) = element else {
                         return None;
                     };
@@ -6557,7 +6597,7 @@ fn declared_global(body: &[Stmt]) -> HashSet<&str> {
     while let Some(suite) = stack.pop() {
         for stmt in suite {
             if let Stmt::Global(g) = stmt {
-                out.extend(g.names.iter().map(|n| n.as_str()));
+                out.extend(g.names.iter().map(ruff_python_ast::Identifier::as_str));
             }
             stack.extend(nested_bodies(stmt));
         }
@@ -6572,7 +6612,7 @@ fn declared_nonlocal(body: &[Stmt]) -> HashSet<&str> {
     while let Some(suite) = stack.pop() {
         for stmt in suite {
             if let Stmt::Nonlocal(n) = stmt {
-                out.extend(n.names.iter().map(|n| n.as_str()));
+                out.extend(n.names.iter().map(ruff_python_ast::Identifier::as_str));
             }
             stack.extend(nested_bodies(stmt));
         }
@@ -6711,8 +6751,9 @@ fn count_bindings(
 /// annotation, bases and class keywords, a lambda's defaults, a comprehension's first iterable
 /// and, for a walrus, the rest of it), `except ... as`, capture patterns (`as`, `*rest`,
 /// `**rest`), imports, `def`, `class` and `type`. A simple annotated name binds even with no
-/// value, as CPython's symbol table counts it. `global` and `nonlocal` bind nothing: they say
+/// value, as `CPython`'s symbol table counts it. `global` and `nonlocal` bind nothing: they say
 /// which scope the other forms bind in (`declared_global`).
+#[expect(clippy::too_many_lines, reason = "one arm per kind of syntax node")]
 fn statement_bindings<'a>(stmt: &'a Stmt, out: &mut Vec<&'a str>) {
     let mut names = BoundNames {
         out: Vec::new(),
@@ -6795,7 +6836,10 @@ fn statement_bindings<'a>(stmt: &'a Stmt, out: &mut Vec<&'a str>) {
         Stmt::Import(i) => {
             for alias in &i.names {
                 let name = alias.name.as_str();
-                let bound = alias.asname.as_ref().map(|a| a.as_str());
+                let bound = alias
+                    .asname
+                    .as_ref()
+                    .map(ruff_python_ast::Identifier::as_str);
                 names
                     .out
                     .push(bound.unwrap_or(name.split('.').next().unwrap_or(name)));
@@ -6901,7 +6945,7 @@ impl<'a> Visitor<'a> for BoundNames<'a> {
 impl<'a> BoundNames<'a> {
     /// The defaults and annotations of a parameter list, which the enclosing scope evaluates.
     fn parameters(&mut self, parameters: &'a ast::Parameters) {
-        for parameter in parameters.iter() {
+        for parameter in parameters {
             if let Some(default) = parameter.default() {
                 self.visit_expr(default);
             }
@@ -7064,7 +7108,7 @@ impl<'a> Visitor<'a> for ItemUses<'_> {
                     && matches!(&*attribute.value, Expr::Name(n) if n.id.as_str() == self.name) => {
             }
             Expr::Name(name) if name.id.as_str() == self.name && name.ctx == ExprContext::Load => {
-                self.other = true
+                self.other = true;
             }
             _ => visitor::walk_expr(self, expr),
         }

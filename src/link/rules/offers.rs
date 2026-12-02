@@ -1,7 +1,7 @@
 //! The exact offer of an edge: an export that hands the edge's origin object to the edge's source
 //! under a public name. A rule with `offered` words each row with the first one and keeps its rows
 //! by it, so a rule can tell a use that bypasses an export of the very same object
-//! (`facade-bypass` in the PostHog preset) from a use that no export covers.
+//! (`facade-bypass` in the `PostHog` preset) from a use that no export covers.
 //!
 //! An export module hands out an origin when it binds it by a module-scope import or rebind to a
 //! name it hands out (`Link::hand_outs`), and the origin belongs to the export module's own

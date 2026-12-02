@@ -80,8 +80,7 @@ type Result<T> = std::result::Result<T, DbError>;
 fn today() -> i64 {
     let seconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+        .map_or(0, |d| d.as_secs());
     (seconds / 86_400) as i64
 }
 
@@ -559,8 +558,7 @@ impl FactDb {
 pub(crate) fn move_aside(path: &Path) {
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+        .map_or(0, |d| d.as_secs());
     for suffix in ["", "-wal", "-shm"] {
         let from = format!("{}{suffix}", path.display());
         let to = format!("{}.corrupt-{stamp}{suffix}", path.display());

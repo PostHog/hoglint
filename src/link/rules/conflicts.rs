@@ -71,7 +71,7 @@ impl Rules {
         let met = self
             .met
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut out: Vec<Conflict> = met.iter().cloned().collect();
         out.sort();
         out
@@ -82,7 +82,7 @@ impl Rules {
         let mut met = self
             .met
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         met.insert(conflict);
     }
 

@@ -17,6 +17,27 @@ unreachable_pub = "warn"
 unused_qualifications = "warn"
 
 [workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# A #[must_use] on nearly every getter is noise; callers already use what they get.
+must_use_candidate = "allow"
+# Owned arguments are part of the API: PyO3 entry points take their arguments by value.
+needless_pass_by_value = "allow"
+# Paired short names (`src` and `srcs`, `row` and `rows`) read best here.
+similar_names = "allow"
+# Internal crates: errors and panics are explained where they happen, not in a doc section.
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+# Module paths repeat the item's domain on purpose.
+module_name_repetitions = "allow"
+# Counts, offsets and ids stay far below the bounds of the integer types they move between.
+cast_possible_truncation = "allow"
+cast_sign_loss = "allow"
+cast_possible_wrap = "allow"
+cast_precision_loss = "allow"
+# FxHashMap and FxHashSet are the one map and set type here; a generic hasher buys nothing.
+implicit_hasher = "allow"
+# Paths compare with the exact suffixes of Python's import system, `.py` and `.pyi`.
+case_sensitive_file_extension_comparisons = "allow"
 dbg_macro = "warn"
 todo = "warn"
 unimplemented = "warn"

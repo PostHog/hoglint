@@ -44,13 +44,12 @@ impl Link {
         for (at, &id) in ids.iter().enumerate() {
             let kind = self.edges.kind_of(id);
             let module = self.module_of_edge(id);
-            let start = match first.get(&(kind, module)) {
-                Some(&start) => start,
-                None => {
-                    let start = self.ids_from(kind, module).first().copied().unwrap_or(id);
-                    first.insert((kind, module), start);
-                    start
-                }
+            let start = if let Some(&start) = first.get(&(kind, module)) {
+                start
+            } else {
+                let start = self.ids_from(kind, module).first().copied().unwrap_or(id);
+                first.insert((kind, module), start);
+                start
             };
             keyed.push((*rank.get(&kind)?, start, id, at as u32));
         }

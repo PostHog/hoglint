@@ -144,7 +144,7 @@ pub struct Assign {
     pub targets: Vec<V>,
     /// The `v` key; the extractor leaves it out when the value is null.
     pub value: Option<V>,
-    /// The `ann` key of an annotated assignment; Some(V::Null) when it encodes to null.
+    /// The `ann` key of an annotated assignment; `Some(V::Null)` when it encodes to null.
     pub ann: Option<V>,
 }
 
@@ -603,7 +603,7 @@ pub fn value(it: &mut Interner, json: &J) -> V {
             }
             V::Other
         }
-        _ => V::Other,
+        J::Array(_) => V::Other,
     }
 }
 
@@ -715,9 +715,13 @@ fn parse_line(line: &[u8], base: usize) -> Result<Parsed, DecodeError> {
 }
 
 fn rows(value: &J) -> &[J] {
-    value.as_array().map(Vec::as_slice).unwrap_or(&[])
+    value.as_array().map_or(&[], Vec::as_slice)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pass over the record format, field by field in format order"
+)]
 fn convert(it: &mut Interner, parsed: Parsed, line: Range<usize>) -> FileFacts {
     let imports = rows(&parsed.imports)
         .iter()

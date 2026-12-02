@@ -490,10 +490,10 @@ impl Core {
             };
         };
         let origin = self.origin(hit);
-        let symbol = if origin.s != EMPTY {
-            self.it.join_all(origin.s, &rest)
-        } else {
+        let symbol = if origin.s == EMPTY {
             self.it.from_segs(&rest)
+        } else {
+            self.it.join_all(origin.s, &rest)
         };
         let mut chain = self.chain(hit).to_vec();
         chain.push(Ent {

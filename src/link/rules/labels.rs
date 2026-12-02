@@ -177,11 +177,12 @@ impl Assign {
                     SetValue::Other(text, repr) => Candidate::Other(text.clone(), repr.clone()),
                 };
                 let candidate = match (fields[*field].kind, candidate) {
-                    (FieldKind::Set, Candidate::Text(text)) => Candidate::Items(vec![text]),
+                    (FieldKind::Set, Candidate::Text(text) | Candidate::Other(text, _)) => {
+                        Candidate::Items(vec![text])
+                    }
                     (FieldKind::Set, Candidate::Bool(flag)) => {
                         Candidate::Items(vec![Candidate::Bool(flag).text()])
                     }
-                    (FieldKind::Set, Candidate::Other(text, _)) => Candidate::Items(vec![text]),
                     (_, candidate) => candidate,
                 };
                 (*field, candidate, self.overrides)
@@ -449,7 +450,7 @@ fn namespace_paths(paths: &[&str], modules: &[&str]) -> (Vec<(String, String)>, 
             if names.contains(name) || clashes.contains(name) {
                 continue;
             }
-            let directory = directories[..root + end + 1].join("/");
+            let directory = directories[..=(root + end)].join("/");
             match found.get(name) {
                 Some(seen) if *seen != directory => {
                     found.remove(name);
@@ -651,14 +652,11 @@ impl Labels {
             let (provided, on_symbol) = (field.provided, field.on_symbol);
             let label = if provided {
                 None
+            } else if let Ok(label) = self.resolve(at, candidates) {
+                label
             } else {
-                match self.resolve(at, candidates) {
-                    Ok(label) => label,
-                    Err(()) => {
-                        self.conflicts.push((module_at, Some(at)));
-                        None
-                    }
-                }
+                self.conflicts.push((module_at, Some(at)));
+                None
             };
             // A module assignment that sets a symbol field labels no symbol, but its
             // conflicts are config errors all the same.
@@ -697,7 +695,7 @@ impl Labels {
             for (candidate, _) in candidates {
                 match candidate {
                     Candidate::Items(found) => {
-                        items.extend(found.iter().map(|item| item.as_str().into()))
+                        items.extend(found.iter().map(|item| item.as_str().into()));
                     }
                     other => items.push(other.text().into()),
                 }

@@ -36,6 +36,7 @@
   Local builds use `--compatibility linux` (D32, "Local builds").
 - The toolchain is pinned by `rust-toolchain.toml`.
   Older cargo versions are too old for the ruff crates Hoglint uses.
+- Rust lints are one `[workspace.lints]` table for both crates (Dec 2): clippy `pedantic` with a few named allows, plus restriction lints; a lint exception in code is an `#[expect]` with a `reason`.
 
 ## Why
 

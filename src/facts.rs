@@ -130,7 +130,7 @@ pub struct Def {
 /// A module-scope or class-scope assignment.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Assign {
-    /// AnnAssign only; present even when it encodes to null.
+    /// `AnnAssign` only; present even when it encodes to null.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ann: Option<Value>,
     pub c: i64,
@@ -278,10 +278,18 @@ pub struct FileRecord {
     pub facts: Facts,
 }
 
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's `skip_serializing_if` passes a reference"
+)]
 fn is_zero(value: &u32) -> bool {
     *value == 0
 }
 
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's `skip_serializing_if` passes a reference"
+)]
 fn is_false(value: &bool) -> bool {
     !*value
 }

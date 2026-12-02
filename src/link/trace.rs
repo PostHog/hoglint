@@ -545,7 +545,7 @@ fn bindings<'a>(
         for name in names {
             entry(parts, it, it.s(name)).assign(row);
         }
-        if matches!(row.value, Some(V::Str(..)) | Some(V::Dict(..))) {
+        if matches!(row.value, Some(V::Str(..) | V::Dict(..))) {
             entry(parts, it, LAZY).assign(row);
         }
     }

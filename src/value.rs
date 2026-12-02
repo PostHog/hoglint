@@ -75,6 +75,10 @@ pub struct Attr {
 pub struct Keyword(pub Option<String>, pub Value);
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[expect(
+    clippy::struct_field_names,
+    reason = "the field names are the keys of the fact JSON"
+)]
 pub struct Call {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub args: Vec<Value>,
@@ -116,6 +120,10 @@ pub struct Star {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[expect(
+    clippy::struct_field_names,
+    reason = "the field names are the keys of the fact JSON"
+)]
 pub struct Bin {
     pub bin: &'static str,
     pub l: Box<Value>,
@@ -226,7 +234,7 @@ pub(crate) fn boolop(op: BoolOp) -> &'static str {
     }
 }
 
-/// CPython `ast` class name of an expression.
+/// `CPython` `ast` class name of an expression.
 pub(crate) fn class_name(expr: &Expr) -> &'static str {
     match expr {
         Expr::BoolOp(_) => "BoolOp",
@@ -287,10 +295,10 @@ pub(crate) fn callee_text(call: &ast::ExprCall) -> String {
 }
 
 pub(crate) fn keyword_name(keyword: &ast::Keyword) -> Option<String> {
-    keyword.arg.as_ref().map(|a| a.to_string())
+    keyword.arg.as_ref().map(ToString::to_string)
 }
 
-/// True when a `\u` / `\U` escape in a non-raw str part names a surrogate. CPython keeps the
+/// True when a `\u` / `\U` escape in a non-raw str part names a surrogate. `CPython` keeps the
 /// lone surrogate in the value; ruff replaces it with U+FFFD.
 fn part_has_surrogate(part: &ast::StringLiteral, src: &str) -> bool {
     if !part.value.contains('\u{FFFD}') || part.flags.prefix().is_raw() {
@@ -324,7 +332,7 @@ fn part_has_surrogate(part: &ast::StringLiteral, src: &str) -> bool {
     false
 }
 
-/// A str constant as CPython sees it: the merged value and whether it holds a lone surrogate.
+/// A str constant as `CPython` sees it: the merged value and whether it holds a lone surrogate.
 pub(crate) struct StrValue {
     pub text: String,
     pub surrogate: bool,
@@ -401,6 +409,10 @@ pub(crate) struct Encoder {
 impl Encoder {
     /// SV: a constant, a chain, a list or tuple of names (`[post_save, post_delete]`), else the
     /// node's class.
+    #[expect(
+        clippy::unused_self,
+        reason = "one of the encoder's methods: its callers hold an encoder"
+    )]
     pub(crate) fn shallow(&self, expr: &Expr, src: &str) -> Value {
         match expr {
             Expr::StringLiteral(s) => return StrValue::of(s, src).constant(),
@@ -579,6 +591,7 @@ impl Encoder {
         Box::new(self.tree(expr, typed, depth, src))
     }
 
+    #[expect(clippy::too_many_lines, reason = "one arm per kind of syntax node")]
     fn tree(&mut self, expr: &Expr, typed: bool, depth: usize, src: &str) -> Value {
         self.count += 1;
         if depth > MAX_DEPTH {
@@ -620,7 +633,7 @@ impl Encoder {
                     args.push(self.tree(arg, declares && at > 0, d, src));
                 }
                 let mut kw = Vec::new();
-                for k in call.arguments.keywords.iter() {
+                for k in &call.arguments.keywords {
                     let name = keyword_name(k);
                     let typed = declares && name.as_deref() == Some("bound");
                     kw.push(Keyword(name, self.tree(&k.value, typed, d, src)));
@@ -647,7 +660,7 @@ impl Encoder {
             }),
             Expr::Dict(dict) => {
                 let mut items = Vec::new();
-                for item in dict.items.iter() {
+                for item in &dict.items {
                     let key = item.key.as_ref().map(|k| self.tree(k, false, d, src));
                     items.push((key, self.tree(&item.value, false, d, src)));
                 }

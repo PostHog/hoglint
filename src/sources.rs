@@ -1,8 +1,9 @@
 //! The source sets `engine-sources.txt` defines, and their ids, as that file's header specifies.
-//! build.rs includes this file to make FACTS_ID and NATIVE_ID; hoglint/ledger/envelope.py
+//! build.rs includes this file to make `FACTS_ID` and `NATIVE_ID`; hoglint/ledger/envelope.py
 //! computes the same ids in Python. Pure: callers list the files and read their bytes.
 
 use sha2::{Digest, Sha256};
+use std::fmt::Write as _;
 
 pub(crate) const SECTIONS: [&str; 3] = ["facts", "native", "engine"];
 pub(crate) const FACTS: usize = 0;
@@ -149,11 +150,17 @@ impl SourceList {
             hasher.update(bytes);
             hasher.update([0]);
         }
-        hasher.finalize()[..DIGEST_BYTES]
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect()
+        hex(&hasher.finalize()[..DIGEST_BYTES])
     }
+}
+
+/// `bytes` as lowercase hex, two digits each.
+fn hex(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
 }
 
 #[cfg(test)]
@@ -162,7 +169,7 @@ mod tests {
 
     const LIST: &str = "[facts]\nsrc/**/*.rs\n!src/link/**\nCargo.toml\nCargo.lock\n\n[native]\nsrc/link/**\nbinding/**\n\n[engine]\nprotocol 1\nhoglint/**/*.py\n";
 
-    /// The files and input spellings of hoglint's tests/rules/test_attribution.py.
+    /// The files and input spellings of hoglint's `tests/rules/test_attribution.py`.
     const FILES: [(&str, &str); 11] = [
         ("engine-sources.txt", LIST),
         ("Cargo.toml", "[package]"),
@@ -178,10 +185,7 @@ mod tests {
     ];
 
     fn spelled(input: &[u8]) -> String {
-        Sha256::digest(input)[..DIGEST_BYTES]
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect()
+        hex(&Sha256::digest(input)[..DIGEST_BYTES])
     }
 
     fn id(section: usize) -> String {

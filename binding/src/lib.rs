@@ -1,4 +1,4 @@
-//! hoglint_native: the Python binding of the native link. A thin shell: it converts arguments,
+//! `hoglint_native`: the Python binding of the native link. A thin shell: it converts arguments,
 //! releases the GIL for the heavy calls and hands out compact results. All semantics live in
 //! `hoglint_facts::link`.
 //!
@@ -47,7 +47,7 @@ pub(crate) fn ids_from(raw: &[u8]) -> PyResult<Vec<u32>> {
 
 /// The use reading's inventory of one module's source (`hoglint_facts::inventory`): each
 /// module-level or class-body binding identity as (the class's dotted name, empty for the module;
-/// the name); None when the source does not parse. For the test against CPython's `symtable`.
+/// the name); None when the source does not parse. For the test against `CPython`'s `symtable`.
 #[pyfunction]
 fn inventory(source: &[u8]) -> Option<Vec<(String, String)>> {
     hoglint_facts::inventory(source)

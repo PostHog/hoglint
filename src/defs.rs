@@ -197,21 +197,30 @@ impl<'a> Collector<'a, '_> {
                 for alias in &i.names {
                     let name = alias.name.as_str();
                     let head = name.split('.').next().unwrap_or("");
-                    let bound = alias.asname.as_ref().map(|a| a.as_str()).unwrap_or(head);
+                    let bound = alias
+                        .asname
+                        .as_ref()
+                        .map_or(head, ruff_python_ast::Identifier::as_str);
                     let first_party = self.config.is_first_party(name);
                     let module = if alias.asname.is_some() { name } else { head };
                     self.bind(bound, false, first_party, (module, ""));
                 }
             }
             Stmt::ImportFrom(i) => {
-                let module = i.module.as_ref().map(|m| m.as_str()).unwrap_or("");
+                let module = i
+                    .module
+                    .as_ref()
+                    .map_or("", ruff_python_ast::Identifier::as_str);
                 let first_party = i.level > 0 || self.config.is_first_party(module);
                 for alias in &i.names {
                     let name = alias.name.as_str();
                     if name == "*" {
                         continue;
                     }
-                    let bound = alias.asname.as_ref().map(|a| a.as_str()).unwrap_or(name);
+                    let bound = alias
+                        .asname
+                        .as_ref()
+                        .map_or(name, ruff_python_ast::Identifier::as_str);
                     let class_like = name.starts_with(|c: char| c.is_ascii_uppercase());
                     let module = if i.level > 0 { "" } else { module };
                     self.bind(bound, class_like, first_party, (module, name));
@@ -282,7 +291,7 @@ impl<'a> DefTable<'a> {
             .iter()
             .map(|(node, owner, (l, c))| DefEntry {
                 node: *node,
-                parent: owner.map(|o| index[&o] as i64).unwrap_or(-1),
+                parent: owner.map_or(-1, |o| index[&o] as i64),
                 l: *l,
                 c: *c,
                 e: lines.line(node.end()),

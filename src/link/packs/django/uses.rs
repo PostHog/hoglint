@@ -5,7 +5,7 @@
 //! a model, gives each its Django shape, and follows the locals a use flows into (`qs =
 //! M.objects.filter(); qs.update()`), which only the file's `derived` rows show. A file whose
 //! uses the shape code cannot read fails whole: it adds no refinement, and the caller words its
-//! failure (hoglint/packs/django/native_uses.py).
+//! failure (`hoglint/packs/django/native_uses.py`).
 
 use super::shapes::{Shape, Unreadable, UsePosition, Vocabulary};
 use crate::link::Link;

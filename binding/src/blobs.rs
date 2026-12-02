@@ -31,6 +31,7 @@ use serde_json::value::RawValue;
 use sha1::{Digest, Sha1};
 use sha2::Sha256;
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -114,7 +115,11 @@ fn git_blob_id(bytes: &[u8], like: &str) -> String {
             .finalize()
             .to_vec()
     };
-    digest.iter().map(|b| format!("{b:02x}")).collect()
+    let mut out = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
 }
 
 static WARNED: AtomicBool = AtomicBool::new(false);
@@ -194,7 +199,7 @@ fn cat_blobs(repo: &Path, oids: &[&str]) -> Result<Vec<Option<Vec<u8>>>, String>
         .spawn()
         .map_err(|e| format!("git cat-file: {e}"))?;
     let mut stdin = child.stdin.take().expect("piped stdin");
-    let request: String = oids.iter().map(|oid| format!("{oid}\n")).collect();
+    let request: String = oids.iter().flat_map(|oid| [*oid, "\n"]).collect();
     let writer = std::thread::spawn(move || stdin.write_all(request.as_bytes()));
     let mut reader = BufReader::new(child.stdout.take().expect("piped stdout"));
     let mut out = Vec::with_capacity(oids.len());
@@ -572,13 +577,12 @@ impl StoredRecords {
                 return use_text(json);
             }
         }
-        let json = match self.read(stored, 0..stored.json_len) {
-            Some(json) => json,
-            None => {
-                let json = extract_again(&self.again, stored)?;
-                self.repair(stored, &json);
-                json.into_bytes()
-            }
+        let json = if let Some(json) = self.read(stored, 0..stored.json_len) {
+            json
+        } else {
+            let json = extract_again(&self.again, stored)?;
+            self.repair(stored, &json);
+            json.into_bytes()
         };
         let found = use_text(&json);
         *self.last.lock().map_err(|e| e.to_string())? = Some((file, json));

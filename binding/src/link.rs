@@ -237,7 +237,7 @@ impl Link {
         self.inner.scopes.iter().map(|s| s.file).collect()
     }
 
-    /// Analyzed files in scope order: (file id, module, is_package, path context bits).
+    /// Analyzed files in scope order: (file id, module, `is_package`, path context bits).
     fn scopes(&self) -> Vec<(u32, String, bool, u8)> {
         let it = &self.inner.core.it;
         self.inner
@@ -318,7 +318,7 @@ impl Link {
         Ok(self.inner.core.facts.has_rows(file, key))
     }
 
-    /// A module's table, or None when the module does not exist: (is_package, names in
+    /// A module's table, or None when the module does not exist: (`is_package`, names in
     /// binding order as (name, binding), star import sources, lazy map in order). A binding is
     /// the `Binding` tuple of hoglint/core/symbols.py: ("class"|"def", def index, ""|"stub"), ("variable",),
     /// ("module", dotted), ("from", source, name) or ("alias", chain).
@@ -542,7 +542,7 @@ impl Link {
     }
 
     /// Judges the `django.uses@1` refinements of the analyzed files `files` (file ids, in the
-    /// producer's order) onto `models` in the link (hoglint/packs/django/native_uses.py), with no
+    /// producer's order) onto `models` in the link (`hoglint/packs/django/native_uses.py`), with no
     /// Python object per use, reading the shape code's names from `vocabulary` (the tables of
     /// hoglint/packs/django/shapes.py by name). Nothing is applied: `refine_staged` applies them.
     fn django_uses(
@@ -643,7 +643,7 @@ impl Link {
     }
 
     /// The inherit (`owner_attr` "class") or decorate ("decorated") facts of every edge, core
-    /// and pack, for SymbolFacts: [(owner symbol, surface, names, frozen, called, resolved,
+    /// and pack, for `SymbolFacts`: [(owner symbol, surface, names, frozen, called, resolved,
     /// classes)] in
     /// graph order.
     fn class_facts(&mut self, kind: &str, owner_attr: &str) -> Vec<ClassFact> {
@@ -859,8 +859,8 @@ fn strings(spec: &serde_json::Value, key: &str) -> Vec<String> {
 
 /// Links a snapshot given as blobs: (path, blob oid, read from the working tree) in discovery
 /// order, then third-party files as (record path, file). Facts come from the fact database `db`
-/// (a SQLite file, one per facts id) or are extracted in process. `extract` is the extractor's options as JSON: first_party,
-/// kinds, watch_callees, watch_prefixes, watch_keys, watch_hooks, lite_kinds. Returns the link and (cache
+/// (a SQLite file, one per facts id) or are extracted in process. `extract` is the extractor's options as JSON: `first_party`,
+/// kinds, `watch_callees`, `watch_prefixes`, `watch_keys`, `watch_hooks`, `lite_kinds`. Returns the link and (cache
 /// hits, files extracted).
 #[pyfunction]
 #[pyo3(signature = (repo, blobs, external, extract, config, db=None, threads=0))]

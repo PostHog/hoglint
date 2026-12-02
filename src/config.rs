@@ -168,6 +168,7 @@ impl ExtractConfig {
         }
     }
 
+    #[must_use]
     pub fn watching(
         mut self,
         callees: Vec<String>,
@@ -180,16 +181,19 @@ impl ExtractConfig {
         self
     }
 
+    #[must_use]
     pub fn watching_hooks(mut self, names: Vec<String>) -> Self {
         self.watch_hooks = sorted_unique(names);
         self
     }
 
+    #[must_use]
     pub fn watching_aliased(mut self, names: Vec<String>) -> Self {
         self.watch_aliased = sorted_unique(names);
         self
     }
 
+    #[must_use]
     pub fn watching_mentions(mut self, names: Vec<String>) -> Self {
         self.watch_mentions = sorted_unique(names);
         self
@@ -205,6 +209,7 @@ impl ExtractConfig {
         self.watch_hooks.iter().any(|hook| hook == name)
     }
 
+    #[must_use]
     pub fn with_kinds(mut self, kinds: Kinds) -> Self {
         self.kinds = kinds;
         self

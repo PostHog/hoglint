@@ -1,4 +1,4 @@
-//! Source text as CPython reads it, line positions, and the parser entry point.
+//! Source text as `CPython` reads it, line positions, and the parser entry point.
 
 use crate::facts::Status;
 use ruff_python_ast::{Mod, PythonVersion};
@@ -6,7 +6,7 @@ use ruff_python_parser::{Mode, ParseOptions, Parsed};
 use ruff_text_size::TextSize;
 use std::borrow::Cow;
 
-/// The oracle is CPython 3.14 `ast`: syntax that ruff gates on a newer version (lazy imports,
+/// The oracle is `CPython` 3.14 `ast`: syntax that ruff gates on a newer version (lazy imports,
 /// unpacking in comprehensions) is a syntax error here too.
 pub(crate) fn parse_py314(text: &str, mode: Mode) -> Parsed<Mod> {
     ruff_python_parser::parse_unchecked(
@@ -15,7 +15,7 @@ pub(crate) fn parse_py314(text: &str, mode: Mode) -> Parsed<Mod> {
     )
 }
 
-/// UTF-8 text without a BOM and with `\n` line breaks, or the status of a file CPython rejects.
+/// UTF-8 text without a BOM and with `\n` line breaks, or the status of a file `CPython` rejects.
 pub(crate) fn source_text(raw: &[u8]) -> Result<Cow<'_, str>, Status> {
     let Ok(text) = std::str::from_utf8(raw) else {
         return Err(Status::DecodeError);
@@ -51,7 +51,7 @@ impl LineIndex {
     pub(crate) fn pos(&self, offset: TextSize) -> (i64, i64) {
         let off = offset.to_u32();
         let line = self.starts.partition_point(|&s| s <= off) - 1;
-        (line as i64 + 1, (off - self.starts[line]) as i64)
+        (line as i64 + 1, i64::from(off - self.starts[line]))
     }
 
     pub(crate) fn line(&self, offset: TextSize) -> i64 {
