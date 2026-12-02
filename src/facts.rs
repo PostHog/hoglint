@@ -240,6 +240,9 @@ pub struct TextKey {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Facts {
     pub assigns: Vec<Assign>,
+    /// Every name the module scope binds, by any form: one row per name (scope and header -1),
+    /// with how many bindings and the first one's position (`walker::module_bindings`).
+    pub binds: Vec<Count<TextKey>>,
     pub branches: Vec<Branch>,
     pub callees: Vec<Count<TextKey>>,
     pub calls: Vec<WatchedCall>,
@@ -309,6 +312,7 @@ impl Facts {
             }
         }
         clear(&mut self.assigns, kinds, Kind::Assigns);
+        clear(&mut self.binds, kinds, Kind::Binds);
         clear(&mut self.branches, kinds, Kind::Branches);
         clear(&mut self.callees, kinds, Kind::Callees);
         clear(&mut self.calls, kinds, Kind::Calls);
@@ -330,6 +334,7 @@ impl Facts {
     /// Puts every list in record order. Defs keep their scope-id order.
     pub fn sort(&mut self) {
         sort_rows(&mut self.assigns);
+        sort_rows(&mut self.binds);
         sort_rows(&mut self.branches);
         sort_rows(&mut self.callees);
         sort_rows(&mut self.calls);

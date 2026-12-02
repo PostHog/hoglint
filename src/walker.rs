@@ -6652,6 +6652,56 @@ impl<'a> ScopeNames<'a> {
     }
 }
 
+/// Every binding of a name in the module's scope, by name: how many, and the first binding
+/// statement's position (`binds` rows). It counts each binding form of the module's own
+/// statements and blocks (`statement_bindings`), and each binding that a function or class body
+/// anywhere makes of a name it declares `global`. A star import names no binding, so it is not
+/// counted.
+pub fn module_bindings(body: &[Stmt], lines: &LineIndex) -> Counts<TextKey> {
+    let mut out = Counts::new();
+    count_bindings(body, None, lines, &mut out);
+    out
+}
+
+/// `module_bindings` in one scope's body: every name it binds for the module itself (`global`
+/// None), else the names it binds that `global` holds. A function or class body inside it is a
+/// scope of its own, read for the names it declares `global`.
+fn count_bindings(
+    body: &[Stmt],
+    global: Option<&HashSet<&str>>,
+    lines: &LineIndex,
+    out: &mut Counts<TextKey>,
+) {
+    let mut stack = vec![body];
+    while let Some(suite) = stack.pop() {
+        for stmt in suite {
+            let mut names = Vec::new();
+            statement_bindings(stmt, &mut names);
+            let (l, c) = lines.pos(stmt.range().start());
+            for name in names {
+                if global.is_none_or(|global| global.contains(name)) {
+                    let key = TextKey {
+                        scope: -1,
+                        header: -1,
+                        text: name.to_string(),
+                    };
+                    count(out, key, l, c);
+                }
+            }
+            match stmt {
+                Stmt::FunctionDef(f) => {
+                    count_bindings(&f.body, Some(&declared_global(&f.body)), lines, out);
+                }
+                Stmt::ClassDef(c) => {
+                    count_bindings(&c.body, Some(&declared_global(&c.body)), lines, out);
+                }
+                _ => {}
+            }
+            stack.extend(nested_bodies(stmt));
+        }
+    }
+}
+
 /// Every name one statement binds in its own scope, by every form the language has, not
 /// counting the statements of its blocks or the bodies of a function or a class: the names its
 /// targets store or delete (an assignment, an annotated name, `for`, `with`, `del`), a walrus in

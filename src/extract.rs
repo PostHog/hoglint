@@ -11,7 +11,7 @@ use crate::loops::Sequences;
 use crate::self_attrs::self_attrs;
 use crate::source::{LineIndex, parse_py314, source_text};
 use crate::value::{Encoder, Keyword, MAX_HEADER_NODES, Value, keyword_name};
-use crate::walker::{Counts, TypedDictClass, Walk, Walker};
+use crate::walker::{Counts, TypedDictClass, Walk, Walker, module_bindings};
 use ruff_python_ast::{self as ast, Expr, Parameters};
 use ruff_python_parser::Mode;
 use std::collections::HashSet;
@@ -116,7 +116,12 @@ impl<'s, 'c> FileFacts<'s, 'c> {
         for declared in std::mem::take(&mut walk.typed_dicts) {
             Self::declare_typed_dict(declared, &mut def_rows, &mut walk.assigns);
         }
-        let mut facts = Self::facts_of(walk, def_rows, derived);
+        let binds = if kinds.has(Kind::Binds) {
+            counts(module_bindings(suite, &self.lines))
+        } else {
+            Vec::new()
+        };
+        let mut facts = Self::facts_of(walk, def_rows, derived, binds);
         facts.keep(kinds);
         facts.sort();
         facts
@@ -161,9 +166,15 @@ impl<'s, 'c> FileFacts<'s, 'c> {
         });
     }
 
-    fn facts_of(walk: Walk, defs: Vec<Def>, derived: Vec<Ref>) -> Facts {
+    fn facts_of(
+        walk: Walk,
+        defs: Vec<Def>,
+        derived: Vec<Ref>,
+        binds: Vec<Count<TextKey>>,
+    ) -> Facts {
         Facts {
             assigns: walk.assigns,
+            binds,
             branches: walk.branches,
             callees: counts(walk.callees),
             calls: walk.calls,

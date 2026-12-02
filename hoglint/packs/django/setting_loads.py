@@ -1,27 +1,29 @@
 """Loaders fed a setting by name: `import_string(settings.X)` and `import_module(settings.X)`.
 
 Such a call loads what the setting's value names, so the calling module depends on it, not only
-the settings module that spells the path. When the settings modules bind `X` once, at module
-level, to one string literal (annotated or not), the call is a `dotted-path` edge from the
-caller to what that literal names, with the setting's name in its `setting` attr. A loader
-imported under another name (`import_string as load`) is the loader. Any other setting cannot be
-told: one bound twice or more (two settings modules, a branch, an unpacking), bound to anything
-but one literal (a list, an `os.environ` read, a call), changed by `+=`, or bound by no settings
-module and not by Django's own defaults (`django.conf.global_settings`, when the run reads
-Django's sources). Its call is an unresolved `dotted-path` edge, so a rule that reads paths
-cannot pass the call by.
+the settings module that spells the path. When `X` has exactly one binding in the settings
+modules, at module level, and it is a plain or annotated assignment of one string literal, the
+call is a `dotted-path` edge from the caller to what that literal names, with the setting's name
+in its `setting` attr. A loader imported under another name (`import_string as load`) is the
+loader. Any other setting cannot be told: one bound twice or more, by any form (two settings
+modules, a branch, an unpacking, a `for` or `with` target, an import, a `def`, `del`, a store
+under `global` in a function), bound to anything but one literal (a list, an `os.environ` read,
+a call), changed by `+=`, or bound by no settings module and not by Django's own defaults
+(`django.conf.global_settings`, when the run reads Django's sources). Its call is an unresolved
+`dotted-path` edge, so a rule that reads paths cannot pass the call by.
 
 A written limit: a value set at run time (`override_settings`, a test's `settings` fixture, an
 environment-specific settings module the config does not name) is not followed. So is a setting
 read any other way than `settings.X` as the loader's first argument (`settings.X[0]`,
-`getattr(settings, name)`, a local the setting was assigned to).
+`getattr(settings, name)`, a local the setting was assigned to), and a name a star import brings
+in, which counts as no binding of the importing module.
 """
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Sequence
 
-from hoglint.core.records import bound_names
 from hoglint.core.sites import FileScope
 from hoglint.model import Edge, Resolution
 from hoglint.plugins import PackReader
@@ -36,9 +38,9 @@ MODULE = "module"
 
 
 class SettingValues:
-    """The one string literal each setting holds, read from the settings modules' module-level
-    assignments; None for a setting that holds anything else or is bound more than once. A
-    setting no settings module binds takes Django's default, when the run reads it."""
+    """The one string literal each setting holds; None for a setting that holds anything else or
+    has any binding besides that literal. A setting no settings module binds takes Django's
+    default, when the run reads it."""
 
     def __init__(self, reader: PackReader, settings_modules: Sequence[str]) -> None:
         self.values = self.read(reader, settings_modules)
@@ -46,21 +48,27 @@ class SettingValues:
 
     @staticmethod
     def read(reader: PackReader, modules: Sequence[str]) -> dict[str, str | None]:
-        values: dict[str, str | None] = {}
+        """Every name the modules bind at module level, with its literal when it is known: when
+        the name has exactly one binding in all the modules, by any form (the extractor's `binds`
+        rows count them all: an unpacking, `for`, `with`, `except`, a walrus, an import, `def`,
+        `class`, `del`, a capture, a store under `global` in a function), and that binding is a
+        plain or annotated assignment of one string literal."""
+        bindings: Counter[str] = Counter()
+        literals: dict[str, str] = {}
         for module in modules:
             record = reader.tables.record(module) or {}
+            for _, _, name, count, _, _ in record.get("binds", ()):
+                bindings[name] += count
             for row in record.get("assigns", ()):
-                if row["s"] != -1:
-                    continue
                 value = row.get("v")
                 literal = row.get("op") in ("=", ":") and isinstance(value, dict) and set(value) == {"s"}
+                if row["s"] != -1 or not literal:
+                    continue
                 for target in row["t"]:
-                    # A name an unpacking binds (`HANDLER, OTHER = choose()`) holds no literal.
-                    plain = isinstance(target, str)
-                    for name in bound_names([target]):
-                        known = plain and literal and name not in values
-                        values[name] = value["s"] if known else None
-        return values
+                    if isinstance(target, str) and "." not in target:
+                        literals[target] = value["s"]
+        names = bindings.keys() | literals.keys()
+        return {name: literals.get(name) if bindings[name] == 1 else None for name in names}
 
     def value(self, name: str) -> str | None:
         if name in self.values:

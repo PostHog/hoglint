@@ -267,3 +267,32 @@ def test_a_loader_fed_a_setting_is_an_edge_to_what_the_setting_holds(
     tree = {**BASE, "hoglint.toml": DJANGO_CONFIG, "proj/__init__.py": "", SETTINGS: settings, USE: text}
     out = dump_repo(tmp_path, tree, monkeypatch)
     assert sorted(read_setting_edges(out)) == sorted(expected)
+
+
+# Every other form that binds a name at module level, written for `{name}`. Bound to `HANDLER`
+# after its literal, the setting cannot be told; bound to another name, it is a clean neighbour.
+BINDING_FORMS = {
+    "a for target": "for {name} in choose():\n    pass\n",
+    "an async for target": "async def run():\n    global {name}\n    async for {name} in choose():\n        pass\n",
+    "a with target": 'with open("x") as {name}:\n    pass\n',
+    "an except target": "try:\n    pass\nexcept Exception as {name}:\n    pass\n",
+    "a walrus": "if ({name} := choose()):\n    pass\n",
+    "an import": "import os as {name}\n",
+    "a from-import": "from os import sep as {name}\n",
+    "a def": "def {name}():\n    pass\n",
+    "a class": "class {name}:\n    pass\n",
+    "a global from a function": 'def rebind():\n    global {name}\n    {name} = "core.relay.own"\n',
+    "a del": "del {name}\n",
+    "a match capture": "match choose():\n    case {name}:\n        pass\n",
+    "an augmented assignment": '{name} += ".x"\n',
+}
+
+
+@pytest.mark.parametrize(("form", "name"), [(form, name) for form in BINDING_FORMS for name in ("HANDLER", "OTHER")])
+def test_a_setting_bound_by_any_other_form_cannot_be_told(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, form: str, name: str
+) -> None:
+    settings = f'HANDLER = "{HANDLER}"\n' + BINDING_FORMS[form].format(name=name)
+    tree = {**BASE, "hoglint.toml": DJANGO_CONFIG, "proj/__init__.py": "", SETTINGS: settings, USE: LOAD_HANDLER}
+    out = dump_repo(tmp_path, tree, monkeypatch)
+    assert read_setting_edges(out) == (UNRESOLVED if name == "HANDLER" else RESOLVED)
