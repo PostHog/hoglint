@@ -23,6 +23,14 @@ default, because third-party files now carry `binds` facts. So `import_string(se
 such a setting is an edge to what the default names, not an unknown. The fact cache extracts
 third-party files again once.
 
+**A move no longer admits a new package cycle.** A package cycle row that the base did not report
+is now code growth, also when a move made it out of edges that existed before. Before, moving core
+code into a product could turn core edges into a cycle between two products, and `compare` passed it
+under "admitted moves (review)". It now fails under "code growth (fails)". Renaming a whole product
+that sits on a cycle the base already reported is still an admitted move. Only rules with the
+`cycle` primitive change; move admission of every other rule is as before. `compare` takes this from
+the engine that scans the base, so it applies once the base commit pins this version.
+
 ## 0.3.1
 
 **`[locks]` is gone; the locks are rules and ledger records.** A config that still has `[locks]`

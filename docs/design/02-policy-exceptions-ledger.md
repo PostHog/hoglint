@@ -125,6 +125,15 @@ A new caller sits in a touched file, so it fails.
 Ordinary move admission counts every edge a rule's kinds and contexts read, reported or not, so a product file moved into core is admitted for `core-internals` and listed under "admitted moves (review)".
 Counting only a rule's rows would restore lock D's answer, and would also stop admitting a file moved into another product, which D67 and the existing tests admit: a change to move admission for every rule, left to the owner.
 
+**A move never admits a package cycle that the base did not report** (owner, Dec 2; D151).
+The owner's words: "ok I decide for (c)": `no-new-package-cycles` never admits a cycle between two packages that had no reported edge at the base.
+- A rule with the `cycle` primitive counts as its couplings only the edges between two groups that one of its rows names as a pair. The rule's primitive decides this, not its name.
+  A new cycle row is an admitted move only when its witnesses, mapped back through the renames, were such edges at the base; otherwise `compare` lists it under "code growth (fails)".
+- A product renamed whole keeps its reported cycle, listed under "admitted moves (review)".
+  A module that carries edges of a reported cycle into another package is admitted the same way (the architect's reading of "the same pair after the rename mapping").
+- Every other rule keeps D135: its couplings are every edge its kinds and contexts read, reported or not.
+- `compare` reads couplings from the base engine's scans, so against a base that pins an engine this applies once the pin holds it.
+
 **Summary protocol 8** (D132).
 The summary drops the 0.3.0 lock rows and keeps the removal scan and the rules with `offered = true`.
 A reader reads protocols 6 and 7 too, with no removal scan.
