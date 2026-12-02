@@ -493,6 +493,17 @@ identity   = "facade-slot"
 ledger     = false
 """
 CONTRACTS = f"{SHOP}.facade.contracts"
+
+
+def slots_reported_by(rules: str) -> dict[str, str]:
+    """The preset with export-shape leaving its slots to `rules`: a policy key has one home in the
+    repo's own files, so the root config cannot patch it (D142)."""
+    preset = PRESET.read_text()
+    old = 'slots_reported_by = ["facade-signature"]'
+    assert preset.count(old) == 1
+    return {"tools/hoglint/presets/posthog.toml": preset.replace(old, f"slots_reported_by = {rules}")}
+
+
 CLEAN = {"export-shape": [], "facade-signature": []}
 DENIED_AT_ERRORS = {"export-shape": [[ORDER, ERRORS, "export-denied(model)"]], "facade-signature": []}
 ANY_AT_ERRORS = {"export-shape": [["typing.Any", ERRORS, "export-unknown"]], "facade-signature": []}
@@ -802,9 +813,8 @@ SLOT_OWNER_CASES: dict[str, tuple[dict[str, str], dict[str, list[list[str]]]]] =
     ),
     "an opaque payload only one of two named rules leaves out": (
         {
-            "hoglint.toml": ROOT_CONFIG
-            + UNNAMED_SIGNATURE_RULE
-            + '\n[rules.export-shape]\nslots_reported_by = { add = ["routes-signature"] }\n',
+            "hoglint.toml": ROOT_CONFIG + UNNAMED_SIGNATURE_RULE,
+            **slots_reported_by('["facade-signature", "routes-signature"]'),
             **handed_out(OPAQUE_INIT, "Rejected"),
         },
         ANY_AT_ERRORS,
@@ -882,9 +892,8 @@ SLOT_OWNER_CASES: dict[str, tuple[dict[str, str], dict[str, list[list[str]]]]] =
     ),
     "a facade function a named rule reads in other contexts only": (
         {
-            "hoglint.toml": ROOT_CONFIG
-            + TEST_ONLY_SIGNATURE_RULE
-            + '\n[rules.export-shape]\nslots_reported_by = { add = ["test-signature"], remove = ["facade-signature"] }\n',
+            "hoglint.toml": ROOT_CONFIG + TEST_ONLY_SIGNATURE_RULE,
+            **slots_reported_by('["test-signature"]'),
             f"{SHOP_DIR}/facade/api.py": IMPORTS_ORDER + "def place(order: Order) -> None:\n    pass\n",
         },
         {"export-shape": [[ORDER, API, "export-denied(model)"]], "test-signature": []},

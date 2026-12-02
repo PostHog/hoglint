@@ -13,7 +13,7 @@ import dataclasses
 from typing import TYPE_CHECKING, Any
 
 from hoglint import adapters  # noqa: F401 - registers the builtin coverage adapters and providers
-from hoglint.config.loader import NAMED_SECTIONS, ConfigError, MergedConfig
+from hoglint.config.loader import NAMED_SECTIONS, ONE_HOME, ConfigError, MergedConfig
 from hoglint.config.model import (
     DEFAULT_INSTALL,
     DEFAULT_LOCK,
@@ -268,6 +268,37 @@ ENDPOINT_FIELDS: dict[str, FieldInfo] = {
 }
 BUILTIN_NAMES = frozenset({*ENTITY_FIELDS, *ENDPOINT_FIELDS, "kind", "exported", "subject"})
 CORE_SECTIONS = ("assign", "zones", "vocabulary", "ledger", "engine", "roles", "conditions")
+FACT = "fact"
+POLICY = "policy"
+# Where each top-level section lives (D142). A fact says what the repo is: where its code is, how
+# its framework and registries load it, who owns it, where its ledger is, which engine its base
+# pins, which files it generates. It lives in the root config alone, so a preset holds no fact of a
+# repo it does not know. A policy says what is enforced; it lives in the root config or a preset.
+# A pack's section (`[django]`, `[posthog]`, named by `[vocabulary] sections`) is a fact.
+SECTION_PLACES = {
+    "discovery": FACT,
+    "registries": FACT,
+    "providers": FACT,
+    "ledger": FACT,
+    "engine": FACT,
+    "outputs": FACT,
+    "vocabulary": POLICY,
+    "fields": POLICY,
+    "kinds": POLICY,
+    "shapes": POLICY,
+    "exports": POLICY,
+    "assign": POLICY,
+    "zones": POLICY,
+    "identities": POLICY,
+    "conditions": POLICY,
+    "roles": POLICY,
+    "rules": POLICY,
+    "levels": POLICY,
+}
+# Policy sections that merge by design, so the repo's files may each add to them: `[[assign]]`
+# entries have no name and apply in order, and `[vocabulary]` lists are unions, where a repeated
+# name changes nothing.
+MERGED_BY_DESIGN = frozenset({"assign", "vocabulary"})
 # A section a release removed, and what took its place: a config being checked that still has one
 # fails with this; a base commit's config is read without it (`build_config`'s `historical`).
 REMOVED_SECTIONS = {
@@ -378,6 +409,7 @@ class SchemaBuilder:
     def __init__(self, merged: MergedConfig, historical: bool = False) -> None:
         self.merged = merged
         self.raw = merged.data
+        self.historical = historical
         if historical:
             self.raw = {name: value for name, value in merged.data.items() if name not in REMOVED_SECTIONS}
         self.problems: list[str] = []
@@ -548,12 +580,41 @@ class SchemaBuilder:
 
     def check_top_level(self) -> None:
         pack_sections = tuple(self.raw.get("vocabulary", {}).get("sections", ()))
-        allowed = frozenset({*NAMED_SECTIONS, *CORE_SECTIONS, "discovery", *pack_sections})
+        allowed = frozenset({*SECTION_PLACES, *pack_sections})
         for name in self.raw:
             if name in REMOVED_SECTIONS:
                 self.problems.append(f"{name}: {REMOVED_SECTIONS[name]}  [{self.source(name)}]")
             elif name not in allowed:
                 self.problems.append(f"{name}: unknown section{suggest(name, allowed)}  [{self.source(name)}]")
+        if not self.historical:
+            self.check_placement(pack_sections)
+
+    def check_placement(self, pack_sections: tuple[str, ...]) -> None:
+        """A fact section only in the root config; a policy key in one of the repo's own files,
+        though a key a pack ships may be replaced or patched there (D142). A base commit's config
+        is history and is read as it was."""
+        facts = {name for name, place in SECTION_PLACES.items() if place == FACT} | set(pack_sections)
+        homes: dict[str, list[str]] = {}
+        for label, table in self.merged.tables.items():
+            for section, value in table.items():
+                if section in facts and label != self.merged.root:
+                    self.problems.append(
+                        f"{section}: a fact section (what the repo is) lives in the root config "
+                        f"{self.merged.root} alone; move [{section}] there from {label}  [{label}]"
+                    )
+                    continue
+                if label in self.merged.packaged or section in MERGED_BY_DESIGN:
+                    continue
+                if SECTION_PLACES.get(section) != POLICY or not isinstance(value, dict):
+                    continue
+                for name in value:
+                    if name != "replace":
+                        homes.setdefault(f"{section}.{name}", []).append(label)
+        for key, labels in homes.items():
+            if len(labels) > 1:
+                self.problems.append(
+                    f"{key}: defined in {labels[0]} and again in {labels[1]}; {ONE_HOME}  [{labels[1]}]"
+                )
 
     def read_vocabulary(self) -> None:
         vocabulary = self.raw.get("vocabulary", {})

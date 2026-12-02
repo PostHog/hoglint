@@ -5,13 +5,15 @@ from pathlib import Path
 
 import pytest
 
-from hoglint.config import ConfigError
+from hoglint.config import ConfigError, load_config
 from hoglint.config.explain import ConfigExplainer
 from hoglint.rules.plan import tree
 
 from rules.support import (
     PRESET as PRESET_FILE,
     config_from,
+    packs_dir,
+    write_config,
 )
 
 OTHER_RULE = "[rules.other]\nprimitive = 'edge'\nledger = false\n"
@@ -42,22 +44,31 @@ growth_key = ["dst.module"]
 """
 
 
-def test_patch_adds_to_a_preset_list_and_records_the_source(tmp_path: Path) -> None:
+# A pack's own file, written into the test's packs directory: a key it defines may be patched or
+# replaced by the repo's files (D142). `posthog` names a pack module that imports.
+SHIPPED = "_packs/posthog/pack.toml"
+FROM_PACK = """
+schema = 1
+extends = ["hoglint:posthog"]
+"""
+
+
+def test_patch_adds_to_a_shipped_list_and_records_the_source(tmp_path: Path) -> None:
     config = config_from(
         tmp_path,
-        BASE + '[rules.cross]\nkinds = { add = ["reference"] }\n',
-        {"preset.toml": PRESET},
+        FROM_PACK + '[rules.cross]\nkinds = { add = ["reference"] }\n',
+        {SHIPPED: PRESET},
     )
     assert config.rules["cross"].kinds == ("import", "reference")
-    assert config.provenance["rules.cross.kinds"] == "preset.toml, patched by hoglint.toml"
+    assert config.provenance["rules.cross.kinds"] == "hoglint:posthog, patched by hoglint.toml"
     explained = ConfigExplainer(config).render()
-    assert 'kinds = ["import", "reference"]  # preset.toml, patched by hoglint.toml' in explained
+    assert 'kinds = ["import", "reference"]  # hoglint:posthog, patched by hoglint.toml' in explained
     assert "# cross: identity module-pair (src.module, dst.module), growth by (dst.module)" in explained
 
 
-def test_replace_swaps_the_whole_rule(tmp_path: Path) -> None:
+def test_replace_swaps_the_whole_shipped_rule(tmp_path: Path) -> None:
     root = (
-        BASE
+        FROM_PACK
         + """
 [rules.cross]
 replace = true
@@ -67,9 +78,114 @@ deny = "dst.tier == 'core'"
 ledger = false
 """
     )
-    config = config_from(tmp_path, root, {"preset.toml": PRESET})
+    config = config_from(tmp_path, root, {SHIPPED: PRESET})
     assert config.rules["cross"].kinds == ("reference",)
     assert config.rules["cross"].select is None
+
+
+# Where a section lives (D142): a fact says what the repo is and lives in the root config alone;
+# a policy says what is enforced and lives in the root config or a preset, one home per key.
+FACTS = {
+    "discovery": "[discovery]\nexclude = ['docs/**']\n",
+    "registries": "[registries.routes]\nloader = 'app.load'\nmodule = 'products/{product}/routes.py'\n"
+    "attribute = 'ROUTES'\nlifecycle = 'setup'\n",
+    "providers": "[providers.owners]\nuse = 'codeowners'\nfile = 'CODEOWNERS'\nsets = ['owners']\n",
+    "ledger": "[ledger]\nfile = 'debt.ledger'\n",
+    "engine": "[engine]\nlock = 'requirements.lock'\n",
+    "outputs": "[outputs.map]\nview = 'file-imports'\n",
+    "django": "[django]\nsettings = ['app.settings']\n",
+}
+WITH_DJANGO = """
+schema = 1
+extends = ["hoglint:django", "preset.toml"]
+"""
+ONE_HOME = "a key has one home in the repo's own files"
+
+
+@pytest.mark.parametrize("section", FACTS)
+def test_a_fact_section_in_a_preset_is_refused(tmp_path: Path, section: str) -> None:
+    with pytest.raises(ConfigError) as error:
+        config_from(tmp_path, WITH_DJANGO, {"preset.toml": PRESET + FACTS[section]})
+    assert (
+        f"{section}: a fact section (what the repo is) lives in the root config hoglint.toml alone; "
+        f"move [{section}] there from preset.toml  [preset.toml]"
+    ) in str(error.value)
+
+
+def test_a_fact_section_in_a_pack_file_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError) as error:
+        config_from(tmp_path, FROM_PACK, {SHIPPED: PRESET + FACTS["discovery"]})
+    assert "move [discovery] there from hoglint:posthog  [hoglint:posthog]" in str(error.value)
+
+
+def test_facts_and_policy_live_in_one_root_config(tmp_path: Path) -> None:
+    root = WITH_DJANGO.replace(', "preset.toml"', "") + "".join(FACTS.values()) + PRESET.replace("schema = 1\n", "")
+    config = config_from(tmp_path, root + "[fields.owners]\ntype = 'set'\n")
+    assert config.ledger.file == "debt.ledger"
+    assert "routes" in config.registries
+    assert "cross" in config.rules
+
+
+@pytest.mark.parametrize(
+    "preset, root, key",
+    [
+        (
+            "",
+            "[rules.cross]\nreplace = true\nprimitive = 'edge'\nkinds = ['reference']\nledger = false\n",
+            "rules.cross",
+        ),
+        ("", "[rules.cross]\nkinds = { add = ['reference'] }\n", "rules.cross"),
+        ("", "[fields.tier]\nreplace = true\ntype = 'enum'\nvalues = ['core']\n", "fields.tier"),
+        ("[zones.api]\npaths = ['api/**']\n", "[zones.api]\npaths = { add = ['rest/**'] }\n", "zones.api"),
+        ("[roles]\ngroup = 'package'\n", "[roles]\nreplace = true\ngroup = 'tier'\n", "roles.group"),
+        (
+            "[conditions]\ncrossing = 'src.package != dst.package'\n",
+            "[conditions]\nreplace = true\ncrossing = 'src.tier != dst.tier'\n",
+            "conditions.crossing",
+        ),
+    ],
+)
+def test_a_policy_key_has_one_home_in_the_repo_files(tmp_path: Path, preset: str, root: str, key: str) -> None:
+    with pytest.raises(ConfigError) as error:
+        config_from(tmp_path, BASE + root, {"preset.toml": PRESET + preset})
+    assert f"{key}: defined in preset.toml and again in hoglint.toml; {ONE_HOME}" in str(error.value)
+
+
+def test_a_policy_key_has_one_home_across_two_presets(tmp_path: Path) -> None:
+    other = "schema = 1\n[rules.cross]\nkinds = { add = ['reference'] }\n"
+    root = 'schema = 1\nextends = ["preset.toml", "other.toml"]\n'
+    with pytest.raises(ConfigError) as error:
+        config_from(tmp_path, root, {"preset.toml": PRESET, "other.toml": other})
+    assert f"rules.cross: defined in preset.toml and again in other.toml; {ONE_HOME}" in str(error.value)
+
+
+def test_a_second_definition_names_the_one_home_or_the_override_by_whose_file_it_is(tmp_path: Path) -> None:
+    twice = "[rules.cross]\nprimitive = 'edge'\nkinds = ['import']\nledger = false\n"
+    with pytest.raises(ConfigError) as repo_own:
+        config_from(tmp_path / "own", BASE + twice, {"preset.toml": PRESET})
+    assert f"`rules.cross` is already defined in preset.toml; {ONE_HOME}" in str(repo_own.value)
+    with pytest.raises(ConfigError) as shipped:
+        config_from(tmp_path / "shipped", FROM_PACK + twice, {SHIPPED: PRESET})
+    assert "`rules.cross` is already defined in hoglint:posthog; set `replace = true`" in str(shipped.value)
+
+
+def test_assignments_and_vocabulary_merge_from_every_file(tmp_path: Path) -> None:
+    """[[assign]] entries have no name and apply in order; vocabulary lists are unions."""
+    root = BASE + "[[assign]]\nmatch = 'products/shop/**'\nset = { tier = 'core' }\n"
+    root += "[vocabulary]\nuse_shapes = ['custom']\n"
+    preset = PRESET + "[vocabulary]\nuse_shapes = ['custom']\n"
+    config = config_from(tmp_path, root, {"preset.toml": preset})
+    assert len(config.assigns) == 2
+    assert "custom" in config.use_shapes
+
+
+def test_a_base_commits_config_with_facts_in_a_preset_still_reads(tmp_path: Path) -> None:
+    """A commit already made is history: its policy and ledger path are read as they were."""
+    root = BASE + "[rules.cross]\nkinds = { add = ['reference'] }\n"
+    path = write_config(tmp_path, root, {"preset.toml": PRESET + FACTS["ledger"]})
+    config = load_config(tmp_path, path, packs_dir(tmp_path), historical=True)
+    assert config.ledger.file == "debt.ledger"
+    assert config.rules["cross"].kinds == ("import", "reference")
 
 
 @pytest.mark.parametrize(
