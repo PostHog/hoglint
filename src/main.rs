@@ -17,7 +17,7 @@
 //! gets a `mentions` row. All empty by default.
 //! `--kinds` names the fact lists records carry (default: all). Files listed in `--lite-list`
 //! (a subset of the main list, same format) carry only `--lite-kinds` (default:
-//! imports,defs,assigns). Both kind sets are part of the record `cfg`.
+//! imports,defs,assigns,binds). Both kind sets are part of the record `cfg`.
 //! `--timing` prints wall time, output size and per-stage CPU seconds to stderr.
 //!
 //! Modes: `stream` writes JSON lines to --out (default stdout); `cache` keeps one record per
@@ -45,7 +45,7 @@ use std::time::Instant;
 /// Cache entries store this path; a hit swaps in the real one.
 const PATH_PLACEHOLDER: &str = "\"path\":\"\"";
 
-const DEFAULT_LITE_KINDS: &str = "imports,defs,assigns";
+const DEFAULT_LITE_KINDS: &str = "imports,defs,assigns,binds";
 
 #[derive(Debug)]
 enum ShellError {

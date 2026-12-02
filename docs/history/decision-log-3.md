@@ -637,6 +637,7 @@ Ten findings on how core derives the slots of a contract surface. None shows on 
 - The model repository's hook goldens move by the new cases' rows; the stale-ledger scenario's star import of a facade module now binds the facade's public names that it does not hand out. Under `core-internals`, which judges at the origin (D139), that gives one finding: `facade.api.widget_page`, a re-export of the product's own view; the third-party exceptions the facade imports give none. The sixty-findings scenario imports the test modules by name to keep its rows.
 - A setting's value read by a settings-fed load moves a pack edge in an unchanged caller file: one more pack read the predictor does not see (`hoglint/native/predict.py`, "What it does not see"). The step is no memo item, so every run computes it.
 - The model repository's cases: `RF01` to `RF05`; `tests/native/test_read_gaps.py`. The record is in `docs/design/04-rules.md`.
+- Correction (Dec 2): the path through Django's defaults never resolved in 0.3.1. Third-party files were extracted with the lite kinds, which had no `binds`, so every default counted zero bindings and stayed unknown. The measurement above counted the `EMAIL_BACKEND` load as a new edge, but it was unresolved (PostHog's `posthog/email.py`). The lite kinds now include `binds`; the model repository's case `RF06` holds it.
 
 ## The locks as rules and a ledger feature (Dec 2)
 
