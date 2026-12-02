@@ -296,7 +296,7 @@ PUBLIC_SURFACE_CASES = [
         ],
     ),
     (
-        "a test's patch target is left to wiring-watched; a test's import stays",
+        "no dotted path in a test is judged, patch target or not; a test's import stays",
         [
             (
                 "dotted-path",
@@ -305,6 +305,8 @@ PUBLIC_SURFACE_CASES = [
                 (Context.TEST,),
                 (("role", "patch-target"),),
             ),
+            # A patch target held in a constant, or a test's data: no role the producer can tell.
+            ("dotted-path", "posthog.api.test.test_data", "products.billing.backend.logic.charge", (Context.TEST,)),
             ("import", "posthog.api.test.test_thing", "products.billing.backend.logic.charge", (Context.TEST,)),
             ("dotted-path", "posthog.api.thing", "products.billing.backend.logic.charge", (Context.PROD,)),
         ],

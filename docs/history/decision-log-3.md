@@ -695,6 +695,12 @@ Ten findings on how core derives the slots of a contract surface. None shows on 
 - A base commit's config is read with removed sections left out (`load_config(historical=True)`): `compare` against a 0.3.0 base and `check --write-ledger --record-growth` work while the base still has `[locks]`. The config being checked still fails on it.
 - A base coupling went away only when no head row of the rule uses it by the covering rule comebacks use (the object or a module above it). An offered row must still be the very object: comebacks never read offered rows, and a module import `facade-bypass` owns would otherwise swallow a record a removed direct import owes.
 - `[roles] group` on a symbol field is a config error; the group's column is read whenever a rule has `offered`.
+
+**D141 (architect, Dec 2). `facade-bypass` and `core-internals` judge no dotted path in a test.**
+- The November replay of the rebuilt rules found 12 false `facade-bypass` hits and 5 false `core-internals` hits, all dotted-path strings in tests: patch targets held in a module constant and passed to `patch` later, patch calls the producer does not see as one, and a guard test's data (serializer paths as dict keys).
+- Decided: both rules leave out a `dotted-path` edge whose source context is test (`not (edge.kind == 'dotted-path' and 'test' in edge.context)`), as 0.3.0 did. A test's `import` and `reference` edges stay judged (owner, Dec 1: core tests are covered).
+- Why: a patch target names the module where the name is looked up, so it can never use a facade; and the producer cannot tell a target in a constant, or a test's data, from a loader's path.
+- Verdict change, named: D139's narrowing to `edge.role == 'patch-target'` (attack D4) is undone, so a test's `import_module` or `import_string` of a product internal is no row of either rule. Model repository case `PS28`.
 ## Relays through modules no rule judges (Dec 2)
 
 **D140 (the architect, Dec 2, on the owner's direction "fix the engine reading gaps for all rules", with the locks as plain rules). A discovery-excluded module is no silent bridge: the engine says which modules discovery excludes and where a module's own code runs, and a rule asks where an import lands.**

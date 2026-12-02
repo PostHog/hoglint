@@ -15,5 +15,5 @@ core-internals: posthog.api.price_badge names products.catalog.backend.logic.pri
   needs a person: If the facade must export a new name and the change cannot add it, stop and tell the person.
   see: hoglint explain core-internals
 
-Not shown: 24 advisory rows, 7 advisory unknowns, 118 old unknowns, 236 old findings in the ledger. Show every row: hoglint check --index --all. Show one rule: hoglint check --index --rule <rule>.
+Not shown: 24 advisory rows, 7 advisory unknowns, 118 old unknowns, 238 old findings in the ledger. Show every row: hoglint check --index --all. Show one rule: hoglint check --index --rule <rule>.
 What the hook checks and what to do: hoglint help hook.

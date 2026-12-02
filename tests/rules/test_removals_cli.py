@@ -236,28 +236,30 @@ def test_a_core_test_s_coupling_does_not_pay_for_one_in_production_code(tmp_path
 
 
 @needs_extractor
-def test_a_core_test_that_loads_a_product_internal_by_dotted_path_blocks(tmp_path: Path) -> None:
-    # D4: the exclusion of dotted paths in tests was meant for patch targets; a loader's path is a
-    # coupling (the owner, Dec 1: core tests may not import product internals either).
+def test_a_core_test_s_dotted_paths_are_not_judged_and_its_import_is(tmp_path: Path) -> None:
+    # The PostHog preset's shape (D140): a patch target names where the name is looked up, never an
+    # export, so no dotted path in a test is judged, by literal or through a constant; 0.3.0 skipped
+    # them too. A test's import stays judged (the owner, Dec 1: core tests are covered).
     config = CONFIG.replace(
         'and src.package != dst.package and dst.tier == \'product\'"\nendpoint = "origin"\nuses_at_import = true\n'
         "offered = false",
         "and src.package != dst.package and dst.tier == 'product' and not (edge.kind == 'dotted-path' and 'test' in "
-        'edge.context and edge.role == \'patch-target\')"\nendpoint = "origin"\nuses_at_import = true\noffered = false',
+        'edge.context)"\nendpoint = "origin"\nuses_at_import = true\noffered = false',
     )
     assert config != CONFIG
     files = {**FILES, "hoglint.toml": config, "core/__init__.py": ""}
     repo = committed(tmp_path, files)
     test = (
-        "from importlib import import_module\nfrom unittest.mock import patch\n\n\n"
+        "from importlib import import_module\nfrom unittest.mock import patch\n\n"
+        f"from {LOGIC} import secret\n\nREFUND = '{LOGIC}.refund'\n\n\n"
         "def test_it():\n    import_module('products.billing.tools')\n\n\n"
-        f"@patch('{LOGIC}.refund')\ndef test_patched(refund):\n    pass\n"
+        f"@patch(REFUND)\n@patch('{LOGIC}.secret')\ndef test_patched(refund, patched):\n    assert secret\n"
     )
     change(repo, {"core/test_new.py": test})
     code, out = compare(repo)
     assert code == 1 and grew(out, "core-internals"), out
-    assert "core-internals products.billing.tools dotted-path core True: 0 -> 1" in out
-    assert f"core-internals {LOGIC}.refund" not in out
+    assert f"core-internals {LOGIC}.secret import core True: 0 -> 1" in out
+    assert "dotted-path core True" not in out, out
 
 
 @needs_extractor

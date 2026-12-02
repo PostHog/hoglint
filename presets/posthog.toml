@@ -656,7 +656,7 @@ growth_key    = ["dst.symbol", "edge.kind", "src.package"]
 # not touch, for review (export admission, hoglint/ledger/growth.py).
 [rules.facade-bypass]
 primitive     = "entrypoint"
-doc           = "Code outside a package names an object that the export of the object's own package hands to it, through another module: the package's internals, a core module that re-exports it, or another package's export. Judged at the object's origin, whatever module the code named. Migrations are frozen history and are not judged; Django settings may name paths as strings; a core registration point may name a wiring location; core production code may name a declared permanent interface. A test's patch target is wiring-watched's. A model a product registers into a core registry is the product's act, not this rule's."
+doc           = "Code outside a package names an object that the export of the object's own package hands to it, through another module: the package's internals, a core module that re-exports it, or another package's export. Judged at the object's origin, whatever module the code named. Migrations are frozen history and are not judged; Django settings may name paths as strings; a core registration point may name a wiring location; core production code may name a declared permanent interface. A dotted path in a test (a patch target, its constant, a test's data) is not judged: a patch target names where the name is looked up, which is never an export. A model a product registers into a core registry is the product's act, not this rule's."
 why           = "The export already hands out this object. A second way in couples the code to a module the owners of the package may change, and it is the one fix that needs nobody else."
 ways          = [
   { safety = "safe", text = "Import the name from the export the finding names: it hands out the same object to this module." },
@@ -664,7 +664,7 @@ ways          = [
 example       = { finding = "from products.billing.backend.logic.invoices import charge  # the facade exports charge", fixed = "from products.billing.backend.facade.api import charge" }
 kinds         = ["import", "reference", "dotted-path"]
 contexts      = { exclude = ["migration"] }
-select        = "crosses-package and (dst.tier == 'product' or (dst.door and 'test' not in edge.context)) and src.history != true and not (edge.kind == 'dotted-path' and 'test' in edge.context and edge.role == 'patch-target') and edge.shape != 'registered'"
+select        = "crosses-package and (dst.tier == 'product' or (dst.door and 'test' not in edge.context)) and src.history != true and not (edge.kind == 'dotted-path' and 'test' in edge.context) and edge.shape != 'registered'"
 endpoint      = "origin"
 uses_at_import = true
 offered       = true
@@ -683,7 +683,7 @@ growth_key    = ["dst.symbol", "src.module", "edge.kind"]
 # production code, so a test's coupling never pays for a new one in production code.
 [rules.core-internals]
 primitive     = "entrypoint"
-doc           = "Core names a product object that no export of the product hands to it, judged at the object's origin, whatever module the code named: the product's own path, a core module that re-exports it, or another product's export. Core tests are judged too, except a test's patch target, which is wiring-watched's. A model a product registers into a core registry is not core's use: public-surface reports it. An object the product's export hands to core is facade-bypass's."
+doc           = "Core names a product object that no export of the product hands to it, judged at the object's origin, whatever module the code named: the product's own path, a core module that re-exports it, or another product's export. Core tests are judged too, except a dotted path in a test (a patch target, its constant, a test's data): a patch target names where the name is looked up, which is never an export. A model a product registers into a core registry is not core's use: public-surface reports it. An object the product's export hands to core is facade-bypass's."
 why           = "Core code that uses a product's internals depends on code the owners of the product can change at any time. A core module that re-exports the object hides the coupling but does not remove it."
 ways          = [
   { safety = "care", text = "Add a function to the product's facade in this change that does what this code needs, in contract types, and call it. For a query or a write on a model, exporting the model is no fix." },
@@ -692,7 +692,7 @@ ways          = [
 example       = { finding = "from posthog.models import Invoice  # posthog.models re-exports products.billing.backend.models.Invoice", fixed = "from products.billing.backend.facade.api import count_invoices" }
 kinds         = ["import", "reference", "dotted-path"]
 contexts      = { exclude = ["migration"] }
-select        = "src.tier == 'core' and crosses-package and dst.tier == 'product' and src.history != true and not (edge.kind == 'dotted-path' and 'test' in edge.context and edge.role == 'patch-target') and edge.shape != 'registered'"
+select        = "src.tier == 'core' and crosses-package and dst.tier == 'product' and src.history != true and not (edge.kind == 'dotted-path' and 'test' in edge.context) and edge.shape != 'registered'"
 endpoint      = "origin"
 uses_at_import = true
 offered       = false

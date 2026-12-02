@@ -214,12 +214,13 @@ Reading a package from `[discovery] external` still gives its models and the nam
 **Locks A and D are rules** (owner, Dec 2; D132).
 - `facade-bypass` (lock A; architect, D139): code outside a package names an object that the export of the object's own package hands to it, through some other module: the package's internals, a core module that re-exports it, or another package's export.
   - Judged at the origin with `offered = true`, so respelling takes nothing new and a relay hides nothing: another product's facade (Dec 1 attack A2), a core re-export (the limit D129 kept), a module the rules leave out as history (A4).
-  - Allowed: the object's own package's export (`surface.exported and surface.package == dst.package`), and the allowances of `public-surface` (settings, registration points, permanent interfaces for core production code); a test's patch target and a registration (`registered`) are no rows.
+  - Allowed: the object's own package's export (`surface.exported and surface.package == dst.package`), and the allowances of `public-surface` (settings, registration points, permanent interfaces for core production code); a dotted path in a test and a registration (`registered`) are no rows.
   - Blocking, with a ledger. The growth key is the identity, so every new bypass is growth and a removed one pays for none (attacks A6, c07).
   - The fix is always safe and the author's alone: import the name from the export the finding names.
   - The finding names the export: `<module> names <object> through <surface>; <export.name> hands it out to it`.
 - `core-internals` (lock D; architect, D139): core names a product object that no export of the product hands to it, judged at the origin (a core re-export is the same coupling as the product's path).
-  - Blocking, with a ledger; tests included (owner, Dec 1). The exclusion of dotted paths in tests is narrowed to patch targets (`edge.role == 'patch-target'`), so a test's `import_module` or `import_string` of a product internal is a row (attack D4).
+  - Blocking, with a ledger; tests included (owner, Dec 1): a test's import of a product internal is a row.
+  - Neither rule judges a `dotted-path` edge in a test (`'test' in edge.context`), as 0.3.0 did not (architect, Dec 2; D141). A patch target names where the name is looked up, never an export, and the producer cannot tell a target held in a constant, or a test's data, from a loader's path. Verdict change: the narrowing to `edge.role == 'patch-target'` (attack D4) is undone, so a test's `import_module` of a product internal is no row either.
   - `offered = false`: an object the product's export hands to core is `facade-bypass`'s, so one rule owns each coupling. A module object whose facade exports one of its names is then a bypass, never a free pass (D3).
   - Allowed through the product's own export only, as `facade-bypass`; a relay through another product's export is a row.
   - The growth key adds `src.testcode`, so a test's coupling never pays for a new one in production code (D8).

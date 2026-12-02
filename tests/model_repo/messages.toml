@@ -175,6 +175,11 @@ text = "posthog.request_log imports 'products.gatekeeper.backend.facade.trail', 
 
 [[finding]]
 rule = "facade-bypass"
+identity = ["products.inventory.backend.logic.restock_alerts.send_restock_alert", "posthog.test.test_patch_targets", "import"]
+text = "posthog.test.test_patch_targets names products.inventory.backend.logic.restock_alerts.send_restock_alert through products.inventory.backend.logic.restock_alerts.send_restock_alert; products.inventory.backend.facade.api.send_restock_alert hands it out to it"
+
+[[finding]]
+rule = "facade-bypass"
 identity = ["posthog.models.ghost.Ghost", "products.catalog.backend.facade.api", "import"]
 text = "products.catalog.backend.facade.api imports 'posthog.models.ghost.Ghost', which hoglint cannot find"
 
@@ -277,6 +282,11 @@ text = "posthog.request_log imports 'products.gatekeeper.backend.facade.trail', 
 rule = "core-internals"
 identity = ["products.access_control.backend.models.AccessRule", "posthog.test.test_auth", "import"]
 text = "posthog.test.test_auth names products.access_control.backend.models.AccessRule, which is not exported to it"
+
+[[finding]]
+rule = "core-internals"
+identity = ["products.legacy.backend.logic.widgets.widget_total", "posthog.test.test_patch_targets", "import"]
+text = "posthog.test.test_patch_targets names products.legacy.backend.logic.widgets.widget_total, which is not exported to it"
 
 [[finding]]
 rule = "core-internals"
@@ -1530,6 +1540,11 @@ text = "products/inventory/turbo.json does not watch products/inventory/backend/
 
 [[finding]]
 rule = "wiring-watched"
+identity = ["products/inventory/backend/logic/restock_alerts.py"]
+text = "products/inventory/turbo.json does not watch products/inventory/backend/logic/restock_alerts.py: a test outside the product patches this module"
+
+[[finding]]
+rule = "wiring-watched"
 identity = ["products/inventory/backend/tasks/"]
 text = "products/inventory/turbo.json watches no file in products/inventory/backend/tasks/: core runs this location by name, and one watched file in it is enough"
 
@@ -1726,7 +1741,7 @@ text = "products/inventory/turbo.json does not watch products/inventory/backend/
 [[finding]]
 rule = "reached-watched"
 identity = ["products/inventory/backend/logic/restock_alerts.py"]
-text = "products/inventory/turbo.json does not watch products/inventory/backend/logic/restock_alerts.py: code outside the product reads a name that this file defines, through a facade"
+text = "products/inventory/turbo.json does not watch products/inventory/backend/logic/restock_alerts.py: code outside the product imports this file past the facade"
 
 [[finding]]
 rule = "reached-watched"
