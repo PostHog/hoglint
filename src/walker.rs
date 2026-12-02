@@ -38,7 +38,7 @@ const EXPRESSION_KINDS: [Kind; 12] = [
 ];
 
 /// Occurrence count and first position per aggregate key.
-pub type Counts<K> = HashMap<K, (i64, i64, i64)>;
+pub(crate) type Counts<K> = HashMap<K, (i64, i64, i64)>;
 
 fn count<K: std::hash::Hash + Eq>(table: &mut Counts<K>, key: K, l: i64, c: i64) {
     let entry = table.entry(key).or_insert((0, l, c));
@@ -484,7 +484,7 @@ impl At {
 
 /// Everything one walk collects. Derived-name candidates still need `derive::Derivation`.
 #[derive(Default)]
-pub struct Walk {
+pub(crate) struct Walk {
     pub imports: Vec<Import>,
     pub assigns: Vec<Assign>,
     /// Use sites of import-bound names.
@@ -514,7 +514,7 @@ pub struct Walk {
 /// A functional `TypedDict` (`Name = TypedDict("Name", {"key": type})`): the class it declares,
 /// as the class form would, with one annotated field per key. Where and how it is written (its
 /// assignment's scope, flags and lines), the callee as its base and the call's keywords.
-pub struct TypedDictClass {
+pub(crate) struct TypedDictClass {
     pub scope: i64,
     pub flags: u32,
     pub l: i64,
@@ -570,7 +570,7 @@ enum Element<'a> {
     Other,
 }
 
-pub struct Walker<'a, 'w> {
+pub(crate) struct Walker<'a, 'w> {
     src: &'a str,
     lines: &'w LineIndex,
     defs: &'w DefTable<'a>,
@@ -653,7 +653,7 @@ pub struct Walker<'a, 'w> {
 }
 
 impl<'a, 'w> Walker<'a, 'w> {
-    pub fn new(
+    pub(crate) fn new(
         src: &'a str,
         lines: &'w LineIndex,
         defs: &'w DefTable<'a>,
@@ -708,7 +708,7 @@ impl<'a, 'w> Walker<'a, 'w> {
         }
     }
 
-    pub fn run(mut self, suite: &'a [Stmt]) -> Walk {
+    pub(crate) fn run(mut self, suite: &'a [Stmt]) -> Walk {
         self.suite = suite;
         self.namespace_writers = namespace_writers(suite);
         if self.wants_any(&[Kind::Escapes, Kind::Computed, Kind::Derived]) {
@@ -741,7 +741,7 @@ impl<'a, 'w> Walker<'a, 'w> {
     /// The inventory alone, for the test against CPython's symbol table: each module-level or
     /// class-body binding identity as (the class's dotted name, empty for the module; the name),
     /// sorted.
-    pub fn inventory(mut self, suite: &'a [Stmt]) -> Vec<(String, String)> {
+    pub(crate) fn inventory(mut self, suite: &'a [Stmt]) -> Vec<(String, String)> {
         self.bindings(suite);
         self.survey(suite);
         let mut out: Vec<(String, String)> = (self.identities.keys())
@@ -6657,7 +6657,7 @@ impl<'a> ScopeNames<'a> {
 /// statements and blocks (`statement_bindings`), and each binding that a function or class body
 /// anywhere makes of a name it declares `global`. A star import names no binding, so it is not
 /// counted.
-pub fn module_bindings(body: &[Stmt], lines: &LineIndex) -> Counts<TextKey> {
+pub(crate) fn module_bindings(body: &[Stmt], lines: &LineIndex) -> Counts<TextKey> {
     let mut out = Counts::new();
     count_bindings(body, None, lines, &mut out);
     out

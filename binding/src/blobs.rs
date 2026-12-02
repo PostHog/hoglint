@@ -40,13 +40,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// One source file of a snapshot: its path, blob oid, and whether its bytes come from the
 /// working tree (dirty or untracked) rather than from git's object store.
-pub struct Blob {
+pub(crate) struct Blob {
     pub path: String,
     pub oid: String,
     pub from_disk: bool,
 }
 
-pub struct BlobRequest {
+pub(crate) struct BlobRequest {
     pub repo: PathBuf,
     pub blobs: Vec<Blob>,
     /// (path as the records name it, file to read): third-party sources.
@@ -59,7 +59,7 @@ pub struct BlobRequest {
 
 /// Counts of what one run read, and seconds per loading stage.
 #[derive(Default, Debug)]
-pub struct BlobStats {
+pub(crate) struct BlobStats {
     pub hits: usize,
     pub extracted: usize,
     pub stages: Vec<(&'static str, f64)>,
@@ -72,7 +72,7 @@ pub struct BlobStats {
 
 /// What the extractor watches (`ExtractConfig`): callees by last name and by prefix, dict keys,
 /// hook names, full names watched through any import alias, and names watched as mentions.
-pub struct Watch {
+pub(crate) struct Watch {
     pub callees: Vec<String>,
     pub prefixes: Vec<String>,
     pub keys: Vec<String>,
@@ -81,7 +81,7 @@ pub struct Watch {
     pub mentions: Vec<String>,
 }
 
-pub fn configs(
+pub(crate) fn configs(
     first_party: Vec<String>,
     kinds: &[String],
     watch: Watch,
@@ -743,7 +743,7 @@ fn decode(slots: &[Slot], bodies: &[u8]) -> Result<Decoded, String> {
 /// The fact set of a snapshot, its blobs then its third-party files, with the interner of its
 /// strings. New entries are stored on the way out. The JSON text is read only when something
 /// asks for it (`FactSet::text`).
-pub fn load(request: &BlobRequest) -> Result<(Interner, FactSet, BlobStats), String> {
+pub(crate) fn load(request: &BlobRequest) -> Result<(Interner, FactSet, BlobStats), String> {
     let clock = std::time::Instant::now();
     let mut marks: Vec<(&'static str, f64)> = Vec::new();
     let mut mark = |name: &'static str| marks.push((name, clock.elapsed().as_secs_f64()));

@@ -5,6 +5,9 @@ edition = "2024"
 publish = false
 build = "build.rs"
 
+[lints]
+workspace = true
+
 [lib]
 name = "hoglint_native"
 crate-type = ["cdylib"]

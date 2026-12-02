@@ -5,7 +5,7 @@ use ruff_python_ast::{self as ast, Expr};
 
 /// One parent of the node being visited, and the slot the node sits in.
 #[derive(Clone, Copy)]
-pub enum Frame<'a> {
+pub(crate) enum Frame<'a> {
     Attr(&'a str),
     /// The callee of a call, with the call.
     CallFunc(&'a ast::ExprCall),
@@ -102,7 +102,7 @@ const INTO_LITERAL: [&str; 7] = [
 
 /// Whether a use with escape path `up` sits in a list, tuple, set or dict literal: its first step
 /// past the steps of `INTO_LITERAL` is one of the literal's elements, keys or values.
-pub fn listed(up: &str) -> bool {
+pub(crate) fn listed(up: &str) -> bool {
     let mut steps = up.split(' ');
     let first = steps.find(|step| !INTO_LITERAL.iter().any(|into| step.starts_with(into)));
     first.is_some_and(|step| step.starts_with("elt:") || step.starts_with("dict:"))
@@ -111,7 +111,7 @@ pub fn listed(up: &str) -> bool {
 /// The attribute a `getattr(x, "name")` call reads of `x`, with or without a default: its
 /// second argument when that is a string literal that is an identifier. The call reads as
 /// `x.name`.
-pub fn getattr_literal(call: &ast::ExprCall) -> Option<&str> {
+pub(crate) fn getattr_literal(call: &ast::ExprCall) -> Option<&str> {
     let Expr::Name(callee) = call.func.as_ref() else {
         return None;
     };
@@ -133,7 +133,7 @@ pub fn getattr_literal(call: &ast::ExprCall) -> Option<&str> {
 
 /// Whether the node on top of `path` is the first argument of a call that reads an attribute of
 /// it no one can name: `getattr(x, NAME)` with a computed name, or `vars(x)`.
-pub fn computed_read(path: &[Frame]) -> bool {
+pub(crate) fn computed_read(path: &[Frame]) -> bool {
     let Some(Frame::Arg(call, 0)) = path.last() else {
         return false;
     };
@@ -153,7 +153,7 @@ pub fn computed_read(path: &[Frame]) -> bool {
 
 /// Use-site context of the node on top of `path`: the trailer chain directly above it
 /// (`.objects.filter()`), then the space-joined escape steps up to the first terminal step.
-pub fn climb(path: &[Frame]) -> (String, String) {
+pub(crate) fn climb(path: &[Frame]) -> (String, String) {
     let mut chain = String::new();
     let mut i = path.len();
     while i > 0 {

@@ -5,8 +5,16 @@ edition = "2024"
 publish = false
 build = "build.rs"
 
+[lints]
+workspace = true
+
 [workspace]
 members = [".", "binding"]
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unreachable_pub = "warn"
+unused_qualifications = "warn"
 
 [lib]
 name = "hoglint_facts"

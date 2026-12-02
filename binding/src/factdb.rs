@@ -34,7 +34,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// The table layout. It is part of the database file name (`hoglint/native/factdb.py`), so two
 /// builds with different layouts never share a file; a file with another `user_version` is
 /// emptied and set up again.
-pub const LAYOUT: i64 = 6;
+pub(crate) const LAYOUT: i64 = 6;
 /// Entries per write transaction.
 const ROWS_PER_WRITE: usize = 256;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -43,7 +43,7 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
 /// constraint is damage too: the writes here never break one, so only a change from outside
 /// does, and it would break again on every run.
 #[derive(Debug)]
-pub struct DbError {
+pub(crate) struct DbError {
     pub message: String,
     pub corrupt: bool,
 }
@@ -87,7 +87,7 @@ fn today() -> i64 {
 
 /// The checksum of the bytes of the entry of (config, oid): the first 8 bytes of the sha256 of
 /// the config id, NUL, the oid, NUL and the bytes, as a little-endian i64 (an SQLite integer).
-pub fn checksum(config: &str, oid: &str, bytes: &[u8]) -> i64 {
+pub(crate) fn checksum(config: &str, oid: &str, bytes: &[u8]) -> i64 {
     let digest = Sha256::new()
         .chain_update(config.as_bytes())
         .chain_update([0])
@@ -103,14 +103,14 @@ pub fn checksum(config: &str, oid: &str, bytes: &[u8]) -> i64 {
 /// A stored entry: the day a run last read it, the length of its JSON text, and the checksum of
 /// its body.
 #[derive(Clone, Copy)]
-pub struct Row {
+pub(crate) struct Row {
     pub used: i64,
     pub json_len: usize,
     pub checksum: i64,
 }
 
 /// An entry to store.
-pub struct NewEntry<'a> {
+pub(crate) struct NewEntry<'a> {
     pub config: &'a str,
     pub oid: &'a str,
     /// The binary facts.
@@ -143,7 +143,7 @@ fn expands_to(packed: usize) -> usize {
 /// Layout: the length of the index (u32), the index (per frame in text order, the length of its
 /// text and of its compressed bytes, each a LEB128 number, then the checksum of its text, an
 /// i64 in 8 little-endian bytes), then the compressed frames.
-pub fn pack(config: &str, oid: &str, json: &[u8], values: &[Range<usize>]) -> Vec<u8> {
+pub(crate) fn pack(config: &str, oid: &str, json: &[u8], values: &[Range<usize>]) -> Vec<u8> {
     let mut cuts = vec![0, json.len()];
     cuts.extend(values.iter().map(|range| range.start.min(json.len())));
     cuts.sort_unstable();
@@ -256,13 +256,13 @@ fn unpack(
     Some(out)
 }
 
-pub struct FactDb {
+pub(crate) struct FactDb {
     conn: Connection,
     pub today: i64,
 }
 
 impl FactDb {
-    pub fn open(path: &Path) -> Result<FactDb> {
+    pub(crate) fn open(path: &Path) -> Result<FactDb> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
@@ -319,17 +319,17 @@ impl FactDb {
     }
 
     /// Starts a read transaction: every read until `end_read` sees one state.
-    pub fn begin_read(&self) -> Result<()> {
+    pub(crate) fn begin_read(&self) -> Result<()> {
         Ok(self.conn.execute_batch("BEGIN")?)
     }
 
-    pub fn end_read(&self) -> Result<()> {
+    pub(crate) fn end_read(&self) -> Result<()> {
         Ok(self.conn.execute_batch("COMMIT")?)
     }
 
     /// The entry of (config, oid); None when there is none, or when its stored lengths cannot be
     /// those of a record: a damaged row is a miss.
-    pub fn find(&self, config: &str, oid: &str) -> Result<Option<Row>> {
+    pub(crate) fn find(&self, config: &str, oid: &str) -> Result<Option<Row>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT used, json_len, bytes, checksum FROM keys WHERE config = ?1 AND oid = ?2",
         )?;
@@ -360,7 +360,7 @@ impl FactDb {
     }
 
     /// The binary facts of an entry, or None when it is gone.
-    pub fn read_facts(&self, config: &str, oid: &str) -> Result<Option<Vec<u8>>> {
+    pub(crate) fn read_facts(&self, config: &str, oid: &str) -> Result<Option<Vec<u8>>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT f.body FROM facts f JOIN keys k ON k.id = f.id WHERE k.config = ?1 AND k.oid = ?2",
         )?;
@@ -372,7 +372,7 @@ impl FactDb {
     /// Bytes `range` of an entry's record JSON, read in one read transaction and decompressed
     /// from the frames that hold them alone; None when the entry or its record is gone, or when
     /// its frames do not give `json_len` bytes: a miss, never a wrong answer.
-    pub fn read_json(
+    pub(crate) fn read_json(
         &self,
         config: &str,
         oid: &str,
@@ -460,7 +460,7 @@ impl FactDb {
     /// A chunk's bodies go in before its records. A run reads every body and few records, so
     /// the bodies lie in long runs of pages: a run whose pages left the page cache reads them
     /// back in a few large reads, and does not read the records between them.
-    pub fn store(&self, entries: &[NewEntry]) -> Result<()> {
+    pub(crate) fn store(&self, entries: &[NewEntry]) -> Result<()> {
         for chunk in entries.chunks(ROWS_PER_WRITE) {
             self.write(|conn| {
                 let mut existing = conn.prepare_cached("SELECT id FROM keys WHERE config = ?1 AND oid = ?2")?;
@@ -507,7 +507,7 @@ impl FactDb {
 
     /// Replaces the record of the entry of (config, oid), or puts back one that is gone, when the
     /// entry is there: `record` is its compressed JSON text (`pack`) of `json_len` bytes.
-    pub fn repair_record(
+    pub(crate) fn repair_record(
         &self,
         config: &str,
         oid: &str,
@@ -529,7 +529,7 @@ impl FactDb {
     }
 
     /// Records that this run read the entries of `keys` ((config id, oid)) today.
-    pub fn touch(&self, keys: &[(&str, &str)]) -> Result<()> {
+    pub(crate) fn touch(&self, keys: &[(&str, &str)]) -> Result<()> {
         for chunk in keys.chunks(ROWS_PER_WRITE) {
             self.write(|conn| {
                 let mut stmt = conn.prepare_cached(
@@ -556,7 +556,7 @@ impl FactDb {
 
 /// Moves a damaged database aside with its `-wal` and `-shm` files, so the next open starts an
 /// empty one. A stale `-wal` left beside a new file would be replayed into it.
-pub fn move_aside(path: &Path) {
+pub(crate) fn move_aside(path: &Path) {
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())

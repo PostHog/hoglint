@@ -16,14 +16,14 @@ use std::collections::{HashMap, HashSet};
 /// A literal sequence one assignment binds: the def index of its scope (-1 for the module), the
 /// statement's start offset and the elements.
 #[derive(Clone, Copy)]
-pub struct Sequence<'a> {
+pub(crate) struct Sequence<'a> {
     pub scope: i64,
     pub at: u32,
     pub elts: &'a [Expr],
 }
 
 /// The elements of a tuple or list literal with no starred element.
-pub fn literal_elements(expr: &Expr) -> Option<&[Expr]> {
+pub(crate) fn literal_elements(expr: &Expr) -> Option<&[Expr]> {
     let elts = match expr {
         Expr::Tuple(t) => &t.elts[..],
         Expr::List(l) => &l.elts[..],
@@ -33,12 +33,12 @@ pub fn literal_elements(expr: &Expr) -> Option<&[Expr]> {
 }
 
 /// The names of a file that a literal sequence binds, and nothing else.
-pub struct Sequences<'a> {
+pub(crate) struct Sequences<'a> {
     found: HashMap<&'a str, Sequence<'a>>,
 }
 
 impl<'a> Sequences<'a> {
-    pub fn of(suite: &'a [Stmt], defs: &DefTable<'a>) -> Sequences<'a> {
+    pub(crate) fn of(suite: &'a [Stmt], defs: &DefTable<'a>) -> Sequences<'a> {
         let mut bindings = Bindings::new(defs);
         bindings.visit_body(suite);
         if bindings.star_import {
@@ -59,7 +59,7 @@ impl<'a> Sequences<'a> {
 
     /// The literal a name stands for in a loop at `scope` that starts at `at`: bound in the
     /// module, or in the loop's own scope before the loop.
-    pub fn visible(&self, name: &str, scope: i64, at: u32) -> Option<&'a [Expr]> {
+    pub(crate) fn visible(&self, name: &str, scope: i64, at: u32) -> Option<&'a [Expr]> {
         let found = self.found.get(name)?;
         let visible = if found.scope == scope {
             found.at < at
@@ -203,7 +203,7 @@ impl<'a> Visitor<'a> for Bindings<'a, '_> {
 }
 
 /// Whether a loop body binds `name` again, anywhere in it.
-pub fn rebinds<'a>(body: &'a [Stmt], name: &str, defs: &DefTable<'a>) -> bool {
+pub(crate) fn rebinds<'a>(body: &'a [Stmt], name: &str, defs: &DefTable<'a>) -> bool {
     let mut bindings = Bindings::new(defs);
     bindings.visit_body(body);
     bindings.star_import || bindings.counts.contains_key(name)

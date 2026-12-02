@@ -235,7 +235,7 @@ impl EdgeStore {
     /// `contexts_of` reads it in Python. Core edges always have a base context.
     pub fn seen_ctx(&self, id: u32) -> u8 {
         match self.ctx_of(id) {
-            0 => super::scope::ctx::PROD,
+            0 => ctx::PROD,
             bits => bits,
         }
     }
@@ -309,10 +309,10 @@ impl EdgeStore {
 #[derive(Default)]
 pub struct Symbols {
     pub order: Vec<(Sid, u8, u32)>,
-    pub at: rustc_hash::FxHashMap<Sid, usize>,
+    pub at: FxHashMap<Sid, usize>,
     /// The facts packs wrote, as (key, value) pairs per symbol: they replace the symbol's facts
     /// whole, as `NativeSymbols.update` does.
-    pub added: rustc_hash::FxHashMap<Sid, Vec<(Sid, Sid)>>,
+    pub added: FxHashMap<Sid, Vec<(Sid, Sid)>>,
 }
 
 impl Symbols {

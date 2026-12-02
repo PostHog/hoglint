@@ -8,7 +8,7 @@ use std::borrow::Cow;
 
 /// The oracle is CPython 3.14 `ast`: syntax that ruff gates on a newer version (lazy imports,
 /// unpacking in comprehensions) is a syntax error here too.
-pub fn parse_py314(text: &str, mode: Mode) -> Parsed<Mod> {
+pub(crate) fn parse_py314(text: &str, mode: Mode) -> Parsed<Mod> {
     ruff_python_parser::parse_unchecked(
         text,
         ParseOptions::from(mode).with_target_version(PythonVersion::PY314),
@@ -16,7 +16,7 @@ pub fn parse_py314(text: &str, mode: Mode) -> Parsed<Mod> {
 }
 
 /// UTF-8 text without a BOM and with `\n` line breaks, or the status of a file CPython rejects.
-pub fn source_text(raw: &[u8]) -> Result<Cow<'_, str>, Status> {
+pub(crate) fn source_text(raw: &[u8]) -> Result<Cow<'_, str>, Status> {
     let Ok(text) = std::str::from_utf8(raw) else {
         return Err(Status::DecodeError);
     };
@@ -31,13 +31,13 @@ pub fn source_text(raw: &[u8]) -> Result<Cow<'_, str>, Status> {
     Ok(Cow::Borrowed(text))
 }
 
-pub struct LineIndex {
+pub(crate) struct LineIndex {
     starts: Vec<u32>,
 }
 
 impl LineIndex {
     /// The text is newline-normalized, so `\n` is the only line break.
-    pub fn new(text: &str) -> LineIndex {
+    pub(crate) fn new(text: &str) -> LineIndex {
         let mut starts = vec![0];
         for (i, b) in text.bytes().enumerate() {
             if b == b'\n' {
@@ -48,13 +48,13 @@ impl LineIndex {
     }
 
     /// (1-based line, 0-based byte column).
-    pub fn pos(&self, offset: TextSize) -> (i64, i64) {
+    pub(crate) fn pos(&self, offset: TextSize) -> (i64, i64) {
         let off = offset.to_u32();
         let line = self.starts.partition_point(|&s| s <= off) - 1;
         (line as i64 + 1, (off - self.starts[line]) as i64)
     }
 
-    pub fn line(&self, offset: TextSize) -> i64 {
+    pub(crate) fn line(&self, offset: TextSize) -> i64 {
         self.pos(offset).0
     }
 }

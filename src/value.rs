@@ -9,11 +9,11 @@ use ruff_python_parser::Mode;
 use ruff_text_size::Ranged;
 use serde::Serialize;
 
-pub const MAX_STR: usize = 100;
+pub(crate) const MAX_STR: usize = 100;
 /// Element budget for assignment values and branch tests.
-pub const MAX_NODES: usize = 1_000_000;
+pub(crate) const MAX_NODES: usize = 1_000_000;
 /// The same budget for header slots: decorators, bases, class keywords, annotations, defaults.
-pub const MAX_HEADER_NODES: usize = 64;
+pub(crate) const MAX_HEADER_NODES: usize = 64;
 const MAX_DEPTH: usize = 40;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -177,7 +177,7 @@ impl Value {
     }
 }
 
-pub fn binop(op: Operator) -> &'static str {
+pub(crate) fn binop(op: Operator) -> &'static str {
     match op {
         Operator::Add => "+",
         Operator::Sub => "-",
@@ -195,7 +195,7 @@ pub fn binop(op: Operator) -> &'static str {
     }
 }
 
-pub fn unaryop(op: UnaryOp) -> &'static str {
+pub(crate) fn unaryop(op: UnaryOp) -> &'static str {
     match op {
         UnaryOp::Not => "not",
         UnaryOp::USub => "-",
@@ -204,7 +204,7 @@ pub fn unaryop(op: UnaryOp) -> &'static str {
     }
 }
 
-pub fn cmpop(op: CmpOp) -> &'static str {
+pub(crate) fn cmpop(op: CmpOp) -> &'static str {
     match op {
         CmpOp::Eq => "==",
         CmpOp::NotEq => "!=",
@@ -219,7 +219,7 @@ pub fn cmpop(op: CmpOp) -> &'static str {
     }
 }
 
-pub fn boolop(op: BoolOp) -> &'static str {
+pub(crate) fn boolop(op: BoolOp) -> &'static str {
     match op {
         BoolOp::And => "and",
         BoolOp::Or => "or",
@@ -227,7 +227,7 @@ pub fn boolop(op: BoolOp) -> &'static str {
 }
 
 /// CPython `ast` class name of an expression.
-pub fn class_name(expr: &Expr) -> &'static str {
+pub(crate) fn class_name(expr: &Expr) -> &'static str {
     match expr {
         Expr::BoolOp(_) => "BoolOp",
         Expr::Named(_) => "NamedExpr",
@@ -266,7 +266,7 @@ pub fn class_name(expr: &Expr) -> &'static str {
 }
 
 /// `a.b.c` for a Name or an Attribute chain rooted at a Name.
-pub fn chain_text(expr: &Expr) -> Option<String> {
+pub(crate) fn chain_text(expr: &Expr) -> Option<String> {
     match expr {
         Expr::Name(n) => Some(n.id.to_string()),
         Expr::Attribute(a) => {
@@ -276,7 +276,7 @@ pub fn chain_text(expr: &Expr) -> Option<String> {
     }
 }
 
-pub fn callee_text(call: &ast::ExprCall) -> String {
+pub(crate) fn callee_text(call: &ast::ExprCall) -> String {
     if let Some(text) = chain_text(&call.func) {
         return text;
     }
@@ -286,7 +286,7 @@ pub fn callee_text(call: &ast::ExprCall) -> String {
     "?".to_string()
 }
 
-pub fn keyword_name(keyword: &ast::Keyword) -> Option<String> {
+pub(crate) fn keyword_name(keyword: &ast::Keyword) -> Option<String> {
     keyword.arg.as_ref().map(|a| a.to_string())
 }
 
@@ -325,7 +325,7 @@ fn part_has_surrogate(part: &ast::StringLiteral, src: &str) -> bool {
 }
 
 /// A str constant as CPython sees it: the merged value and whether it holds a lone surrogate.
-pub struct StrValue {
+pub(crate) struct StrValue {
     pub text: String,
     pub surrogate: bool,
     /// Each implicitly concatenated part, with its own surrogate flag.
@@ -333,7 +333,7 @@ pub struct StrValue {
 }
 
 impl StrValue {
-    pub fn of(lit: &ast::ExprStringLiteral, src: &str) -> StrValue {
+    pub(crate) fn of(lit: &ast::ExprStringLiteral, src: &str) -> StrValue {
         let parts: Vec<(String, bool)> = lit
             .value
             .iter()
@@ -346,7 +346,7 @@ impl StrValue {
         }
     }
 
-    pub fn constant(&self) -> Value {
+    pub(crate) fn constant(&self) -> Value {
         if self.surrogate {
             return Value::opaque("badstr");
         }
@@ -391,7 +391,7 @@ fn name_elements(elts: &[Expr]) -> Option<Vec<Value>> {
 
 /// Builds value trees. The element count is per top-level value, so one encoder serves a file.
 #[derive(Default)]
-pub struct Encoder {
+pub(crate) struct Encoder {
     count: usize,
     /// An assigned value is being encoded: its conditional expressions and one-loop
     /// comprehensions are spelled out (`assigned`).
@@ -401,7 +401,7 @@ pub struct Encoder {
 impl Encoder {
     /// SV: a constant, a chain, a list or tuple of names (`[post_save, post_delete]`), else the
     /// node's class.
-    pub fn shallow(&self, expr: &Expr, src: &str) -> Value {
+    pub(crate) fn shallow(&self, expr: &Expr, src: &str) -> Value {
         match expr {
             Expr::StringLiteral(s) => return StrValue::of(s, src).constant(),
             Expr::List(l) => {
@@ -427,7 +427,12 @@ impl Encoder {
 
     /// The shallow arguments of a call; of a hook call (`callees`), a call argument keeps its
     /// callee, so a reader can tell what it builds.
-    pub fn shallow_args(&self, call: &ast::ExprCall, src: &str, callees: bool) -> Vec<Value> {
+    pub(crate) fn shallow_args(
+        &self,
+        call: &ast::ExprCall,
+        src: &str,
+        callees: bool,
+    ) -> Vec<Value> {
         call.arguments
             .args
             .iter()
@@ -435,7 +440,12 @@ impl Encoder {
             .collect()
     }
 
-    pub fn shallow_keywords(&self, call: &ast::ExprCall, src: &str, callees: bool) -> Vec<Keyword> {
+    pub(crate) fn shallow_keywords(
+        &self,
+        call: &ast::ExprCall,
+        src: &str,
+        callees: bool,
+    ) -> Vec<Keyword> {
         call.arguments
             .keywords
             .iter()
@@ -463,7 +473,7 @@ impl Encoder {
     }
 
     /// Decorator form: a chain, or a call with shallow arguments.
-    pub fn shallow_call(&self, expr: &Expr, src: &str) -> Value {
+    pub(crate) fn shallow_call(&self, expr: &Expr, src: &str) -> Value {
         let Expr::Call(call) = expr else {
             return self.shallow(expr, src);
         };
@@ -475,7 +485,13 @@ impl Encoder {
     }
 
     /// One top-level value. `typed` marks a type-expression slot.
-    pub fn value(&mut self, expr: Option<&Expr>, typed: bool, budget: usize, src: &str) -> Value {
+    pub(crate) fn value(
+        &mut self,
+        expr: Option<&Expr>,
+        typed: bool,
+        budget: usize,
+        src: &str,
+    ) -> Value {
         let Some(expr) = expr else {
             return Value::Null;
         };
@@ -497,7 +513,7 @@ impl Encoder {
     /// An assignment's value, as `value` under the assignment budget, except that a conditional
     /// expression keeps its branches and a comprehension with one plain `for` keeps its element,
     /// target and iterable, so the link can read the items of a list built that way.
-    pub fn assigned(&mut self, expr: Option<&Expr>, src: &str) -> Value {
+    pub(crate) fn assigned(&mut self, expr: Option<&Expr>, src: &str) -> Value {
         self.assigned = true;
         let value = self.value(expr, false, MAX_NODES, src);
         self.assigned = false;

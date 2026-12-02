@@ -287,11 +287,11 @@ fn is_false(value: &bool) -> bool {
 }
 
 /// Rows sort by position, then by their compact JSON text.
-pub trait Positioned {
+pub(crate) trait Positioned {
     fn position(&self) -> (i64, i64);
 }
 
-pub fn sort_rows<T: Positioned + Serialize>(rows: &mut [T]) {
+pub(crate) fn sort_rows<T: Positioned + Serialize>(rows: &mut [T]) {
     rows.sort_by(|a, b| {
         a.position()
             .cmp(&b.position())

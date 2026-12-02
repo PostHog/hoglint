@@ -4,10 +4,10 @@
 
 use sha2::{Digest, Sha256};
 
-pub const SECTIONS: [&str; 3] = ["facts", "native", "engine"];
-pub const FACTS: usize = 0;
-pub const NATIVE: usize = 1;
-pub const ENGINE: usize = 2;
+pub(crate) const SECTIONS: [&str; 3] = ["facts", "native", "engine"];
+pub(crate) const FACTS: usize = 0;
+pub(crate) const NATIVE: usize = 1;
+pub(crate) const ENGINE: usize = 2;
 const PROTOCOL_LINE: &str = "protocol ";
 const DIGEST_BYTES: usize = 8;
 
@@ -15,12 +15,12 @@ type Pattern = Vec<Vec<char>>;
 
 /// One section: the files it adds match one of its patterns and none of its `!` patterns.
 #[derive(Default)]
-pub struct Section {
+pub(crate) struct Section {
     patterns: Vec<Pattern>,
     excludes: Vec<Pattern>,
 }
 
-pub struct SourceList {
+pub(crate) struct SourceList {
     pub protocol: String,
     pub sections: [Section; 3],
 }
@@ -87,7 +87,7 @@ impl Section {
 }
 
 impl SourceList {
-    pub fn parse(text: &str) -> Result<SourceList, String> {
+    pub(crate) fn parse(text: &str) -> Result<SourceList, String> {
         let mut list = SourceList {
             protocol: String::new(),
             sections: Default::default(),
@@ -122,7 +122,7 @@ impl SourceList {
 
     /// The files of `section` among `paths` (crate-relative, `/`-separated): those any section
     /// up to it adds, sorted by path bytes.
-    pub fn files(&self, section: usize, paths: &[String]) -> Vec<String> {
+    pub(crate) fn files(&self, section: usize, paths: &[String]) -> Vec<String> {
         let mut out: Vec<String> = paths
             .iter()
             .filter(|rel| {
@@ -137,7 +137,7 @@ impl SourceList {
     }
 
     /// The id of `section` over its files, given as (path, bytes) in `files` order.
-    pub fn digest(&self, section: usize, files: &[(String, Vec<u8>)]) -> String {
+    pub(crate) fn digest(&self, section: usize, files: &[(String, Vec<u8>)]) -> String {
         let mut hasher = Sha256::new();
         if section == ENGINE {
             hasher.update(format!("{PROTOCOL_LINE}{}", self.protocol).as_bytes());
