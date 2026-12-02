@@ -27,27 +27,21 @@ def read_head(repo: Path) -> str | None:
     return head if done.returncode == 0 and head else None
 
 
-def hash_files(repo: Path, paths: list[str]) -> dict[str, str]:
-    """path -> the blob id git would give the file's bytes on disk, from one `git hash-object`.
-    A file that cannot be read has no entry."""
-    readable = [path for path in paths if (repo / path).is_file()]
-    if not readable:
-        return {}
-    done = subprocess.run(
-        ["git", "-C", str(repo), "hash-object", "--stdin-paths"],
-        input="".join(f"{path}\n" for path in readable),
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return dict(zip(readable, done.stdout.split(), strict=True))
+def blob_id(data: bytes) -> str:
+    """The id git gives a blob of these bytes, from the bytes as read: no filter, no line-ending change."""
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
 @dataclass(frozen=True, slots=True)
 class Stamp:
     head: str | None
     dirty: bool | None
-    inputs: str
+    inputs: str | None
+    # Scanned files whose bytes could not be read; `inputs` is None when there are any.
+    unreadable: tuple[str, ...] = ()
+
+    def problems(self) -> list[str]:
+        return [f"inputs: cannot read {path}" for path in self.unreadable]
 
     def fields(self) -> dict[str, str | bool | None]:
         return {"head": self.head, "dirty": self.dirty, "inputs": self.inputs}
@@ -71,20 +65,39 @@ class Stamper:
         deleted. An untracked file never counts: CI writes caches and generated files before a scan."""
         return any(not entry.untracked and self.scanned(entry.path) for entry in self.status)
 
-    def inputs(self, policy: str) -> str:
+    def content_id(self, path: str, changed: set[str]) -> str | None:
+        """git's blob id of the bytes of `path` as the scan read them; None when they cannot be read.
+        A clean file's id is the index's; a changed file, or a link to one, is read from disk, through
+        its link."""
+        target = self.listing.target(path)
+        if target is None:
+            return None
+        known = self.listing.blob(path)
+        if known is not None and path not in changed and target not in changed:
+            return known
+        try:
+            return blob_id((self.repo / target).read_bytes())
+        except OSError:
+            return None
+
+    def inputs(self, policy: str) -> tuple[str | None, tuple[str, ...]]:
         """The digest of (path, content id) of every scanned file in the snapshot, sorted by path,
-        and the policy digest. A content id is git's blob id of the bytes the scan read; a file
-        git reports as changed is read from disk."""
+        and the policy digest; None, with the files that cannot be read, when a file cannot be read."""
         changed = {entry.path for entry in self.status if self.scanned(entry.path)}
-        paths = [path for path in self.listing.modes if self.scanned(path)]
-        from_disk = hash_files(self.repo, [path for path in paths if path in changed])
         hasher = hashlib.sha256()
-        for path in sorted(paths, key=str.encode):
-            content = from_disk.get(path) or self.listing.blob(path) or ""
+        unreadable = []
+        for path in sorted((path for path in self.listing.modes if self.scanned(path)), key=str.encode):
+            content = self.content_id(path, changed)
+            if content is None:
+                unreadable.append(path)
+                continue
             hasher.update(f"{path}\0{content}\n".encode())
+        if unreadable:
+            return None, tuple(unreadable)
         hasher.update(f"policy\0{policy}\n".encode())
-        return hasher.hexdigest()
+        return hasher.hexdigest(), ()
 
     def stamp(self, policy: str) -> Stamp:
         head = read_head(self.repo)
-        return Stamp(head, None if head is None else self.dirty(), self.inputs(policy))
+        inputs, unreadable = self.inputs(policy)
+        return Stamp(head, None if head is None else self.dirty(), inputs, unreadable)

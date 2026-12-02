@@ -197,7 +197,9 @@ class WatchedSets:
             directory = posixpath.dirname(directory)
         return None
 
-    def add_zones(self) -> None:
+    def zone_matches(self, paths: Iterable[str]) -> list[tuple[str, str, str]]:
+        """(group, path, zone) for each of `paths` that a watched zone of the level holds inside a
+        zone root, the first zone that matches."""
         zones = self.config.zones.by_name()
         globs = [
             (name, compile_glob(path, Braces.ALTERNATION))
@@ -205,9 +207,10 @@ class WatchedSets:
             for path in zones[name].paths
         ]
         if not globs:
-            return
+            return []
         roots = self.zone_roots()
-        for path in self.tracked:
+        found = []
+        for path in paths:
             directory = posixpath.dirname(path)
             while directory and directory not in roots:
                 directory = posixpath.dirname(directory)
@@ -216,8 +219,13 @@ class WatchedSets:
             inside = path[len(directory) + 1 :]
             for name, pattern in globs:
                 if pattern.match(inside):
-                    self.groups.setdefault(roots[directory], GroupFiles()).add(path, f"{STRUCTURAL}: zone {name}")
+                    found.append((roots[directory], path, name))
                     break
+        return found
+
+    def add_zones(self) -> None:
+        for group, path, name in self.zone_matches(self.tracked):
+            self.groups.setdefault(group, GroupFiles()).add(path, f"{STRUCTURAL}: zone {name}")
 
     def add_parent_packages(self) -> None:
         """The `__init__.py` of each package above a watched file, in the same group."""
@@ -270,6 +278,8 @@ class WatchedAnswer:
     """The JSON of `hoglint watched`, format 2."""
 
     data: dict[str, Any]
+    # Tracked files gone from the tree that a watched zone held at HEAD, for the stamp's `dirty`.
+    deleted_watched: frozenset[str] = frozenset()
 
     def text(self) -> str:
         return json.dumps(self.data, indent=2, sort_keys=True) + "\n"
@@ -301,9 +311,11 @@ def watched_answer(
     listing: Listing,
     imports: Iterable[tuple[str, str]],
     header: dict[str, str],
+    deleted: Iterable[str] = (),
 ) -> WatchedAnswer:
     """The answer of one run. `imports` holds the (importer, imported) file pairs of the run's
-    import map; `header` the version, the engine id and the policy digest."""
+    import map; `header` the version, the engine id and the policy digest; `deleted` the tracked files gone from
+    the tree, of which the answer names those a watched zone held."""
     outcome = result.levels.get(level.name) or LevelResult(level.name)
     sets = WatchedSets(config, result, level, listing.paths)
     files = sets.build()
@@ -335,4 +347,4 @@ def watched_answer(
         "graph": closure.graph(),
         "limits": [site.to_json() for site in result.limits],
     }
-    return WatchedAnswer(data)
+    return WatchedAnswer(data, frozenset(path for _, path, _ in sets.zone_matches(deleted)))

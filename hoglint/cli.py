@@ -1253,10 +1253,15 @@ class Commands:
         }
         listing = GraphSource.listing_of(self.repo, tree)
         pairs = list(TachMap.of(run.graph, run.config).pairs())
-        answer = watched_answer(run.config, run.result, level, listing, pairs, header)
-        watched = {path for group in answer.data["groups"].values() for path in group["watched"]}
         status = WorktreeStatus.of(self.repo).entries
-        answer.data.update(Stamper(self.repo, listing, status, watched).stamp(header["policy"]).fields())
+        gone = [entry.path for entry in status if not entry.untracked and entry.path not in listing.modes]
+        answer = watched_answer(run.config, run.result, level, listing, pairs, header, gone)
+        watched = {path for group in answer.data["groups"].values() for path in group["watched"]}
+        stamp = Stamper(self.repo, listing, status, watched | answer.deleted_watched).stamp(header["policy"])
+        answer.data.update(stamp.fields())
+        if stamp.unreadable:
+            answer.data["complete"] = False
+            answer.data["problems"].extend(stamp.problems())
         text = answer.text()
         if map_out is not None:
             map_out.write_text(TachMap.text_of(pairs))
