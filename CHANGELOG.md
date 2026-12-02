@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+**Evidence stamp.** `hoglint watched` adds `head` (the checkout's `git rev-parse HEAD`, null without git), `dirty` (a tracked scanned file differs from `head`; untracked files never count) and `inputs` (a digest of the scanned files' contents and the policy). The format stays 2.
+
 ## 0.3.0
 
 **Locks on crossings.** A new `[locks]` config section turns four ratchets on the crossings rules

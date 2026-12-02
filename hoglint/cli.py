@@ -91,6 +91,7 @@ from hoglint.rules.engine import Engine, RunResult, primitive_of
 from hoglint.rules.exceptions import ExceptionsFile, apply_exceptions
 from hoglint.rules.page import RulePage
 from hoglint.source import GraphSource
+from hoglint.stamp import Stamper
 from hoglint.watched import WatchedError, WatchedSets, claimed_level, pick_level, stopped_watching, watched_answer
 
 PACKAGE_DIR = Path(__file__).resolve().parent
@@ -1252,7 +1253,16 @@ class Commands:
         }
         listing = GraphSource.listing_of(self.repo, tree)
         pairs = list(TachMap.of(run.graph, run.config).pairs())
-        text = watched_answer(run.config, run.result, level, listing, pairs, header).text()
+        status = WorktreeStatus.of(self.repo).entries
+        gone = [entry.path for entry in status if not entry.untracked and entry.path not in listing.modes]
+        answer = watched_answer(run.config, run.result, level, listing, pairs, header, gone)
+        watched = {path for group in answer.data["groups"].values() for path in group["watched"]}
+        stamp = Stamper(self.repo, listing, status, watched | answer.deleted_watched).stamp(header["policy"])
+        answer.data.update(stamp.fields())
+        if stamp.unreadable:
+            answer.data["complete"] = False
+            answer.data["problems"].extend(stamp.problems())
+        text = answer.text()
         if map_out is not None:
             map_out.write_text(TachMap.text_of(pairs))
         if out is None:
