@@ -7,12 +7,16 @@ The base lays three things on a copy of the model repository:
 - two products, `cellar` and `attic`, that import each other: a reported cycle.
 The head moves the core module into pantry, so pantry and larder import each other (`CY05`), and
 renames `attic` to `loft` (`CY06`). Every edge behind both new cycles existed at the base under the
-old names; only the cycle between cellar and attic was reported there."""
+old names; only the cycle between cellar and attic was reported there.
+
+Each case runs twice: under the preset's cycle rule, and with `edge.kind` added to its identity, so a
+coupling carries the rule's `edge.*` identity values as its row's witnesses do."""
 
 from __future__ import annotations
 
 import shutil
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 
@@ -22,6 +26,13 @@ from model_repo.harness import copy_tree, stub_site
 from model_repo.test_hook_output import FAILING_CLAIMS, compare, git, run, write
 
 RULE = "no-new-package-cycles"
+PRESET = "tools/hoglint/presets/posthog.toml"
+PACKAGE_PAIR = 'identity   = "package-pair"'
+# The cycle rule's identity in each run: the preset's, and one with an `edge.*` column.
+IDENTITIES = {
+    "package-pair": PACKAGE_PAIR,
+    "with-edge-kind": 'identity   = ["src.package", "dst.package", "edge.kind"]',
+}
 RENDER = "posthog/temporal/stock_render/render.py"
 RENDER_MOVED = "products/pantry/backend/temporal/stock_render/render.py"
 RENDER_TEXT = (
@@ -77,8 +88,17 @@ def cellar(attic_name: str) -> dict[str, str]:
     }
 
 
-@pytest.fixture(scope="module")
-def compared(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
+def set_cycle_identity(repo: Path, identity: str) -> None:
+    """Sets the identity line of the cycle rule in the laid preset."""
+    preset = repo / PRESET
+    head, rule, rest = preset.read_text().partition(f"[rules.{RULE}]")
+    assert rule, "the preset has no cycle rule"
+    assert PACKAGE_PAIR in rest, "the preset's cycle rule has another identity"
+    preset.write_text(head + rule + rest.replace(PACKAGE_PAIR, identity, 1))
+
+
+@pytest.fixture(scope="module", params=sorted(IDENTITIES))
+def compared(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
     """What `compare` prints for the head against the base, each committed with its ledger written
     (the head's with `--record-growth`, so only growth can fail the comparison)."""
     native_module()
@@ -87,6 +107,7 @@ def compared(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
     with pytest.MonkeyPatch.context() as patch, stub_site():
         patch.setenv("XDG_CACHE_HOME", str(root / "cache"))
         copy_tree(base)
+        set_cycle_identity(base, IDENTITIES[request.param])
         for product in FAILING_CLAIMS:
             (base / "products" / product / "turbo.json").unlink()
         write(base, "hoglint.exceptions.toml", "schema = 1\n")

@@ -87,7 +87,7 @@ class CouplingScan:
 
     def reported_couplings(self, at: int, spec: RuleSpec, edges: list[Edge], ids: list[int]) -> list[Coupling]:
         """A cycle rule's couplings: each edge it sees, to each destination whose pair of groups is the
-        pair of one of its rows."""
+        pair of one of its rows, with the rule's `edge.*` identity values as an edge rule's carry."""
         group = CyclePrimitive.group_of(self.result.config, spec)
         run = self.result.runs.get(spec.id)
         if run is None:
@@ -96,18 +96,17 @@ class CouplingScan:
         pairs = {self.pair(table.subjects(row), group) for row in range(len(table))}
         if not pairs:
             return []
+        paths = [column.split(".") for column in edge_columns(spec.identity)]
         with engine_errors():
-            seen = self.evaluator().edge_values(at, ids, [])
+            found = self.evaluator().edge_values(at, ids, paths)
         out: list[Coupling] = []
-        for edge, values in zip(edges, seen, strict=True):
+        for edge, values in zip(edges, found, strict=True):
             if values is None:
                 continue
             src = edge.site.module
-            out.extend(
-                (spec.id, src, str(target), edge.kind, ())
-                for target in edge.targets
-                if self.pair((src, target.module), group) in pairs
-            )
+            reported = [target for target in edge.targets if self.pair((src, target.module), group) in pairs]
+            columns = {tuple(value) for value in values}
+            out.extend((spec.id, src, str(target), edge.kind, value) for target in reported for value in columns)
         return out
 
     def evaluator(self) -> Any:
