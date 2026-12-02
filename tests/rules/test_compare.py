@@ -90,6 +90,21 @@ def test_growth_by_attribution_and_move_admission(
     assert (len(result.code_growth), len(result.admitted_moves)) == (code, admitted)
 
 
+def test_a_witness_coupling_the_head_scan_did_not_count_makes_compare_undecided() -> None:
+    """A witness under a key neither scan counted would pass as existed (0 >= 0). Compare reports
+    the base engine's scan of the head as failed (exit 2) and admits nothing."""
+    moved = (INVOICE, "alerts.util", "write")
+    head_base = scan({moved: 1})
+    head_base.witnesses = {(RULE, moved): [coupling((INVOICE, "alerts.util", "annotation"))]}
+    scans = Scans(head=head_base, base=scan({}), head_base=head_base)
+    ledger = LedgerFile(lines={}, exists=True)
+    policy = RawPolicy({"rules": {RULE: {"primitive": "use-shape"}}}, [])
+    report = Comparer(scans, ledger, ledger, policy, policy, set(), Renames(MOVED)).report()
+    assert report.growth.admitted_moves == []
+    assert "did not count it" in report.base_failure
+    assert report.exit_code(head_failed=False) == 2
+
+
 # Growth by (target, consumer's package, shape): the package is derived from the consumer module.
 GROWTH_BY_PACKAGE: dict[str, GrowthColumns] = {RULE: (0, ("package", 1), 2)}
 PACKAGES = {
