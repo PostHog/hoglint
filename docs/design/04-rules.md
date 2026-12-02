@@ -123,9 +123,10 @@ Four import forms reached first-party code that no edge named, so no rule judged
 Each is now an edge of an existing kind from the reading module to the object it reaches, so every rule that reads that kind sees it, with no rule or config change.
 - **An attribute chain through a module alias** is a `reference` edge when what it reaches lives in a first-party module the file does not import itself: a submodule reached through a parent package (`import products.x.backend.facade.api`, then `products.x.backend.logic.f()`), or a name the module re-exports (`labels.label_for`, where `labels` imports `label_for` from a product).
   A name the module defines itself is the use of the module's own import, which stands for it, as before; so is a name the module does not bind (`api.missing()`).
+  The file's own import of the module a name lives in stands for the read only when the read sees that import (its scope, or one around it) and the import's edge is in no context the read is not in: an import under `if TYPE_CHECKING:` or in another function does not.
   An alias of an export module keeps its edge for every name past the module (round 2, Nov 17).
   `getattr(alias, "name")` with a literal name reads as `alias.name`.
-- **A literal loader's result**: `importlib.import_module("m").f` and `getattr(importlib.import_module("m"), "f")` are a `dotted-path` edge to `m.f`, next to the loader's own edge to `m`.
+- **A literal loader's result**: `importlib.import_module("m").f` and `getattr(importlib.import_module("m"), "f")` are a `dotted-path` edge to `m.f`, next to the loader's own edge to `m`; so is a loader under an import alias (`from importlib import import_module as load`, then `load("m").f`).
   The extractor writes a literal `getattr`'s step as `.f` in a string's escape path, as it already did in a name's chain.
 - **A star import of a first-party module** is one `import` edge per name it binds (its source's `__all__`, else its public names with those of its own star imports), at the star's line, with the `star` attr, as an export module's star import already was.
   Outside an export module, a name the importing module binds itself is left out: the link reads a module's own bindings before its star imports.

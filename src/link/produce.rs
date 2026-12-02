@@ -4,7 +4,7 @@
 use super::LinkConfig;
 use super::facts::{
     Argument, Assign, COPY_CALLEES, CallRow, ComputedRow, Def, DefKind, FactSet, FileFacts, Import,
-    LoadForm, Op, V, value as value_tree,
+    LoadForm, Op, StrRow, V, value as value_tree,
 };
 use super::intern::{EMPTY, Interner, Sid};
 use super::resolve::{
@@ -844,18 +844,32 @@ fn path_argument(up: &str, settings: &Producing) -> PathArgument {
     PathArgument::None
 }
 
-/// The attributes the code reads off the module a loader's literal names, as `.a.b`:
-/// `importlib.import_module("m").f` and `getattr(importlib.import_module("m"), "f")` read `m.f`.
-/// None when the string is no loader's first argument or nothing is read off the module it
-/// loads. `__import__("a.b")` returns the top package unless it gets a `fromlist`, which the
-/// steps do not tell, so its reads are not followed (a written limit).
-fn loaded_member(up: &str, settings: &Producing) -> Option<String> {
+/// The modules a file's imports name, each with the scope and the edge contexts of every import
+/// of it (`Producer::imported_modules`).
+type ImportsOf = FxHashMap<Sid, Vec<(i32, u8)>>;
+
+/// Whether code in scope `inner` sees a name bound in scope `outer` (-1, the module): `outer` is
+/// `inner` or holds it, and is no class body around a function, whose names that function does
+/// not see.
+fn sees_scope(defs: &[Def], outer: i32, inner: i32) -> bool {
+    let mut at = inner;
+    while at != outer {
+        if at == -1 {
+            return false;
+        }
+        at = defs[at as usize].s;
+    }
+    at == inner || at == -1 || !defs[at as usize].is_class()
+}
+
+/// The callee a string is the first argument of, and the attributes the code reads off what the
+/// call returns, as `.a.b`: `importlib.import_module("m").f` and
+/// `getattr(importlib.import_module("m"), "f")` read `.f` off `importlib.import_module`. None
+/// when the string is no call's first argument or nothing is read off the call. Whether the
+/// callee is a loader is the caller's question (`Producer::loaded_member`).
+fn read_off_call(up: &str) -> Option<(&str, String)> {
     let mut steps = up.split(' ');
     let callee = steps.next()?.strip_prefix("arg:0:")?;
-    let last = callee.rsplit('.').next().unwrap_or("");
-    if last == "__import__" || !names_callee(callee, &settings.loader_last_names) {
-        return None;
-    }
     let member: String = steps
         .take_while(|step| {
             step.strip_prefix('.').is_some_and(|name| {
@@ -863,7 +877,7 @@ fn loaded_member(up: &str, settings: &Producing) -> Option<String> {
             })
         })
         .collect();
-    (!member.is_empty()).then_some(member)
+    (!member.is_empty()).then_some((callee, member))
 }
 
 /// Whether a module-level string is an item of the literal one of `lists` is bound to
@@ -4531,13 +4545,14 @@ impl Producers<'_> {
     }
 
     /// The first-party modules the file's own imports name: the module of `import a.b`, a module
-    /// `from a import b` binds, and the source of a star import (`alias_reach`).
-    fn imported_modules(&mut self, owner: usize) -> FxHashSet<Sid> {
+    /// `from a import b` binds, and the source of a star import (`alias_reach`); each with the
+    /// scope and the contexts of every import of it.
+    fn imported_modules(&mut self, owner: usize) -> ImportsOf {
         let facts = self.core.facts.clone();
         let file = self.scopes[owner].file as usize;
         let (module, is_package) = (self.scopes[owner].module, self.scopes[owner].is_package);
         let star = self.settings.k.star;
-        let mut out = FxHashSet::default();
+        let mut out = ImportsOf::default();
         for row in &facts.files[file].imports {
             let (_, surface, source) = import_surface(&mut self.core.it, module, is_package, row);
             let named = if row.name == Some(star) {
@@ -4546,7 +4561,10 @@ impl Producers<'_> {
                 Some(surface)
             };
             if let Some(named) = named.filter(|&named| self.core.exists(named)) {
-                out.insert(named);
+                let ctx = self
+                    .core
+                    .contexts(&mut self.scopes[owner], row.flags, row.scope);
+                out.entry(named).or_default().push((row.scope, ctx));
             }
         }
         out
@@ -4560,14 +4578,17 @@ impl Producers<'_> {
     /// (`import products.x` and then `products.x.backend.logic.f()`), or a name the module
     /// re-exports from elsewhere (`labels.label_for`, where `labels` imports `label_for`). A name
     /// the module defines is a use of the module's own import, which stands for it. A read that
-    /// resolves to nothing makes no edge: the module's import stands for it too.
+    /// resolves to nothing makes no edge: the module's import stands for it too. An import of
+    /// the home module stands for the read only when the read sees it and the import's edge is
+    /// in no context the read is not in: an import under `if TYPE_CHECKING:`, or in another
+    /// function, does not run before a read at run time.
     fn alias_reach(
         &mut self,
         owner: usize,
         root: Sid,
         attrs: Sid,
         at: (i32, u32),
-        imported: &FxHashSet<Sid>,
+        imported: &ImportsOf,
     ) -> Option<(Lookup, usize)> {
         let core = &mut *self.core;
         let scope = &mut self.scopes[owner];
@@ -4596,8 +4617,17 @@ impl Producers<'_> {
             return (kind != HitKind::Module).then_some((found, used));
         }
         let home = core.origin(hit).m;
-        let elsewhere = !imported.contains(&home) && !core.is_external(home);
-        elsewhere.then_some((found, used))
+        if core.is_external(home) {
+            return None;
+        }
+        let read_ctx = core.contexts(scope, 0, at.0);
+        let defs = &core.facts.files[scope.file as usize].defs;
+        let covered = imported.get(&home).is_some_and(|imports| {
+            (imports.iter()).any(|&(import_scope, ctx)| {
+                ctx & !read_ctx == 0 && sees_scope(defs, import_scope, at.0)
+            })
+        });
+        (!covered).then_some((found, used))
     }
 
     /// A name read through a module alias (`alias_reach`) has no `refs` row, only a `uses` count:
@@ -6383,20 +6413,30 @@ impl Producers<'_> {
             .collect()
     }
 
-    /// Whether a call takes a path as its first argument: a loader, a path callee or a patch callee.
     /// Whether a call row's callee is a loader under a name its last name does not tell (an import
     /// alias the extractor watches: `from importlib import import_module as load`).
     fn aliased_loader(&mut self, owner: usize, row: &CallRow) -> bool {
-        if names_callee(&row.callee, &self.settings.loader_last_names)
-            || row.callee.starts_with('?')
-        {
-            return false;
+        self.loader_alias(owner, &row.callee, row.scope, row.line)
+            .is_some()
+    }
+
+    /// The loader a callee names under a name its last name does not tell, at a site: the
+    /// loader's full name, else None.
+    fn loader_alias(
+        &mut self,
+        owner: usize,
+        callee: &str,
+        at_scope: i32,
+        line: u32,
+    ) -> Option<Sid> {
+        if names_callee(callee, &self.settings.loader_last_names) || callee.starts_with('?') {
+            return None;
         }
         let core = &mut *self.core;
-        let callee = core.it.intern(&row.callee);
+        let callee = core.it.intern(callee);
         let names = &self.settings.names;
         let scope = &mut self.scopes[owner];
-        let (found, rest) = core.chain_lookup(names, scope, callee, row.scope, row.line);
+        let (found, rest) = core.chain_lookup(names, scope, callee, at_scope, line);
         let loader = core.it.join_all(found.surface, &rest);
         let origin = match found.hit {
             Some(hit) if rest.is_empty() => {
@@ -6405,9 +6445,27 @@ impl Producers<'_> {
             }
             _ => EMPTY,
         };
-        self.settings.loaders.contains(&loader) || self.settings.loaders.contains(&origin)
+        [loader, origin]
+            .into_iter()
+            .find(|name| self.settings.loaders.contains(name))
     }
 
+    /// The attributes the code reads off the module a loader's literal names, as `.a.b`
+    /// (`read_off_call`), the loader named by its own name or an import alias of it. None for
+    /// any other callee. `__import__("a.b")` returns the top package unless it gets a
+    /// `fromlist`, which the steps do not tell, so its reads are not followed (a written limit).
+    fn loaded_member(&mut self, owner: usize, row: &StrRow) -> Option<String> {
+        let (callee, member) = read_off_call(&row.up)?;
+        let loader = if names_callee(callee, &self.settings.loader_last_names) {
+            callee.to_string()
+        } else {
+            let loader = self.loader_alias(owner, callee, row.scope, row.line)?;
+            self.core.it.s(loader).to_string()
+        };
+        (loader.rsplit('.').next() != Some("__import__")).then_some(member)
+    }
+
+    /// Whether a call takes a path as its first argument: a loader, a path callee or a patch callee.
     fn takes_path(&self, callee: &str) -> bool {
         let settings = self.settings;
         let takes = names_callee(callee, &settings.path_callees)
@@ -6532,7 +6590,7 @@ impl Producers<'_> {
             };
             let loaded = match (&row.value, row.parts.is_none()) {
                 (Some(value), true) => {
-                    loaded_member(&row.up, self.settings).map(|member| format!("{value}{member}"))
+                    (self.loaded_member(owner, row)).map(|member| format!("{value}{member}"))
                 }
                 _ => None,
             };

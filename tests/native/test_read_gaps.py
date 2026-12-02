@@ -87,6 +87,20 @@ CASES = {
         'import importlib\n\n\ndef f():\n    return importlib.import_module("core.relay").charge()\n',
         [("dotted-path", "core.relay.charge", [CHARGE], "resolved")],
     ),
+    "a re-exported name off an aliased literal loader": (
+        'from importlib import import_module as load\n\n\ndef f():\n    return load("core.relay").charge()\n',
+        [("dotted-path", "core.relay.charge", [CHARGE], "resolved")],
+    ),
+    "a re-exported name through a module alias, its home imported only for type checking": (
+        "from typing import TYPE_CHECKING\n\nimport core.relay as relay\n\nif TYPE_CHECKING:\n"
+        "    from products.shop.backend.logic import charges\n\n\ndef f():\n    return relay.charge()\n",
+        [("reference", "core.relay.charge", [CHARGE], "resolved")],
+    ),
+    "a re-exported name through a module alias, its home imported in another function": (
+        "import core.relay as relay\n\n\ndef g():\n    from products.shop.backend.logic import charges\n\n"
+        "    return charges.charge()\n\n\ndef f():\n    return relay.charge()\n",
+        [("reference", "core.relay.charge", [CHARGE], "resolved")],
+    ),
     "a star import of a re-export": (
         "from core.relay import *\n",
         [
@@ -105,6 +119,16 @@ CASES = {
     ),
     "the module's own name through its import of the parent package": (
         "import products.shop.backend.logic.charges\n\n\ndef f():\n    return products.shop.backend.logic.charges.charge()\n",
+        [],
+    ),
+    "a re-exported name through a module alias, its home imported at module level": (
+        "import core.relay as relay\nfrom products.shop.backend.logic import charges\n\n\n"
+        "def f():\n    return relay.charge()\n",
+        [],
+    ),
+    "a re-exported name through a module alias, its home imported in the same function": (
+        "import core.relay as relay\n\n\ndef f():\n    from products.shop.backend.logic import charges\n\n"
+        "    return relay.charge()\n",
         [],
     ),
     "a name the module does not bind": (
