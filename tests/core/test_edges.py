@@ -50,7 +50,7 @@ def repo() -> list[FileFacts]:
 
 
 @pytest.mark.parametrize(
-    "surface, resolution, origin, via",
+    ("surface", "resolution", "origin", "via"),
     [
         ("checkout.facade.charge", Resolution.RESOLVED, "checkout.logic.charge", ["checkout.facade.api.charge"]),
         ("checkout.compat.models", Resolution.EXTERNAL, "django.db.models", []),
@@ -102,7 +102,7 @@ def test_reference_names_surface_and_origin_with_a_use_position() -> None:
 
 
 @pytest.mark.parametrize(
-    "listed, expected",
+    ("listed", "expected"),
     [
         ((), []),
         (
@@ -146,7 +146,7 @@ def test_a_listed_name_read_through_a_module_alias_of_an_export_has_one_edge() -
 
 
 @pytest.mark.parametrize(
-    "surface, expected",
+    ("surface", "expected"),
     [
         ("checkout.facade.api.charge", (Resolution.RESOLVED, "patch-target")),
         # A literal that resolves to nothing, outside a path position, is a label, not a path.
@@ -162,7 +162,7 @@ def test_dotted_path_strings(surface: str, expected: tuple[Resolution, str] | No
 
 
 @pytest.mark.parametrize(
-    "path, flags, expected",
+    ("path", "flags", "expected"),
     [
         ("web/a.py", 0, {Context.PROD}),
         ("web/a.py", TYPE_ONLY, {Context.PROD, Context.TYPE_ONLY}),
@@ -183,7 +183,7 @@ def test_contexts_come_from_syntax_and_path(path: str, flags: int, expected: set
 
 
 @pytest.mark.parametrize(
-    "chain, up, position",
+    ("chain", "up", "position"),
     [
         ("()", "expr", "call"),
         ("[]", "return", "subscript"),
@@ -233,7 +233,7 @@ def test_a_path_module_reads_every_string_that_names_a_module_as_a_path(path_mod
 
 
 @pytest.mark.parametrize(
-    "args, kws, surface, argument",
+    ("args", "kws", "surface", "argument"),
     [
         ([{"s": "checkout.logic"}], [], "checkout.logic", "literal"),
         ([], [["name", {"s": "checkout.logic"}]], "checkout.logic", "literal"),
@@ -251,7 +251,7 @@ def test_dynamic_import_reads_the_module_name_argument(args: list, kws: list, su
 
 
 @pytest.mark.parametrize(
-    "facts, counted",
+    ("facts", "counted"),
     [
         (FileFacts(VIEWS).import_from("checkout.logic", "charge", flags=TYPE_ONLY), False),
         (FileFacts(VIEWS).import_from("checkout.logic", "charge", flags=TC_ELSE), False),

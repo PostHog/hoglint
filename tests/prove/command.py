@@ -67,7 +67,7 @@ def timed(check: Check, context: Context) -> list[TimedOutcome]:
     started = time.monotonic()
     try:
         outcomes = check.run(context)
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - an exception is that check's failure, never the run's
         outcomes = [Outcome(check.name, False, f"{type(error).__name__}: {error}")]
     seconds = time.monotonic() - started
     return [TimedOutcome(outcome, seconds) for outcome in outcomes]
@@ -75,7 +75,7 @@ def timed(check: Check, context: Context) -> list[TimedOutcome]:
 
 def cargo_dir() -> Path:
     """The directory of the cargo pinned in rust-toolchain.toml, as bin/build finds it."""
-    done = subprocess.run(["rustup", "which", "cargo"], cwd=ROOT, capture_output=True, text=True)
+    done = subprocess.run(["rustup", "which", "cargo"], cwd=ROOT, capture_output=True, text=True, check=False)
     if done.returncode != 0:
         raise SystemExit(f"rustup cannot name the pinned cargo: {done.stderr.strip()}")
     return Path(done.stdout.strip()).parent
@@ -118,8 +118,9 @@ class ProveCommand:
             checks.append(RealSize(snapshot, python, head, base))
         if args.replay:
             stored = Path(args.replay_counts).resolve() if args.replay_counts else None
-            for mode in ("today", "traces"):
-                checks.append(ReplayRun(Path(args.replay).resolve(), python, mode, stored, lays))
+            checks.extend(
+                ReplayRun(Path(args.replay).resolve(), python, mode, stored, lays) for mode in ("today", "traces")
+            )
         return checks
 
     def run(self) -> int:

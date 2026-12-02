@@ -597,7 +597,7 @@ def test_a_side_that_reuses_stored_work_needs_a_state_a_parent_check_filled(tmp_
         Side.damaged(state)  # ty: ignore[invalid-argument-type]
     cold = Side.cold(States(tmp_path), "cold")
     assert cold.env == COLD_SWITCHES
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="a comparison stands on a cold check"):
         compare("child", CheckDump(tmp_path, {}, WARM), CheckDump(tmp_path, {}, COLD))
 
 

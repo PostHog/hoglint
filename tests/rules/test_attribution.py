@@ -67,7 +67,7 @@ def records(obligations: dict[tuple[str, str, str], list[str]]) -> list[Incomple
 
 
 @pytest.mark.parametrize(
-    "base, head, labels",
+    ("base", "head", "labels"),
     [
         # the same unknown, moved lines or not: inherited
         ({DYNAMIC: ["f1"]}, {DYNAMIC: ["f1"]}, [INHERITED]),
@@ -89,7 +89,7 @@ def test_incomplete_items_are_attributed_by_count_and_fingerprint_through_serial
 
 
 @pytest.mark.parametrize(
-    "base, base_head, head, labels",
+    ("base", "base_head", "head", "labels"),
     [
         # the head's engine and policy read an old unknown the base's did not: exposed
         ({}, {DYNAMIC: ["f1"]}, {DYNAMIC: ["f1"]}, [EXPOSED]),
@@ -113,7 +113,7 @@ STORED = Envelope("tree1", "python-e1", "p1", "f1")
 
 
 @pytest.mark.parametrize(
-    "asked, scope, content, hit",
+    ("asked", "scope", "content", "hit"),
     [
         (STORED, frozenset(), None, True),
         # any other envelope part is another summary
@@ -169,7 +169,9 @@ def test_a_reader_loads_only_the_sections_it_asks_for_and_equal_sections_are_sto
     store.put(staged.envelope, staged)
     assert sorted((tmp_path / "summaries").rglob("*.zst")) == sections
     incompletes = store.get(STORED, frozenset({"envelope", "incompletes"}))
-    assert incompletes is not None and incompletes.obligations() == {DYNAMIC: ["f1"]} and not incompletes.modules
+    assert incompletes is not None
+    assert incompletes.obligations() == {DYNAMIC: ["f1"]}
+    assert not incompletes.modules
     for section in sections:
         section.write_bytes(b"not zstd")
     # a store keeps what it decoded, so only another process reads the corrupt files
@@ -188,7 +190,7 @@ growth_key = ["src.module"]
 """
 
 
-@pytest.mark.parametrize("code_text, read_from_policy_root", [("a = 1", False), ("a = 2", True)])
+@pytest.mark.parametrize(("code_text", "read_from_policy_root"), [("a = 1", False), ("a = 2", True)])
 def test_a_policy_data_file_belongs_to_the_policy(tmp_path: Path, code_text: str, read_from_policy_root: bool) -> None:
     policy_root, code_root = tmp_path / "policy", tmp_path / "code"
     config = config_from(policy_root, CLASSIFY, {"policy/flags.toml": "a = 1"})
@@ -287,7 +289,7 @@ NOW = 100 * DAY
 
 
 @pytest.mark.parametrize(
-    "files, kept",
+    ("files", "kept"),
     [
         # a file older than the age bound goes, a fresh one stays
         ({"bin/v3-old/a.json": (31, 10), "summaries/e1/t1/p-f.json": (1, 10)}, ["summaries/e1/t1/p-f.json"]),
@@ -427,7 +429,7 @@ ENGINE_INPUT = (
 )
 
 
-@pytest.mark.parametrize("section, spelled", [(FACTS, FACTS_INPUT), (NATIVE, NATIVE_INPUT), (ENGINE, ENGINE_INPUT)])
+@pytest.mark.parametrize(("section", "spelled"), [(FACTS, FACTS_INPUT), (NATIVE, NATIVE_INPUT), (ENGINE, ENGINE_INPUT)])
 def test_each_id_is_the_one_engine_sources_txt_defines(tmp_path: Path, section: str, spelled: bytes) -> None:
     write_files(tmp_path, ENGINE_FILES)
     sources = EngineSources.read(tmp_path)
@@ -436,7 +438,7 @@ def test_each_id_is_the_one_engine_sources_txt_defines(tmp_path: Path, section: 
 
 
 @pytest.mark.parametrize(
-    "edited, changed",
+    ("edited", "changed"),
     [
         # a Python edit never asks for a rebuild and never re-extracts
         ("hoglint/cli.py", {ENGINE}),
@@ -459,13 +461,14 @@ CRATE = Path(__file__).resolve().parents[2]
 
 def test_the_engine_list_names_the_protocol_this_engine_reads() -> None:
     sources = EngineSources.read(CRATE)
-    assert sources is not None and sources.protocol == str(PROTOCOL)
+    assert sources is not None
+    assert sources.protocol == str(PROTOCOL)
 
 
 # Not [engine]: its sources include every Python file, so the id a binary embeds at build time is
 # stale after any Python edit. The vectors in test_each_id_is_the_one_engine_sources_txt_defines,
 # which src/sources.rs repeats, pin the [engine] algorithm in both languages.
-@pytest.mark.parametrize("section", (FACTS, NATIVE))
+@pytest.mark.parametrize("section", [FACTS, NATIVE])
 def test_the_extractor_reports_the_ids_of_its_sources(section: str) -> None:
     sources = EngineSources.read(CRATE)
     assert sources is not None
@@ -674,7 +677,8 @@ def test_a_staged_check_reads_only_the_tree_it_captured_from_the_index(
     patterns = RunInputs(config_from(tmp_path / "policy", DYNAMIC_CONFIG)).patterns
     staged = InputDigests.compute(TreeListing.of(repo, captured[0]), patterns)
     counts = stored_incomplete_counts(tmp_path / "cache" / "hoglint")
-    assert sorted(counts.values()) == [1, 2] and counts[staged] == 2
+    assert sorted(counts.values()) == [1, 2]
+    assert counts[staged] == 2
 
 
 OWNED_CONFIG = (
@@ -701,7 +705,8 @@ def test_query_reads_owners_from_the_owners_files_not_from_the_summary(tmp_path:
     assert "@team-a  " in hoglint(repo, "query", "--by", "owners").stdout
     (repo / "CODEOWNERS").write_text("*.py @team-b\n")
     owned = hoglint(repo, "query", "--by", "owners").stdout
-    assert "@team-b  " in owned and "@team-a" not in owned
+    assert "@team-b  " in owned
+    assert "@team-a" not in owned
 
 
 PACKAGED_CONFIG = (
@@ -745,7 +750,8 @@ def test_query_groups_by_the_package_label_of_the_source_module(tmp_path: Path) 
         {"key": "reports", "counts": {"accepted": {"public-surface": 1}, "advisory": {"billing-logic-uses": 1}}},
     ]
     found = hoglint(repo, "query", "--by", "package", "--json").stdout
-    assert found.endswith("}\n") and found.count("\n") == 1
+    assert found.endswith("}\n")
+    assert found.count("\n") == 1
     assert json.loads(found) == {"by": "package", "groups": groups}
     text = hoglint(repo, "query", "--by", "package").stdout
     assert "reports  2  (accepted:public-surface 1, advisory:billing-logic-uses 1)\n" in text
@@ -849,7 +855,7 @@ def test_a_staged_check_reads_side_inputs_from_the_index_not_the_working_tree(tm
 
 
 @pytest.mark.parametrize(
-    "path, held",
+    ("path", "held"),
     [
         ("products/billing/README.md", True),  # a layout rule's file
         ("products/alerts/README.md", False),
@@ -920,13 +926,17 @@ def test_the_working_tree_is_what_git_status_shows_and_only_a_tree_run_is_stored
     shutil.rmtree(cache, ignore_errors=True)
     hoglint(repo, "summary", "export", "--file", str(tmp_path / "summary"))
     assert reports[0] == reports[1], reports
-    assert stored_manifests(cache) == reports[0][2] and len(reports[0][2]) == 1
-    assert "blocked: 1 new finding." in reports[0][1] and "core.api" not in reports[0][1]
+    assert stored_manifests(cache) == reports[0][2]
+    assert len(reports[0][2]) == 1
+    assert "blocked: 1 new finding." in reports[0][1]
+    assert "core.api" not in reports[0][1]
     (repo / "products/alerts/new.py").write_text("X = 1\n")
     dirty = hoglint(repo, "check")
-    assert "blocked: 1 new finding." in dirty.stdout and "core.api" not in dirty.stdout, dirty.stdout
+    assert "blocked: 1 new finding." in dirty.stdout, dirty.stdout
+    assert "core.api" not in dirty.stdout, dirty.stdout
     # A failed check says to fix or to stop and tell the person, never to rewrite the ledger.
-    assert "Fix each finding, or stop and tell the person." in dirty.stdout and "write-ledger" not in dirty.stdout
+    assert "Fix each finding, or stop and tell the person." in dirty.stdout
+    assert "write-ledger" not in dirty.stdout
     assert stored_manifests(cache) == reports[0][2]
 
 
@@ -980,7 +990,7 @@ SITE = {
 
 
 @pytest.mark.parametrize(
-    "edited, content, changes",
+    ("edited", "content", "changes"),
     [
         # an install or upgrade rewrites RECORD
         ("django-6.1.3.dist-info/RECORD", "django/__init__.py,sha256=xyz,11\n", True),
@@ -1059,7 +1069,7 @@ def test_a_provider_declares_the_distributions_it_imports_and_fails_without_them
     assert failures == {"owners": "ModuleNotFoundError: no installed distribution ships owners_yaml"}
 
 
-@pytest.mark.parametrize("files, fails", [(None, True), (["owners.yaml", "team.yaml"], False)])
+@pytest.mark.parametrize(("files", "fails"), [(None, True), (["owners.yaml", "team.yaml"], False)])
 def test_the_owners_provider_reads_only_the_ownership_files_it_declares(
     tmp_path: Path, files: list[str] | None, fails: bool
 ) -> None:
@@ -1067,7 +1077,7 @@ def test_the_owners_provider_reads_only_the_ownership_files_it_declares(
     options = {} if files is None else {"files": files}
     assert OWNERS_YAML.inputs(options) == tuple(f"**/{name}" for name in files or ("owners.yaml", "product.yaml"))
     if fails:
-        with pytest.raises(ValueError, match="names ownership files team.yaml"):
+        with pytest.raises(ValueError, match=r"names ownership files team\.yaml"):
             OWNERS_YAML.open(options, tmp_path)
         return
     assert OWNERS_YAML.values(OWNERS_YAML.open(options, tmp_path), "app/a.py")["owners"].value == {"team-a"}
@@ -1078,7 +1088,7 @@ INPUTS = InputPatterns((*SOURCE_INPUTS, "**/turbo.json", "hoglint.ledger"))
 
 
 @pytest.mark.parametrize(
-    "records, drift",
+    ("records", "drift"),
     [
         # no rule reads it
         (["? notes/todo.md", f"1 .M {ENTRY} conf/settings.toml"], []),
@@ -1101,7 +1111,7 @@ LINES = "a = 1\nb = 2\nc = 3\nd = 4\n"
 
 
 @pytest.mark.parametrize(
-    "steps, paths",
+    ("steps", "paths"),
     [
         # old file deleted, new one known by intent-to-add: status says `.R`, the index holds the old path
         ([("mv", "a.py", "b.py"), ("git", "add", "-N", "b.py")], ["b.py"]),

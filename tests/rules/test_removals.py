@@ -195,7 +195,7 @@ def test_a_record_the_change_adds_while_the_code_still_has_the_coupling_blocks()
 
 
 @pytest.mark.parametrize(
-    "before, after, blocked",
+    ("before", "after", "blocked"),
     [
         pytest.param([], [Use("products.clean.x")], ["products.clean.x"], id="first row"),
         pytest.param([Use("products.clean.x")], [Use("products.clean.x"), Use("products.clean.y")], [], id="dirty"),

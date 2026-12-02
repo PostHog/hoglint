@@ -124,7 +124,8 @@ def test_edge_rule_unknown_never_escapes_a_deny(tmp_path: Path) -> None:
     assert ("core.api", "tools.thing") not in found  # tools is outside the domain: a known none
     assert ("core.views", "?") in found  # unresolved: on_unresolved = finding
     ghost = [f for f in result.runs["no-product-from-core"].findings if f.identity == ("core.api", "products.ghost")]
-    assert ghost and ghost[0].unknown
+    assert ghost
+    assert ghost[0].unknown
 
 
 CYCLE = """
@@ -141,11 +142,11 @@ growth_key = ["src.package", "dst.package"]
 
 
 @pytest.mark.parametrize(
-    "rules, rule_id, src",
+    ("rules", "rule_id", "src"),
     [(EDGE_RULE, "no-product-from-core", "core.api"), (CYCLE, "no-cycles", "products.billing.logic")],
 )
 @pytest.mark.parametrize(
-    "mode, ledgerable, incomplete",
+    ("mode", "ledgerable", "incomplete"),
     [("finding", True, 0), ("block", False, 0), ("incomplete", None, 1)],
 )
 def test_on_unresolved_modes(
@@ -283,10 +284,13 @@ def test_use_shape_counts_per_identity_and_ledger_accepts(tmp_path: Path) -> Non
     ledger = LedgerFile(schema=1, policy=result.config.policy_hash, lines={key: 2}, exists=True)
     accepted = run(tmp_path, USE_SHAPE, graph, ledger)
     assert {f.status for f in accepted.runs["model-crossings"].findings} == {FindingStatus.ACCEPTED}
-    assert accepted.equality is not None and accepted.equality.equal and accepted.exit_code() == 0
+    assert accepted.equality is not None
+    assert accepted.equality.equal
+    assert accepted.exit_code() == 0
     shrunk = LedgerFile(schema=1, policy=result.config.policy_hash, lines={key: 3}, exists=True)
     stale = run(tmp_path, USE_SHAPE, graph, shrunk)
-    assert stale.equality is not None and [d.key for d in stale.equality.stale] == [key]
+    assert stale.equality is not None
+    assert [d.key for d in stale.equality.stale] == [key]
     assert stale.exit_code() == 1
 
 
@@ -742,7 +746,8 @@ def test_exceptions_allow_and_stale_or_expired_entries_are_reported(tmp_path: Pa
     }
     allowed = [f for f in table if f.status is FindingStatus.ALLOWED]
     assert [f.identity[1] for f in allowed] == ["core.api"]
-    assert accepted in result.scan and not any(key[1][1] == "core.api" for key in result.scan)
+    assert accepted in result.scan
+    assert not any(key[1][1] == "core.api" for key in result.scan)
     assert [e.index for e in result.exceptions.stale] == [1]
     assert [e.index for e in result.exceptions.expired] == [0]
     assert result.exit_code() == 1  # the stale entry fails; the expired one only reports
@@ -799,7 +804,7 @@ def test_an_assignment_that_names_no_file_or_symbol_is_incomplete_not_silent(tmp
 
 
 @pytest.mark.parametrize(
-    "entry, problem",
+    ("entry", "problem"),
     [
         ('match = "core.api"\nreview_by = 2027-01-01', "match must be a table"),
         ('match = { "src.module" = { nested = 1 } }\nreview_by = 2027-01-01', "match value for 'src.module'"),

@@ -99,7 +99,7 @@ class Truths:
     def judgment(self, inputs: list[str]) -> str:
         """The judgment of the first row whose inputs match; `-` matches any input."""
         for *cells, judgment in self.judgments:
-            if all(cell in ("-", given) for cell, given in zip(cells, inputs)):
+            if all(cell in ("-", given) for cell, given in zip(cells, inputs, strict=True)):
                 return judgment
         raise AssertionError(f"judgment.txt has no row for {inputs}")
 
@@ -120,7 +120,8 @@ def explained(tmp_path_factory: pytest.TempPathFactory) -> tuple[Commands, Run]:
 def evaluator_of(run: Run) -> Any:
     """The native evaluator that judged the run."""
     labeler = run.result.labeler
-    assert isinstance(labeler, NativeLabeler) and labeler.evaluator is not None
+    assert isinstance(labeler, NativeLabeler)
+    assert labeler.evaluator is not None
     return labeler.evaluator
 
 
@@ -343,7 +344,8 @@ def test_explain_edge_reads_each_search_path_as_the_run_found_it(explained: tupl
                     f"{finding.rule} {finding.identity}: {key} is not true on {edge.site.module} {edge.surface}"
                 )
     assert differ == []
-    assert paths["reach"] >= 10 and paths["cycle"] >= 1, paths
+    assert paths["reach"] >= 10, paths
+    assert paths["cycle"] >= 1, paths
 
 
 def sample_lines(commands: Commands, run: Run) -> list[str]:
@@ -374,7 +376,9 @@ def test_every_rule_page_says_what_the_rule_is_for_and_what_to_do(explained: tup
     _, run = explained
     for spec in run.config.rules.values():
         page = RulePage(spec, run.config).render()
-        assert page.startswith(f"{spec.id}  (") and "\npurpose: " in page and "\nwhy: " in page, spec.id
+        assert page.startswith(f"{spec.id}  ("), spec.id
+        assert "\npurpose: " in page, spec.id
+        assert "\nwhy: " in page, spec.id
         assert any(f"\n{label}: " in page for label in SAFETY_LABELS.values()), spec.id
 
 

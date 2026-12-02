@@ -552,7 +552,7 @@ IN_BODY = {"s": 2, "l": 4, "c": 0, "op": ":", "t": ["family"], "ann": "Family", 
 
 
 @pytest.mark.parametrize(
-    "family, assigns, typed",
+    ("family", "assigns", "typed"),
     [
         (FAMILIES, [ANNOTATED], True),
         (FAMILIES, [LITERAL], True),
@@ -574,7 +574,7 @@ def test_a_call_through_an_attribute_the_class_types_is_no_hook_call(
     assert {e.resolution for e in graph.by_kind("installs")} == {Resolution.UNRESOLVED}
 
 
-@pytest.mark.parametrize("scan_roots, installs", [((), 0), (("proj",), 3)])
+@pytest.mark.parametrize(("scan_roots", "installs"), [((), 0), (("proj",), 3)])
 def test_first_party_code_outside_the_installed_apps_is_read_only_when_configured(
     scan_roots: tuple[str, ...], installs: int
 ) -> None:

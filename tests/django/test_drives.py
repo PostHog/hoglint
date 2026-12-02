@@ -93,4 +93,5 @@ def test_a_run_with_no_pack_memo_digests_no_answer_and_registers_none(
     assert graph.edges
     assert graph.failed_producers == {}
     assert [edge for edge in graph.edges if edge.attr("reason") == PRODUCER_ERROR] == []
-    assert memo.NULL_TRACER.answers == {} and memo.NULL_TRACER.verifiers == {}
+    assert memo.NULL_TRACER.answers == {}
+    assert memo.NULL_TRACER.verifiers == {}

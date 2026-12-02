@@ -180,15 +180,18 @@ def test_a_product_that_stops_passing_needs_a_person(
         patch.setenv("XDG_CACHE_HOME", str(root / "cache"))
         code, out = run(repo, tmp_path / "check", lambda c: c.check(False, False, False, True))
         assert code != 0, out
-        assert "level:isolated" in out and "depot" in out, out
-        assert "needs a person" in out and "fix (safe): run `hoglint ledger shrink`" not in out, out
+        assert "level:isolated" in out, out
+        assert "depot" in out, out
+        assert "needs a person" in out, out
+        assert "fix (safe): run `hoglint ledger shrink`" not in out, out
         code, out = run(repo, tmp_path / "shrink", lambda c: c.shrink_ledger())
         assert code == 1, out
         assert "depot" in level_lines(repo), out
         # `check --write-ledger` keeps it too, by the same person's switch.
         code, out = run(repo, tmp_path / "write", lambda c: c.check(False, True, False, True))
         assert code == 1, out
-        assert "kept 1 level lines" in out and "depot" in level_lines(repo), out
+        assert "kept 1 level lines" in out, out
+        assert "depot" in level_lines(repo), out
         code, out = run(repo, tmp_path / "drop", lambda c: c.shrink_ledger(drop_levels=True))
         assert code == 0, out
         assert "depot" not in level_lines(repo), out
@@ -214,7 +217,8 @@ def test_a_new_unknown_that_no_product_owns_blocks_its_author(
         code, out = run(repo, tmp_path / "old", lambda c: c.check(False, False, False, True, every_row))
         assert code == 0, out
         # The model tree's own: an import of `posthog/request_log.py` that does not resolve.
-        assert "reached-watched [inherited" in out and "products.gatekeeper.backend.facade.trail" in out, out
+        assert "reached-watched [inherited" in out, out
+        assert "products.gatekeeper.backend.facade.trail" in out, out
         (repo / CORE_READER).write_text(CORE_READER_TEXT)
         git(repo, "add", "-A")
         code, out = run(repo, tmp_path / "new", lambda c: c.check(False, False, False, True, every_row))
@@ -229,4 +233,5 @@ def test_a_new_unknown_that_no_product_owns_blocks_its_author(
         ], out
         code, out = run(repo, tmp_path / "compare", lambda c: c.compare("HEAD"))
         assert code == 2, out
-        assert "1 new unknowns" in out and "products.depot.backend.facade.journal" in out, out
+        assert "1 new unknowns" in out, out
+        assert "products.depot.backend.facade.journal" in out, out

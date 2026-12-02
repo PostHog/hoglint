@@ -81,7 +81,7 @@ def test_write_ledger_converges_in_one_run(commands: Commands) -> None:
 
 
 @pytest.mark.parametrize(
-    "ref, changed",
+    ("ref", "changed"),
     [(None, ["dir x/b.py", "new file.py"]), ("HEAD", ["dir x/b.py"])],
     ids=["working tree", "against a ref"],
 )
@@ -105,7 +105,7 @@ def missing_native_module() -> object:
 
 
 @pytest.mark.parametrize(
-    "argv, raised, reason",
+    ("argv", "raised", "reason"),
     [
         (["explain-config"], KeyError("boom"), "hoglint could not run: KeyError: 'boom'. To repair"),
         (["explain-config"], Panic("called `Option::unwrap()` on a `None` value"), "could not run: Panic: called"),
@@ -143,7 +143,8 @@ def test_a_run_that_could_not_finish_exits_3_with_one_line_never_1(
     git_in(tmp_path / "repo", "init", "-q")
     assert main(["--repo", str(tmp_path / "repo"), *argv]) == 3
     printed = capsys.readouterr().err
-    assert reason in printed and printed.count("\n") == 1, printed
+    assert reason in printed, printed
+    assert printed.count("\n") == 1, printed
     if isinstance(raised, KeyError):
         monkeypatch.setenv("HOGLINT_TRACEBACK", "1")
         assert main(["--repo", str(tmp_path / "repo"), *argv]) == 3
@@ -157,7 +158,8 @@ def test_the_hook_page_prints_with_no_repo_and_names_every_exit_and_the_one_line
     page = capsys.readouterr().out
     assert [f"| {code} |" in page for code in range(COULD_NOT_RUN + 1)] == [True] * (COULD_NOT_RUN + 1)
     assert HOOK_COULD_NOT_RUN.format(reason="<reason>") in page
-    assert "hoglint ledger shrink" in page and "hoglint explain <rule>" in page
+    assert "hoglint ledger shrink" in page
+    assert "hoglint explain <rule>" in page
 
 
 @pytest.mark.parametrize("wheel", [True, False], ids=["installed wheel", "checkout"])
@@ -189,7 +191,7 @@ def test_the_python_engine_is_refused_by_name(tmp_path: Path, capsys: pytest.Cap
 
 
 @pytest.mark.parametrize(
-    "git_dir, error",
+    ("git_dir", "error"),
     [
         (None, "is not in a git working tree"),
         (".", "is not the top of its git working tree"),
@@ -243,7 +245,8 @@ def test_a_policy_root_apart_from_the_code_asks_about_the_code_roots_declared_pa
     for result in (run.result, evaluated):
         assert [finding.message for finding in result.runs["readme"].findings] == ["products/alerts lacks README.md"]
     # The policy root declares the README; the code root's own config does not.
-    assert run.files_root is not None and PLUGIN_ROOTS.holds(run.files_root, "products/billing/README.md")
+    assert run.files_root is not None
+    assert PLUGIN_ROOTS.holds(run.files_root, "products/billing/README.md")
     with pytest.raises(EngineError, match="no source or declared input pattern covers it"):
         PLUGIN_ROOTS.holds(run.files_root, "products/billing/notes.txt")
 
@@ -345,7 +348,8 @@ def test_a_group_that_claims_a_level_it_fails_fails_check_whatever_the_ledger_li
         printed = capsys.readouterr().out
         assert "new findings (0)" in printed
         claims.append(printed[printed.index("alerts claims the level") : printed.index("new findings (")])
-    assert len(runs) == 2 and claims[0] == claims[1] == claims[2]
+    assert len(runs) == 2
+    assert claims[0] == claims[1] == claims[2]
     printed = claims[0]
     assert printed.startswith("alerts claims the level isolated in inputs.narrowed, and fails it")
     assert "\n  crossings: strict, so the ledger does not excuse it: " in printed
@@ -489,7 +493,7 @@ def check_once(
 
 
 @pytest.mark.parametrize(
-    "staged, change, ran_live, shows",
+    ("staged", "change", "ran_live", "shows"),
     [
         (True, None, False, None),
         (False, "source", True, None),
@@ -543,7 +547,8 @@ def test_a_stored_summary_stands_in_for_a_check_of_its_tree_only_when_the_output
     live = check_once(repo, tmp_path / "work", today, memo=False, staged=staged)
     assert (memoized, printed) == (live, capsys.readouterr().out)
     if shows is not None:
-        assert shows in printed and shows not in first
+        assert shows in printed
+        assert shows not in first
 
 
 def test_a_source_the_run_could_not_read_blocks_and_its_summary_is_never_stored(
@@ -567,7 +572,8 @@ def test_a_source_the_run_could_not_read_blocks_and_its_summary_is_never_stored(
     assert not list(stored.rglob("*.json"))
     reads_fail.clear()
     check_once(repo, tmp_path / "work", DAY, memo=True, staged=False)
-    assert "unreadable" not in capsys.readouterr().out and list(stored.rglob("*.json"))
+    assert "unreadable" not in capsys.readouterr().out
+    assert list(stored.rglob("*.json"))
 
 
 def test_an_advisory_rules_unknowns_stay_in_the_report(
@@ -640,10 +646,12 @@ def test_the_hook_words_a_lost_level_as_needing_a_person_and_a_fixed_finding_as_
     printed = capsys.readouterr().out
     findings = printed.split("hoglint.ledger records 1 finding that the code no longer has.\n")[1].split("\n\n")[0]
     levels = printed.split("hoglint.ledger records 2 groups that no longer pass a level.\n")[1].split("\n\n")[0]
-    assert "fix (safe): run `hoglint ledger shrink`" in findings and "level:" not in findings
+    assert "fix (safe): run `hoglint ledger shrink`" in findings
+    assert "level:" not in findings
     assert "  stale  level:isolated alerts  1 -> 0\n  stale  level:isolated billing  1 -> 0\n" in levels
     assert "so the group loses the level." in levels
-    assert "needs a person: stop and tell the person." in levels and "`hoglint ledger shrink --drop-levels`" in levels
+    assert "needs a person: stop and tell the person." in levels
+    assert "`hoglint ledger shrink --drop-levels`" in levels
     assert "fix (safe)" not in levels
 
 
@@ -670,7 +678,8 @@ def test_shrink_with_drop_levels_removes_lost_level_lines(
     capsys.readouterr()
     assert lost_level.shrink_ledger(drop_levels=True) == 0
     printed = capsys.readouterr().out
-    assert "removed or lowered 3 lines of hoglint.ledger\n" in printed and "kept" not in printed
+    assert "removed or lowered 3 lines of hoglint.ledger\n" in printed
+    assert "kept" not in printed
     # Only the stale lines go: the new crossing stays out, since shrink never adds a line.
     assert ledger_lines(lost_level) == []
 
@@ -716,9 +725,8 @@ def test_write_ledger_keeps_lost_level_lines_by_default(
     ]
     assert "kept 1 level lines of hoglint.ledger: the groups no longer pass the level\n" in printed
     assert "  level:isolated\tghost  1 -> 0\n" in printed
-    assert (
-        "`hoglint ledger shrink --drop-levels`" in printed and "`hoglint check --write-ledger --drop-levels`" in printed
-    )
+    assert "`hoglint ledger shrink --drop-levels`" in printed
+    assert "`hoglint check --write-ledger --drop-levels`" in printed
 
 
 def test_write_ledger_with_drop_levels_drops_lost_level_lines(

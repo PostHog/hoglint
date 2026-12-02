@@ -1398,7 +1398,7 @@ def reported(out: Path) -> Verdict:
     return dict(counts)
 
 
-@pytest.mark.parametrize("files, verdict", case_params())
+@pytest.mark.parametrize(("files", "verdict"), case_params())
 def test_who_reports_a_slot_and_how_many_times(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: Files, verdict: Verdict
 ) -> None:

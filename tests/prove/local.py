@@ -28,7 +28,9 @@ def build(root: Path, log: Path, env: dict[str, str]) -> Path | None:
     with open(log, "a") as handle:
         handle.write(f"$ bin/build in {root}\n")
         handle.flush()
-        done = subprocess.run(["bin/build"], cwd=root, env=env, stdout=subprocess.PIPE, stderr=handle, text=True)
+        done = subprocess.run(
+            ["bin/build"], cwd=root, env=env, stdout=subprocess.PIPE, stderr=handle, text=True, check=False
+        )
         handle.write(done.stdout + f"exit {done.returncode}\n")
     if done.returncode != 0:
         return None

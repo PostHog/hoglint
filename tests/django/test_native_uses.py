@@ -145,12 +145,12 @@ def test_the_link_gives_every_use_its_shape_and_fails_the_files_it_cannot_read()
     lines = {edge.handle: edge.site.line for edge in graph.edges}
     found = [
         (lines[handle], shape, detail, dict(pairs).get("flow_shape", ""))
-        for handle, shape, detail, pairs in zip(array("I", ids), shapes, details, attrs)
+        for handle, shape, detail, pairs in zip(array("I", ids), shapes, details, attrs, strict=True)
     ]
     assert sorted(found) == [(line, *row[3:]) for line, row in enumerate(SHAPES, start=3)]
     written = {
         lines[handle]: dict(pairs)["instance_write"]
-        for handle, pairs in zip(array("I", ids), attrs)
+        for handle, pairs in zip(array("I", ids), attrs, strict=True)
         if "instance_write" in dict(pairs)
     }
     assert written == INSTANCE_WRITES

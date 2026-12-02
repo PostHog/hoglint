@@ -35,7 +35,7 @@ class DeclaredPack(UndeclaredPack):
 
 
 @pytest.mark.parametrize(
-    "packs, all_kinds",
+    ("packs", "all_kinds"),
     [
         ([], False),
         ([DeclaredPack()], False),
@@ -76,7 +76,7 @@ class FailureSink:
 
 @pytest.mark.parametrize("snapshot", ["working tree", "git tree"])
 @pytest.mark.parametrize("anchored", [False, True])
-@pytest.mark.parametrize("reads_more, fails", [(False, False), (True, True)])
+@pytest.mark.parametrize(("reads_more", "fails"), [(False, False), (True, True)])
 def test_a_pack_reads_only_the_policy_files_it_names_from_the_runs_snapshot(
     tmp_path: Path, snapshot: str, anchored: bool, reads_more: bool, fails: bool
 ) -> None:

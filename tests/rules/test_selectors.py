@@ -27,7 +27,7 @@ def resolve(ref: Ref) -> Value:
 
 
 @pytest.mark.parametrize(
-    "source, expected",
+    ("source", "expected"),
     [
         ("src.package != dst.package", Truth.TRUE),
         ("dst.tier in ['core', 'product']", Truth.TRUE),
@@ -131,7 +131,7 @@ CATALOG = Catalog(
 
 
 @pytest.mark.parametrize(
-    "source, message",
+    ("source", "message"),
     [
         ("dst.teir == 'core'", "did you mean 'dst.tier'"),
         ("dst.tier == 'prodcut'", "did you mean 'product'"),

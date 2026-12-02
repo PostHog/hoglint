@@ -139,7 +139,7 @@ growth_key = ["package"]
 
 
 @pytest.mark.parametrize(
-    "pinned, unpinned",
+    ("pinned", "unpinned"),
     [
         ("kind == 'model' and package == 'app'", "not kind != 'model' and package == 'app'"),
         ("kind in ['manager', 'handler']", "not kind not in ['manager', 'handler']"),

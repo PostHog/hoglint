@@ -559,7 +559,8 @@ def test_a_celery_autodiscovery_hoglint_cannot_read_leaves_the_answer_incomplete
     answer, _ = watched(repo, tmp_path / "run")
     assert not answer["complete"]
     loads = [p for p in answer["problems"] if "django.loaders@1" in p]
-    assert loads and problem in loads[0], answer["problems"]
+    assert loads, answer["problems"]
+    assert problem in loads[0], answer["problems"]
 
 
 def test_the_same_tree_gives_the_same_bytes(derived: tuple[dict[str, Any], Path], tmp_path: Path) -> None:

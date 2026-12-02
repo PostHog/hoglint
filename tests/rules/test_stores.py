@@ -71,7 +71,7 @@ def test_the_first_failed_store_warns_in_one_line_with_its_own_text(
 
 
 @pytest.mark.parametrize(
-    "environ, off, memo_mode, trace",
+    ("environ", "off", "memo_mode", "trace"),
     [
         ({}, set(), "", False),
         ({"HOGLINT_PACK_MEMO": "trace", "HOGLINT_LINK_TRACE": "1"}, {"pack-memo"}, "trace", True),

@@ -13,7 +13,7 @@ TACH_EXCLUDES = ("**/*__pycache__", "**/*egg-info", "docs", "products/posthog_ai
 
 
 @pytest.mark.parametrize(
-    "path, excluded",
+    ("path", "excluded"),
     [
         ("products/x/evals/run.py", True),
         ("products/x/backend/evals/run.py", False),
@@ -29,7 +29,7 @@ def test_excludes_follow_gitignore_globs(path: str, excluded: bool) -> None:
 
 
 @pytest.mark.parametrize(
-    "dotted, case_insensitive, expected",
+    ("dotted", "case_insensitive", "expected"),
     [
         ("pkg.mod", False, "pkg/mod.pyi"),
         ("pkg.mod.Thing", False, "pkg/mod.pyi"),
@@ -48,4 +48,5 @@ def test_python_flag_constants_match_the_extractor() -> None:
     facts_rs = (Path(__file__).resolve().parents[2] / "src" / "facts.rs").read_text()
     block = facts_rs[facts_rs.index("pub mod flags {") : facts_rs.index("}", facts_rs.index("pub mod flags {"))]
     rust = {name: int(value) for name, value in re.findall(r"pub const (\w+): u32 = (\d+);", block)}
-    assert rust and rust == {name: getattr(symbols, name) for name in rust}
+    assert rust
+    assert rust == {name: getattr(symbols, name) for name in rust}

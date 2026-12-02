@@ -6,7 +6,7 @@ from hoglint.packs.django.shapes import OrmShapes, Shape, UsePosition
 
 
 @pytest.mark.parametrize(
-    "chain, up, expected",
+    ("chain", "up", "expected"),
     [
         (".objects.select_for_update().count()", "expr", Shape("lock")),
         (".objects.filter().count()", "return", Shape("scalar-chain", "count")),
@@ -42,7 +42,7 @@ def test_classify(chain: str, up: str, expected: Shape) -> None:
 
 
 @pytest.mark.parametrize(
-    "source, later, expected",
+    ("source", "later", "expected"),
     [
         (".objects.filter()", [".update()"], Shape("write", "update")),
         (".objects.filter()", [".select_for_update().first()"], Shape("lock")),

@@ -87,7 +87,9 @@ class Context:
         with open(log, "a") as handle:
             handle.write(f"$ {' '.join(argv)}\n")
             handle.flush()
-            done = subprocess.run(argv, cwd=cwd or self.root, env=env, stdout=handle, stderr=subprocess.STDOUT)
+            done = subprocess.run(
+                argv, cwd=cwd or self.root, env=env, stdout=handle, stderr=subprocess.STDOUT, check=False
+            )
             handle.write(f"exit {done.returncode}\n")
         return done.returncode
 
