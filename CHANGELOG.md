@@ -31,6 +31,17 @@ that sits on a cycle the base already reported is still an admitted move. Only r
 `cycle` primitive change; move admission of every other rule is as before. `compare` takes this from
 the engine that scans the base, so it applies once the base commit pins this version.
 
+**Move admission judges each witness by its own edge.** A reach or cycle row names up to three
+edges as witnesses. With an `edge.*` column such as `edge.kind` in the rule's identity, every
+witness was looked up under the first edge's values, so a witness of another kind matched no counted
+coupling and passed as old: a new edge that came with a move could land under "admitted moves
+(review)". Each witness now carries its own edge's values, and such growth fails under "code growth
+(fails)". A rule whose primitive judges no single edge, such as `export` with `edge.label` in its
+identity, admits no move, as documented; before, its rows on a renamed module passed the same way.
+When the scan of the head names a witness it did not count, `compare` reports a failed base scan and
+exits 2 instead of admitting the row. `compare` takes the witnesses from the engine that scans the
+base, so a base that pins an older version can hit that exit 2 on such rows until the pin moves.
+
 ## 0.3.1
 
 **`[locks]` is gone; the locks are rules and ledger records.** A config that still has `[locks]`

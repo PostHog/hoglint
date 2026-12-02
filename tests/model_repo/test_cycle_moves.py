@@ -1,13 +1,16 @@
-"""Package cycles and move admission (D151; CASES.md `CY05`, `CY06`): a move admits a cycle row
+"""Package cycles and move admission (D151; CASES.md `CY05` to `CY07`): a move admits a cycle row
 only when the base reported a cycle row over the same edges, under their old module names.
 
-The base lays three things on a copy of the model repository:
+The base lays these on a copy of the model repository:
 - a core module, `posthog/temporal/stock_render/render.py`, that imports larder's facade and that
   larder imports back. Both edges are core edges, which no package-cycle row reports.
 - two products, `cellar` and `attic`, that import each other: a reported cycle.
+- two more products, `barn` and `shed`, that import each other: a reported cycle too.
 The head moves the core module into pantry, so pantry and larder import each other (`CY05`), and
 renames `attic` to `loft` (`CY06`). Every edge behind both new cycles existed at the base under the
-old names; only the cycle between cellar and attic was reported there.
+old names; of the two, only the cycle between cellar and attic was reported there. The head also
+renames `shed` to `hut` and adds a new edge of another kind from hut to barn, a witness of its row
+after the old import (`CY07`).
 
 Each case runs twice: under the preset's cycle rule, and with `edge.kind` added to its identity, so a
 coupling carries the rule's `edge.*` identity values as its row's witnesses do."""
@@ -88,6 +91,41 @@ def cellar(attic_name: str) -> dict[str, str]:
     }
 
 
+def barn(shed_name: str) -> dict[str, str]:
+    """A product that imports shed's facade; shed imports it back."""
+    return {
+        "products/barn/__init__.py": "",
+        "products/barn/backend/__init__.py": "",
+        "products/barn/backend/facade/__init__.py": "",
+        "products/barn/backend/facade/api.py": (
+            f"from products.{shed_name}.backend.facade.api import shed_tools\n\n\n"
+            "def barn_stalls() -> int:\n    return 4\n\n\n"
+            "def barn_tools() -> int:\n    return shed_tools() + 1\n"
+        ),
+    }
+
+
+SHED_API = (
+    "import importlib\n\n"
+    "from products.barn.backend.facade.api import barn_stalls\n\n\n"
+    "def shed_tools() -> int:\n    return barn_stalls() + 1\n"
+)
+# What the head adds to the renamed shed: a dotted-path edge to barn, beside the old import edge.
+HUT_LOAD = (
+    "\n\ndef hut_stalls() -> int:\n"
+    '    return importlib.import_module("products.barn.backend.facade.api").barn_stalls()\n'
+)
+
+
+def shed(name: str, api: str) -> dict[str, str]:
+    return {
+        f"products/{name}/__init__.py": "",
+        f"products/{name}/backend/__init__.py": "",
+        f"products/{name}/backend/facade/__init__.py": "",
+        f"products/{name}/backend/facade/api.py": api,
+    }
+
+
 def set_cycle_identity(repo: Path, identity: str) -> None:
     """Sets the identity line of the cycle rule in the laid preset."""
     preset = repo / PRESET
@@ -113,7 +151,8 @@ def compared(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFa
         write(base, "hoglint.exceptions.toml", "schema = 1\n")
         write(base, "posthog/temporal/stock_render/__init__.py", "")
         write(base, RENDER, RENDER_TEXT)
-        for path, text in {**PANTRY, **LARDER, **attic("attic"), **cellar("attic")}.items():
+        laid = {**PANTRY, **LARDER, **attic("attic"), **cellar("attic"), **barn("shed"), **shed("shed", SHED_API)}
+        for path, text in laid.items():
             write(base, path, text)
         write(base, LARDER_RESTOCK, larder_restock("posthog.temporal.stock_render.render"))
         written = run(base, root / "base-write", lambda c: c.check(False, True, False, True))
@@ -130,6 +169,9 @@ def compared(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFa
         write(
             head, "products/cellar/backend/facade/boxes.py", cellar("loft")["products/cellar/backend/facade/boxes.py"]
         )
+        git(head, "mv", "products/shed", "products/hut")
+        write(head, "products/hut/backend/facade/api.py", SHED_API + HUT_LOAD)
+        write(head, "products/barn/backend/facade/api.py", barn("hut")["products/barn/backend/facade/api.py"])
         rewritten = run(head, root / "head-write", lambda c: c.check(False, True, False, True))
         assert rewritten.startswith("exit 0"), rewritten
         git(head, "add", "-A")
@@ -159,17 +201,31 @@ def test_a_cycle_the_base_did_not_report_is_code_growth(compared: str) -> None:
     """`CY05`: the moved module's edges were core edges at the base, so the cycle is new debt. The
     same move stays admitted for a rule that is no cycle rule (D135)."""
     assert compared.startswith("exit 1"), compared
-    assert section(compared, "code growth (fails)") == [
-        f"{RULE} larder pantry: 0 -> 1",
-        f"{RULE} pantry larder: 0 -> 1",
-    ], compared
+    grown = section(compared, "code growth (fails)")
+    assert f"{RULE} larder pantry: 0 -> 1" in grown, compared
+    assert f"{RULE} pantry larder: 0 -> 1" in grown, compared
     moved = "public-surface products.pantry.backend.temporal.stock_render.render.render_stock import larder: 0 -> 1"
     assert moved in section(compared, "admitted moves (review)"), compared
 
 
 def test_a_renamed_product_keeps_its_reported_cycle_as_an_admitted_move(compared: str) -> None:
     """`CY06`: the cycle between cellar and attic was reported; renaming attic moves it."""
+    admitted = cycle_rows(section(compared, "admitted moves (review)"))
+    assert f"{RULE} cellar loft: 0 -> 1" in admitted, compared
+    assert f"{RULE} loft cellar: 0 -> 1" in admitted, compared
+
+
+def test_a_renamed_cycle_with_a_new_witness_of_another_kind_is_code_growth(compared: str) -> None:
+    """`CY07`: the rename brings a new edge of another kind from hut to barn, a witness of the row
+    after the old import. Each witness is judged under its own `edge.*` values, so the new edge is
+    no coupling of the base, also when the row's identity holds the kind of its first edge."""
+    assert section(compared, "code growth (fails)") == [
+        f"{RULE} hut barn: 0 -> 1",
+        f"{RULE} larder pantry: 0 -> 1",
+        f"{RULE} pantry larder: 0 -> 1",
+    ], compared
     assert cycle_rows(section(compared, "admitted moves (review)")) == [
+        f"{RULE} barn hut: 0 -> 1",
         f"{RULE} cellar loft: 0 -> 1",
         f"{RULE} loft cellar: 0 -> 1",
     ], compared

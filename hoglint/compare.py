@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from hoglint.config.schema import canonical
+from hoglint.ledger.errors import EngineError
 from hoglint.ledger.file import LedgerFile, LineKey, render_key
 from hoglint.ledger.growth import AttributionCheck, GrowthItem, GrowthKey, GrowthResult, Renames, growth_key
 from hoglint.ledger.obligations import BLOCKING, Attribution, Labels, attribute, expose, rows
@@ -548,9 +549,15 @@ class Comparer:
         if self.scans.base is None or self.scans.head_base is None:
             report.growth = GrowthResult(skipped="the base commit predates hoglint")
             return
-        report.growth = AttributionCheck(
+        check = AttributionCheck(
             self.scans.base, self.scans.head_base, self.scans.head, self.renames, self.touched_paths
-        ).run()
+        )
+        try:
+            report.growth = check.run()
+        except EngineError as error:
+            # head_base is the base engine's scan of the head: it cannot judge growth (exit 2).
+            report.base_failure = str(error)
+            report.growth = GrowthResult(skipped="the base engine's scan of the head cannot judge moves")
 
     def incomplete(self, report: CompareReport) -> None:
         reference = self.reference()

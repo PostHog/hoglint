@@ -54,30 +54,40 @@ class CouplingScan:
     def counts(self) -> dict[Coupling, int]:
         if not self.scope:
             return {}
-        config = self.result.config
         edges = [edge for edge in self.graph.edges if self.touches(edge)]
-        ids = [edge.handle for edge in edges]
         out: Counter[Coupling] = Counter()
-        for at, spec in enumerate(config.rules.values()):
+        for at, spec in enumerate(self.result.config.rules.values()):
             if not spec.ledger:
                 continue
-            columns = edge_columns(spec.identity)
-            primitive = primitive_of(spec)
-            if issubclass(primitive, CyclePrimitive):
-                out.update(self.reported_couplings(at, spec, edges, ids))
-            elif issubclass(primitive, EdgeRule):
-                paths = [column.split(".") for column in columns]
-                with engine_errors():
-                    found = self.evaluator().edge_values(at, ids, paths)
-                for edge, values in zip(edges, found, strict=True):
-                    if values is not None:
-                        out.update(self.couplings(spec.id, edge, {tuple(value) for value in values}))
-            elif not columns:
-                kinds = set(rule_kinds(spec, config.views))
-                for edge in edges:
-                    if not kinds or edge.kind in kinds:
-                        out.update(self.couplings(spec.id, edge, {()}))
+            for couplings in self.edge_couplings(at, spec, edges):
+                out.update(couplings)
         return dict(out)
+
+    def edge_couplings(self, at: int, spec: RuleSpec, edges: list[Edge]) -> list[list[Coupling]]:
+        """Per edge of `edges`, the couplings of rule `spec` (the `at`-th rule) behind it, each with
+        the edge's own `edge.*` identity values. `counts` sums them and `witnesses` lists them per
+        row, so a witness is looked up under a key the scan counted."""
+        columns = edge_columns(spec.identity)
+        primitive = primitive_of(spec)
+        if issubclass(primitive, CyclePrimitive):
+            return self.reported_couplings(at, spec, edges)
+        if issubclass(primitive, EdgeRule):
+            found = self.edge_values(at, edges, columns)
+            return [
+                [] if values is None else self.couplings(spec.id, edge, {tuple(value) for value in values})
+                for edge, values in zip(edges, found, strict=True)
+            ]
+        if columns:
+            return [[] for _ in edges]
+        kinds = set(rule_kinds(spec, self.result.config.views))
+        return [self.couplings(spec.id, edge, {()}) if not kinds or edge.kind in kinds else [] for edge in edges]
+
+    def edge_values(self, at: int, edges: list[Edge], columns: tuple[str, ...]) -> list[Any]:
+        """The values of `columns` per destination of each edge rule `at` sees; None for an edge it
+        does not see."""
+        paths = [column.split(".") for column in columns]
+        with engine_errors():
+            return self.evaluator().edge_values(at, [edge.handle for edge in edges], paths)
 
     def pair(self, modules: tuple[str, ...], group: str) -> tuple[str | None, ...]:
         """The groups of a source and a destination module; None for a group that is not known."""
@@ -85,28 +95,27 @@ class CouplingScan:
             return modules
         return tuple(self.result.labeler.known_text(module, group) for module in modules)
 
-    def reported_couplings(self, at: int, spec: RuleSpec, edges: list[Edge], ids: list[int]) -> list[Coupling]:
-        """A cycle rule's couplings: each edge it sees, to each destination whose pair of groups is the
-        pair of one of its rows, with the rule's `edge.*` identity values as an edge rule's carry."""
+    def reported_couplings(self, at: int, spec: RuleSpec, edges: list[Edge]) -> list[list[Coupling]]:
+        """A cycle rule's couplings per edge: to each destination whose pair of groups is the pair
+        of one of its rows, with the rule's `edge.*` identity values as an edge rule's carry."""
         group = CyclePrimitive.group_of(self.result.config, spec)
         run = self.result.runs.get(spec.id)
         if run is None:
-            return []
+            return [[] for _ in edges]
         table = run.findings
         pairs = {self.pair(table.subjects(row), group) for row in range(len(table))}
         if not pairs:
-            return []
-        paths = [column.split(".") for column in edge_columns(spec.identity)]
-        with engine_errors():
-            found = self.evaluator().edge_values(at, ids, paths)
-        out: list[Coupling] = []
+            return [[] for _ in edges]
+        found = self.edge_values(at, edges, edge_columns(spec.identity))
+        out: list[list[Coupling]] = []
         for edge, values in zip(edges, found, strict=True):
             if values is None:
+                out.append([])
                 continue
             src = edge.site.module
             reported = [target for target in edge.targets if self.pair((src, target.module), group) in pairs]
             columns = {tuple(value) for value in values}
-            out.extend((spec.id, src, str(target), edge.kind, value) for target in reported for value in columns)
+            out.append([(spec.id, src, str(target), edge.kind, value) for target in reported for value in columns])
         return out
 
     def evaluator(self) -> Any:
@@ -121,25 +130,32 @@ class CouplingScan:
         return [(rule, edge.site.module, dst, edge.kind, value) for dst in destinations(edge) for value in values]
 
     def witnesses(self) -> dict[LineKey, list[Coupling]]:
-        """The couplings behind each ledgerable finding that has a witness in scope."""
+        """The couplings behind each ledgerable finding that has a witness in scope. A finding with a
+        witness that carries no coupling of its rule gets none, so its line is never admitted."""
         if not self.scope:
             return {}
-        rules = self.result.config.rules
         out: dict[LineKey, list[Coupling]] = {}
-        for rule, run in self.result.runs.items():
-            spec = rules.get(rule)
-            if spec is None or not spec.ledger:
+        for at, spec in enumerate(self.result.config.rules.values()):
+            run = self.result.runs.get(spec.id)
+            if run is None or not spec.ledger:
                 continue
             table = run.findings
-            positions = [i for i, column in enumerate(spec.identity) if column.startswith(EDGE_ROOT)]
+            rows: dict[int, tuple[Edge, ...]] = {}
             for row in range(len(table)):
-                if not table.counts(row):
-                    continue
-                witnesses = table.witnesses(row)
-                if not any(self.touches(edge) for edge in witnesses):
-                    continue
-                identity = table.identity(row)
-                values = tuple(identity[i] for i in positions if i < len(identity))
+                witnesses = table.witnesses(row) if table.counts(row) else ()
+                if any(self.touches(edge) for edge in witnesses):
+                    rows[row] = witnesses
+            if not rows:
+                continue
+            edges = list({edge.handle: edge for witnesses in rows.values() for edge in witnesses}.values())
+            by_edge = dict(zip((edge.handle for edge in edges), self.edge_couplings(at, spec, edges), strict=True))
+            unjudged: set[LineKey] = set()
+            for row, witnesses in rows.items():
+                key = (spec.id, table.identity(row))
                 for edge in witnesses:
-                    out.setdefault((rule, identity), []).extend(self.couplings(rule, edge, (values,)))
+                    if not by_edge[edge.handle]:
+                        unjudged.add(key)
+                    out.setdefault(key, []).extend(by_edge[edge.handle])
+            for key in unjudged:
+                out[key] = []
         return out

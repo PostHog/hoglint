@@ -133,6 +133,7 @@ The owner's words: "ok I decide for (c)": `no-new-package-cycles` never admits a
   A module that carries edges of a reported cycle into another package is admitted the same way (the architect's reading of "the same pair after the rename mapping").
 - Every other rule keeps D135: its couplings are every edge its kinds and contexts read, reported or not.
 - `compare` reads couplings from the base engine's scans, so against a base that pins an engine this applies once the pin holds it.
+- Each witness of a row carries its own edge's couplings, made as the count makes them, so a lookup always hits a counted key; a witness coupling the scan did not count makes `compare` exit 2, never an admitted move (bug fix, Dec 2: reach and cycle witnesses took the row's `edge.*` values, so a witness of another kind matched nothing and passed as 0 >= 0).
 
 **Summary protocol 8** (D132).
 The summary drops the 0.3.0 lock rows and keeps the removal scan and the rules with `offered = true`.

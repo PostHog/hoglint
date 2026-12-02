@@ -42,6 +42,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from hoglint.ledger.couplings import Coupling
+from hoglint.ledger.errors import EngineError
 from hoglint.ledger.file import LineKey, is_level_line, is_removal_line
 from hoglint.ledger.scan import GrowthColumns, ModuleLabels, ScanSummary
 
@@ -203,11 +204,17 @@ class AttributionCheck:
         return all(paths.get(line) and not paths[line] & self.touched for line in lines)
 
     def existed(self, coupling: Coupling) -> bool:
+        """Whether a witness coupling of a grown line existed at the base, at least as often. The
+        scan that lists the witness counted it; a witness it did not count is an engine error, as
+        0 >= 0 would admit it whatever the base held."""
         rule, src, dst, kind, values = coupling
         original = (rule, self.renames.back(src), self.renames.back(dst), kind, values)
         if original == coupling:
             return False
-        return self.base.couplings.get(original, 0) >= self.head_base.couplings.get(coupling, 0)
+        count = self.head_base.couplings.get(coupling)
+        if count is None:
+            raise EngineError(f"move admission: the head scan lists witness coupling {coupling} but did not count it")
+        return self.base.couplings.get(original, 0) >= count
 
     def engine_and_policy_change(self) -> tuple[list[GrowthItem], list[GrowthItem]]:
         """Head code under both engines and policies, per growth key of the head policy: debt only
