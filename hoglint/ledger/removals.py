@@ -157,7 +157,7 @@ class RemovalRow:
         return [(self.rule, self.package, origin) for origin in self.origins or (self.symbol,)]
 
 
-@dataclass(frozen=False, slots=True)
+@dataclass(frozen=True, slots=True)
 class RemovalScan:
     """What one run gives the removal records: every row of each rule with `removals`, the
     couplings (source package, origin) of the rules with `offered = true` (`present`), and every
@@ -208,16 +208,16 @@ def removal_scan(result: RunResult, graph: Graph, findings: StoredFindings) -> R
     for name, run in result.runs.items():
         table = run.findings
         count = len(table)
+        origins = table.origins() if name in offered or name in names else []
         if name in offered:
             source_at = config.rules[name].identity.index("src.module")
-            for at, origins in enumerate(table.origins()):
+            for at, joined in enumerate(origins):
                 source = package(table.identity(at)[source_at])
-                present.update((source, origin) for origin in origins.split(",") if origin)
+                present.update((source, origin) for origin in joined.split(",") if origin)
         if name in names:
             spec = config.rules[name]
             source_at = spec.identity.index("src.module")
             symbol_at = spec.identity.index("dst.symbol") if "dst.symbol" in spec.identity else -1
-            origins = table.origins()
             for at in range(count):
                 stored = findings.rows[position + at]
                 if stored[StoredFindings.RULE] != name:
@@ -269,23 +269,26 @@ def package_renames(before: RemovalScan, after: RemovalScan, renames: Renames) -
     package gone at the head. Git renames the files that have content; every module of the old
     package, an empty `__init__.py` too, must have its twin under the one prefix those renames
     show."""
+    if not renames.head_to_base:
+        return {}
     base_of = before.module_packages()
     head_modules = set(after.module_packages())
     out: dict[str, str] = {}
     for package, modules in sorted(after.packages.items()):
         if package in before.packages:
             continue
-        pairs = [(renames.back(module), module) for module in modules if renames.back(module) != module]
+        backs = [(renames.back(module), module) for module in modules]
+        pairs = [(old, new) for old, new in backs if old != new]
         olds = {base_of.get(old) for old, _ in pairs}
-        if len(olds) != 1 or None in olds:
+        if len(olds) != 1:
             continue
         old_package = next(iter(olds))
         if old_package is None or old_package in after.packages:
             continue
-        prefixes = {common_prefixes(old, new) for old, new in pairs}
-        if len(prefixes) != 1:
+        splits = {common_prefixes(old, new) for old, new in pairs}
+        if len(splits) != 1:
             continue
-        old_prefix, new_prefix = next(iter(prefixes))
+        old_prefix, new_prefix = next(iter(splits))
         twins = [new_prefix + module[len(old_prefix) :] for module in before.packages[old_package]]
         if all(module.startswith(old_prefix) for module in before.packages[old_package]) and all(
             twin in head_modules for twin in twins
@@ -354,23 +357,23 @@ class Translation:
         self.forward_modules = {base: head for head, base in renames.head_to_base.items()}
         self.forward_packages = {base: head for head, base in packages.items()}
 
-    @staticmethod
-    def through(mapping: dict[str, str], name: str) -> str:
-        """`name` with its longest dotted prefix that `mapping` holds replaced."""
-        head = name
-        while head:
-            if head in mapping:
-                return mapping[head] + name[len(head) :]
-            head = head.rpartition(".")[0]
-        return name
+    def forward_origin(self, origin: str) -> str:
+        """`origin` with its longest renamed module prefix in its head name."""
+        for head in prefixes(origin):
+            if head in self.forward_modules:
+                return self.forward_modules[head] + origin[len(head) :]
+        return origin
+
+    def back_coupling(self, package: str, origin: str) -> tuple[str, str]:
+        return self.packages.get(package, package), self.renames.back(origin)
 
     def back(self, key: RecordKey) -> RecordKey:
         rule, package, origin = key
-        return rule, self.packages.get(package, package), self.renames.back(origin)
+        return rule, *self.back_coupling(package, origin)
 
     def forward(self, key: RecordKey) -> RecordKey:
         rule, package, origin = key
-        return rule, self.forward_packages.get(package, package), self.through(self.forward_modules, origin)
+        return rule, self.forward_packages.get(package, package), self.forward_origin(origin)
 
 
 class RemovalCheck:
@@ -414,50 +417,42 @@ class RemovalCheck:
     def back_identity(self, row: RemovalRow) -> tuple[str, tuple[str, ...]]:
         return row.rule, tuple(self.translation.renames.back(value) for value in row.identity)
 
+    def record_hits(self, kind: str, uses: Callable[[RemovalRow], set[RecordKey]], why: str) -> list[RemovalHit]:
+        """A hit of `kind` per head row identity whose row uses a record `uses` gives,
+        named by the first of them."""
+        out = []
+        seen: set[tuple[str, tuple[str, ...]]] = set()
+        for row in self.head_rows:
+            hit = sorted(uses(row))
+            if not hit or (row.rule, row.identity) in seen:
+                continue
+            seen.add((row.rule, row.identity))
+            _, package, origin = hit[0]
+            record = f"{REMOVED_PREFIX}{row.rule} {package} {origin}"
+            out.append(RemovalHit(kind, row, why.format(site=row.site(), origin=origin, record=record)))
+        return out
+
     def comebacks(self) -> list[RemovalHit]:
         """A head row that uses a base record, where no base row uses it. A coupling the base
         already uses came back in an earlier change, so a later change does not block on it again.
         The head ledger is not read, so a change cannot drop a record and bring the coupling back."""
-        in_use = RecordIndex(self.base_records).used(key for row in self.before.rows for key in row.keys())
-        waiting = RecordIndex(self.base_records - in_use)
-        out = []
-        seen: set[tuple[str, tuple[str, ...]]] = set()
-        for row in self.head_rows:
-            hit = sorted(waiting.used(self.translation.back(key) for key in row.keys()))
-            if not hit or (row.rule, row.identity) in seen:
-                continue
-            seen.add((row.rule, row.identity))
-            _, package, origin = hit[0]
-            out.append(
-                RemovalHit(
-                    "comeback",
-                    row,
-                    f"{row.site()} uses {origin} again ({REMOVED_PREFIX}{row.rule} {package} {origin})",
-                )
-            )
-        return out
+        index = RecordIndex(self.base_records)
+        in_use = index.used(key for row in self.before.rows for key in row.keys())
+        return self.record_hits(
+            "comeback",
+            lambda row: index.used(self.translation.back(key) for key in row.keys()) - in_use,
+            "{site} uses {origin} again ({record})",
+        )
 
     def added_records_in_use(self) -> list[RemovalHit]:
         """A head row that uses a record the head ledger holds and the base ledger does not: two
         changes that each pass alone, one removing the last use and one adding a use, merged."""
-        added = RecordIndex(self.head_records - {self.translation.forward(key) for key in self.base_records})
-        out = []
-        seen: set[tuple[str, tuple[str, ...]]] = set()
-        for row in self.head_rows:
-            hit = sorted(added.used(row.keys()))
-            if not hit or (row.rule, row.identity) in seen:
-                continue
-            seen.add((row.rule, row.identity))
-            _, package, origin = hit[0]
-            out.append(
-                RemovalHit(
-                    "record",
-                    row,
-                    f"{row.site()} uses {origin}, which the ledger records as removed "
-                    f"({REMOVED_PREFIX}{row.rule} {package} {origin})",
-                )
-            )
-        return out
+        index = RecordIndex(self.head_records - {self.translation.forward(key) for key in self.base_records})
+        return self.record_hits(
+            "record",
+            lambda row: index.used(row.keys()),
+            "{site} uses {origin}, which the ledger records as removed ({record})",
+        )
 
     def clean_packages(self) -> list[RemovalHit]:
         """A package, per rule, with rows at the head and none at the base. A package that exists
@@ -489,7 +484,7 @@ class RemovalCheck:
         coupling as a comeback does (`covered`): an import of the object's module still uses it. A
         coupling an export now offers must be that very object (`present`)."""
         head_keys = {self.translation.back(key) for row in self.after.rows for key in row.keys()}
-        present = {self.translation.back(("", *pair))[1:] for pair in self.after.present}
+        present = {self.translation.back_coupling(package, origin) for package, origin in self.after.present}
         gone = {
             key
             for row in self.before.rows

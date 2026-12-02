@@ -256,7 +256,7 @@ class FindingTable:
 
     def origins(self) -> list[str]:
         """Every row's origins, in order: the dotted names its edge resolves to, joined by commas,
-        empty for none. Only a rule with `removals` (`RuleSpec.removals`) gets any."""
+        empty for none. Only a rule with `removals` or `offered = true` gets any."""
         sources, source_of, source_at = self.sources, self.source_of, self.source_at
         return [sources[source_of[row]].origin(source_at[row]) for row in range(len(self.identity_at))]
 

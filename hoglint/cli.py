@@ -157,14 +157,20 @@ class Snapshots:
             entries = [extends] if isinstance(extends, str) else extends
             pending.extend(e for e in entries if isinstance(e, str) and not e.startswith(PACK_PREFIX))
 
+    def config_of(self, tree: str) -> tuple[TreeFiles, Path]:
+        """The tree's config and the files it extends, written alone into a scratch directory,
+        and the tree's files to write more from."""
+        files = TreeFiles(TreeListing.of(self.repo, tree))
+        target = Path(tempfile.mkdtemp(prefix="policy-", dir=self.work_dir))
+        self.write_config(files, target)
+        return files, target
+
     def policy_of(self, tree: str) -> Path:
         """The tree's policy, written alone into a scratch directory: the config and the files it
         extends, then the ledger, the exceptions and the data files the policy names. The code is
         read from the tree by blob id, so nothing else of the tree is written. The config is read
         here for those paths only (`historical`); a caller that checks the tree's policy loads it."""
-        files = TreeFiles(TreeListing.of(self.repo, tree))
-        target = Path(tempfile.mkdtemp(prefix="policy-", dir=self.work_dir))
-        self.write_config(files, target)
+        files, target = self.config_of(tree)
         if not (target / CONFIG_FILE).is_file():
             return target
         config = load_config(target, target / CONFIG_FILE, historical=True)
@@ -880,12 +886,14 @@ class Baselines:
         return Attributed(attribute(head, reference), baseline.against)
 
 
-def offers_of_edge(evaluator: Any, at: int, spec: RuleSpec, handle: int) -> dict[int, tuple[str, bool]]:
+def offers_of_edge(evaluator: Any, at: int, spec: RuleSpec, handle: int) -> dict[int, tuple[str, bool, bool]]:
     """Per destination of edge `handle` that rule `at` judges as a row, the row's offer (empty for
-    none) and whether the rule keeps the row, for a rule with `offered`; empty for any other rule."""
+    none), whether the rule keeps the row and whether its end did not resolve, for a rule with
+    `offered`; empty for any other rule."""
     if spec.offered is None:
         return {}
-    return {target: (offer or "", kept) for target, offer, kept in evaluator.edge_offers(at, handle)}
+    found = evaluator.edge_offers(at, handle)
+    return {target: (offer or "", kept, unresolved) for target, offer, kept, unresolved in found}
 
 
 class RunMemo:
@@ -1219,7 +1227,7 @@ class Commands:
 
     def ledger_path_at(self, tree: str, config: Config) -> str:
         """The ledger file the config of `tree` names; `config`'s when the tree has no config."""
-        root = self.snapshots.policy_of(tree)
+        _, root = self.snapshots.config_of(tree)
         if not (root / CONFIG_FILE).is_file():
             return config.ledger.file
         return load_config(root, root / CONFIG_FILE, historical=True).ledger.file
@@ -1363,11 +1371,14 @@ class Commands:
                     for name, truth in truths
                 ]
                 if place in offers:
-                    offer, kept = offers[place]
+                    offer, kept, unresolved = offers[place]
                     why = f"the row's offer is {offer or 'none'}"
-                    if kept != (bool(offer) == spec.offered):
+                    if unresolved and spec.offered:
+                        # The filter keeps it for that, not for its offer.
                         why = "the row's offer is unknown (its edge resolves to nothing)"
-                    parts.append(f"offered = {str(spec.offered).lower()}: {why}, so it is {'kept' if kept else 'dropped'}")
+                    parts.append(
+                        f"offered = {str(spec.offered).lower()}: {why}, so it is {'kept' if kept else 'dropped'}"
+                    )
                 sys.stdout.write(f"rule     {spec.id} (endpoint {spec.endpoint}, {dst_symbol or dst_module})\n")
                 sys.stdout.write("".join(f"           {part}\n" for part in parts))
         for finding in run.result.findings():

@@ -7,7 +7,7 @@ use hoglint_facts::link::rules::export::ExportRow;
 use hoglint_facts::link::rules::labels::Cell;
 use hoglint_facts::link::rules::reach::Found;
 use hoglint_facts::link::rules::value::Value;
-use hoglint_facts::link::rules::{NO_PLACE, Named, Rules as CoreRules, place_of};
+use hoglint_facts::link::rules::{EdgeOffer, NO_PLACE, Named, Rules as CoreRules, place_of};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
@@ -165,14 +165,10 @@ impl Rules {
         Ok(Rules { link, inner })
     }
 
-    /// (destination index, offer or None, kept) of each row rule `rule` judges at edge `edge`
-    /// before its `offered` keeps some; empty for a rule with no `offered` (`explain edge:`).
-    fn edge_offers(
-        &self,
-        py: Python<'_>,
-        rule: usize,
-        edge: u32,
-    ) -> PyResult<Vec<(u32, Option<String>, bool)>> {
+    /// (destination index, offer or None, kept, unresolved) of each row rule `rule` judges at
+    /// edge `edge` before its `offered` keeps some; empty for a rule with no `offered`
+    /// (`explain edge:`).
+    fn edge_offers(&self, py: Python<'_>, rule: usize, edge: u32) -> PyResult<Vec<EdgeOffer>> {
         let mut bound = self.link.bind(py).borrow_mut();
         self.inner
             .edge_offers(&mut bound.inner, rule, edge)

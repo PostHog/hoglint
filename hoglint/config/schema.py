@@ -1421,7 +1421,7 @@ class SchemaBuilder:
         if group is not None and group.on == "symbol":
             self.fail(
                 "roles.group",
-                f"{roles.group!r} lives on symbols; the group is a module's package, a field with `on = \"module\"`",
+                f'{roles.group!r} lives on symbols; the group is a module\'s package, a field with `on = "module"`',
             )
         for rule in rules.values():
             if rule.primitive == "cycle" and rule.view == "packages" and not roles.group:

@@ -1198,15 +1198,15 @@ impl Rules {
         Ok(rows)
     }
 
-    /// (destination, offer, kept) of each row rule `index` judges at edge `edge` before its
-    /// `offered` keeps some: what `explain edge:` says of a row the offer drops. Empty for a rule
-    /// with no `offered`.
+    /// (destination, offer, kept, unresolved) of each row rule `index` judges at edge `edge`
+    /// before its `offered` keeps some: what `explain edge:` says of a row the offer drops, and
+    /// whether the row is kept because its end did not resolve. Empty for a rule with no `offered`.
     pub fn edge_offers(
         &self,
         link: &mut Link,
         index: usize,
         edge: u32,
-    ) -> Result<Vec<(u32, Option<String>, bool)>, String> {
+    ) -> Result<Vec<EdgeOffer>, String> {
         let (rows, offered) = self.judged(link, index, Some(edge))?;
         let Some(wanted) = offered else {
             return Ok(Vec::new());
@@ -1216,7 +1216,8 @@ impl Rules {
             .filter(|row| row.edge == edge)
             .map(|row| {
                 let kept = keeps(wanted, &row);
-                (row.target, row.words.offer, kept)
+                let unresolved = row.judgment == Judgment::Unresolved;
+                (row.target, row.words.offer, kept, unresolved)
             })
             .collect())
     }
@@ -1590,6 +1591,9 @@ fn uses_at_import(link: &Link, rows: Vec<Row>) -> Vec<Row> {
     }
     kept
 }
+
+/// (destination, offer, kept, unresolved) of one row at an edge (`Rules::edge_offers`).
+pub type EdgeOffer = (u32, Option<String>, bool, bool);
 
 /// Whether a rule with `offered = wanted` keeps a row: one on its side of the offer, and every row
 /// whose end did not resolve, since whether an export offers it is unknown, not no; the rule's

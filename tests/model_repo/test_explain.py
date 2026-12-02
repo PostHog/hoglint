@@ -208,7 +208,7 @@ class Explained:
             return False
         if (at, edge.handle) not in self.offers:
             found = self.evaluator.edge_offers(at, edge.handle)
-            self.offers[(at, edge.handle)] = {target: kept for target, _, kept in found}
+            self.offers[(at, edge.handle)] = {target: kept for target, _, kept, _ in found}
         kept = self.offers[(at, edge.handle)].get(place)
         # A destination with no row before the filter (a use judged at its import) has no offer.
         return spec.offered if kept is None else not kept
