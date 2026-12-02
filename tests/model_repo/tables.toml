@@ -20,24 +20,24 @@ rows = 0
 digest = "cae66941d9efbd404e4d88758ea67670"
 
 ["findings"]
-rows = 334
-digest = "9e2c4577efca2b5134ba4e7717dbe104"
+rows = 340
+digest = "969c524af09561305882ff2a0273e2a5"
 
 ["incomplete"]
 rows = 118
 digest = "b78e171fee9e553963ba2d1c8eb25add"
 
 ["scan-lines"]
-rows = 274
-digest = "fe4f06e5a79da868598afd5150f9fec0"
+rows = 280
+digest = "aeb689fa56bbcf0d1a8f2233692ae891"
 
 ["couplings"]
 rows = 1704
 digest = "9aeb69ccb0e75f681734e15d50852c4c"
 
 ["stored-summary"]
-rows = 2001
-digest = "6863bc3c62da4c8e7f092065e283e7be"
+rows = 2013
+digest = "c51db3b11a2b2b7c57597df43263e386"
 
 ["levels"]
 rows = 1

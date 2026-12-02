@@ -1191,33 +1191,45 @@ impl Rules {
     /// Every destination of every candidate edge that rule `index` does not judge clean, in rule
     /// order (`Link::rule_order`); a rule with `offered` keeps the rows its offer selects.
     pub fn judge(&self, link: &mut Link, index: usize) -> Result<Vec<Row>, String> {
-        let (mut rows, offered) = self.judged(link, index)?;
+        let (mut rows, offered) = self.judged(link, index, None)?;
         if let Some(wanted) = offered {
-            rows.retain(|row| row.words.offer.is_some() == wanted);
+            rows.retain(|row| keeps(wanted, row));
         }
         Ok(rows)
     }
 
-    /// (edge, destination, offer) of every row rule `index` judges before its `offered` keeps
-    /// some: what `explain edge:` says of a row the offer drops. Empty for a rule with no `offered`.
-    pub fn row_offers(
+    /// (destination, offer, kept) of each row rule `index` judges at edge `edge` before its
+    /// `offered` keeps some: what `explain edge:` says of a row the offer drops. Empty for a rule
+    /// with no `offered`.
+    pub fn edge_offers(
         &self,
         link: &mut Link,
         index: usize,
-    ) -> Result<Vec<(u32, u32, Option<String>)>, String> {
-        let (rows, offered) = self.judged(link, index)?;
-        if offered.is_none() {
+        edge: u32,
+    ) -> Result<Vec<(u32, Option<String>, bool)>, String> {
+        let (rows, offered) = self.judged(link, index, Some(edge))?;
+        let Some(wanted) = offered else {
             return Ok(Vec::new());
-        }
+        };
         Ok(rows
             .into_iter()
-            .map(|row| (row.edge, row.target, row.words.offer))
+            .filter(|row| row.edge == edge)
+            .map(|row| {
+                let kept = keeps(wanted, &row);
+                (row.target, row.words.offer, kept)
+            })
             .collect())
     }
 
     /// The rows of rule `index` as `judge` gives them, before `offered` keeps some, and the
-    /// rule's `offered`.
-    fn judged(&self, link: &mut Link, index: usize) -> Result<(Vec<Row>, Option<bool>), String> {
+    /// rule's `offered`. With `near`, only the edges of that edge's module are judged: every
+    /// input of a row's offer lies there (`uses_at_import` reads one module).
+    fn judged(
+        &self,
+        link: &mut Link,
+        index: usize,
+        near: Option<u32>,
+    ) -> Result<(Vec<Row>, Option<bool>), String> {
         let (rule_id, rule) = self.rule_as(index, "judge", |kind| match kind {
             RuleKind::Judge(found) => Some(found),
             _ => None,
@@ -1227,6 +1239,10 @@ impl Rules {
         let mut ids = self.candidates(link, edges);
         if let Some(signature) = &rule.signature {
             ids = signature.seen(link, ids);
+        }
+        if let Some(edge) = near {
+            let module = link.module_of_edge(edge);
+            ids.retain(|&id| link.module_of_edge(id) == module);
         }
         let offers = if rule.offered.is_some() {
             if self.offers.get().is_none() {
@@ -1573,6 +1589,13 @@ fn uses_at_import(link: &Link, rows: Vec<Row>) -> Vec<Row> {
         row.words.offer = handed.get(&key).cloned();
     }
     kept
+}
+
+/// Whether a rule with `offered = wanted` keeps a row: one on its side of the offer, and every row
+/// whose end did not resolve, since whether an export offers it is unknown, not no; the rule's
+/// `on_unresolved` then judges it.
+fn keeps(wanted: bool, row: &Row) -> bool {
+    row.judgment == Judgment::Unresolved || row.words.offer.is_some() == wanted
 }
 
 /// Whether a reference edge's surface, or a dotted prefix of it, is the surface of a reported

@@ -172,3 +172,14 @@ def test_an_export_offers_an_object_its_package_owns_outside_its_directory(
     }
     found = rows(tmp_path, monkeypatch, files, "facade-bypass")
     assert found["products.alerts.calc_use"] == "products.billing.facade.calc"
+
+
+@needs_extractor
+@pytest.mark.parametrize("rule", ["facade-bypass", "public-surface"])
+def test_a_row_whose_edge_resolves_to_nothing_is_kept_whatever_the_rule_keeps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rule: str
+) -> None:
+    # Codex, PR #2: whether an export offers an unresolved name is unknown, not no. Each rule keeps
+    # the row, so its `on_unresolved` judges it.
+    files = {**FILES, "products/alerts/lost.py": "from products.billing.missing import thing\n"}
+    assert rows(tmp_path, monkeypatch, files, rule)["products.alerts.lost"] == ""

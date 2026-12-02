@@ -712,10 +712,40 @@ identity = ["products.inventory.backend.models.StockItem", "products.catalog.bac
 # facade-bypass
 
 [[row]]
-case = "PS26"
+case = "HZ06"
 rule = "facade-bypass"
-verdict = "finding"
-identity = ["products.catalog.backend.models.CatalogEntry", "posthog.models.resource_transfer.visitors", "import"]
+verdict = "unknown"
+identity = ["......gone", "products.legacy.backend.facade.aboveworkers", "import"]
+
+[[row]]
+case = "CR03"
+rule = "facade-bypass"
+verdict = "unknown"
+identity = ["posthog.models.ghost.Ghost", "products.catalog.backend.facade.api", "import"]
+
+[[row]]
+case = "NS16"
+rule = "facade-bypass"
+verdict = "unknown"
+identity = ["posthog.models.scoping.gone_unscoped", "products.legacy.backend.facade.api_scope_gone", "import"]
+
+[[row]]
+case = "ME02"
+rule = "facade-bypass"
+verdict = "unknown"
+identity = ["products.catalog.backend.logic.nowhere.MissingFailure", "products.catalog.backend.logic.errors", "import"]
+
+[[row]]
+case = "WW08"
+rule = "facade-bypass"
+verdict = "unknown"
+identity = ["products.gatekeeper.backend.facade.trail", "posthog.request_log", "import"]
+
+[[row]]
+case = "HZ10"
+rule = "facade-bypass"
+verdict = "unknown"
+identity = ["products.legacy.backend.temporal.gone.run_gone", "products.legacy.backend.facade.lazygoneworkers", "import"]
 
 [[row]]
 case = "DP06"
@@ -728,6 +758,12 @@ case = "PS01"
 rule = "facade-bypass"
 verdict = "finding"
 identity = ["products.legacy.backend.logic.widgets", "posthog.api.widget_report", "import"]
+
+[[row]]
+case = "PS26"
+rule = "facade-bypass"
+verdict = "finding"
+identity = ["products.catalog.backend.models.CatalogEntry", "posthog.models.resource_transfer.visitors", "import"]
 
 # facade-logic
 

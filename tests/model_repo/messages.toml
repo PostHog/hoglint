@@ -170,6 +170,36 @@ text = "posthog.models.resource_transfer.visitors names products.catalog.backend
 
 [[finding]]
 rule = "facade-bypass"
+identity = ["products.gatekeeper.backend.facade.trail", "posthog.request_log", "import"]
+text = "posthog.request_log imports 'products.gatekeeper.backend.facade.trail', which hoglint cannot find"
+
+[[finding]]
+rule = "facade-bypass"
+identity = ["posthog.models.ghost.Ghost", "products.catalog.backend.facade.api", "import"]
+text = "products.catalog.backend.facade.api imports 'posthog.models.ghost.Ghost', which hoglint cannot find"
+
+[[finding]]
+rule = "facade-bypass"
+identity = ["products.catalog.backend.logic.nowhere.MissingFailure", "products.catalog.backend.logic.errors", "import"]
+text = "products.catalog.backend.logic.errors imports 'products.catalog.backend.logic.nowhere.MissingFailure', which hoglint cannot find"
+
+[[finding]]
+rule = "facade-bypass"
+identity = ["......gone", "products.legacy.backend.facade.aboveworkers", "import"]
+text = "products.legacy.backend.facade.aboveworkers imports '......gone', which hoglint cannot find"
+
+[[finding]]
+rule = "facade-bypass"
+identity = ["posthog.models.scoping.gone_unscoped", "products.legacy.backend.facade.api_scope_gone", "import"]
+text = "products.legacy.backend.facade.api_scope_gone imports 'posthog.models.scoping.gone_unscoped', which hoglint cannot find"
+
+[[finding]]
+rule = "facade-bypass"
+identity = ["products.legacy.backend.temporal.gone.run_gone", "products.legacy.backend.facade.lazygoneworkers", "import"]
+text = "products.legacy.backend.facade.lazygoneworkers imports 'products.legacy.backend.temporal.gone.run_gone', which hoglint cannot find"
+
+[[finding]]
+rule = "facade-bypass"
 identity = ["products.inventory.backend.tasks.restock.restock", "products.reports.backend.restock_dispatch", "dotted-path"]
 text = "products.reports.backend.restock_dispatch names products.inventory.backend.tasks.restock.restock through products.inventory.backend.tasks.restock.restock; products.inventory.backend.facade.tasks.restock hands it out to it"
 

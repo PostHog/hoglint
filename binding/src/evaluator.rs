@@ -165,17 +165,22 @@ impl Rules {
         Ok(Rules { link, inner })
     }
 
-    /// Every destination of every candidate edge rule `rule` does not judge clean, in rule order,
-    /// as columns (`JudgedColumns`). A judgment travels by its name (`rules.base.Judgment`).
-    /// (edge id, destination index, offer or None) of every row rule `rule` judges before its
-    /// `offered` keeps some; empty for a rule with no `offered` (`explain edge:`).
-    fn row_offers(&self, py: Python<'_>, rule: usize) -> PyResult<Vec<(u32, u32, Option<String>)>> {
+    /// (destination index, offer or None, kept) of each row rule `rule` judges at edge `edge`
+    /// before its `offered` keeps some; empty for a rule with no `offered` (`explain edge:`).
+    fn edge_offers(
+        &self,
+        py: Python<'_>,
+        rule: usize,
+        edge: u32,
+    ) -> PyResult<Vec<(u32, Option<String>, bool)>> {
         let mut bound = self.link.bind(py).borrow_mut();
         self.inner
-            .row_offers(&mut bound.inner, rule)
+            .edge_offers(&mut bound.inner, rule, edge)
             .map_err(PyValueError::new_err)
     }
 
+    /// Every destination of every candidate edge rule `rule` does not judge clean, in rule order,
+    /// as columns (`JudgedColumns`). A judgment travels by its name (`rules.base.Judgment`).
     fn judge<'py>(&self, py: Python<'py>, rule: usize) -> PyResult<JudgedColumns<'py>> {
         let mut bound = self.link.bind(py).borrow_mut();
         let rows = self

@@ -24,5 +24,5 @@ public-surface: posthog.models.resource_transfer.registered_models names product
   needs a person: If the facade must export a new name, stop and tell the person. The owners of the product decide what its facade exports.
   see: hoglint explain public-surface
 
-Not shown: 24 advisory rows, 7 advisory unknowns, 118 old unknowns, 229 old findings in the ledger. Show every row: hoglint compare --base base --all. Show one rule: hoglint compare --base base --rule <rule>.
+Not shown: 24 advisory rows, 7 advisory unknowns, 118 old unknowns, 235 old findings in the ledger. Show every row: hoglint compare --base base --all. Show one rule: hoglint compare --base base --rule <rule>.
 What the hook checks and what to do: hoglint help hook.

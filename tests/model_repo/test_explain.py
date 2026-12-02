@@ -200,15 +200,18 @@ class Explained:
         self.truths = truths
         self.rows: Counter[tuple[str, int, str]] = Counter()
         self.judgments: Counter[str] = Counter()
-        self.offers: dict[int, dict[tuple[int, int], str]] = {}
+        self.offers: dict[tuple[int, int], dict[int, bool]] = {}
 
     def dropped(self, at: int, spec: RuleSpec, edge: Edge, place: int) -> bool:
         """Whether a rule with `offered` drops the row at destination `place` by its offer."""
         if spec.offered is None:
             return False
-        if at not in self.offers:
-            self.offers[at] = {(row, target): offer or "" for row, target, offer in self.evaluator.row_offers(at)}
-        return bool(self.offers[at].get((edge.handle, place), "")) != spec.offered
+        if (at, edge.handle) not in self.offers:
+            found = self.evaluator.edge_offers(at, edge.handle)
+            self.offers[(at, edge.handle)] = {target: kept for target, _, kept in found}
+        kept = self.offers[(at, edge.handle)].get(place)
+        # A destination with no row before the filter (a use judged at its import) has no offer.
+        return spec.offered if kept is None else not kept
 
     def shape_verdicts(self, at: int, spec: RuleSpec, edge: Edge) -> list[str]:
         """A use-shape rule's verdict at each destination, from the shape it reads there."""

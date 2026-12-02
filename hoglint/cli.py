@@ -880,12 +880,12 @@ class Baselines:
         return Attributed(attribute(head, reference), baseline.against)
 
 
-def offers_of_edge(evaluator: Any, at: int, spec: RuleSpec, handle: int) -> dict[int, str]:
+def offers_of_edge(evaluator: Any, at: int, spec: RuleSpec, handle: int) -> dict[int, tuple[str, bool]]:
     """Per destination of edge `handle` that rule `at` judges as a row, the row's offer (empty for
-    none), for a rule with `offered`; empty for any other rule."""
+    none) and whether the rule keeps the row, for a rule with `offered`; empty for any other rule."""
     if spec.offered is None:
         return {}
-    return {target: offer or "" for edge, target, offer in evaluator.row_offers(at) if edge == handle}
+    return {target: (offer or "", kept) for target, offer, kept in evaluator.edge_offers(at, handle)}
 
 
 class RunMemo:
@@ -1363,9 +1363,11 @@ class Commands:
                     for name, truth in truths
                 ]
                 if place in offers:
-                    offer = offers[place] or "none"
-                    kept = "kept" if bool(offers[place]) == spec.offered else "dropped"
-                    parts.append(f"offered = {str(spec.offered).lower()}: the row's offer is {offer}, so it is {kept}")
+                    offer, kept = offers[place]
+                    why = f"the row's offer is {offer or 'none'}"
+                    if kept != (bool(offer) == spec.offered):
+                        why = "the row's offer is unknown (its edge resolves to nothing)"
+                    parts.append(f"offered = {str(spec.offered).lower()}: {why}, so it is {'kept' if kept else 'dropped'}")
                 sys.stdout.write(f"rule     {spec.id} (endpoint {spec.endpoint}, {dst_symbol or dst_module})\n")
                 sys.stdout.write("".join(f"           {part}\n" for part in parts))
         for finding in run.result.findings():

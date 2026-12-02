@@ -50,7 +50,8 @@ class EntrypointPrimitive(EdgeRule):
     With `offered`, each row names its offer, the export that hands the row's origin to its
     source (src/link/rules/offers.rs), and the rule keeps only the rows an export offers (true) or
     only those no export offers (false). The filter runs after `uses_at_import`, so an import row
-    carries the offer of a use judged at it. A row whose edge resolves to nothing has no offer.
+    carries the offer of a use judged at it. A row whose end resolves to nothing has no offer, and
+    either rule keeps it: whether an export offers it is unknown, so `on_unresolved` judges it.
     """
 
     PRIMITIVE = MODE = "entrypoint"
