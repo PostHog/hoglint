@@ -449,6 +449,28 @@ impl<'a> Cx<'a> {
         }
     }
 
+    /// Whether discovery excludes a graph module: its file has no scope, since only analyzed files
+    /// get one. None outside the graph (a third-party module, a directory without `__init__.py`).
+    pub fn excluded(&self, at: Option<u32>) -> Value<'a> {
+        match at {
+            Some(at) => {
+                let file = self.rules.module_file(at);
+                Value::Bool(!self.link.scope_of_file.contains_key(&file))
+            }
+            None => Value::None,
+        }
+    }
+
+    /// The context of a graph module's own code, from its path; none outside the graph.
+    pub fn module_context(&self, at: Option<u32>) -> Value<'a> {
+        match at {
+            Some(at) => {
+                Value::Contexts(self.link.file_contexts[self.rules.module_file(at) as usize])
+            }
+            None => Value::None,
+        }
+    }
+
     /// The registry whose declared loader is `symbol`, else none.
     fn registry_loader(&self, symbol: Symbol) -> Value<'a> {
         let Some(text) = self.symbol_text(symbol) else {
@@ -741,6 +763,8 @@ impl<'a> Env<'a> {
             EndField::RegistryLoader => cx.registry_loader(endpoint.symbol),
             EndField::HandoutZones => cx.handout_zones(endpoint.module),
             EndField::Door => cx.door(endpoint.module, endpoint.at),
+            EndField::Excluded => cx.excluded(endpoint.at),
+            EndField::ModuleContext => cx.module_context(endpoint.at),
             EndField::Field(at, attr) => self.declared(endpoint, at, attr),
             EndField::Undeclared(attr) => match self.own_attr(attr) {
                 "" => Value::Unknown,

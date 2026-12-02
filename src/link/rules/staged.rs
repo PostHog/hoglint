@@ -56,7 +56,9 @@ fn module_level(field: Ref, fields: &[Field]) -> bool {
         | EndField::Registry
         | EndField::Lifecycle
         | EndField::HandoutZones
-        | EndField::Door => true,
+        | EndField::Door
+        | EndField::Excluded
+        | EndField::ModuleContext => true,
         EndField::Field(at, _) => !fields[at].on_symbol,
         _ => false,
     }

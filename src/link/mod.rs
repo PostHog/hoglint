@@ -344,6 +344,9 @@ pub struct Link {
     /// `config.dataclass_decorators` and `config.frozen_dataclass_decorators`, for the rules'
     /// symbol facts.
     pub dataclass_kinds: DataclassKinds,
+    /// The context of each file's own code by file id, from its path (`base_contexts`): analyzed
+    /// or not, so a rule can read where a module an edge names runs (`module_context`).
+    pub file_contexts: Vec<u8>,
     pub timings: Timings,
     /// Every repo file's interface by file id, when the link records traces.
     pub interfaces: Vec<(u32, Vec<(String, u64)>)>,
@@ -418,6 +421,11 @@ impl Link {
             .enumerate()
             .map(|(i, f)| (&*f.path, i as u32))
             .collect();
+        let file_contexts: Vec<u8> = facts
+            .files
+            .iter()
+            .map(|file| base_contexts(&file.path, &tests, &migrations))
+            .collect();
         let analyzed: Vec<(u32, u8)> = config
             .analyzed
             .iter()
@@ -425,7 +433,7 @@ impl Link {
             .filter_map(|path| {
                 file_of
                     .get(path.as_str())
-                    .map(|&file| (file, base_contexts(path, &tests, &migrations)))
+                    .map(|&file| (file, file_contexts[file as usize]))
             })
             .collect();
         drop(file_of);
@@ -549,6 +557,7 @@ impl Link {
                 make: config.dataclass_decorators.iter().cloned().collect(),
                 freeze: config.frozen_dataclass_decorators.iter().cloned().collect(),
             },
+            file_contexts,
             timings,
             interfaces,
         })

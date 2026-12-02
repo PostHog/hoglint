@@ -1023,6 +1023,11 @@ impl Rules {
         &link.core.facts.files[self.module_files[at as usize] as usize].path
     }
 
+    /// The file id of graph module `at`.
+    pub fn module_file(&self, at: u32) -> u32 {
+        self.module_files[at as usize]
+    }
+
     pub fn module_name<'l>(&self, link: &'l Link, at: u32) -> &'l str {
         link.core.it.s(self.modules[at as usize])
     }
