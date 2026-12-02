@@ -275,7 +275,9 @@ class NativeGraph(Graph):
             )
             for module, handed, kept, unread, unknown, private, values in link.hand_outs()
         }
-        super().__init__(edges=EdgeList(self.core), modules=modules, symbols=symbols, hand_outs=hand_outs)  # type: ignore[arg-type]
+        # The link holds the edges and symbols: a read-only view stands in for Graph's list and dict,
+        # and this class overrides each Graph method that writes them.
+        super().__init__(edges=EdgeList(self.core), modules=modules, symbols=symbols, hand_outs=hand_outs)  # ty: ignore[invalid-argument-type]
         self.repeats: dict[int, int] = {}
 
     def make_index(self) -> GraphIndex:

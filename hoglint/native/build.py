@@ -57,7 +57,8 @@ class NativeRecord(dict[str, Any]):
         if self.tracer.frames:
             self.tracer.note_file(self.file)
 
-    def get(self, key: str, default: Any = None) -> Any:  # type: ignore[override]
+    # A record is keyed by field name: a key that is not a str has no field to load.
+    def get(self, key: str, default: Any = None) -> Any:  # ty: ignore[invalid-method-override]
         if self.tracer.frames:
             self.tracer.note_file(self.file)
         value = dict.get(self, key, ABSENT)
@@ -118,7 +119,7 @@ class ModuleValues(dict[str, object]):
             record, self.record = self.record, None
             self.update((name, row["v"]) for name, row in module_assigns(record).items())
 
-    def get(self, key: str, default: Any = None) -> Any:  # type: ignore[override]
+    def get(self, key: object, default: Any = None) -> Any:
         self.load()
         return super().get(key, default)
 
@@ -465,7 +466,7 @@ class NativeBuild:
         path = record["path"]
         found = self.bodies_cache.get(path)
         if found is None:
-            found = self.bodies_cache[path] = RecordBodies(record)  # type: ignore[arg-type]
+            found = self.bodies_cache[path] = RecordBodies(record)
         return found
 
     def forget_decoded(self) -> None:

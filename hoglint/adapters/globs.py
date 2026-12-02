@@ -22,6 +22,10 @@ class GlobsAdapter:
     allowed_options = frozenset({"paths", "narrowed"})
     adds_paths = True
 
+    def inputs(self, options: Mapping[str, Any]) -> tuple[str, ...]:
+        """No file: the globs come from the config."""
+        return ()
+
     def open(self, options: Mapping[str, Any], root: Path) -> tuple[tuple[str, ...], tuple[str, ...]]:
         return globs(options, "paths"), globs(options, "narrowed")
 

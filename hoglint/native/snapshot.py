@@ -61,7 +61,7 @@ class BlobSnapshot:
     def root(self) -> Path:
         return self.repo
 
-    def list(self, patterns: tuple[str, ...]) -> list[str]:
+    def source_paths(self, patterns: tuple[str, ...]) -> list[str]:
         """The source paths, sorted; `patterns` are the source patterns every snapshot lists."""
         return sorted(self.blobs)
 

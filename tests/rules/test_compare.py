@@ -25,7 +25,8 @@ from hoglint.native import bridge
 from native.require import native_required
 
 RULE = "model-crossings"
-GROWTH = {RULE: (0, 2)}  # identity (target, consumer module, shape); growth by (target, shape)
+# Identity (target, consumer module, shape); growth by (target, shape).
+GROWTH: dict[str, GrowthColumns] = {RULE: (0, 2)}
 
 
 def coupling(key: tuple[str, str, str]) -> tuple[str, str, str, str, tuple[str, ...]]:

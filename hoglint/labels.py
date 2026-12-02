@@ -357,8 +357,9 @@ class Labeler:
         if self.zone_fields:
             zone, conflict = self.zone_candidate(path)
             conflicts = (conflict,) if conflict else ()
-            for name in self.zone_fields if zone is not None else ():
-                collected.setdefault(name, []).append(zone)
+            if zone is not None:
+                for name in self.zone_fields:
+                    collected.setdefault(name, []).append(zone)
         cached = self.path_candidate_table[path] = PathCandidates(collected, conflicts)
         return cached
 
