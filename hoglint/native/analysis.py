@@ -27,8 +27,9 @@ from hoglint.plugins import REGISTRY, ProducerFailure
 SNAPSHOT_PRODUCER = "snapshot"
 # The threads a staged run (pre-commit) takes: it runs beside other hooks (D6).
 STAGED_THREADS = 1
-# What the extractor's `--lite-kinds` defaults to: what module tables and class ancestry read.
-LITE_KINDS = ("imports", "defs", "assigns")
+# The facts of a third-party file: what module tables and class ancestry read, and the binding
+# counts that tell a setting Django's defaults bind once (the Django pack's setting loads).
+LITE_KINDS = ("imports", "defs", "assigns", "binds")
 
 
 @dataclass(frozen=False)
