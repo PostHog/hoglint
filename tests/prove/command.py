@@ -22,7 +22,7 @@ hash seeds times one and four threads) and the store modes on the model reposito
   --lay PATH=FILE  with --real or --replay: FILE's bytes replace PATH (relative to the tree) in every
                    snapshot copy and replay tree, for both engines (repeatable). Lay a root config
                    and a preset to judge trees whose own config an engine refuses, such as a preset
-                   that still holds fact sections (D142)
+                   that still holds fact sections (D144)
 
 Environment (no default names a machine):
   HOGLINT_PROVE_PYTHON       the Python for real-size runs and the replay (or --real-python); the

@@ -497,7 +497,7 @@ CONTRACTS = f"{SHOP}.facade.contracts"
 
 def slots_reported_by(rules: str) -> dict[str, str]:
     """The preset with export-shape leaving its slots to `rules`: a policy key has one home in the
-    repo's own files, so the root config cannot patch it (D142)."""
+    repo's own files, so the root config cannot patch it (D144)."""
     preset = PRESET.read_text()
     old = 'slots_reported_by = ["facade-signature"]'
     assert preset.count(old) == 1

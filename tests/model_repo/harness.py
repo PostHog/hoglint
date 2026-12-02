@@ -31,7 +31,7 @@ TABLES = HERE / "tables.toml"
 MESSAGES = HERE / "messages.toml"
 CASES = HERE / "CASES.md"
 # Where the tree's root config finds its preset, as in the monorepo: the model repository's own
-# preset, test data written like the monorepo's (D142).
+# preset, test data written like the monorepo's (D144).
 PRESET_IN_TREE = Path("tools/hoglint/presets/posthog.toml")
 PRESET = TREE / PRESET_IN_TREE
 UNTIED = "?"

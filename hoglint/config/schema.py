@@ -270,7 +270,7 @@ BUILTIN_NAMES = frozenset({*ENTITY_FIELDS, *ENDPOINT_FIELDS, "kind", "exported",
 CORE_SECTIONS = ("assign", "zones", "vocabulary", "ledger", "engine", "roles", "conditions")
 FACT = "fact"
 POLICY = "policy"
-# Where each top-level section lives (D142). A fact says what the repo is: where its code is, how
+# Where each top-level section lives (D144). A fact says what the repo is: where its code is, how
 # its framework and registries load it, who owns it, where its ledger is, which engine its base
 # pins, which files it generates. It lives in the root config alone, so a preset holds no fact of a
 # repo it does not know. A policy says what is enforced; it lives in the root config or a preset.
@@ -591,7 +591,7 @@ class SchemaBuilder:
 
     def check_placement(self, pack_sections: tuple[str, ...]) -> None:
         """A fact section only in the root config; a policy key in one of the repo's own files,
-        though a key a pack ships may be replaced or patched there (D142). A base commit's config
+        though a key a pack ships may be replaced or patched there (D144). A base commit's config
         is history and is read as it was."""
         facts = {name for name, place in SECTION_PLACES.items() if place == FACT} | set(pack_sections)
         homes: dict[str, list[str]] = {}

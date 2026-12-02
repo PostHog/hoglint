@@ -45,7 +45,7 @@ growth_key = ["dst.module"]
 
 
 # A pack's own file, written into the test's packs directory: a key it defines may be patched or
-# replaced by the repo's files (D142). `posthog` names a pack module that imports.
+# replaced by the repo's files (D144). `posthog` names a pack module that imports.
 SHIPPED = "_packs/posthog/pack.toml"
 FROM_PACK = """
 schema = 1
@@ -83,7 +83,7 @@ ledger = false
     assert config.rules["cross"].select is None
 
 
-# Where a section lives (D142): a fact says what the repo is and lives in the root config alone;
+# Where a section lives (D144): a fact says what the repo is and lives in the root config alone;
 # a policy says what is enforced and lives in the root config or a preset, one home per key.
 FACTS = {
     "discovery": "[discovery]\nexclude = ['docs/**']\n",

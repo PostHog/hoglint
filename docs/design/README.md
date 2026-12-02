@@ -59,7 +59,7 @@ The most used terms are below; `glossary.md` has the rest, each with where it li
 - **Ledger:** the generated file of accepted existing findings, one line per (rule, identity).
 - **Identity:** the key of a ledger line; **growth key:** the subset of the identity that growth is judged on.
 - **Pack:** a producer of framework-specific edges (Django, or a company's own, such as PostHog's), under `hoglint/packs/`.
-- **Preset:** a reusable policy file that a root config extends (PostHog's is `tools/hoglint/presets/posthog.toml` in its monorepo). It holds policy only; the repo's facts are in the root config (D142).
+- **Preset:** a reusable policy file that a root config extends (PostHog's is `tools/hoglint/presets/posthog.toml` in its monorepo). It holds policy only; the repo's facts are in the root config (D144).
 - **Export:** a declared public surface of a package, with a shape policy; PostHog calls one kind a facade.
 - **Level:** a named set of rules that a product passes or fails.
 - **Named delta:** a change between two engine versions where every changed row is listed and explained.

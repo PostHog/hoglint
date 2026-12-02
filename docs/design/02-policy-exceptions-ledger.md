@@ -12,7 +12,7 @@
 - `hoglint.ledger`: generated debt.
   Growth from code fails.
 
-**Facts in the root config, policy in a preset; one home per policy key** (owner, Dec 2; D142).
+**Facts in the root config, policy in a preset; one home per policy key** (owner, Dec 2; D144).
 - The root `hoglint.toml` says what the repo is: `[discovery]`, a pack's section (`[django]` with its hooks, `[posthog]`), `[registries]`, `[providers]`, `[ledger]`, `[engine]` and `[outputs]`.
   A fact section in a preset or a pack's file is a config error that names the section and the file and says to move it to the root config.
 - A preset says what is enforced: `[vocabulary]`, `[fields]`, `[kinds]`, `[shapes]`, `[exports]`, `[[assign]]`, `[zones]`, `[identities]`, `[conditions]`, `[roles]`, `[rules]` and `[levels]`.
@@ -165,9 +165,9 @@ A reader reads protocols 6 and 7 too, with no removal scan.
 | Automatic deletion of stale records, or `--drop-removed` | A symbol deleted in one change and restored in the next would lose its protection | Codex review, Dec 1 | not published |
 | A new package inherits through any renamed file | Move one crossing-free file out of a dirty product, then add crossings in the new package | Codex review, Dec 1 | not published |
 | A shadow period before the locks block | The owner's direction: the gate is a full replay instead | Owner, Dec 1 | not published |
-| Overrides (`replace = true`, list patches) between the root config and a repo preset | Two homes for one key; a reader of the preset is misled about what is enforced | Architect, under the owner's D142, Dec 2 | `docs/history/decision-log-3.md` |
-| A warning for a fact section in a preset | The owner asked the config check to refuse it | Owner, Dec 2 (D142) | `docs/history/decision-log-3.md` |
-| A duplicate rule for `[[assign]]` on an equal `match` | Assignments apply in order by design; a root config may add one over the preset's | Architect, Dec 2 (D142) | `docs/history/decision-log-3.md` |
+| Overrides (`replace = true`, list patches) between the root config and a repo preset | Two homes for one key; a reader of the preset is misled about what is enforced | Architect, under the owner's D144, Dec 2 | `docs/history/decision-log-3.md` |
+| A warning for a fact section in a preset | The owner asked the config check to refuse it | Owner, Dec 2 (D144) | `docs/history/decision-log-3.md` |
+| A duplicate rule for `[[assign]]` on an equal `match` | Assignments apply in order by design; a root config may add one over the preset's | Architect, Dec 2 (D144) | `docs/history/decision-log-3.md` |
 | Block the change that adds an export until every old caller moves to it | Turns an export, a step forward, into work in other teams' files; the old couplings are not new | Architect, Dec 2 (D134) | not published |
 
 ## What would change the answer

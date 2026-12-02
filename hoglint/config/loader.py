@@ -5,7 +5,7 @@ Merge rules:
 - A named entry (`[rules.x]`, `[fields.x]`, a zone, ...) defined twice is an error, unless the
   later one says `replace = true` (the whole entry is replaced) or holds only list patches
   (`key = { add = [...] }` or `{ remove = [...] }`). The schema allows those only over a file a
-  pack ships: a policy key has one home in the repo's own files (D142).
+  pack ships: a policy key has one home in the repo's own files (D144).
 - A setting in a plain table (`[discovery]`, `[ledger]`, ...) set twice is an error unless the
   value is a list patch or the later table says `replace = true`.
 - `[[assign]]` entries append.
@@ -72,7 +72,7 @@ class MergedConfig:
     files: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
     # The root config's label, each file's own table, and the files a pack ships (under the packs
-    # directory): the schema reads them to check where each section lives (D142).
+    # directory): the schema reads them to check where each section lives (D144).
     root: str = ""
     tables: dict[str, dict[str, Any]] = field(default_factory=dict)
     packaged: set[str] = field(default_factory=set)

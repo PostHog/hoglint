@@ -64,7 +64,7 @@ Some words have two meanings; the entry names both.
   The code it needs is a pack, which the root config extends next to it.
 - **Fact section, policy section** (`SECTION_PLACES` in `hoglint/config/schema.py`).
   A fact section says what the repo is (`[discovery]`, a pack's section such as `[django]`, `[registries]`, `[providers]`, `[ledger]`, `[engine]`, `[outputs]`) and lives in the root config alone.
-  A policy section says what is enforced and lives in the root config or a preset, each key in one of the repo's files (D142).
+  A policy section says what is enforced and lives in the root config or a preset, each key in one of the repo's files (D144).
 - **Core** (two meanings).
   In Hoglint, core is the part that names no framework or company: core producers, core shapes, core edge kinds.
   In the PostHog preset, "core" is also a value of the `tier` field: the monorepo's shared packages, as in "a class core defines".

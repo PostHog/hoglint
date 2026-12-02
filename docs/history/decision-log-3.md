@@ -723,7 +723,7 @@ Ten findings on how core derives the slots of a contract surface. None shows on 
 
 ## Facts in the root config, policy in a preset (Dec 2)
 
-**D142 (owner, Dec 2; the check's shape by the architect). A repo's root config says what the repo is; a preset says what is enforced. The config check refuses a section in the wrong file.**
+**D144 (owner, Dec 2; the check's shape by the architect). A repo's root config says what the repo is; a preset says what is enforced. The config check refuses a section in the wrong file.**
 - The owner's direction: facts (discovery, framework settings such as `[django]` with its hooks, registries, loaders, providers, the ledger) belong in the root `hoglint.toml`; policy (vocabulary, fields, kinds, shapes, assignments, zones, levels, exports, identities, conditions, roles, rules and their report modes) in a preset. "The leftover copy stops looking like a second source of policy": this repo's `presets/posthog.toml` is no longer PostHog's policy, which PostHog keeps in its own `tools/hoglint/presets/posthog.toml`. The check should refuse a section in the wrong file, flexibly.
 - Built: the schema tags every top-level section `fact` or `policy` in one table (`SECTION_PLACES`). `[engine]` (how the base pin is installed) and `[outputs]` (which files the repo generates) were not named by the owner; the architect tagged them facts, as neither enforces anything. A pack's own section (`[django]`, `[posthog]`, named by `[vocabulary] sections`) is a fact.
 - A fact section in any file reached through `extends`, a preset or a pack's file, is a config error that names the section and the file and says to move it to the root config.

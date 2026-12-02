@@ -352,7 +352,7 @@ def test_an_export_module_that_stops_handing_out_a_name_moves_its_importers_rows
 
 def union_config(use_shape: str) -> str:
     """A preset whose only key adds to a list an earlier preset set, so its name is in no
-    provenance on its own. A repo's file may patch only what a pack ships (D142); a union may add
+    provenance on its own. A repo's file may patch only what a pack ships (D144); a union may add
     to any file's list."""
     return f'schema = 1\n\n[vocabulary]\nuse_shapes = ["custom", "{use_shape}"]\n'
 

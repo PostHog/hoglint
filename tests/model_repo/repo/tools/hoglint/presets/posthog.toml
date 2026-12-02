@@ -3,7 +3,7 @@
 # policy: PostHog keeps its own copy. It holds policy only: fields, assignments, zones, exports,
 # rules and levels. The tree's root hoglint.toml extends it next to the Django and PostHog packs
 # (`hoglint:django`, `hoglint:posthog`) and says what the repo is: discovery, `[django]`,
-# registries and the ledger (D142).
+# registries and the ledger (D144).
 schema = 1
 
 # Also in the PostHog pack's pack.toml: rules here name `drives`, and a config may extend this preset alone.
@@ -1025,7 +1025,7 @@ doc           = "A computed import outside a declared registry loader is unknown
 why           = "Rules that read the import graph cannot judge a computed import. hoglint does not follow this channel."
 ways          = [
   { safety = "safe", text = "If the set of modules is fixed, import each module by its name." },
-  { safety = "person", text = "If core loads modules by a pattern, stop and tell the person. A registry loader in the preset declares the pattern." },
+  { safety = "person", text = "If core loads modules by a pattern, stop and tell the person. A registry loader in the root config declares the pattern." },
 ]
 example       = { finding = "importlib.import_module(f\"products.{name}.backend.facade.api\")", fixed = "from products.billing.backend.facade import api as billing_api" }
 kinds         = ["dynamic-import"]

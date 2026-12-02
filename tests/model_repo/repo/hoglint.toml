@@ -1,6 +1,6 @@
 # The model repository's root config: what the repo is (discovery, `[django]`, registries, the
 # ledger), written like the monorepo's root config without the owners provider. What is enforced
-# is in the preset it extends, the model repository's stand-in for the monorepo's preset (D142).
+# is in the preset it extends, the model repository's stand-in for the monorepo's preset (D144).
 schema = 1
 extends = ["hoglint:django", "hoglint:posthog", "tools/hoglint/presets/posthog.toml"]
 
