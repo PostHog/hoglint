@@ -1,12 +1,14 @@
 //! The exact offer of an edge: an export that hands the edge's origin object to the edge's source
-//! under a public name. A rule that asks for offers (`[locks] bypass`) words each row with the first
-//! one, so a lock can tell a use that bypasses an export of the very same object from a use that
-//! no export covers.
+//! under a public name. A rule with `offered` words each row with the first one and keeps its rows
+//! by it, so a rule can tell a use that bypasses an export of the very same object
+//! (`facade-bypass` in the PostHog preset) from a use that no export covers.
 //!
 //! An export module hands out an origin when it binds it by a module-scope import or rebind to a
-//! name it hands out (`Link::hand_outs`), and the origin lies inside the same `within` root as the
-//! export module: a product's facade offers that product's internals, never another product's.
-//! Whether the export reaches the source is the export's own `exported` judgment, audience included.
+//! name it hands out (`Link::hand_outs`), and the origin belongs to the export module's own
+//! package (`[roles] group`; with no group role, the same `within` root): a product's facade
+//! offers that product's objects, also one an assignment gives the product from outside its
+//! directory, and never another product's. Whether the export reaches the source is the export's
+//! own `exported` judgment, audience included.
 //!
 //! An edge that names a whole module (`from products.billing import logic`) is offered what an
 //! export offers of that module's own names, the first by name: core makes no reference edge for a
@@ -16,6 +18,7 @@
 use super::Rules;
 use super::env::{Cx, Endpoint, Env, Symbol};
 use super::export::{ExportInputs, binds_handed};
+use super::labels::Cell;
 use crate::link::Link;
 use crate::link::intern::{EMPTY, Sid};
 use crate::link::scope::Res;
@@ -34,6 +37,21 @@ struct Offer {
 pub struct Offers {
     by_origin: FxHashMap<(Sid, Sid), Vec<Offer>>,
     by_module: FxHashMap<Sid, Vec<Sid>>,
+}
+
+/// Whether modules `origin` and `export` are of one package: the same text label of the group
+/// field, else, with no group role, what `same_root` says.
+fn same_package(rules: &Rules, origin: u32, export: u32, same_root: impl Fn() -> bool) -> bool {
+    let Some(field) = rules.group_field else {
+        return same_root();
+    };
+    rules.read_module_field(field, origin);
+    rules.read_module_field(field, export);
+    let values = &rules.values[field];
+    matches!(
+        (&values[origin as usize], &values[export as usize]),
+        (Cell::Text(a), Cell::Text(b)) if a == b
+    )
 }
 
 impl Offers {
@@ -69,7 +87,9 @@ impl Offers {
                         let Some(&origin_at) = rules.module_at.get(&target.m) else {
                             continue;
                         };
-                        if paths.within_root(rules.module_path(link, origin_at)) != root {
+                        if !same_package(rules, origin_at, at, || {
+                            paths.within_root(rules.module_path(link, origin_at)) == root
+                        }) {
                             continue;
                         }
                         let offers = by_origin.entry((target.m, target.s)).or_default();

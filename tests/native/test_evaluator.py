@@ -395,8 +395,10 @@ def assert_stored(world: World, name: str, rules: str, base: str = CONFIG) -> No
 
 
 # (edge id, destination, judgment name, identity, source module, destination module, words): the
-# words are the source symbol, destination symbol, label and unknown refs (`Words`).
-JudgedRow = tuple[int, int, str, list[str], str, str | None, tuple[str | None, str | None, str, str, str | None]]
+# words are the source symbol, destination symbol, label, unknown refs, offer and origin (`Words`).
+JudgedRow = tuple[
+    int, int, str, list[str], str, str | None, tuple[str | None, str | None, str, str, str | None, str | None]
+]
 
 
 def judged_rows(columns: tuple[Any, ...]) -> list[JudgedRow]:
@@ -420,7 +422,14 @@ def judged_rows(columns: tuple[Any, ...]) -> list[JudgedRow]:
             identities[identity_at[at]],
             modules[src_at[at]],
             modules[dst_at[at]] if dst_at[at] != place else None,
-            (text(words[0][at]), text(words[1][at]), texts[words[2][at]], texts[words[3][at]], text(words[4][at])),
+            (
+                text(words[0][at]),
+                text(words[1][at]),
+                texts[words[2][at]],
+                texts[words[3][at]],
+                text(words[4][at]),
+                text(words[5][at]),
+            ),
         )
         for at in range(len(edges))
     ]
@@ -437,7 +446,7 @@ def judged_columns(rows: list[JudgedRow]) -> tuple[Any, ...]:
     def at(found: dict[Any, int], value: Any) -> int:
         return found.setdefault(value, len(found))
 
-    columns = [array("I") for _ in range(11)]
+    columns = [array("I") for _ in range(12)]
     for edge, target, name, identity, src, dst, words in rows:
         columns[0].append(edge)
         columns[1].append(target)
@@ -1319,6 +1328,8 @@ class Tables:
             "flow": lambda: rng.choice(["def-use", "def-use", "syntax"]),
             "resolve_calls": lambda: rng.choice(["bare-name", "import"]),
             "uses_at_import": lambda: rng.random() < 0.5,
+            "offered": lambda: rng.random() < 0.5,
+            "removals": lambda: rng.random() < 0.5,
             "through_denied": lambda: rng.random() < 0.5,
             "allow_shapes": lambda: rng.sample(["write", "write(save)", "instance-many", "call", "attribute"], 2),
             "deny_shapes": lambda: rng.sample(["write", "write(delete)", "write(save)", "instance-many"], 2),
@@ -1356,6 +1367,11 @@ class Tables:
                 table[key] = self.value(mode, key, named)
         if table.get("ledger", True) and "identity" not in table and rng.random() < 0.9:
             table["identity"] = self.identity(mode)
+        if table.get("removals"):
+            # Removal records need no ledger and the source module in the identity.
+            table["ledger"] = False
+            identity = table.get("identity") or ["dst.symbol"]
+            table["identity"] = [*identity, "src.module"] if "src.module" not in identity else identity
         if "identity" in table and rng.random() < 0.95:
             table["growth_key"] = table["identity"][:1]
         self.drawn.append((mode, frozenset(table)))
@@ -1387,7 +1403,11 @@ class Tables:
         if mode == "export" and rng.random() < 0.7:
             named = f"{name}-owner"
             out += rule_table(named, {**self.table("signature"), "ledger": False})
-        out += rule_table(name, self.table(mode, named))
+        table = self.table(mode, named)
+        out += rule_table(name, table)
+        if table.get("removals"):
+            # A removal record keys on the source's group.
+            out += '\n[roles]\ngroup = "package"\n'
         if rng.random() < 0.3:
             out += self.level(name)
         return out
@@ -1637,17 +1657,17 @@ class Varied:
 # the relations between sibling rules (`test_rule_relations.py`), the keys each rule type reads,
 # and the schema's reach.
 SAMPLED = {
-    "edge": ("tables", 11),  # `from` reads an edge field, `deny` and `unless` a set field; a level that selects
-    "entrypoint": ("tables", 144),  # no predicate, so `dst.exported` decides; an unresolved edge blocks
-    "use-shape": ("tables", 13),  # `allow_shapes` with a detailed shape, at the surface
-    "signature": ("tables", 201),  # the default unknown types, over slots and imports; unresolved is incomplete
-    "export": ("tables", 59),  # an unresolved hand-out is incomplete, an unknown type blocks; no draw adds a level
-    "reach": ("tables", 5),  # a search on through denied modules from where `from` holds; unresolved blocks; a level
-    "cycle": ("varied", 28),  # provider fields, roles, symbol labels; two inventories beside it, each with a level
-    "layout": ("tables", 128),  # absent and required files and a registry, on symbols; a level
-    "coverage": ("tables", 140),  # covers that read an edge inventory's columns; a strict level
-    "inventory-classify": ("tables", 174),  # classified identities over three kinds; incomplete unresolved edges
-    "inventory-exactly-one": ("tables", 131),  # one owner per tier, counted; a level grouped by tier
+    "edge": ("tables", 11),  # no selection and no predicate: every edge is a finding, keyed on its callable slot
+    "entrypoint": ("tables", 144),  # at the origin with `offered = false` and an `unless`, counted, no ledger
+    "use-shape": ("tables", 13),  # `deny_shapes` at the origin in production code, with removal records and roles
+    "signature": ("tables", 201),  # the default unknown types, over names and declarations
+    "export": ("tables", 59),  # both exports, an unknown type blocks; a level grouped by package
+    "reach": ("tables", 5),  # a search on through denied modules from where `from` holds; unresolved blocks
+    "cycle": ("varied", 28),  # provider fields and roles; a classifying inventory beside it, with a level
+    "layout": ("tables", 128),  # a required name no symbol holds, counted and advisory
+    "coverage": ("tables", 140),  # covers that read an export rule's columns and an edge's context and use
+    "inventory-classify": ("tables", 174),  # classified identities over two kinds, selected by a source field
+    "inventory-exactly-one": ("tables", 131),  # one owner per path; a strict level grouped by testcode
 }
 # The sample's whole runs, stored: one JSON list per line, a config's line (its mode and a digest of
 # its base config and rules) before its rows. Rewrite it with `HOGLINT_REFRESH_GENERATED=1` after a

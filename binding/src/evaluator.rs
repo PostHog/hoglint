@@ -32,10 +32,11 @@ type JudgedColumns<'py> = (
 );
 
 /// What a message names of each row (`Words`): (distinct texts, each row's source symbol,
-/// destination symbol, label, unknown refs and offer by place). A row with no symbol or no offer
-/// has `NO_PLACE`.
+/// destination symbol, label, unknown refs, offer and origin by place). A row with no symbol,
+/// no offer or no origin has `NO_PLACE`.
 type WordColumns<'py> = (
     Vec<String>,
+    Bound<'py, PyBytes>,
     Bound<'py, PyBytes>,
     Bound<'py, PyBytes>,
     Bound<'py, PyBytes>,
@@ -166,6 +167,15 @@ impl Rules {
 
     /// Every destination of every candidate edge rule `rule` does not judge clean, in rule order,
     /// as columns (`JudgedColumns`). A judgment travels by its name (`rules.base.Judgment`).
+    /// (edge id, destination index, offer or None) of every row rule `rule` judges before its
+    /// `offered` keeps some; empty for a rule with no `offered` (`explain edge:`).
+    fn row_offers(&self, py: Python<'_>, rule: usize) -> PyResult<Vec<(u32, u32, Option<String>)>> {
+        let mut bound = self.link.bind(py).borrow_mut();
+        self.inner
+            .row_offers(&mut bound.inner, rule)
+            .map_err(PyValueError::new_err)
+    }
+
     fn judge<'py>(&self, py: Python<'py>, rule: usize) -> PyResult<JudgedColumns<'py>> {
         let mut bound = self.link.bind(py).borrow_mut();
         let rows = self
@@ -186,7 +196,7 @@ impl Rules {
         let mut module_places = FxHashMap::default();
         let mut texts = Vec::new();
         let mut text_places = FxHashMap::default();
-        let mut words: [Vec<u32>; 5] = std::array::from_fn(|_| Vec::with_capacity(count));
+        let mut words: [Vec<u32>; 6] = std::array::from_fn(|_| Vec::with_capacity(count));
         for row in rows {
             let mut text_at = |text: Option<String>| match text {
                 Some(text) => place_of(&mut text_places, &mut texts, text),
@@ -198,6 +208,7 @@ impl Rules {
             words[2].push(text_at(Some(found.label)));
             words[3].push(text_at(Some(found.unknown)));
             words[4].push(text_at(found.offer));
+            words[5].push(text_at(found.origin));
             edges.push(row.edge);
             targets.push(row.target);
             judgment_at.push(place_of(
@@ -236,6 +247,7 @@ impl Rules {
                 ids_bytes(py, &words[2]),
                 ids_bytes(py, &words[3]),
                 ids_bytes(py, &words[4]),
+                ids_bytes(py, &words[5]),
             ),
         ))
     }

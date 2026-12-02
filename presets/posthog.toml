@@ -146,17 +146,6 @@ runs_by_name = { type = "bool" }
 owner = "owners"
 group = "package"
 
-# The four locks (hoglint/ledger/locks.py) on the crossings into another package's internals:
-# a new use may not bypass an export of the same object (A, public-surface), a package with no
-# crossing keeps none (B), a removed crossing stays removed (C, the rules with no ledger), and
-# core takes no new product internal (D, the rules judged at the origin: core-internals,
-# model-crossings, get-model). Each lock blocks; the author fixes it alone, at most with a facade
-# function of the target added in the same change.
-[locks]
-crossings = ["public-surface", "core-internals", "model-crossings", "get-model"]
-bypass    = ["public-surface"]
-core      = { tier = "core" }
-
 # ── Products ───────────────────────────────────────────────────
 
 [[assign]]
@@ -638,7 +627,7 @@ temporal-file            = ["temporal_subtree", "subject"]
 
 [rules.public-surface]
 primitive     = "entrypoint"
-doc           = "Other packages name a product, or a core package with a declared door, only through an export whose audience includes them; tests may reach into a core door package. A later use of an imported name is judged once, at its import. Migrations are frozen history and are not judged; Django settings may name product paths as strings; a core registration point may name a wiring location; core production code may name a declared permanent interface. A test's patch target is wiring-watched's, not this rule's."
+doc           = "Other packages name a product, or a core package with a declared door, only through an export whose audience includes them; tests may reach into a core door package. A later use of an imported name is judged once, at its import. Migrations are frozen history and are not judged; Django settings may name product paths as strings; a core registration point may name a wiring location; core production code may name a declared permanent interface. A test's patch target is wiring-watched's, not this rule's. An object the export hands to the source is facade-bypass's, and core naming a product object is core-internals', except a model a product registers into a core registry (D130)."
 why           = "Code outside a product must use the product only through its facade. A name from inside the product makes a coupling that the owners of the product cannot see."
 ways          = [
   { safety = "safe", text = "If the facade of the product exports the same object, import it from the facade." },
@@ -648,39 +637,69 @@ ways          = [
 example       = { finding = "from products.billing.backend.logic.invoices import charge", fixed = "from products.billing.backend.facade.api import charge" }
 kinds         = ["import", "reference", "dotted-path"]
 contexts      = { exclude = ["migration"] }
-select        = "crosses-package and (dst.tier == 'product' or (dst.door and 'test' not in edge.context)) and src.history != true and not (edge.kind == 'dotted-path' and 'test' in edge.context)"
+select        = "crosses-package and (dst.tier == 'product' or (dst.door and 'test' not in edge.context)) and src.history != true and not (edge.kind == 'dotted-path' and 'test' in edge.context) and not (src.tier == 'core' and dst.tier == 'product' and edge.shape != 'registered')"
 endpoint      = "surface"
 uses_at_import = true
+offered       = false
 allow         = "dst.exported or (src.settings == true and edge.kind == 'dotted-path') or (src.wiring == 'registration' and dst.wiring == 'location') or (dst.permanent == true and src.tier == 'core' and 'test' not in edge.context)"
 on_unresolved = "finding"
 identity      = ["dst.symbol", "src.module", "edge.kind"]
 growth_key    = ["dst.symbol", "edge.kind", "src.package"]
 
+# A use that goes around an export of the very object it names: the export of the object's own
+# package hands the same object to this source, and the code names it through some other module
+# (the product's internals, a core re-export, another product's facade). Judged at the origin, so
+# respelling a coupling takes nothing new and a relay hides nothing. The fix is always safe and the
+# author's alone: import the name from the export the finding names. Every new identity is growth
+# (the growth key is the identity), so a removed bypass pays for no new one. An export a change
+# adds makes the old callers of the object findings; growth admits those in files the change does
+# not touch, for review (export admission, hoglint/ledger/growth.py).
+[rules.facade-bypass]
+primitive     = "entrypoint"
+doc           = "Code outside a package names an object that the export of the object's own package hands to it, through another module: the package's internals, a core module that re-exports it, or another package's export. Judged at the object's origin, whatever module the code named. Migrations are frozen history and are not judged; Django settings may name paths as strings; a core registration point may name a wiring location; core production code may name a declared permanent interface. A test's patch target is wiring-watched's. A model a product registers into a core registry is the product's act, not this rule's."
+why           = "The export already hands out this object. A second way in couples the code to a module the owners of the package may change, and it is the one fix that needs nobody else."
+ways          = [
+  { safety = "safe", text = "Import the name from the export the finding names: it hands out the same object to this module." },
+]
+example       = { finding = "from products.billing.backend.logic.invoices import charge  # the facade exports charge", fixed = "from products.billing.backend.facade.api import charge" }
+kinds         = ["import", "reference", "dotted-path"]
+contexts      = { exclude = ["migration"] }
+select        = "crosses-package and (dst.tier == 'product' or (dst.door and 'test' not in edge.context)) and src.history != true and not (edge.kind == 'dotted-path' and 'test' in edge.context and edge.role == 'patch-target') and edge.shape != 'registered'"
+endpoint      = "origin"
+uses_at_import = true
+offered       = true
+allow         = "(surface.exported and surface.package == dst.package) or (src.settings == true and edge.kind == 'dotted-path') or (src.wiring == 'registration' and surface.wiring == 'location') or (surface.permanent == true and src.tier == 'core' and 'test' not in edge.context)"
+on_unresolved = "finding"
+identity      = ["dst.symbol", "src.module", "edge.kind"]
+growth_key    = ["dst.symbol", "src.module", "edge.kind"]
+
 # public-surface's question for core sources, asked at the origin: a product object core names
 # through a core re-export (`posthog.models`) is the same coupling as the object named by its
-# product path. Lock D judges these rows; the rule itself only lists them. A model a product
+# product path, and a new use through a core re-export is a new coupling. Blocking with a ledger:
+# core takes no new product internal, its tests included. An object the product's export hands
+# to core is facade-bypass's (`offered = false`): one rule owns each coupling. A model a product
 # registers into a core registry (the shape `registered`) is the product's act, not core reaching
-# in: public-surface and model-crossings show it, and lock D does not judge it (D130).
+# in: public-surface and model-crossings show it (D130). The growth key splits tests from
+# production code, so a test's coupling never pays for a new one in production code.
 [rules.core-internals]
 primitive     = "entrypoint"
-doc           = "Core names a product object that no export hands to it, judged at the object's origin, whatever module the code named: the product's own path or a core module that re-exports it. Lock D judges these rows, so spelling a coupling another way takes nothing new, and a new use through a core re-export is a new coupling. A model a product registers into a core registry is not core's use: public-surface reports it."
+doc           = "Core names a product object that no export of the product hands to it, judged at the object's origin, whatever module the code named: the product's own path, a core module that re-exports it, or another product's export. Core tests are judged too, except a test's patch target, which is wiring-watched's. A model a product registers into a core registry is not core's use: public-surface reports it. An object the product's export hands to core is facade-bypass's."
 why           = "Core code that uses a product's internals depends on code the owners of the product can change at any time. A core module that re-exports the object hides the coupling but does not remove it."
 ways          = [
-  { safety = "care", text = "If the facade of the product exports the same object, import it from the facade." },
-  { safety = "person", text = "If the facade must export a new name, stop and tell the person. The owners of the product decide what its facade exports." },
+  { safety = "care", text = "Add a function to the product's facade in this change that does what this code needs, in contract types, and call it. For a query or a write on a model, exporting the model is no fix." },
+  { safety = "person", text = "If the facade must export a new name and the change cannot add it, stop and tell the person." },
 ]
 example       = { finding = "from posthog.models import Invoice  # posthog.models re-exports products.billing.backend.models.Invoice", fixed = "from products.billing.backend.facade.api import count_invoices" }
 kinds         = ["import", "reference", "dotted-path"]
 contexts      = { exclude = ["migration"] }
-select        = "src.tier == 'core' and crosses-package and dst.tier == 'product' and src.history != true and not (edge.kind == 'dotted-path' and 'test' in edge.context) and edge.shape != 'registered'"
+select        = "src.tier == 'core' and crosses-package and dst.tier == 'product' and src.history != true and not (edge.kind == 'dotted-path' and 'test' in edge.context and edge.role == 'patch-target') and edge.shape != 'registered'"
 endpoint      = "origin"
 uses_at_import = true
-allow         = "surface.exported or (src.settings == true and edge.kind == 'dotted-path') or (src.wiring == 'registration' and surface.wiring == 'location') or (surface.permanent == true and 'test' not in edge.context)"
+offered       = false
+allow         = "(surface.exported and surface.package == dst.package) or (src.settings == true and edge.kind == 'dotted-path') or (src.wiring == 'registration' and surface.wiring == 'location') or (surface.permanent == true and 'test' not in edge.context)"
 on_unresolved = "finding"
 identity      = ["dst.symbol", "src.module", "edge.kind"]
-growth_key    = ["dst.symbol", "edge.kind", "src.package"]
-report        = "advisory"
-ledger        = false
+growth_key    = ["dst.symbol", "edge.kind", "src.package", "src.testcode"]
 
 [rules.export-shape]
 primitive  = "export"

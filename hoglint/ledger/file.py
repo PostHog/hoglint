@@ -18,8 +18,8 @@ LineKey = tuple[str, tuple[str, ...]]
 # A line one ledger holds at another count than a second ledger: (key, count before, count after).
 LineChange = tuple[LineKey, int, int]
 LEVEL_PREFIX = "level:"  # the rule column of a level line: `level:<name><TAB><group>`
-# The rule column of a removal record: `removed:<rule><TAB><growth key columns><TAB>1`, a key of a
-# crossings rule that went from rows to none (hoglint/ledger/locks.py, lock C). It is no debt.
+# The rule column of a removal record: `removed:<rule><TAB><package><TAB><origin><TAB>1`, a
+# coupling of a rule with `removals` that went away (hoglint/ledger/removals.py). It is no debt.
 REMOVED_PREFIX = "removed:"
 
 

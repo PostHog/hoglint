@@ -1,0 +1,515 @@
+"""What a rule with no ledger has won: removal records and clean packages (`removals = true`).
+
+A rule with `ledger = false` carries no debt, so its rows never block and growth never judges
+it. `removals = true` gives such a rule two ratchets, judged between a base scan and a head
+scan of the same engine and policy (the head's), and the base ledger's records:
+
+- Removal records (lock C of 0.3.0). A coupling the rule reported at the base and no longer
+  reports at the head leaves a record in the ledger, `removed:<rule><TAB><package><TAB><origin>`:
+  the source package and the object the code resolved to. A record keys on the resolved
+  coupling, not on how the code spells it: another alias, a re-export inside the target, another
+  edge kind or an import of the object's module is the same coupling. A head row of a recorded
+  coupling that the base did not use is a comeback, and blocks. A record this change adds while
+  the head still uses its coupling blocks too (two changes that pass alone, merged together).
+- Clean packages (lock B of 0.3.0). A source package with no row of the rule at the base has
+  none at the head. A row an exception allows at the base still counts, and so does one the
+  rule could not tell (an unresolved end): neither is zero. A package new at the head starts at
+  zero, unless it is a whole-package rename of a package gone at the head. Moves are never
+  admitted: a file with rows moved into a clean package blocks.
+
+The records the head ledger must hold are the base ledger's, carried through module renames
+(the origin's module) and whole-package renames (the source package), plus the couplings that
+went away. A coupling that leaves the rule because an export now offers its object is still
+there: it is a row of a rule with `offered = true` (`present`), and leaves no record. Retention is judged against the base ledger, stored history, never against the head
+ledger, so a change that drops a record and brings the coupling back still fails. A record whose
+object is gone stays: canonical resolution is no permanent object identity, and an object that
+comes back under the same name is the same coupling to the ledger. No tool drops a record; a
+needed comeback is a reviewed exception, which must name every identity column of the rule.
+
+`check --write-ledger` and `compare` ask the same `RemovalCheck`, so the hook writes what CI expects.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from hoglint.index import Memo
+from hoglint.ledger.file import REMOVED_PREFIX, LineKey
+from hoglint.ledger.records import StoredFindings
+from hoglint.model import FindingStatus, Graph
+from hoglint.rules.engine import RunResult
+
+if TYPE_CHECKING:
+    from hoglint.ledger.growth import Renames
+
+RecordKey = tuple[str, str, str]  # (rule, source package, origin): a removal record
+# The most rows of one package that a clean-package hit names.
+ROWS_NAMED = 3
+
+
+def record_line(key: RecordKey) -> LineKey:
+    """A removal record as a ledger line key."""
+    rule, package, origin = key
+    return REMOVED_PREFIX + rule, (package, origin)
+
+
+def records_of(lines: Iterable[LineKey]) -> set[RecordKey]:
+    """The removal records among ledger line keys. A line of another shape (0.3.0 wrote growth
+    key columns) is no record of this form."""
+    out: set[RecordKey] = set()
+    for rule, columns in lines:
+        if rule.startswith(REMOVED_PREFIX) and len(columns) == 2:
+            out.add((rule.removeprefix(REMOVED_PREFIX), columns[0], columns[1]))
+    return out
+
+
+def covers(used: str, recorded: str) -> bool:
+    """Whether a row that resolves to `used` uses the recorded object: the object itself, or a
+    module or package above it, through which the code reaches it."""
+    return used == recorded or recorded.startswith(used + ".")
+
+
+@dataclass(frozen=True, slots=True)
+class RemovalRow:
+    """One row of a rule with removal records: its source module and package, the objects its
+    edge resolves to (`origins`), the name it reports, that name's module and package, whether
+    an exception allows it, and its site."""
+
+    rule: str
+    identity: tuple[str, ...]
+    source: str
+    package: str
+    origins: tuple[str, ...]
+    symbol: str
+    target: str
+    dst_module: str
+    allowed: bool
+    path: str
+    line: int
+
+    def to_json(self) -> list[Any]:
+        return [
+            self.rule,
+            list(self.identity),
+            self.source,
+            self.package,
+            list(self.origins),
+            self.symbol,
+            self.target,
+            self.dst_module,
+            self.allowed,
+            self.path,
+            self.line,
+        ]
+
+    @staticmethod
+    def from_json(data: list[Any]) -> RemovalRow:
+        rule, identity, source, package, origins, symbol, target, dst_module, allowed, path, line = data
+        return RemovalRow(
+            str(rule),
+            tuple(identity),
+            str(source),
+            str(package),
+            tuple(origins),
+            str(symbol),
+            str(target),
+            str(dst_module),
+            bool(allowed),
+            str(path),
+            int(line),
+        )
+
+    def site(self) -> str:
+        return f"{self.path}:{self.line}" if self.path else self.source
+
+    def keys(self) -> list[tuple[str, str, str]]:
+        """(rule, package, origin) per object the row resolves to; the name it reports when its
+        edge resolves to nothing."""
+        return [(self.rule, self.package, origin) for origin in self.origins or (self.symbol,)]
+
+
+@dataclass(frozen=False, slots=True)
+class RemovalScan:
+    """What one run gives the removal records: every row of each rule with `removals`, the
+    couplings (source package, origin) of the rules with `offered = true` (`present`), and every
+    module of the run by its source package (`[roles] group`), rows or not, so a package's
+    existence never depends on its rows."""
+
+    rules: tuple[str, ...] = ()
+    rows: list[RemovalRow] = field(default_factory=list)
+    packages: dict[str, list[str]] = field(default_factory=dict)
+    present: frozenset[tuple[str, str]] = frozenset()
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "rules": list(self.rules),
+            "rows": [row.to_json() for row in self.rows],
+            "packages": {package: sorted(modules) for package, modules in sorted(self.packages.items())},
+            "present": sorted(list(pair) for pair in self.present),
+        }
+
+    @staticmethod
+    def from_json(data: dict[str, Any]) -> RemovalScan:
+        return RemovalScan(
+            tuple(data.get("rules", ())),
+            [RemovalRow.from_json(row) for row in data.get("rows", [])],
+            {package: list(modules) for package, modules in data.get("packages", {}).items()},
+            frozenset((package, origin) for package, origin in data.get("present", [])),
+        )
+
+    def module_packages(self) -> dict[str, str]:
+        return {module: package for package, modules in self.packages.items() for module in modules}
+
+
+def removal_scan(result: RunResult, graph: Graph, findings: StoredFindings) -> RemovalScan:
+    """The removal scan of a run. A row's status is read from its rule's table; its site and
+    target module come from the stored row, which `finding_rows` wrote in the run's order. Empty
+    when no rule has `removals`."""
+    config = result.config
+    names = tuple(name for name, spec in config.rules.items() if spec.removals)
+    if not names:
+        return RemovalScan()
+    labeler = result.labeler
+    group = config.roles.group
+    package = Memo(lambda module: labeler.known_text(module, group) or "")
+    offered = {name for name, spec in config.rules.items() if spec.offered and "src.module" in spec.identity}
+    rows: list[RemovalRow] = []
+    present: set[tuple[str, str]] = set()
+    position = 0
+    for name, run in result.runs.items():
+        table = run.findings
+        count = len(table)
+        if name in offered:
+            source_at = config.rules[name].identity.index("src.module")
+            for at, origins in enumerate(table.origins()):
+                source = package(table.identity(at)[source_at])
+                present.update((source, origin) for origin in origins.split(",") if origin)
+        if name in names:
+            spec = config.rules[name]
+            source_at = spec.identity.index("src.module")
+            symbol_at = spec.identity.index("dst.symbol") if "dst.symbol" in spec.identity else -1
+            origins = table.origins()
+            for at in range(count):
+                stored = findings.rows[position + at]
+                if stored[StoredFindings.RULE] != name:
+                    raise ValueError(f"the stored findings of {name} are out of the run's order")
+                identity = table.identity(at)
+                subjects = stored[StoredFindings.SUBJECTS]
+                dst_module = subjects[1] if len(subjects) > 1 else ""
+                witnesses = stored[StoredFindings.WITNESSES]
+                path, line = "", 0
+                if witnesses:
+                    path = witnesses[0][StoredFindings.WITNESS_PATH]
+                    line = int(witnesses[0][StoredFindings.WITNESS_LINE])
+                source = identity[source_at]
+                rows.append(
+                    RemovalRow(
+                        rule=name,
+                        identity=identity,
+                        source=source,
+                        package=package(source),
+                        origins=tuple(origin for origin in origins[at].split(",") if origin),
+                        symbol=identity[symbol_at] if symbol_at >= 0 else "",
+                        target=package(dst_module) if dst_module else "",
+                        dst_module=dst_module,
+                        allowed=table.status(at) is FindingStatus.ALLOWED,
+                        path=path,
+                        line=line,
+                    )
+                )
+        position += count
+    packages: dict[str, list[str]] = {}
+    for module in sorted(graph.modules):
+        found = package(module)
+        if found:
+            packages.setdefault(found, []).append(module)
+    return RemovalScan(names, rows, packages, frozenset(present))
+
+
+def common_prefixes(old: str, new: str) -> tuple[str, str]:
+    """The parts of two dotted names before the longest dotted tail they share."""
+    old_parts, new_parts = old.split("."), new.split(".")
+    while old_parts and new_parts and old_parts[-1] == new_parts[-1]:
+        old_parts.pop()
+        new_parts.pop()
+    return ".".join(old_parts), ".".join(new_parts)
+
+
+def package_renames(before: RemovalScan, after: RemovalScan, renames: Renames) -> dict[str, str]:
+    """Head package -> base package, for each package new at the head that is a whole rename of a
+    package gone at the head. Git renames the files that have content; every module of the old
+    package, an empty `__init__.py` too, must have its twin under the one prefix those renames
+    show."""
+    base_of = before.module_packages()
+    head_modules = set(after.module_packages())
+    out: dict[str, str] = {}
+    for package, modules in sorted(after.packages.items()):
+        if package in before.packages:
+            continue
+        pairs = [(renames.back(module), module) for module in modules if renames.back(module) != module]
+        olds = {base_of.get(old) for old, _ in pairs}
+        if len(olds) != 1 or None in olds:
+            continue
+        old_package = next(iter(olds))
+        if old_package is None or old_package in after.packages:
+            continue
+        prefixes = {common_prefixes(old, new) for old, new in pairs}
+        if len(prefixes) != 1:
+            continue
+        old_prefix, new_prefix = next(iter(prefixes))
+        twins = [new_prefix + module[len(old_prefix) :] for module in before.packages[old_package]]
+        if all(module.startswith(old_prefix) for module in before.packages[old_package]) and all(
+            twin in head_modules for twin in twins
+        ):
+            out[package] = old_package
+    return out
+
+
+@dataclass(frozen=True, slots=True)
+class RemovalHit:
+    """A head row a ratchet blocks, and the words of why. `kind` is `comeback`, `record` (a
+    record this change adds names a coupling the head still uses) or `clean`."""
+
+    kind: str
+    row: RemovalRow
+    why: str
+
+
+@dataclass(frozen=False, slots=True)
+class RemovalResult:
+    hits: list[RemovalHit] = field(default_factory=list)
+    expected_records: set[RecordKey] = field(default_factory=set)
+    missing_records: list[RecordKey] = field(default_factory=list)
+    # Head rows of a coupling the base did not have that nothing blocks: listed for the target's owners.
+    new_rows: list[RemovalRow] = field(default_factory=list)
+
+    @property
+    def failed(self) -> bool:
+        return bool(self.hits or self.missing_records)
+
+
+HIT_TITLES = {
+    "comeback": "a coupling the ledger records as removed comes back (fails)",
+    "record": "a removal record this change adds names a coupling the code still has (fails)",
+    "clean": "a package with no row of the rule takes its first (fails)",
+}
+# What fixes each kind of hit, once per kind: (safety, text) as a rule's `ways` are written.
+HIT_WAYS = {
+    "comeback": (
+        "care",
+        "The package stopped using this object, and the ledger keeps the record. Use the export of the target. "
+        "If the use must come back, add an exception that names every identity column of the row; the record stays.",
+    ),
+    "record": (
+        "care",
+        "Another change brought the coupling back while this one recorded its removal. Remove the use, or "
+        "add an exception for it that names every identity column.",
+    ),
+    "clean": (
+        "care",
+        "Use the export of the target. If it lacks the operation, add a function to the target's export in this "
+        "change that does it in contract types.",
+    ),
+}
+MISSING_TITLE = "removal records the ledger must keep (fails)"
+NEW_ROWS_TITLE = "new crossings, by target (for the target's owners; passes)"
+
+
+class Translation:
+    """Base names of head rows: the origin through git's module renames, the source package
+    through whole-package renames."""
+
+    def __init__(self, renames: Renames, packages: dict[str, str]) -> None:
+        self.renames = renames
+        self.packages = packages
+        self.forward_modules = {base: head for head, base in renames.head_to_base.items()}
+        self.forward_packages = {base: head for head, base in packages.items()}
+
+    @staticmethod
+    def through(mapping: dict[str, str], name: str) -> str:
+        """`name` with its longest dotted prefix that `mapping` holds replaced."""
+        head = name
+        while head:
+            if head in mapping:
+                return mapping[head] + name[len(head) :]
+            head = head.rpartition(".")[0]
+        return name
+
+    def back(self, key: RecordKey) -> RecordKey:
+        rule, package, origin = key
+        return rule, self.packages.get(package, package), self.renames.back(origin)
+
+    def forward(self, key: RecordKey) -> RecordKey:
+        rule, package, origin = key
+        return rule, self.forward_packages.get(package, package), self.through(self.forward_modules, origin)
+
+
+class RemovalCheck:
+    """Removal records and clean packages between a base scan and a head scan, both under the
+    head's engine and policy. `base_records` are the base ledger's removal records, `head_records`
+    the head ledger's."""
+
+    def __init__(
+        self,
+        before: RemovalScan,
+        after: RemovalScan,
+        renames: Renames,
+        base_records: set[RecordKey],
+        head_records: set[RecordKey],
+    ) -> None:
+        self.before = before
+        self.after = after
+        self.base_records = base_records
+        self.head_records = head_records
+        self.translation = Translation(renames, package_renames(before, after, renames))
+        self.head_rows = [row for row in after.rows if not row.allowed]
+
+    def result(self) -> RemovalResult:
+        result = RemovalResult()
+        result.hits.extend(self.comebacks())
+        result.hits.extend(self.added_records_in_use())
+        result.hits.extend(self.clean_packages())
+        result.expected_records = self.expected_records()
+        result.missing_records = sorted(result.expected_records - self.head_records)
+        blocked = {(hit.row.rule, hit.row.identity) for hit in result.hits}
+        base_ids = {(row.rule, row.identity) for row in self.before.rows}
+        seen: set[tuple[str, tuple[str, ...]]] = set()
+        for row in self.head_rows:
+            identity = (row.rule, row.identity)
+            if identity in blocked or identity in seen or self.back_identity(row) in base_ids:
+                continue
+            seen.add(identity)
+            result.new_rows.append(row)
+        return result
+
+    def back_identity(self, row: RemovalRow) -> tuple[str, tuple[str, ...]]:
+        return row.rule, tuple(self.translation.renames.back(value) for value in row.identity)
+
+    @staticmethod
+    def used(records: set[RecordKey], keys: Iterable[RecordKey]) -> set[RecordKey]:
+        """The records that rows with `keys` use: same rule and package, an origin that covers it."""
+        by_place: dict[tuple[str, str], list[str]] = {}
+        for rule, package, origin in records:
+            by_place.setdefault((rule, package), []).append(origin)
+        out: set[RecordKey] = set()
+        for rule, package, used in keys:
+            for recorded in by_place.get((rule, package), ()):
+                if covers(used, recorded):
+                    out.add((rule, package, recorded))
+        return out
+
+    def comebacks(self) -> list[RemovalHit]:
+        """A head row that uses a base record, where no base row uses it. A coupling the base
+        already uses came back in an earlier change, so a later change does not block on it again.
+        The head ledger is not read, so a change cannot drop a record and bring the coupling back."""
+        in_use = self.used(self.base_records, (key for row in self.before.rows for key in row.keys()))
+        waiting = self.base_records - in_use
+        out = []
+        seen: set[tuple[str, tuple[str, ...]]] = set()
+        for row in self.head_rows:
+            back = [self.translation.back(key) for key in row.keys()]
+            hit = sorted(self.used(waiting, back))
+            if not hit or (row.rule, row.identity) in seen:
+                continue
+            seen.add((row.rule, row.identity))
+            _, package, origin = hit[0]
+            out.append(
+                RemovalHit(
+                    "comeback",
+                    row,
+                    f"{row.site()} uses {origin} again ({REMOVED_PREFIX}{row.rule} {package} {origin})",
+                )
+            )
+        return out
+
+    def added_records_in_use(self) -> list[RemovalHit]:
+        """A head row that uses a record the head ledger holds and the base ledger does not: two
+        changes that each pass alone, one removing the last use and one adding a use, merged."""
+        added = self.head_records - {self.translation.forward(key) for key in self.base_records}
+        out = []
+        seen: set[tuple[str, tuple[str, ...]]] = set()
+        for row in self.head_rows:
+            hit = sorted(self.used(added, row.keys()))
+            if not hit or (row.rule, row.identity) in seen:
+                continue
+            seen.add((row.rule, row.identity))
+            _, package, origin = hit[0]
+            out.append(
+                RemovalHit(
+                    "record",
+                    row,
+                    f"{row.site()} uses {origin}, which the ledger records as removed "
+                    f"({REMOVED_PREFIX}{row.rule} {package} {origin})",
+                )
+            )
+        return out
+
+    def clean_packages(self) -> list[RemovalHit]:
+        """A package, per rule, with rows at the head and none at the base. A package that exists
+        at the base is judged by its own count; one new at the head starts at zero unless it is a
+        whole rename of a package gone at the head."""
+        base_counts = Counter((row.rule, row.package) for row in self.before.rows)
+        by_package: dict[tuple[str, str], list[RemovalRow]] = {}
+        for row in self.head_rows:
+            by_package.setdefault((row.rule, row.package), []).append(row)
+        out = []
+        for (rule, package), rows in sorted(by_package.items()):
+            if package in self.before.packages:
+                before = base_counts[(rule, package)]
+            else:
+                before = base_counts[(rule, self.translation.packages.get(package, ""))]
+            if before:
+                continue
+            rows = sorted(rows, key=lambda row: (row.path, row.line))
+            sites = ", ".join(f"{found.site()} ({found.symbol})" for found in rows[:ROWS_NAMED])
+            more = f" and {len(rows) - ROWS_NAMED} more" if len(rows) > ROWS_NAMED else ""
+            out.append(
+                RemovalHit("clean", rows[0], f"{package} had no {rule} row at the base; this change adds {sites}{more}")
+            )
+        return out
+
+    def expected_records(self) -> set[RecordKey]:
+        """The records the head ledger must hold, in head names: every base record, and every
+        coupling of a base row that no head row has, renames translated first."""
+        head_keys = {self.translation.back(key) for row in self.after.rows for key in row.keys()}
+        present = {self.translation.back(("", *pair))[1:] for pair in self.after.present}
+        gone = {
+            key
+            for row in self.before.rows
+            for key in row.keys()
+            if key not in head_keys and (key[1], key[2]) not in present
+        }
+        return {self.translation.forward(key) for key in self.base_records | gone}
+
+
+def rows_by_target(rows: list[RemovalRow], owners_of: Callable[[str], tuple[str, ...]]) -> list[str]:
+    """The new rows nothing blocks, one line each, by target package, with the owners of the
+    target module: what the target's owners read."""
+    out = []
+    for row in sorted(rows, key=lambda row: (row.target, row.path, row.line)):
+        owners = ", ".join(owners_of(row.dst_module)) or "no owners"
+        out.append(f"{row.target} [{owners}]: {row.site()} uses {row.symbol} ({row.rule}, from {row.package})")
+    return out
+
+
+def render(result: RemovalResult, rerun: str, shown: int | None = None, more: str = "") -> list[str]:
+    """The sections of compare's report. With `shown`, each section shows its first rows and
+    names `more`, the command that shows them all."""
+    out: list[str] = []
+    for kind, title in HIT_TITLES.items():
+        rows = [hit.why for hit in result.hits if hit.kind == kind]
+        if not rows:
+            continue
+        out.append(f"{title} ({len(rows)})")
+        out.extend(f"  {row}" for row in rows[:shown])
+        if shown is not None and len(rows) > shown:
+            out.append(f"  and {len(rows) - shown} more: {more}")
+        out.append(f"  fix: {HIT_WAYS[kind][1]}")
+    if result.missing_records:
+        out.append(f"{MISSING_TITLE} ({len(result.missing_records)})")
+        out.extend(f"  {REMOVED_PREFIX}{rule} {package} {origin}" for rule, package, origin in result.missing_records)
+        out.append(f"  run `{rerun}`, then stage the ledger. The records only make the policy stricter.")
+    return out

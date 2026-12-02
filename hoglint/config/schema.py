@@ -30,7 +30,6 @@ from hoglint.config.model import (
     KindSpec,
     LedgerSpec,
     LevelSpec,
-    LockSpec,
     OutputSpec,
     ProviderSpec,
     RegistrySpec,
@@ -150,9 +149,11 @@ EVERY_RULE_READS = (
 EDGE_SELECT_KEYS = frozenset({"kinds", "contexts", "view", "from", "select", "endpoint", "unless"})
 PRODUCER_OPTION_KEYS = {"flow": ("syntax", "def-use"), "resolve_calls": ("bare-name", "import")}
 RULE_KEYS: dict[str, frozenset[str]] = {
-    "edge": COMMON_RULE_KEYS | EDGE_SELECT_KEYS | {"deny", "allow", "require", *PRODUCER_OPTION_KEYS},
-    "entrypoint": COMMON_RULE_KEYS | EDGE_SELECT_KEYS | {"deny", "allow", "require", "uses_at_import"},
-    "use-shape": COMMON_RULE_KEYS | EDGE_SELECT_KEYS | {"allow_shapes", "deny_shapes", "flow"},
+    "edge": COMMON_RULE_KEYS | EDGE_SELECT_KEYS | {"deny", "allow", "require", "removals", *PRODUCER_OPTION_KEYS},
+    "entrypoint": COMMON_RULE_KEYS
+    | EDGE_SELECT_KEYS
+    | {"deny", "allow", "require", "uses_at_import", "offered", "removals"},
+    "use-shape": COMMON_RULE_KEYS | EDGE_SELECT_KEYS | {"allow_shapes", "deny_shapes", "flow", "removals"},
     "signature": COMMON_RULE_KEYS
     | {"kinds", "contexts", "from", "select", "deny", "unless", "on_unknown", "unknown_types", "shape"},
     "export": COMMON_RULE_KEYS | {"exports", "contexts", "from", "slots_reported_by", "on_unknown"},
@@ -213,7 +214,6 @@ EXPORT_KEYS = frozenset({"within", "paths", "audience", "shape", "subclass_of", 
 REGISTRY_KEYS = frozenset({"loader", "module", "attribute", "shape", "lifecycle", "doc"})
 LEVEL_KEYS = frozenset({"doc", "group_by", "select", "requires", "strict", "within_group", "claimed_by", "watch_zones"})
 LEDGER_KEYS = frozenset({"file", "exceptions"})
-LOCK_KEYS = frozenset({"crossings", "bypass", "core"})
 ENGINE_KEYS = frozenset({"lock", "install"})
 ROLE_KEYS = frozenset({"owner", "group"})
 OUTPUT_KEYS = frozenset({"view", "format", "path", "doc"})
@@ -267,7 +267,13 @@ ENDPOINT_FIELDS: dict[str, FieldInfo] = {
     "registry_loader": FieldInfo(FieldType.STRING),
 }
 BUILTIN_NAMES = frozenset({*ENTITY_FIELDS, *ENDPOINT_FIELDS, "kind", "exported", "subject"})
-CORE_SECTIONS = ("assign", "zones", "vocabulary", "ledger", "locks", "engine", "roles", "conditions")
+CORE_SECTIONS = ("assign", "zones", "vocabulary", "ledger", "engine", "roles", "conditions")
+# A section a release removed, and what took its place: a config that still has one fails with this.
+REMOVED_SECTIONS = {
+    "locks": "`[locks]` is gone. Lock A and lock D are rules: one with `offered = true` keeps only the rows "
+    "an export offers (`facade-bypass` in the PostHog preset), and `core-internals` blocks with a ledger. "
+    "Lock B and lock C are `removals = true` on a rule with `ledger = false`.",
+}
 # The roots of an edge selector's names (`src.x`, `dst.x`, `edge.x`).
 SELECTOR_ROOTS = ("src", "dst", "edge", "surface")
 # A coverage rule's edge cover may also read `via.x`: a module the name passes through.
@@ -502,18 +508,7 @@ class SchemaBuilder:
         ledger = self.read_ledger()
         engine = self.read_engine()
         roles = self.read_roles(rules)
-        locks = self.read_locks(rules, roles)
-        # Offers for lock A's rules, and for the crossings rules that judge a name (entrypoint):
-        # there an offered object is no internal. A use-shape rule judges what is done with the
-        # object, which no export changes, so exporting a model is no fix for a query on it.
-        offered = {
-            name
-            for name in locks.crossings
-            if name in locks.bypass or (name in rules and rules[name].primitive == "entrypoint")
-        }
-        rules = {
-            name: dataclasses.replace(rule, offers=True) if name in offered else rule for name, rule in rules.items()
-        }
+        self.check_removals(rules, roles)
         outputs = self.read_outputs()
         self.read_discovery()
         pack_sections = self.read_pack_sections()
@@ -533,7 +528,6 @@ class SchemaBuilder:
             rules=rules,
             levels=levels,
             ledger=ledger,
-            locks=locks,
             engine=engine,
             outputs=outputs,
             identities=self.identities,
@@ -553,7 +547,9 @@ class SchemaBuilder:
         pack_sections = tuple(self.raw.get("vocabulary", {}).get("sections", ()))
         allowed = frozenset({*NAMED_SECTIONS, *CORE_SECTIONS, "discovery", *pack_sections})
         for name in self.raw:
-            if name not in allowed:
+            if name in REMOVED_SECTIONS:
+                self.problems.append(f"{name}: {REMOVED_SECTIONS[name]}  [{self.source(name)}]")
+            elif name not in allowed:
                 self.problems.append(f"{name}: unknown section{suggest(name, allowed)}  [{self.source(name)}]")
 
     def read_vocabulary(self) -> None:
@@ -1318,6 +1314,8 @@ class SchemaBuilder:
             exports=as_tuple(table.get("exports")),
             unknown_types=unknown_types,
             uses_at_import=self.check_bool(f"{key}.uses_at_import", table.get("uses_at_import", False)),
+            offered=self.check_bool(f"{key}.offered", table["offered"]) if "offered" in table else None,
+            removals=self.check_bool(f"{key}.removals", table.get("removals", False)),
             through_denied=self.check_bool(f"{key}.through_denied", table.get("through_denied", False)),
             slots_reported_by=self.read_slot_owners(f"{key}.slots_reported_by", table.get("slots_reported_by")),
             producer_options=tuple(producer_options),
@@ -1380,46 +1378,21 @@ class SchemaBuilder:
             str(table.get("file", "hoglint.ledger")), str(table.get("exceptions", "hoglint.exceptions.toml"))
         )
 
-    def read_locks(self, rules: dict[str, RuleSpec], roles: Roles) -> LockSpec:
-        """`[locks]`. A crossings rule names the target and the source module in its identity
-        (`dst.symbol`, `src.module`), and the source's group in its growth key, so each lock can
-        read its rows; `bypass` is a part of `crossings`; `core` names declared fields, and lock D
-        needs a crossings rule judged at the origin to judge."""
-        table = self.raw.get("locks", {})
-        if not isinstance(table, dict):
-            self.fail("locks", "must be a table")
-            return LockSpec()
-        self.check_keys("locks", table, LOCK_KEYS)
-        crossings = as_tuple(table.get("crossings", ()))
-        bypass = as_tuple(table.get("bypass", ()))
-        group = f"src.{roles.group}" if roles.group else ""
-        for name in crossings:
-            rule = rules.get(name)
-            if rule is None:
-                self.fail("locks.crossings", f"{name!r} is not a rule{suggest(name, rules)}")
+    def check_removals(self, rules: dict[str, RuleSpec], roles: Roles) -> None:
+        """`removals = true`: the ledger keeps what a rule with no ledger has won (removals.py). Its
+        identity names the source module, whose package (`[roles] group`) a record keys on."""
+        for rule in rules.values():
+            if not rule.removals:
                 continue
-            missing = [column for column in ("dst.symbol", "src.module") if column not in rule.identity]
-            if not group or group not in rule.growth_key:
-                missing.append(f"{group or 'src.<[roles] group>'} in the growth key")
-            if missing:
-                self.fail("locks.crossings", f"{name!r} needs {', '.join(missing)}")
-        for name in bypass:
-            if name not in crossings:
-                self.fail("locks.bypass", f"{name!r} is not one of `crossings`")
-        core = table.get("core", {})
-        if not isinstance(core, dict):
-            self.fail("locks.core", "must be a table of field -> value")
-            core = {}
-        for name in core:
-            if name not in self.fields:
-                self.fail("locks.core", f"{name!r} is not a declared field{suggest(str(name), self.fields)}")
-        at_origin = [name for name in crossings if name in rules and rules[name].endpoint == "origin"]
-        if core and not at_origin:
-            self.fail(
-                "locks.core", 'lock D judges the crossings rules with `endpoint = "origin"`; `crossings` names none'
-            )
-        pairs = tuple(sorted((str(name), str(value)) for name, value in core.items()))
-        return LockSpec(crossings, bypass, pairs)
+            key = f"rules.{rule.id}.removals"
+            if rule.ledger:
+                self.fail(
+                    key, "a rule with a ledger keeps its debt in its own lines; `removals` needs `ledger = false`"
+                )
+            if "src.module" not in rule.identity:
+                self.fail(key, "a removal record keys on the source module's package; the identity needs `src.module`")
+            if not roles.group:
+                self.fail(key, "a removal record keys on the source's package; set `[roles] group = <field>`")
 
     def read_engine(self) -> EngineSpec:
         table = self.raw.get("engine", {})

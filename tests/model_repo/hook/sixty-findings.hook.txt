@@ -1,32 +1,37 @@
 exit 1
-hoglint: this commit is blocked: 64 new findings, 2 other problems.
+hoglint: this commit is blocked: 64 new findings.
 New findings by rule:
-    40  public-surface
+    27  core-internals
     12  presentation-uses-facade
+     9  public-surface
      5  facade-signature
+     4  facade-bypass
      3  model-crossings
      2  prod-imports-test
      2  no-new-package-cycles
 Fix each finding, or stop and tell the person. Do not edit hoglint.ledger, hoglint.exceptions.toml, hoglint.toml or a preset to make this check pass.
 
-lock A, a new use bypasses an export of the same object (fails):
-  posthog/api/bulk_report.py:6: products.catalog.backend.logic.exporters.CatalogExport is products.catalog.backend.facade.exporters.CatalogExport
-  posthog/api/bulk_report.py:8: products.catalog.backend.logic.exporters.CatalogFlush is products.catalog.backend.facade.exporters.CatalogFlush
-  products/reports/backend/presentation/bulk.py:6: products.catalog.backend.logic.exporters.CatalogExport is products.catalog.backend.facade.exporters.CatalogExport
-  products/reports/backend/presentation/bulk.py:8: products.catalog.backend.logic.exporters.CatalogFlush is products.catalog.backend.facade.exporters.CatalogFlush
-  fix (safe): Import the name from the export named: it hands out the same object to this package.
-
-More problems:
-lock D, core takes a new product internal (fails):
-
 The first finding of each rule (6 of 64 findings):
-public-surface: posthog.api.bulk_report names products.catalog.backend.logic.pricing.price_for, which is not exported to it
-  at posthog/api/bulk_report.py:1
+public-surface: products.reports.backend.logic.fixtures_in_prod names products.catalog.backend.tests.factories.*, which is not exported to it
+  at products/reports/backend/logic/fixtures_in_prod.py:1
   why: Code outside a product must use the product only through its facade. A name from inside the product makes a coupling that the owners of the product cannot see.
   fix (safe): If the facade of the product exports the same object, import it from the facade.
   fix (needs care): If the code belongs to the product, move it into the product.
   needs a person: If the facade must export a new name, stop and tell the person. The owners of the product decide what its facade exports.
   see: hoglint explain public-surface
+
+facade-bypass: posthog.api.bulk_report names products.catalog.backend.logic.exporters.CatalogExport through products.catalog.backend.logic.exporters.CatalogExport; products.catalog.backend.facade.exporters.CatalogExport hands it out to it
+  at posthog/api/bulk_report.py:6
+  why: The export already hands out this object. A second way in couples the code to a module the owners of the package may change, and it is the one fix that needs nobody else.
+  fix (safe): Import the name from the export the finding names: it hands out the same object to this module.
+  see: hoglint explain facade-bypass
+
+core-internals: posthog.api.bulk_report names products.catalog.backend.logic.pricing.price_for, which is not exported to it
+  at posthog/api/bulk_report.py:1
+  why: Core code that uses a product's internals depends on code the owners of the product can change at any time. A core module that re-exports the object hides the coupling but does not remove it.
+  fix (needs care): Add a function to the product's facade in this change that does what this code needs, in contract types, and call it. For a query or a write on a model, exporting the model is no fix.
+  needs a person: If the facade must export a new name and the change cannot add it, stop and tell the person.
+  see: hoglint explain core-internals
 
 facade-signature: products.inventory.backend.facade.api.raw_item returns products.inventory.backend.models.StockItem
   at products/inventory/backend/facade/api.py:30
@@ -52,30 +57,15 @@ prod-imports-test: products.reports.backend.logic.fixtures_in_prod imports produ
   needs a person: If the module is dev tooling that never ships, stop and tell the person. The preset marks dev tooling as test code.
   see: hoglint explain prod-imports-test
 
-model-crossings: products.reports.backend.logic.bulk_models uses products.catalog.backend.models.CatalogEntry in the shape instance-many(filter), which the rule does not allow
-  at products/reports/backend/logic/bulk_models.py:5
-  why: Outside its product, a model may appear only as a type, a cast, value rows, a signal sender or in the team-extension registry. A query or a write from outside the product depends on the tables of that product.
-  fix (needs care): If the code reads a few values, call a facade function that returns them as values or as a contract type.
-  fix (needs care): If the code changes the record, call a facade function that makes the change. Pass the id.
-  needs a person: If no facade function fits, stop and tell the person. The owners of the product decide what its facade offers.
-  see: hoglint explain model-crossings
-
-no-new-package-cycles: the dependency legacy -> catalog closes a cycle (8 edges); way back: catalog -> reports via products/catalog/backend/facade/api.py:12, reports -> legacy via products/reports/backend/presentation/bulk.py:9
-  at products/legacy/backend/api/widgets.py:5
-  why: Products must not form a cycle. A cycle makes the products one unit for tests and for change.
-  fix (needs care): Remove the new dependency. Use a hook that the other product exports, or move the shared code to the product that owns it.
-  needs a person: If the dependency is correct, stop and tell the person.
-  see: hoglint explain no-new-package-cycles
-
 More findings:
-public-surface: posthog.api.bulk_report names products.catalog.backend.logic.pricing.entry, which is not exported to it
-  at posthog/api/bulk_report.py:2
-public-surface: posthog.api.bulk_report names products.catalog.backend.logic.pricing.entries, which is not exported to it
-  at posthog/api/bulk_report.py:3
-public-surface: posthog.api.bulk_report names products.catalog.backend.logic.pricing.manager, which is not exported to it
-  at posthog/api/bulk_report.py:4
-public-surface: posthog.api.bulk_report names products.catalog.backend.logic.pricing.owner, which is not exported to it
-  at posthog/api/bulk_report.py:5
+public-surface: products.reports.backend.presentation.bulk names products.catalog.backend.logic.pricing.price_for, which is not exported to it
+  at products/reports/backend/presentation/bulk.py:1
+public-surface: products.reports.backend.presentation.bulk names products.catalog.backend.logic.pricing.entry, which is not exported to it
+  at products/reports/backend/presentation/bulk.py:2
+public-surface: products.reports.backend.presentation.bulk names products.catalog.backend.logic.pricing.entries, which is not exported to it
+  at products/reports/backend/presentation/bulk.py:3
+public-surface: products.reports.backend.presentation.bulk names products.catalog.backend.logic.pricing.manager, which is not exported to it
+  at products/reports/backend/presentation/bulk.py:4
 
-Not shown: 54 more findings, 77 advisory rows, 10 advisory unknowns, 117 old unknowns, 241 old findings in the ledger. Show every row: hoglint check --index --all. Show one rule: hoglint check --index --rule <rule>.
+Not shown: 54 more findings, 24 advisory rows, 7 advisory unknowns, 118 old unknowns, 230 old findings in the ledger. Show every row: hoglint check --index --all. Show one rule: hoglint check --index --rule <rule>.
 What the hook checks and what to do: hoglint help hook.

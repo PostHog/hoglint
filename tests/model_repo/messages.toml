@@ -10,11 +10,6 @@ text = "bin.build_types names products.catalog.backend.logic.pricing.price_for, 
 
 [[finding]]
 rule = "public-surface"
-identity = ["products.legacy.backend.models.Widget", "ee.api.widgets", "import"]
-text = "ee.api.widgets names products.legacy.backend.models.Widget, which is not exported to it"
-
-[[finding]]
-rule = "public-surface"
 identity = ["products.legacy.backend.logic.widgets.widget_total", "livestream.bot", "import"]
 text = "livestream.bot names products.legacy.backend.logic.widgets.widget_total, which is not exported to it"
 
@@ -22,61 +17,6 @@ text = "livestream.bot names products.legacy.backend.logic.widgets.widget_total,
 rule = "public-surface"
 identity = ["products.legacy.backend.logic.widgets.widget_total", "manage", "import"]
 text = "manage names products.legacy.backend.logic.widgets.widget_total, which is not exported to it"
-
-[[finding]]
-rule = "public-surface"
-identity = ["products.legacy.backend.api.widgets.WidgetViewSet", "posthog.api", "import"]
-text = "posthog.api names products.legacy.backend.api.widgets.WidgetViewSet, which is not exported to it"
-
-[[finding]]
-rule = "public-surface"
-identity = ["products.shelf.backend.logic.labels.label_for", "posthog.api.shelf_labels", "import"]
-text = "posthog.api.shelf_labels names products.shelf.backend.logic.labels.label_for, which is not exported to it"
-
-[[finding]]
-rule = "public-surface"
-identity = ["products.legacy.backend.logic.widgets", "posthog.api.widget_report", "import"]
-text = "posthog.api.widget_report names products.legacy.backend.logic.widgets, which is not exported to it"
-
-[[finding]]
-rule = "public-surface"
-identity = ["products.legacy.backend.logic.widgets.widget_total", "posthog.api.widget_report", "import"]
-text = "posthog.api.widget_report names products.legacy.backend.logic.widgets.widget_total, which is not exported to it"
-
-[[finding]]
-rule = "public-surface"
-identity = ["products.catalog.backend.sql.ENTRY_TABLE_SQL", "posthog.clickhouse.schema", "import"]
-text = "posthog.clickhouse.schema names products.catalog.backend.sql.ENTRY_TABLE_SQL, which is not exported to it"
-
-[[finding]]
-rule = "public-surface"
-identity = ["products.batch_exports.backend.sql.EXPORT_TABLE_SQL", "posthog.clickhouse.test.test_schema", "import"]
-text = "posthog.clickhouse.test.test_schema names products.batch_exports.backend.sql.EXPORT_TABLE_SQL, which is not exported to it"
-
-[[finding]]
-rule = "public-surface"
-identity = ["products.catalog.backend.models.CatalogEntry", "posthog.models.resource_transfer.visitors", "import"]
-text = "posthog.models.resource_transfer.visitors names products.catalog.backend.models.CatalogEntry, which is not exported to it"
-
-[[finding]]
-rule = "public-surface"
-identity = ["products.inventory.backend.models.StockItem", "posthog.models.resource_transfer.visitors", "import"]
-text = "posthog.models.resource_transfer.visitors names products.inventory.backend.models.StockItem, which is not exported to it"
-
-[[finding]]
-rule = "public-surface"
-identity = ["products.legacy.backend.models.Widget", "posthog.models.resource_transfer.visitors", "import"]
-text = "posthog.models.resource_transfer.visitors names products.legacy.backend.models.Widget, which is not exported to it"
-
-[[finding]]
-rule = "public-surface"
-identity = ["products.access_control.backend.models.AccessRule", "posthog.test.test_auth", "import"]
-text = "posthog.test.test_auth names products.access_control.backend.models.AccessRule, which is not exported to it"
-
-[[finding]]
-rule = "public-surface"
-identity = ["products.legacy.backend.api.widgets.WidgetViewSet", "posthog.urls", "import"]
-text = "posthog.urls names products.legacy.backend.api.widgets.WidgetViewSet, which is not exported to it"
 
 [[finding]]
 rule = "public-surface"
@@ -210,16 +150,6 @@ text = "posthog.models.resource_transfer.registered_models names products.legacy
 
 [[finding]]
 rule = "public-surface"
-identity = ["products.inventory.backend.models.StockItem", "posthog.models.team.team", "dotted-path"]
-text = "posthog.models.team.team names products.inventory.backend.models.StockItem, which is not exported to it"
-
-[[finding]]
-rule = "public-surface"
-identity = ["products.inventory.backend.tasks.restock.restock", "products.reports.backend.restock_dispatch", "dotted-path"]
-text = "products.reports.backend.restock_dispatch names products.inventory.backend.tasks.restock.restock, which is not exported to it"
-
-[[finding]]
-rule = "public-surface"
 identity = ["products.inventory.backend.logic.stock", "products.reports.backend.skill_build", "dotted-path"]
 text = "products.reports.backend.skill_build names products.inventory.backend.logic.stock, which is not exported to it"
 
@@ -227,6 +157,21 @@ text = "products.reports.backend.skill_build names products.inventory.backend.lo
 rule = "public-surface"
 identity = ["products.inventory.backend.logic.stock", "products.reports.backend.stock_names", "dotted-path"]
 text = "products.reports.backend.stock_names names products.inventory.backend.logic.stock, which is not exported to it"
+
+[[finding]]
+rule = "facade-bypass"
+identity = ["products.legacy.backend.logic.widgets", "posthog.api.widget_report", "import"]
+text = "posthog.api.widget_report names products.legacy.backend.logic.widgets through products.legacy.backend.logic.widgets; products.legacy.backend.facade.labels.WIDGET_LIMIT hands it out to it"
+
+[[finding]]
+rule = "facade-bypass"
+identity = ["products.catalog.backend.models.CatalogEntry", "posthog.models.resource_transfer.visitors", "import"]
+text = "posthog.models.resource_transfer.visitors names products.catalog.backend.models.CatalogEntry through products.catalog.backend.models.CatalogEntry; products.catalog.backend.facade.aliases.Entry hands it out to it"
+
+[[finding]]
+rule = "facade-bypass"
+identity = ["products.inventory.backend.tasks.restock.restock", "products.reports.backend.restock_dispatch", "dotted-path"]
+text = "products.reports.backend.restock_dispatch names products.inventory.backend.tasks.restock.restock through products.inventory.backend.tasks.restock.restock; products.inventory.backend.facade.tasks.restock hands it out to it"
 
 [[finding]]
 rule = "public-surface"
@@ -270,11 +215,6 @@ text = "posthog.api.shelf_starred_unknown imports 'posthog.api.listed_later.*', 
 
 [[finding]]
 rule = "core-internals"
-identity = ["products.legacy.backend.logic.widgets", "posthog.api.widget_report", "import"]
-text = "posthog.api.widget_report names products.legacy.backend.logic.widgets, which is not exported to it"
-
-[[finding]]
-rule = "core-internals"
 identity = ["products.legacy.backend.logic.widgets.widget_total", "posthog.api.widget_report", "import"]
 text = "posthog.api.widget_report names products.legacy.backend.logic.widgets.widget_total, which is not exported to it"
 
@@ -287,11 +227,6 @@ text = "posthog.clickhouse.schema names products.catalog.backend.sql.ENTRY_TABLE
 rule = "core-internals"
 identity = ["products.batch_exports.backend.sql.EXPORT_TABLE_SQL", "posthog.clickhouse.test.test_schema", "import"]
 text = "posthog.clickhouse.test.test_schema names products.batch_exports.backend.sql.EXPORT_TABLE_SQL, which is not exported to it"
-
-[[finding]]
-rule = "core-internals"
-identity = ["products.catalog.backend.models.CatalogEntry", "posthog.models.resource_transfer.visitors", "import"]
-text = "posthog.models.resource_transfer.visitors names products.catalog.backend.models.CatalogEntry, which is not exported to it"
 
 [[finding]]
 rule = "core-internals"
@@ -1880,19 +1815,37 @@ text = "selection reads unknown dst.package, dst.tier"
 rule = "public-surface"
 identity = ["sandbox.shapes|import|products.inventory.backend.models.StockItem"]
 kind = "unknown-label"
-text = "selection reads unknown src.package"
+text = "selection reads unknown src.package, src.tier"
 
 [[incomplete]]
 rule = "public-surface"
 identity = ["scripts.new_tool|import|products.legacy.backend.logic.widgets.widget_total"]
 kind = "unknown-label"
-text = "selection reads unknown src.package"
+text = "selection reads unknown src.package, src.tier"
 
 [[incomplete]]
 rule = "public-surface"
 identity = ["scripts.shapes|import|products.inventory.backend.models.StockItem"]
 kind = "unknown-label"
-text = "selection reads unknown src.package"
+text = "selection reads unknown src.package, src.tier"
+
+[[incomplete]]
+rule = "core-internals"
+identity = ["sandbox.shapes|import|products.inventory.backend.models.StockItem"]
+kind = "unknown-label"
+text = "selection reads unknown src.tier, src.package"
+
+[[incomplete]]
+rule = "core-internals"
+identity = ["scripts.new_tool|import|products.legacy.backend.logic.widgets.widget_total"]
+kind = "unknown-label"
+text = "selection reads unknown src.tier, src.package"
+
+[[incomplete]]
+rule = "core-internals"
+identity = ["scripts.shapes|import|products.inventory.backend.models.StockItem"]
+kind = "unknown-label"
+text = "selection reads unknown src.tier, src.package"
 
 [[incomplete]]
 rule = "facade-logic"

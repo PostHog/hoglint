@@ -1,14 +1,9 @@
 exit 1
-hoglint compare: the change fails: 1 growth keys grew from code; 1 removal records missing.
+hoglint compare: the change fails: 1 growth keys grew from code.
 base summary: the stored summary hoglint-summary-<key> lacks the group edges compare lists, so the full base scan ran
 code growth (fails) (1)
   public-surface products.inventory.backend.models.StockItem reference core: 0 -> 1
-lock C, removal records the ledger must keep (fails) (1)
-  removed:core-internals products.inventory.backend.models.StockItem import core
-  run `hoglint check --write-ledger --base base`, then stage the ledger. The records only make the policy stricter.
-new crossings, by target (for the target's owners; passes) (1)
-  inventory [no owners]: products/inventory/backend/apps.py:21 uses products.inventory.backend.models.StockItem (public-surface, from core)
-counts: findings new 1, resolved 2; ledger lines added 0, removed 0; zero-net swaps 0; rule growth 0; new group edges 1; old unknowns 117. Show every section: hoglint compare --base base --all.
+counts: findings new 1, resolved 1; ledger lines added 0, removed 0; zero-net swaps 0; rule growth 0; new group edges 1; old unknowns 118. Show every section: hoglint compare --base base --all.
 
 hoglint: this commit is blocked: 1 new finding, 1 other problem.
 New findings by rule:
@@ -16,7 +11,7 @@ New findings by rule:
 Fix each finding, or stop and tell the person. Do not edit hoglint.ledger, hoglint.exceptions.toml, hoglint.toml or a preset to make this check pass.
 
 hoglint.ledger records 1 finding that the code no longer has.
-  stale  public-surface products.inventory.backend.models.StockItem posthog.models.resource_transfer.visitors import  1 -> 0
+  stale  core-internals products.inventory.backend.models.StockItem posthog.models.resource_transfer.visitors import  1 -> 0
   why: the ledger must equal the scan, so a fixed finding leaves the ledger.
   fix (safe): run `hoglint ledger shrink`, then stage hoglint.ledger. It removes stale lines and never adds one.
 
@@ -29,5 +24,5 @@ public-surface: posthog.models.resource_transfer.registered_models names product
   needs a person: If the facade must export a new name, stop and tell the person. The owners of the product decide what its facade exports.
   see: hoglint explain public-surface
 
-Not shown: 47 advisory rows, 10 advisory unknowns, 117 old unknowns, 240 old findings in the ledger. Show every row: hoglint compare --base base --all. Show one rule: hoglint compare --base base --rule <rule>.
+Not shown: 24 advisory rows, 7 advisory unknowns, 118 old unknowns, 229 old findings in the ledger. Show every row: hoglint compare --base base --all. Show one rule: hoglint compare --base base --rule <rule>.
 What the hook checks and what to do: hoglint help hook.

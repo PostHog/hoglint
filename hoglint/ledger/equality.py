@@ -2,7 +2,7 @@
 
 A new line fails: fix the code, or record a reviewed exception. A stale line fails too, so fixed
 debt leaves the file in the same change. A removal record is no scan line, so equality skips it;
-the locks judge records (hoglint/ledger/locks.py).
+removals.py judges records (hoglint/ledger/removals.py).
 """
 
 from __future__ import annotations

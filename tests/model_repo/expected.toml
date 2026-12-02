@@ -312,6 +312,24 @@ verdict = "finding"
 identity = ["products.inventory.backend.logic.reorder_points.reorder_point", "posthog.api.relay_totals", "import"]
 
 [[row]]
+case = "WK03"
+rule = "core-internals"
+verdict = "incomplete"
+identity = ["sandbox.shapes|import|products.inventory.backend.models.StockItem"]
+
+[[row]]
+case = "UK01"
+rule = "core-internals"
+verdict = "incomplete"
+identity = ["scripts.new_tool|import|products.legacy.backend.logic.widgets.widget_total"]
+
+[[row]]
+case = "WK04"
+rule = "core-internals"
+verdict = "incomplete"
+identity = ["scripts.shapes|import|products.inventory.backend.models.StockItem"]
+
+[[row]]
 case = "DP03"
 rule = "core-internals"
 verdict = "finding"
@@ -322,12 +340,6 @@ case = "LE03"
 rule = "core-internals"
 verdict = "finding"
 identity = ["products.shelf.backend.logic.labels.label_for", "posthog.api.shelf_labels", "import"]
-
-[[row]]
-case = "PS01"
-rule = "core-internals"
-verdict = "finding"
-identity = ["products.legacy.backend.logic.widgets", "posthog.api.widget_report", "import"]
 
 [[row]]
 case = "PS01"
@@ -370,12 +382,6 @@ case = "PS25"
 rule = "core-internals"
 verdict = "finding"
 identity = ["products.legacy.backend.models.Widget", "ee.api.widgets", "import"]
-
-[[row]]
-case = "PS26"
-rule = "core-internals"
-verdict = "finding"
-identity = ["products.catalog.backend.models.CatalogEntry", "posthog.models.resource_transfer.visitors", "import"]
 
 [[row]]
 case = "PS26"
@@ -702,6 +708,26 @@ case = "WK04"
 rule = "export-shape"
 verdict = "finding"
 identity = ["products.inventory.backend.models.StockItem", "products.catalog.backend.facade.handout", "export-denied(model)"]
+
+# facade-bypass
+
+[[row]]
+case = "PS26"
+rule = "facade-bypass"
+verdict = "finding"
+identity = ["products.catalog.backend.models.CatalogEntry", "posthog.models.resource_transfer.visitors", "import"]
+
+[[row]]
+case = "DP06"
+rule = "facade-bypass"
+verdict = "finding"
+identity = ["products.inventory.backend.tasks.restock.restock", "products.reports.backend.restock_dispatch", "dotted-path"]
+
+[[row]]
+case = "PS01"
+rule = "facade-bypass"
+verdict = "finding"
+identity = ["products.legacy.backend.logic.widgets", "posthog.api.widget_report", "import"]
 
 # facade-logic
 
@@ -1790,12 +1816,6 @@ verdict = "unknown"
 identity = ["posthog.ingress.handlers", "products.legacy.backend.logic.payloads", "import"]
 
 [[row]]
-case = "DP03"
-rule = "public-surface"
-verdict = "finding"
-identity = ["products.inventory.backend.models.StockItem", "posthog.models.team.team", "dotted-path"]
-
-[[row]]
 case = "DP04"
 rule = "public-surface"
 verdict = "finding"
@@ -1814,12 +1834,6 @@ verdict = "finding"
 identity = ["products.inventory.backend.logic.stock", "products.reports.backend.skill_build", "dotted-path"]
 
 [[row]]
-case = "DP06"
-rule = "public-surface"
-verdict = "finding"
-identity = ["products.inventory.backend.tasks.restock.restock", "products.reports.backend.restock_dispatch", "dotted-path"]
-
-[[row]]
 case = "HZ06"
 rule = "public-surface"
 verdict = "unknown"
@@ -1830,12 +1844,6 @@ case = "IN02"
 rule = "public-surface"
 verdict = "finding"
 identity = ["products.legacy.backend.models.Widget", "posthog.models.resource_transfer.registered_models", "reference"]
-
-[[row]]
-case = "LE03"
-rule = "public-surface"
-verdict = "finding"
-identity = ["products.shelf.backend.logic.labels.label_for", "posthog.api.shelf_labels", "import"]
 
 [[row]]
 case = "LE04"
@@ -1856,18 +1864,6 @@ verdict = "finding"
 identity = ["products.inventory.backend.models.StockItem", "products.catalog.backend.logic.errors", "import"]
 
 [[row]]
-case = "PS01"
-rule = "public-surface"
-verdict = "finding"
-identity = ["products.legacy.backend.logic.widgets", "posthog.api.widget_report", "import"]
-
-[[row]]
-case = "PS01"
-rule = "public-surface"
-verdict = "finding"
-identity = ["products.legacy.backend.logic.widgets.widget_total", "posthog.api.widget_report", "import"]
-
-[[row]]
 case = "PS02"
 rule = "public-surface"
 verdict = "finding"
@@ -1883,19 +1879,7 @@ identity = ["products.catalog.backend.logic.pricing.price_for", "products.report
 case = "PS09"
 rule = "public-surface"
 verdict = "finding"
-identity = ["products.access_control.backend.models.AccessRule", "posthog.test.test_auth", "import"]
-
-[[row]]
-case = "PS09"
-rule = "public-surface"
-verdict = "finding"
 identity = ["products.inventory.backend.models.StockItem", "products.legacy.backend.tests.test_widgets", "import"]
-
-[[row]]
-case = "PS14"
-rule = "public-surface"
-verdict = "finding"
-identity = ["products.batch_exports.backend.sql.EXPORT_TABLE_SQL", "posthog.clickhouse.test.test_schema", "import"]
 
 [[row]]
 case = "PS14"
@@ -1907,25 +1891,7 @@ identity = ["products.batch_exports.backend.sql.EXPORT_TABLE_SQL", "products.rep
 case = "PS14"
 rule = "public-surface"
 verdict = "finding"
-identity = ["products.catalog.backend.sql.ENTRY_TABLE_SQL", "posthog.clickhouse.schema", "import"]
-
-[[row]]
-case = "PS14"
-rule = "public-surface"
-verdict = "finding"
 identity = ["products.catalog.backend.sql.ENTRY_TABLE_SQL", "products.reports.backend.logic.build", "import"]
-
-[[row]]
-case = "PS15"
-rule = "public-surface"
-verdict = "finding"
-identity = ["products.legacy.backend.api.widgets.WidgetViewSet", "posthog.api", "import"]
-
-[[row]]
-case = "PS15"
-rule = "public-surface"
-verdict = "finding"
-identity = ["products.legacy.backend.api.widgets.WidgetViewSet", "posthog.urls", "import"]
 
 [[row]]
 case = "PS17"
@@ -1974,30 +1940,6 @@ case = "PS21"
 rule = "public-surface"
 verdict = "finding"
 identity = ["products.reports.backend.logic.build.run_count", "tools.codegen.generate", "import"]
-
-[[row]]
-case = "PS25"
-rule = "public-surface"
-verdict = "finding"
-identity = ["products.legacy.backend.models.Widget", "ee.api.widgets", "import"]
-
-[[row]]
-case = "PS26"
-rule = "public-surface"
-verdict = "finding"
-identity = ["products.catalog.backend.models.CatalogEntry", "posthog.models.resource_transfer.visitors", "import"]
-
-[[row]]
-case = "PS26"
-rule = "public-surface"
-verdict = "finding"
-identity = ["products.inventory.backend.models.StockItem", "posthog.models.resource_transfer.visitors", "import"]
-
-[[row]]
-case = "PS26"
-rule = "public-surface"
-verdict = "finding"
-identity = ["products.legacy.backend.models.Widget", "posthog.models.resource_transfer.visitors", "import"]
 
 [[row]]
 case = "RD01"

@@ -22,6 +22,7 @@ EDGE_READS = frozenset(
         "require",
         "unless",
         "on_unresolved",
+        "removals",
     }
 )
 
@@ -45,12 +46,17 @@ class EntrypointPrimitive(EdgeRule):
     the rule judges clean or does not select is still seen, since the rule may tell the two apart
     (by `edge.kind`, `edge.context` or a field of the source symbol); so is a use with no such
     import.
+
+    With `offered`, each row names its offer, the export that hands the row's origin to its
+    source (src/link/rules/offers.rs), and the rule keeps only the rows an export offers (true) or
+    only those no export offers (false). The filter runs after `uses_at_import`, so an import row
+    carries the offer of a use judged at it. A row whose edge resolves to nothing has no offer.
     """
 
     PRIMITIVE = MODE = "entrypoint"
     NATIVE_MODE = "judge"
     FOLDS = False
-    READS = EDGE_READS | {"uses_at_import"}
+    READS = EDGE_READS | {"uses_at_import", "offered"}
 
     def __init__(self, ctx: RuleContext, spec: RuleSpec) -> None:
         super().__init__(ctx, spec)
@@ -59,6 +65,9 @@ class EntrypointPrimitive(EdgeRule):
         self.reported: dict[tuple[str, str], bool] = {}
 
     def describe(self, seen: Seen) -> str:
+        if seen.offer:
+            named = seen.dst.symbol or seen.dst.module or seen.edge.surface
+            return f"{seen.src.module} names {named} through {seen.edge.surface}; {seen.offer} hands it out to it"
         return f"{seen.src.module} names {seen.edge.surface}, which is not exported to it"
 
     def verdict_plan(self) -> dict[str, Any]:
@@ -91,6 +100,7 @@ class UseShapePrimitive(EdgeRule):
             "deny_shapes",
             "flow",
             "on_unresolved",
+            "removals",
         }
     )
 

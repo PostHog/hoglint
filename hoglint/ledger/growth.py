@@ -21,7 +21,15 @@ is a problem the check fails on, and owner review of the exceptions file is the 
 Move admission: code growth passes as an admitted move when every coupling behind the new lines
 already existed in base, under the renamed modules, with at least the same count. A coupling
 carries the rule's `edge.*` identity columns (see `couplings.py`), so new uses bundled into a
-move, and a use whose shape changed in the move, still fail.
+move, and a use whose shape changed in the move, still fail. A coupling is any edge the rule's
+kinds and contexts read, reported or not: a product file moved into core is an admitted move for
+`core-internals`, listed for review, though 0.3.0's lock D blocked it (D135).
+
+Export admission: code growth of a rule with `offered = true` passes, listed for a person's review,
+when no witness of a grown line sits in a file the change touches. The code that names the object
+is unchanged, so the coupling is old; what made it a finding is an export, which this change adds,
+that offers the same object to its source. The change that adds an export does not have to move
+every old caller to it. A new caller is in a touched file, so it still fails.
 
 `check` asks the same of a commit: HEAD's scan is the base, HEAD's ledger lines are its debt, and
 the lines `moved` names need no person, so `--write-ledger` records them and the hook passes them.
@@ -52,6 +60,7 @@ class GrowthResult:
     rule_growth: list[GrowthItem] = field(default_factory=list)
     admitted_moves: list[GrowthItem] = field(default_factory=list)
     excepted: list[GrowthItem] = field(default_factory=list)
+    admitted_exports: list[GrowthItem] = field(default_factory=list)
     shrink: list[GrowthItem] = field(default_factory=list)
     shrink_causes: list[str] = field(default_factory=list)
     skipped: str = ""
@@ -112,11 +121,21 @@ class Renames:
 
 
 class AttributionCheck:
-    def __init__(self, base: ScanSummary, head_base: ScanSummary, head: ScanSummary, renames: Renames) -> None:
+    """`touched` holds the paths the change touches; None leaves export admission out."""
+
+    def __init__(
+        self,
+        base: ScanSummary,
+        head_base: ScanSummary,
+        head: ScanSummary,
+        renames: Renames,
+        touched: frozenset[str] | None = None,
+    ) -> None:
         self.base = base
         self.head_base = head_base
         self.head = head
         self.renames = renames
+        self.touched = touched
         self.grown: dict[GrowthKey, list[LineKey]] = {}
         for line, count in head_base.lines.items():
             key = growth_key(line, base.growth, head_base.labels)
@@ -137,6 +156,8 @@ class AttributionCheck:
                 result.admitted_moves.append(item)
             elif self.excepted(key, allowed):
                 result.excepted.append(item)
+            elif self.export_admitted(key):
+                result.admitted_exports.append(item)
             else:
                 result.code_growth.append(item)
         result.rule_growth, result.shrink = self.engine_and_policy_change()
@@ -164,6 +185,15 @@ class AttributionCheck:
         """Whether an exception of the head policy allows every line that grew under `key`."""
         lines = self.grown.get(key, [])
         return bool(lines) and all(line in allowed for line in lines)
+
+    def export_admitted(self, key: GrowthKey) -> bool:
+        """Whether every line that grew under `key` is a row of a rule with `offered = true` whose
+        witnesses all sit in files the change does not touch (see the module's docstring)."""
+        lines = self.grown.get(key, [])
+        if self.touched is None or not lines or key[0] not in self.base.offered:
+            return False
+        paths = self.head_base.findings.witness_paths(frozenset({key[0]}))
+        return all(paths.get(line) and not paths[line] & self.touched for line in lines)
 
     def existed(self, coupling: Coupling) -> bool:
         rule, src, dst, kind, values = coupling

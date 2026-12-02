@@ -85,7 +85,7 @@ ONE_FINDING = (
 EXCEPTION = """schema = 1
 
 [[exception]]
-rule  = "public-surface"
+rule  = "core-internals"
 match = {{ "dst.symbol" = "products.catalog.backend.logic.pricing.price_for", "src.module" = "posthog.api.price_badge" }}
 {reason}owners = ["team-devex"]
 scope = "prod"
@@ -287,8 +287,8 @@ def lazy_export(repo: Path) -> None:
         "def test_reorder_point():\n    assert reorder_point is not None\n",
     )
     recorded = run(repo, repo.parent / "work-lazy-export-base", lambda c: c.check(False, True, False, True))
-    # Lock A blocks the bypass itself; the base holds it from before the locks, as PostHog did.
-    assert "added  public-surface\tproducts.inventory.backend.logic.reorder_points.reorder_point" in recorded, recorded
+    # facade-bypass blocks the bypass itself; the base holds it in the ledger, as old debt.
+    assert "added  facade-bypass\tproducts.inventory.backend.logic.reorder_points.reorder_point" in recorded, recorded
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "a core test past the facade")
     git(repo, "branch", "-f", "base")
@@ -381,25 +381,26 @@ def test_a_large_change_leads_with_what_a_reader_must_see_and_stays_under_the_ca
     printed = outputs["sixty-findings.hook"].split("\n", 1)[1]
     assert len(printed) <= CAP, len(printed)
     preview = printed[:PREVIEW]
-    assert preview.startswith("hoglint: this commit is blocked: 64 new findings, 2 other problems.")
-    assert "New findings by rule:\n    40  public-surface\n" in preview
+    assert preview.startswith("hoglint: this commit is blocked: 64 new findings.")
+    assert "New findings by rule:\n    27  core-internals\n" in preview
     assert "Do not edit hoglint.ledger, hoglint.exceptions.toml, hoglint.toml or a preset" in preview
     assert "  see: hoglint explain public-surface\n" in preview
     assert "hoglint check --index --all" in printed and "hoglint help hook" in printed
 
 
 def test_a_product_registering_its_own_model_takes_core_nothing(outputs: dict[str, str]) -> None:
-    # The product hands the model over and core does not reach in, so lock D has no case. The
-    # registration stays visible as a public-surface crossing of the registry's module.
+    # The product hands the model over and core does not reach in, so core-internals has no row
+    # (D130). The registration stays visible as a public-surface crossing of the registry's module.
     compared = outputs["registration.compare"]
-    assert "lock D" not in compared, compared
+    growth = compared.split("code growth (fails)")[1].split("\n\n")[0]
+    assert "core-internals" not in growth, compared
     assert "public-surface products.inventory.backend.models.StockItem reference core: 0 -> 1" in compared, compared
 
 
 def test_a_lazy_export_keeps_an_unchanged_core_import_of_the_name_passing(outputs: dict[str, str]) -> None:
     compared = outputs["lazy-export.compare"]
     assert compared.startswith("exit 0\n"), compared
-    assert "lock " not in compared, compared
+    assert "facade-bypass" not in compared.split("Needs a person's review")[0], compared
 
 
 def test_every_cause_that_blocks_has_its_own_why() -> None:
@@ -409,5 +410,5 @@ def test_every_cause_that_blocks_has_its_own_why() -> None:
 def test_many_problems_stay_under_the_cap_and_leave_the_first_finding_in_the_preview(outputs: dict[str, str]) -> None:
     printed = outputs["many-problems.hook"].split("\n", 1)[1]
     assert len(printed) <= CAP, len(printed)
-    assert "public-surface: posthog.api.price_badge names" in printed[:PREVIEW]
+    assert "core-internals: posthog.api.price_badge names" in printed[:PREVIEW]
     assert "\nMore problems:\n5 groups claim a level and fail it.\n" in printed

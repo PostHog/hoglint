@@ -172,6 +172,9 @@ class Seen:
     unknown: str
     # The rule's identity columns; empty for a judgment that `report` words as no finding.
     identity: tuple[str, ...]
+    # The export name that hands the destination's origin to the source, for a rule with
+    # `offered`; empty for none.
+    offer: str = ""
 
 
 class RuleContext:
@@ -525,5 +528,6 @@ class EdgeRule(RuleType):
             "signature": None,
             "verdict": self.verdict_plan(),
             "uses_at_import": False,
-            "offers": spec.offers,
+            "offered": spec.offered,
+            "origins": spec.removals or spec.offered is True,
         }

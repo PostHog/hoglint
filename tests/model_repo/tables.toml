@@ -4,41 +4,41 @@
 # to read the rows. See docs/design/12-how-work-is-done.md, "The model repository".
 
 ["edges"]
-rows = 2104
-digest = "4ee31eb434c0f1339b455f94686fe22c"
+rows = 2034
+digest = "ef2cd4b9d40a8927a16251e210b87499"
 
 ["symbols"]
-rows = 599
-digest = "6d96f80018adbb77591b8db26b3c841c"
+rows = 578
+digest = "06cb1ed7d7712d89a72b8dad563798f7"
 
 ["modules"]
-rows = 477
-digest = "d034034aad05483f9b7a0f929ee7f75d"
+rows = 456
+digest = "c62cd31956fba3d078e17ff8fb6c52e1"
 
 ["failed"]
 rows = 0
 digest = "cae66941d9efbd404e4d88758ea67670"
 
 ["findings"]
-rows = 371
-digest = "66bcb90c558ec4c2589723b2ce5ca9b5"
+rows = 334
+digest = "9e2c4577efca2b5134ba4e7717dbe104"
 
 ["incomplete"]
-rows = 117
-digest = "04b1d34498c55a3dcf0e1d068edd6c1e"
+rows = 118
+digest = "b78e171fee9e553963ba2d1c8eb25add"
 
 ["scan-lines"]
-rows = 286
-digest = "281621d4b1ead4b6541079cc6463207d"
+rows = 274
+digest = "fe4f06e5a79da868598afd5150f9fec0"
 
 ["couplings"]
-rows = 1765
-digest = "77a1db4af4410bc316bd576cba2966e0"
+rows = 1704
+digest = "9aeb69ccb0e75f681734e15d50852c4c"
 
 ["stored-summary"]
-rows = 2036
-digest = "f79a55d0a9e704dff8b1bc688e0bde58"
+rows = 2001
+digest = "6863bc3c62da4c8e7f092065e283e7be"
 
 ["levels"]
 rows = 1
-digest = "4f9f34855658b74a465557782b49768b"
+digest = "db60282d54b93fa294699eee62e907bb"

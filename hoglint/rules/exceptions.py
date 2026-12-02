@@ -2,7 +2,8 @@
 no finding. It never removes an edge, so impact views and levels still see the coupling.
 
 Each entry needs: rule, match (identity columns of that rule and their values), reason, owners,
-scope (prod or test) and review_by. An entry that lacks one is a problem, which fails the check: an
+scope (prod or test) and review_by. An exception of a rule that keeps removal records (`removals`)
+matches every identity column: it lets one removed coupling come back, never a later one. An entry that lacks one is a problem, which fails the check: an
 exception is a person's decision, and a complete one is what `compare` lets new debt through on.
 An entry that matches nothing is stale and fails. A passed review_by is reported, without blocking
 unrelated changes.
@@ -106,6 +107,13 @@ class ExceptionsFile:
             return None
         reported = len(self.problems)
         match = self.parse_match(where, raw["match"], rule.id, rule.identity)
+        if rule.removals and len(self.problems) == reported and len(match) != len(rule.identity):
+            # The exception is how a removed coupling comes back: it allows that one coupling, so a
+            # later coupling of the same object or module needs its own review.
+            self.problems.append(
+                f"{where}: an exception of {rule.id}, which keeps removal records, matches every identity "
+                f"column ({', '.join(rule.identity)})"
+            )
         review_by = self.parse_review_by(where, raw["review_by"])
         owners = self.parse_owners(where, raw["owners"])
         if len(self.problems) > reported or review_by is None:

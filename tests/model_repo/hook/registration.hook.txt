@@ -1,15 +1,11 @@
 exit 1
-hoglint: this commit is blocked: 1 new finding, 2 other problems.
+hoglint: this commit is blocked: 1 new finding, 1 other problem.
 New findings by rule:
      1  public-surface
 Fix each finding, or stop and tell the person. Do not edit hoglint.ledger, hoglint.exceptions.toml, hoglint.toml or a preset to make this check pass.
 
-lock C, removal records the ledger must keep (fails):
-  core-internals products.inventory.backend.models.StockItem import core
-  fix (safe): run `hoglint check --write-ledger`, then stage hoglint.ledger. It adds the removal records and never drops one. On a branch whose commits already removed the use, add `--base <the branch's base>`.
-
 hoglint.ledger records 1 finding that the code no longer has.
-  stale  public-surface products.inventory.backend.models.StockItem posthog.models.resource_transfer.visitors import  1 -> 0
+  stale  core-internals products.inventory.backend.models.StockItem posthog.models.resource_transfer.visitors import  1 -> 0
   why: the ledger must equal the scan, so a fixed finding leaves the ledger.
   fix (safe): run `hoglint ledger shrink`, then stage hoglint.ledger. It removes stale lines and never adds one.
 
@@ -22,5 +18,5 @@ public-surface: posthog.models.resource_transfer.registered_models names product
   needs a person: If the facade must export a new name, stop and tell the person. The owners of the product decide what its facade exports.
   see: hoglint explain public-surface
 
-Not shown: 47 advisory rows, 10 advisory unknowns, 117 old unknowns, 240 old findings in the ledger. Show every row: hoglint check --index --all. Show one rule: hoglint check --index --rule <rule>.
+Not shown: 24 advisory rows, 7 advisory unknowns, 118 old unknowns, 229 old findings in the ledger. Show every row: hoglint check --index --all. Show one rule: hoglint check --index --rule <rule>.
 What the hook checks and what to do: hoglint help hook.
