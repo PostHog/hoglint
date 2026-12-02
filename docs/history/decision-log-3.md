@@ -638,6 +638,57 @@ Ten findings on how core derives the slots of a contract surface. None shows on 
 - A setting's value read by a settings-fed load moves a pack edge in an unchanged caller file: one more pack read the predictor does not see (`hoglint/native/predict.py`, "What it does not see"). The step is no memo item, so every run computes it.
 - The model repository's cases: `RF01` to `RF05`; `tests/native/test_read_gaps.py`. The record is in `docs/design/04-rules.md`.
 
+## The locks as rules and a ledger feature (Dec 2)
+
+**D132 (owner, Dec 2). Locks A and D become blocking rules with the ledger; locks B and C a small ledger feature (`removed:` records). `[locks]` is gone.**
+- The owner's words: "A and D become blocking rules with the ledger; B and C a small ledger feature (removed: records)".
+- Why: a blind design review of 0.3.0 found that a ledgered blocking rule already does what locks A and D did, except two things (an exact offer filter and refusing some moves), and that most of `[locks]` existed because PostHog runs `public-surface` advisory with no ledger. Three attackers reproduced 24 bypasses of 0.3.0's locks (not published). Codex agreed with the direction and named two verdict changes to settle on record (D134, D135).
+- Built: `facade-bypass` and `core-internals` in the PostHog preset (D139); `removals = true` on a rule with `ledger = false` keeps removal records and clean packages (D136, D137); the rule key `offered` filters an entrypoint rule's rows by their offer. A config with `[locks]` fails and says what took its place. The summary protocol is 8 (no lock rows; a removal scan and the rules with `offered = true`); a reader reads 6 and 7 too.
+- Standing: no switches, levels or per-product settings; nobody waits on another team; blocking from the day it ships; no new CI workflow.
+- Measured at real size (the architect, Dec 2; PostHog master of Nov 30, 12:00, against Dec 2, 07:16, under PostHog's preset copy with these rules laid over it, both sides on this engine): the first ledger write adds 1,902 `core-internals` lines (1,076 of them in test modules) and 403 `facade-bypass` lines. The two days of master then block on 19 growth keys of `core-internals` (most of them in core tests) and 1 of `facade-bypass`, owe 1 removal record, and hit no clean package and no comeback; 26 new crossings are listed for their targets' owners; `compare` exits 1.
+
+**D133 (owner, Dec 2). A change that loosens policy is not judged under the base branch's policy.**
+- The owner's words: "introduces unnecessary complexity and iirc I was against it earlier already".
+- A same-change policy change (a rule dropped, an allowance widened, the ledger moved) is caught by the required code-owner review of the policy files, not by the engine.
+- So removal records and clean packages judge base code and head code under the head's engine and policy (the architect, under this decision). Growth by attribution (D9) is unchanged: it already scans head code under the base engine and policy, and nothing new is built on it.
+- Retention of removal records reads the base ledger at the path the base's own config names: that is stored history, not base policy (Dec 1 attack BC2 moved the ledger to drop its records).
+
+**D134 (architect, Dec 2). An export a change adds explains growth in files it does not touch.**
+- Codex named the verdict change: with lock A as a rule, adding an export makes every old internal import of the same object a `facade-bypass` finding, though no importing file changed, and growth would fail the change that adds the export.
+- Decided: growth of a rule with `offered = true` passes, listed for review ("old couplings an export this change adds makes findings"), when no witness of a grown line sits in a file the change touches; `check --write-ledger` records those lines without `--record-growth`. A new caller is in a touched file, so it fails.
+- Why: the export is a step forward and the couplings are old; blocking it would make its author move other teams' callers.
+- Limit: a change that turns a wrapper of a module the change touches into a re-export can make a new coupling in an untouched importer of it; it is listed for review, not blocked. No attacker found it; it takes a deliberate edit.
+
+**D135 (architect, Dec 2). Move admission is unchanged; a product file moved into core is an admitted move for `core-internals`.**
+- Codex named the verdict change: 0.3.0's lock D admitted a move only when the base row was core. Ordinary move admission counts every edge a rule's kinds and contexts read, reported or not, so a product file moved into core is admitted, listed under "admitted moves (review)".
+- Considered: count only a rule's rows as its couplings. That restores lock D's answer, and also stops admitting a file moved into another product that now crosses (`tests/rules/test_compare.py` admits that move today; D67). Tried and reverted: it changes move admission for every rule, which is the owner's call, not part of this change.
+- Open for the owner: whether a move admits only the couplings the rule reported at the base.
+
+**D136 (architect, Dec 2). Removal records key on the resolved coupling.**
+- A record is `removed:<rule><TAB><package><TAB><origin><TAB>1`: the source package and the object the code resolved to (Codex, point 4). 0.3.0 keyed on the growth key, the spelling, and an alias, a re-export inside the target, another edge kind or a module import brought the coupling back unseen (BC3).
+- A head row uses a record when its origin is the recorded object or a module or package above it. A comeback (a head row on a base record no base row uses) blocks; so does a record the head ledger adds while a head row uses it (BC6, a merge of two changes that pass alone).
+- Records follow verified module and whole-package renames; a record whose object is gone stays. A coupling that leaves the rule because an export now offers its object is no removal (it is a row of a rule with `offered = true`).
+- Written limit: canonical resolution is no permanent object identity. An object deleted and created again under the same name is the same coupling; one that comes back under another name is new.
+- Considered and rejected: a package-pair key (Codex: bans unrelated future couplings; needs an owner's decision).
+
+**D137 (architect, Dec 2). Clean packages, computed per rule with `removals`, no stored state.**
+- Base count 0 and head count above 0 blocks; a new package starts at 0; only a verified whole-package rename inherits; a dirty file moved into a clean package blocks; a base row an exception allows, or one the rule could not tell, is not zero.
+- Where it adds protection: only for a rule whose own findings do not block (PostHog's advisory `public-surface`). A blocking ledgered rule already fails a clean package's first row as growth.
+- Per rule, not across rules as 0.3.0 counted: simpler, no state across rules, and stricter (a package with only model-crossings debt is still clean for `public-surface`).
+
+**D138 (architect, Dec 2). An exception of a rule with `removals` matches every identity column.**
+- Codex, point 6: a partial match lets later couplings back without review (attacks D7, A7). For a rule with removal records an exception is the comeback path, so it names the whole coupling; a partial one is a problem the check fails on.
+- Not extended to every rule: exceptions with partial matches on blocking rules stay as they are (owner, Nov 9), a question for the owner.
+
+**D139 (architect, Dec 2). In the PostHog preset, `facade-bypass` judges at the origin and owns what an export offers, and `core-internals` blocks with a ledger.**
+- `offered = true`, endpoint `origin`, allowed only through the export of the object's own package, so a relay through another product's facade (A2), a core re-export (the D129 limit) or a module the rules leave out (A4) is a bypass.
+- The growth key is the identity: a removed bypass pays for no new one (A6, c07). The fix is always safe.
+- `public-surface` and `core-internals` take `offered = false`, so one rule owns each coupling. An export offers only objects of its own package label (A5).
+- Verdict change: a new use of a core re-export of an object the facade exports was no internal for 0.3.0's lock D; it is now a bypass, fixed by importing from the facade.
+- `core-internals` blocks with a ledger, tests included (owner, Dec 1); the dotted-path exclusion in tests is narrowed to patch targets (D4). Growth key `dst.symbol, edge.kind, src.package, src.testcode` (D8). Allowed only through the product's own export. Registrations stay out (D130). Its fix is a facade function of the target added in the same change; a use through the product's export is clean, so this is no ban on core depending on products.
+- `public-surface` leaves core sources naming a product object to `core-internals` (a registration aside), so one core coupling is one finding and needs one exception, not two as with 0.3.0's shared exceptions.
+
+
 ## Relays through modules no rule judges (Dec 2)
 
 **D140 (the architect, Dec 2, on the owner's direction "fix the engine reading gaps for all rules", with the locks as plain rules). A discovery-excluded module is no silent bridge: the engine says which modules discovery excludes and where a module's own code runs, and a rule asks where an import lands.**

@@ -210,24 +210,26 @@ Some words have two meanings; the entry names both.
   The selector refs whose rendered values key a ledger line.
 - **Growth key** (rule key `growth_key`).
   The part of the identity that growth is judged on, against the merge base.
-- **Attribution, move admission** (`hoglint/ledger/growth.py`).
+- **Attribution, move admission, export admission** (`hoglint/ledger/growth.py`).
   Attribution runs the base engine and policy on head code to tell growth from code from growth from a rule change.
-  Move admission lets a move pass only when the same couplings existed before, with the same counts.
-- **Locks A to D** (`[locks]`, keys `crossings`, `bypass`, `core`; `hoglint/ledger/locks.py`).
-  Four fixed checks on the rows of the crossings rules, base against head under one engine and policy.
-  A: a new use may not bypass an export of the same object. B: a source package with no crossing keeps none. C: a removed crossing stays removed. D: core takes no new product internal.
-  A lock judges couplings: an identity is one coupling however many rows make it. Lock D reads the crossings rules judged at the origin, so a core re-export of a product object and the product's own path are one coupling.
-  The hook and `compare` ask the same `LockCheck`.
-- **Offer** (`src/link/rules/offers.rs`; `Words.offer`).
+  Move admission lets a move pass only when the same couplings existed before, with the same counts; an edge rule's couplings are the edges of its rows, so a coupling the rule did not report at the base admits nothing.
+  Export admission lets growth of a rule with `offered = true` pass, for review, when none of the grown lines' witnesses sits in a file the change touches: an export the change adds made old couplings findings.
+- **Offer** (`src/link/rules/offers.rs`; `Words.offer`; rule key `offered`).
   The export name that hands a row's origin object to the row's source: `products.billing.facade.charge` for an import of `products.billing.logic.charge`.
+  An export offers only objects of its own package (`[roles] group`), wherever the file sits.
   An import of a whole module is offered what an export offers of that module's names.
-  Lock A's rules (`[locks] bypass`) and the crossings rules that judge a name (entrypoint) get offers. Outside lock A's rules, an offered row counts for no lock: its object is no internal. A use-shape rule gets none, so exporting a model is no fix for a query on it.
-- **Removal record** (ledger line `removed:<rule><TAB><growth key><TAB>1`).
-  A growth key of a crossings rule with no ledger that went from rows to none; the key blocks when it has no row at the base and rows at the head (lock C).
-  It is no debt: equality, growth and `ledger shrink` skip it, and no tool drops it.
-- **Lock scan** (`ScanSummary.locks`; `hoglint/ledger/lockscan.py`).
-  The summary section the locks read: every row of the crossings rules, with key, packages, offer and site, and every module by its source package.
-  None in a summary of protocol 6.
+  A rule with `offered = true` keeps only the rows an export offers; `offered = false` keeps only the rows none offers. In the PostHog preset `facade-bypass` is the first, `public-surface` and `core-internals` the second, so one rule owns each coupling. A use-shape rule has no `offered`, so exporting a model is no fix for a query on it.
+- **Removal record** (ledger line `removed:<rule><TAB><package><TAB><origin><TAB>1`; rule key `removals`; `hoglint/ledger/removals.py`).
+  A coupling of a rule with `removals = true` (and `ledger = false`) that went away: the source package and the object the code resolved to.
+  A head row that resolves to the recorded object, or to a module or package above it, is a comeback when no base row used it, and blocks.
+  It is no debt: equality, growth and `ledger shrink` skip it, and no tool drops it. Retention is judged against the base ledger.
+- **Clean package** (`hoglint/ledger/removals.py`).
+  A source package with no row of a rule with `removals = true` at the base, an allowed or unknown row included. Its first row at the head blocks; a package new at the head starts clean unless it is a whole-package rename.
+- **Removal scan** (`ScanSummary.removals`; `hoglint/ledger/removals.py` `RemovalScan`).
+  The summary section removal records and clean packages read: every row of each rule with `removals`, the couplings of the rules with `offered = true`, and every module by its source package.
+  None in a summary of protocol 6 or 7.
+- **Locks A to D** (0.3.0 only; `[locks]` is gone since the next release).
+  A and D are the PostHog preset's rules `facade-bypass` and `core-internals`; B and C are clean packages and removal records.
 - **Introduced, ambiguous, inherited, exposed** (`hoglint/ledger/obligations.py` `Attribution`).
   The labels of an unknown against a baseline, by obligation and fingerprint.
   Introduced: the change added it.

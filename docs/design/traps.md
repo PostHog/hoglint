@@ -30,6 +30,9 @@ The topic pages hold the detail.
 | Let any model that core owns cross a contract surface | An easy rule | Core models may move into a product later; the preset names a list of future-proof models | Owner, D65, Nov 11 | 09 |
 | Let the place where a class or alias is defined change the verdict | Matches the old producer | A product chooses its module layout; verdicts must not depend on it | Owner, D63; architect | 09 |
 | Report an alias as unknown even when its expansion is known | Strictness | Noise; reversed by D70 | Architect, Nov 11 | 09 |
+| Judge a change that loosens policy under the base branch's policy | Catches a rule dropped and broken in one change | "Introduces unnecessary complexity"; the required code-owner review of the policy files is the gate (D133) | Owner, Dec 2 | 02 |
+| A section of fixed checks (`[locks]`) beside the rules | Names the guarantees in one place | A blocking rule with a ledger already does locks A and D; B and C are a property of a rule with no ledger (`removals`) | Owner, Dec 2 (D132) | 02, 04 |
+| Key a removal record on how the code spells the coupling | The growth key is at hand | An alias, a re-export, another edge kind or a module import brings it back unseen; key on the source package and the resolved object (D136) | Architect, Dec 2 | 02 |
 | Disable rules below a level, or select rules by the level they compute | Fewer findings for immature products | Products below the level can get worse; "fails isolation" becomes "rules no longer apply" | Second opinion, Nov 11 | 03 |
 
 ## Engine and speed traps
