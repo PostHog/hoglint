@@ -136,6 +136,8 @@ class AttributionCheck:
         self.head = head
         self.renames = renames
         self.touched = touched
+        # Per rule, the witness files of each of its lines: read once for every key of the rule.
+        self.witness_paths: dict[str, dict[LineKey, set[str]]] = {}
         self.grown: dict[GrowthKey, list[LineKey]] = {}
         for line, count in head_base.lines.items():
             key = growth_key(line, base.growth, head_base.labels)
@@ -192,7 +194,10 @@ class AttributionCheck:
         lines = self.grown.get(key, [])
         if self.touched is None or not lines or key[0] not in self.base.offered:
             return False
-        paths = self.head_base.findings.witness_paths(frozenset({key[0]}))
+        rule = key[0]
+        if rule not in self.witness_paths:
+            self.witness_paths[rule] = self.head_base.findings.witness_paths(frozenset({rule}))
+        paths = self.witness_paths[rule]
         return all(paths.get(line) and not paths[line] & self.touched for line in lines)
 
     def existed(self, coupling: Coupling) -> bool:
