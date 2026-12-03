@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-**`compare` fails when it cannot scan a base that pins an engine.** A source checkout inside the repo that finds no engine in the base, while the base pins one, now exits 2 ("base scan failed") with the reason and the remedy: run an installed engine outside the repo, or remove the in-repo checkout from the path. Before, it warned and could pass where CI blocks. A base that pins no engine (it predates hoglint) still passes with a note.
+**`compare` fails when it cannot scan a base that pins an engine.** A source checkout inside the repo that finds no engine in the base, while the base pins one, now exits 2 ("base scan failed") with the reason and the remedy: run an installed engine outside the repo, as CI does, or pass `--base-engine current`. Before, it warned and could pass where CI blocks. A base that pins no engine (it predates hoglint) still passes with a note.
 
 **The native module moves to patched pyo3 and SQLite.** `hoglint_native` now builds with pyo3
 0.29.0, which fixes an out-of-bounds read in list and tuple iterators (RUSTSEC-2026-0176) and a

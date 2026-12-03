@@ -29,7 +29,7 @@
 - A base scan with a producer failure that the head scan does not have makes `compare` exit 2.
   Such a base is no reference for the head's unknowns.
 - An installed engine runs the base pin wherever it is installed, also from a virtual environment inside the checkout (fix, Dec 2).
-  Only a source checkout whose crate sits inside the repo runs the base's own sources; when the base holds no engine there but pins one, `compare` fails closed (exit 2, "base scan failed") with the reason and the remedy: run an installed engine outside the repo, or remove the in-repo checkout from the path.
+  Only a source checkout whose crate sits inside the repo runs the base's own sources; when the base holds no engine there but pins one, `compare` fails closed (exit 2, "base scan failed") with the reason and the remedy: run an installed engine outside the repo, as CI does, or pass `--base-engine current`.
 
 **Packaging** (a separate crate; owner, Nov 9):
 - A prebuilt, pinned wheel.

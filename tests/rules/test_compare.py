@@ -467,7 +467,7 @@ PREDATES = "note: the base commit predates hoglint, so it was not scanned."
 UNSCANNED = (
     "base scan failed (blocks): the base pins hoglint 0.1.0 in uv.lock, but this hoglint is a source checkout "
     "at tools/hoglint/hoglint in the repo, and the base holds no engine there. Run hoglint from an installed "
-    "engine outside the repo, or remove the in-repo checkout from the path."
+    "engine outside the repo, as CI does, or pass --base-engine current to scan the base with this engine."
 )
 
 

@@ -760,7 +760,7 @@ class BaseEngines:
         return (
             f"the base pins {DISTRIBUTION} {version} in {config.engine.lock}, but this {DISTRIBUTION} is a source "
             f"checkout at {self.package()} in the repo, and the base holds no engine there. Run hoglint from an "
-            f"installed engine outside the repo, or remove the in-repo checkout from the path."
+            f"installed engine outside the repo, as CI does, or pass --base-engine current to scan the base with this engine."
         )
 
     def check_local(self, crate: Path) -> None:
