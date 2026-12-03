@@ -1,8 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.3.3
 
-**`compare` passes growth the change's own policy change allows, for review.** A change that adds code a rule would flag and, in the same change, a policy line that takes it out (such as a dev command added to the preset's test code `[[assign]]`) failed as code growth, since growth was judged only under the base policy. Such growth now passes under "code growth the change's own policy change allows (needs a person's review)" when the head scan no longer holds it and the engine is the same on both sides; the code owners of the policy files review it. Growth any head policy still finds, and growth in a change that also moves the engine pin, still fails.
+**`compare` passes growth the change's own policy change allows, for review.** A change that adds
+code a rule would flag and, in the same change, a policy line that takes it out (such as a dev
+command added to the preset's test code `[[assign]]`) failed as code growth, since growth was judged
+only under the base policy. Such growth now passes under "code growth the change's own policy change
+allows (needs a person's review)" when the head scan no longer holds it and the engine is the same
+on both sides; the code owners of the policy files review it. Growth any head policy still finds,
+and growth in a change that also moves the engine pin, still fails.
 
 ## 0.3.2
 
