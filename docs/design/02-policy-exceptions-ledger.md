@@ -48,6 +48,10 @@ An adversarial review showed that relabels in `hoglint.toml` can launder policy 
   A move is admitted only when the same couplings existed before, with the same counts.
   New uses bundled into a move fail (review item 9; agreed Nov 9; shape-aware since phase 3).
 - **Location-free growth keys** make a consumer move free without a relocation list (round 4, Nov 6).
+- **Growth the change's own policy change allows** (D153, under the owner's D133).
+  Code growth passes, listed under "code growth the change's own policy change allows (needs a person's review)", when the change's policy differs from the base's and the head scan (head code, head policy) holds no more debt on the growth key than the base did.
+  Only when the engine and the environment are the same in both scans of the head code; a pin bump keeps such growth failing.
+  The required code-owner review of the policy files is the gate.
 
 **Exceptions** (owner, Nov 9): required fields and match keys; a stale exception (one that matches nothing) fails; the owners of the target package approve a boundary allowance; the tool's owners approve a relaxation; a passed `review_by` date shows without blocking unrelated PRs; a test-only scope exists.
 

@@ -81,6 +81,7 @@ It does what the hook does, and also:
 
 - It blocks new debt that the code adds against the merge base.
 - It lets new debt through when a complete exception in the change allows it. A complete exception has a reason, owners, a scope, a review date and a match. It lists that debt under "needs a person's review". The owners of the exceptions file review it.
+- It lets new debt through when the change's own change to `hoglint.toml` or the preset drops it, with the same engine on both sides. It lists that debt under "needs a person's review". The owners of the policy files review it.
 - It labels each change to `hoglint.toml`, the preset or the exceptions as tighten or relax. A relaxation needs the review of the owners.
 - It blocks when the engine of the base commit cannot run.
 

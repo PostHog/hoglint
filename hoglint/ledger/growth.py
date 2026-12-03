@@ -33,6 +33,15 @@ is unchanged, so the coupling is old; what made it a finding is an export, which
 that offers the same object to its source. The change that adds an export does not have to move
 every old caller to it. A new caller is in a touched file, so it still fails.
 
+Growth the change's own policy change allows: code growth passes, listed for a person's review,
+when the change changes policy and the head scan (head code, head policy) holds no more debt on
+the key than the base did. Owner review of the policy files is the gate, not a run under the base
+policy (D133, D153). Only when the engine and the environment are the same in both scans of the
+head code, so only the policy can explain the difference; a pin bump keeps the growth failing. The
+head lines are keyed as head_base keys them: the base growth columns and head_base's module labels
+(the head's for a module head_base has no line from), so a policy change that only relabels a line
+moves no debt off its key.
+
 `check` asks the same of a commit: HEAD's scan is the base, HEAD's ledger lines are its debt, and
 the lines `moved` names need no person, so `--write-ledger` records them and the hook passes them.
 """
@@ -64,6 +73,7 @@ class GrowthResult:
     admitted_moves: list[GrowthItem] = field(default_factory=list)
     excepted: list[GrowthItem] = field(default_factory=list)
     admitted_exports: list[GrowthItem] = field(default_factory=list)
+    policy_allowed: list[GrowthItem] = field(default_factory=list)
     shrink: list[GrowthItem] = field(default_factory=list)
     shrink_causes: list[str] = field(default_factory=list)
     skipped: str = ""
@@ -152,6 +162,7 @@ class AttributionCheck:
         base_sums = sums(self.base.lines, self.base.growth, self.base.labels)
         head_base_sums = sums(self.head_base.lines, self.base.growth, self.head_base.labels)
         allowed = self.head.findings.allowed_keys()
+        head_sums = self.head_sums_if_only_policy_changed()
         for key, after in sorted(head_base_sums.items()):
             before = base_sums.get(key, 0)
             if after <= before:
@@ -163,12 +174,26 @@ class AttributionCheck:
                 result.excepted.append(item)
             elif self.export_admitted(key):
                 result.admitted_exports.append(item)
+            elif head_sums is not None and head_sums.get(key, 0) <= before:
+                result.policy_allowed.append(item)
             else:
                 result.code_growth.append(item)
         result.rule_growth, result.shrink = self.engine_and_policy_change()
         if result.shrink:
             result.shrink_causes = self.head_base.envelope.causes(self.head.envelope)
         return result
+
+    def head_sums_if_only_policy_changed(self) -> dict[GrowthKey, int] | None:
+        """The head scan's debt per growth key of head_base, when only the policy differs between
+        head_base and head; else None (see the module's docstring)."""
+        before, after = self.head_base.envelope, self.head.envelope
+        if before.policy == after.policy or before.engine != after.engine or before.framework != after.framework:
+            return None
+        labels = {
+            name: {**self.head.labels.get(name, {}), **self.head_base.labels.get(name, {})}
+            for name in set(self.head.labels) | set(self.head_base.labels)
+        }
+        return sums(self.head.lines, self.base.growth, labels)
 
     def moved(self) -> frozenset[LineKey]:
         """The head lines above their base count that only changed place: their growth key did not
