@@ -759,7 +759,8 @@ class BaseEngines:
             return ""
         return (
             f"the base pins {DISTRIBUTION} {version} in {config.engine.lock}, but this {DISTRIBUTION} is a source "
-            f"checkout at {self.package()} in the repo, and the base holds no engine there"
+            f"checkout at {self.package()} in the repo, and the base holds no engine there. Run hoglint from an "
+            f"installed engine outside the repo, or remove the in-repo checkout from the path."
         )
 
     def check_local(self, crate: Path) -> None:
@@ -1501,7 +1502,7 @@ class Commands:
                 scans.base_failure = str(error)
             scans.drop_incomplete_base()
             if scans.base is None and not scans.base_failure:
-                scans.base_unscanned = self.base_engines.unscanned(base_root, base_config)
+                scans.base_failure = self.base_engines.unscanned(base_root, base_config)
         base_head: RunResult | None = None
         base_graph: Graph | None = None
         same_engine = scans.base is not None and scans.base.envelope.engine == scans.head.envelope.engine

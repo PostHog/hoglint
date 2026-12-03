@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**`compare` fails when it cannot scan a base that pins an engine.** A source checkout inside the repo that finds no engine in the base, while the base pins one, now exits 2 ("base scan failed") with the reason and the remedy: run an installed engine outside the repo, or remove the in-repo checkout from the path. Before, it warned and could pass where CI blocks. A base that pins no engine (it predates hoglint) still passes with a note.
+
 **The native module moves to patched pyo3 and SQLite.** `hoglint_native` now builds with pyo3
 0.29.0, which fixes an out-of-bounds read in list and tuple iterators (RUSTSEC-2026-0176) and a
 missing `Sync` bound on closures (RUSTSEC-2026-0177). Its bundled SQLite comes from rusqlite 0.41
@@ -16,7 +18,7 @@ growth check is skipped and no unknown counts as exposed, so a local `compare` c
 blocks. An installed engine now always runs the version the base pins, as in CI. When `compare`
 still runs without a base scan, it says so on the line under the verdict and on stderr: a short
 note when the base predates hoglint, and a warning with the cause and the remedy when the base pins
-an engine that this run could not find. Exit codes do not change.
+an engine that this run could not find (that warning is now a failure, see above).
 
 **Django's default settings resolve.** A setting that no settings module binds now reads Django's
 default, because third-party files now carry `binds` facts. So `import_string(settings.X)` of

@@ -82,8 +82,8 @@ def producer_failures(summary: ScanSummary) -> list[str]:
 class Scans:
     """head: head code, head policy. base_head: base code, head policy (same engine as head).
     base and head_base use the base engine and base policy; None when the base has no hoglint or
-    its engine could not run fully (`base_failure` says which). `base_unscanned`: why a base that
-    pins an engine was not scanned; empty when it pins none."""
+    its engine could not run fully (`base_failure` says which; a base that pins an engine this run
+    cannot find is a failure too, a base that pins none predates hoglint)."""
 
     head: ScanSummary
     base_head: ScanSummary | None = None
@@ -91,7 +91,6 @@ class Scans:
     head_base: ScanSummary | None = None
     base_failure: str = ""
     base_source: str = ""
-    base_unscanned: str = ""
 
     def drop_incomplete_base(self) -> None:
         """A scan of the base engine with a producer failure that the head scan does not have is
@@ -117,15 +116,9 @@ def growth_row(item: GrowthItem) -> str:
 EXPORTS_TITLE = "old couplings an export this change adds makes findings, in files it does not touch (review)"
 LIMITS_TITLE = "new or changed limit sites: the reading does not follow them (a person's review; never blocks)"
 UNWATCHED_TITLE = "files that stop being watched (advisory: a change to one no longer runs the full suite)"
-# What compare says on top of its output and on stderr when it ran without a base scan and no base
-# failure blocks. Without a base scan the growth check is skipped and no unknown counts as exposed,
-# so a run that skips a base with a pinned engine may pass where CI blocks.
+# What compare says on top of its output and on stderr when the base has no hoglint and no base
+# failure blocks. Without a base scan the growth check is skipped.
 BASE_PREDATES = "note: the base commit predates hoglint, so it was not scanned."
-BASE_UNSCANNED = (
-    "WARNING: the base was not scanned: unknowns cannot be told apart from new ones, so this result may pass "
-    "where CI blocks. Why: {why}. Remedy: run an installed hoglint, as CI does, or pass --base-engine current "
-    "to scan the base with this engine."
-)
 
 
 @dataclass(frozen=False, slots=True)
@@ -133,7 +126,7 @@ class CompareReport:
     reference: str = ""
     base_failure: str = ""
     base_source: str = ""
-    # BASE_PREDATES or BASE_UNSCANNED when there is no base scan and no base failure; else empty.
+    # BASE_PREDATES when the base has no hoglint; else empty.
     base_note: str = ""
     resolved: list[LineKey] = field(default_factory=list)
     new: list[LineKey] = field(default_factory=list)
@@ -464,8 +457,6 @@ class Comparer:
     def base_note(self) -> str:
         if self.scans.base is not None or self.scans.base_failure:
             return ""
-        if self.scans.base_unscanned:
-            return BASE_UNSCANNED.format(why=self.scans.base_unscanned)
         return BASE_PREDATES
 
     def reference(self) -> ScanSummary | None:
@@ -542,9 +533,6 @@ class Comparer:
     def growth(self, report: CompareReport) -> None:
         if self.scans.base_failure:
             report.growth = GrowthResult(skipped="the base engine could not run, so growth is unknown")
-            return
-        if self.scans.base_unscanned:
-            report.growth = GrowthResult(skipped="the base was not scanned")
             return
         if self.scans.base is None or self.scans.head_base is None:
             report.growth = GrowthResult(skipped="the base commit predates hoglint")

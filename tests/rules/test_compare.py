@@ -465,29 +465,28 @@ FAKE_CRATE = {
 
 PREDATES = "note: the base commit predates hoglint, so it was not scanned."
 UNSCANNED = (
-    "WARNING: the base was not scanned: unknowns cannot be told apart from new ones, so this result may pass "
-    "where CI blocks. Why: the base pins hoglint 0.1.0 in uv.lock, but this hoglint is a source checkout at "
-    "tools/hoglint/hoglint in the repo, and the base holds no engine there. Remedy: run an installed hoglint, "
-    "as CI does, or pass --base-engine current to scan the base with this engine."
+    "base scan failed (blocks): the base pins hoglint 0.1.0 in uv.lock, but this hoglint is a source checkout "
+    "at tools/hoglint/hoglint in the repo, and the base holds no engine there. Run hoglint from an installed "
+    "engine outside the repo, or remove the in-repo checkout from the path."
 )
 
 
 @needs_extractor
 @pytest.mark.parametrize(
-    ("base_engine", "code", "says", "warns"),
+    ("base_engine", "code", "says", "reason"),
     [
         # the base commit has no engine and pins none: nothing to attribute against, the growth
         # check is skipped, with a short note
         ("absent", 0, "growth check skipped: the base commit predates hoglint", PREDATES),
-        # the base pins an engine this source checkout cannot find there: the same skip, but a
-        # local result that may pass where CI blocks, so it warns
-        ("pinned", 0, "growth check skipped: the base was not scanned", UNSCANNED),
+        # the base pins an engine this source checkout cannot find there: a local result could pass
+        # where CI blocks, so compare cannot decide
+        ("pinned", 2, "growth check skipped: the base engine could not run", UNSCANNED),
         # the base engine exists but cannot run: incomplete, never a skip
         ("broken", 2, "base scan failed (blocks): the base engine failed", ""),
     ],
 )
 def test_compare_tells_a_base_without_engine_from_a_base_engine_that_fails(
-    tmp_path: Path, base_engine: str, code: int, says: str, warns: str
+    tmp_path: Path, base_engine: str, code: int, says: str, reason: str
 ) -> None:
     repo = tmp_path / "repo"
     write_files(repo, {**FILES, "hoglint.toml": CONFIG.replace("[fields]", 'exclude = ["tools/**"]\n\n[fields]')})
@@ -519,14 +518,17 @@ def test_compare_tells_a_base_without_engine_from_a_base_engine_that_fails(
     compared = hoglint(repo, "compare", "--base", "base", package_root=head_engine, env=env)
     assert compared.returncode == code, compared.stdout + compared.stderr
     assert says in compared.stdout
-    if not warns:
-        assert "was not scanned" not in compared.stdout + compared.stderr
+    if base_engine == "pinned":
+        assert reason in compared.stdout
+        assert "the base scan failed" in compared.stdout.splitlines()[0]
+        assert "predates hoglint" not in compared.stdout + compared.stderr
         return
-    # Second line, under the verdict, so a CI step summary shows it; and on stderr.
-    assert compared.stdout.splitlines()[1] == warns, compared.stdout
-    assert warns in compared.stderr
-    listed = hoglint(repo, "compare", "--base", "base", "--all", package_root=head_engine, env=env)
-    assert listed.stdout.splitlines()[0] == warns, listed.stdout
+    if base_engine == "absent":
+        # Second line, under the verdict, so a CI step summary shows it; and on stderr.
+        assert compared.stdout.splitlines()[1] == reason, compared.stdout
+        assert reason in compared.stderr
+        listed = hoglint(repo, "compare", "--base", "base", "--all", package_root=head_engine, env=env)
+        assert listed.stdout.splitlines()[0] == reason, listed.stdout
 
 
 @needs_extractor
