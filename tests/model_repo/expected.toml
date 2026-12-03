@@ -390,6 +390,12 @@ verdict = "finding"
 identity = ["products.legacy.backend.logic.widgets.widget_total", "posthog.test.test_patch_targets", "import"]
 
 [[row]]
+case = "PS29"
+rule = "core-internals"
+verdict = "finding"
+identity = ["products.shelf.backend.logic.labels.label_for", "posthog.api.shelf_stub", "dotted-path"]
+
+[[row]]
 case = "RF02"
 rule = "core-internals"
 verdict = "finding"

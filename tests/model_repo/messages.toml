@@ -345,6 +345,11 @@ text = "posthog.api.shelf_loaded names posthog.api.shelf_labels.label_for, which
 
 [[finding]]
 rule = "core-internals"
+identity = ["products.shelf.backend.logic.labels.label_for", "posthog.api.shelf_stub", "dotted-path"]
+text = "posthog.api.shelf_stub names posthog.api.shelf_labels.label_for, which is not exported to it"
+
+[[finding]]
+rule = "core-internals"
 identity = ["products.inventory.backend.models.StockItem", "posthog.models.team.team", "dotted-path"]
 text = "posthog.models.team.team names products.inventory.backend.models.StockItem, which is not exported to it"
 
