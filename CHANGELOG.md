@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+**A test's patch target is judged again.** In the PostHog preset, `public-surface`, `facade-bypass`
+and `core-internals` now judge a `patch("...")` target in a test like an import, so a test that
+patches another product's internals is a finding; patch through the product's facade instead. A
+patch of a module in the test's own package stays clean. Constants, test data and `import_module`
+strings in tests are still not judged.
+
 **The native module moves to patched pyo3 and SQLite.** `hoglint_native` now builds with pyo3
 0.29.0, which fixes an out-of-bounds read in list and tuple iterators (RUSTSEC-2026-0176) and a
 missing `Sync` bound on closures (RUSTSEC-2026-0177). Its bundled SQLite comes from rusqlite 0.41

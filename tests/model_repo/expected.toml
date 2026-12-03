@@ -330,6 +330,12 @@ verdict = "finding"
 identity = ["products.access_control.backend.models.AccessRule", "posthog.test.test_auth", "import"]
 
 [[row]]
+case = "PS10"
+rule = "core-internals"
+verdict = "finding"
+identity = ["products.reports.backend.logic.build.run_count", "posthog.test.test_auth", "dotted-path"]
+
+[[row]]
 case = "PS14"
 rule = "core-internals"
 verdict = "finding"
@@ -370,6 +376,12 @@ case = "PS26"
 rule = "core-internals"
 verdict = "finding"
 identity = ["products.legacy.backend.models.Widget", "posthog.models.resource_transfer.visitors", "import"]
+
+[[row]]
+case = "PS28"
+rule = "core-internals"
+verdict = "finding"
+identity = ["products.legacy.backend.logic.widgets.widget_total", "posthog.test.test_patch_targets", "dotted-path"]
 
 [[row]]
 case = "PS28"
@@ -712,42 +724,6 @@ identity = ["products.inventory.backend.models.StockItem", "products.catalog.bac
 # facade-bypass
 
 [[row]]
-case = "RY02"
-rule = "facade-bypass"
-verdict = "finding"
-identity = ["products.inventory.backend.logic.reorder_points.reorder_point", "posthog.api.relay_totals", "import"]
-
-[[row]]
-case = "RY03"
-rule = "facade-bypass"
-verdict = "finding"
-identity = ["products.inventory.backend.logic.reorder_points.reorder_point", "products.racks.backend.lab_use", "import"]
-
-[[row]]
-case = "RY01"
-rule = "facade-bypass"
-verdict = "finding"
-identity = ["products.inventory.backend.logic.reorder_points.reorder_point", "products.reports.backend.logic.relay_use", "import"]
-
-[[row]]
-case = "RF01"
-rule = "facade-bypass"
-verdict = "finding"
-identity = ["products.inventory.backend.logic.reorder_points.reorder_point", "products.reports.backend.logic.stock_reach", "reference"]
-
-[[row]]
-case = "RF04"
-rule = "facade-bypass"
-verdict = "unknown"
-identity = ["posthog.api.listed_later.*", "posthog.api.shelf_starred_unknown", "import"]
-
-[[row]]
-case = "RF05"
-rule = "facade-bypass"
-verdict = "unknown"
-identity = ["settings.SHELF_RENDERERS", "posthog.api.shelf_settings", "dotted-path"]
-
-[[row]]
 case = "CR03"
 rule = "facade-bypass"
 verdict = "unknown"
@@ -784,6 +760,12 @@ verdict = "unknown"
 identity = ["posthog.models.scoping.gone_unscoped", "products.legacy.backend.facade.api_scope_gone", "import"]
 
 [[row]]
+case = "OR03"
+rule = "facade-bypass"
+verdict = "finding"
+identity = ["products.inventory.backend.logic.shelf_life.shelf_life_days", "posthog.test.test_stock_views", "dotted-path"]
+
+[[row]]
 case = "PS01"
 rule = "facade-bypass"
 verdict = "finding"
@@ -799,7 +781,49 @@ identity = ["products.catalog.backend.models.CatalogEntry", "posthog.models.reso
 case = "PS28"
 rule = "facade-bypass"
 verdict = "finding"
+identity = ["products.inventory.backend.logic.restock_alerts.send_restock_alert", "posthog.test.test_patch_targets", "dotted-path"]
+
+[[row]]
+case = "PS28"
+rule = "facade-bypass"
+verdict = "finding"
 identity = ["products.inventory.backend.logic.restock_alerts.send_restock_alert", "posthog.test.test_patch_targets", "import"]
+
+[[row]]
+case = "RF01"
+rule = "facade-bypass"
+verdict = "finding"
+identity = ["products.inventory.backend.logic.reorder_points.reorder_point", "products.reports.backend.logic.stock_reach", "reference"]
+
+[[row]]
+case = "RF04"
+rule = "facade-bypass"
+verdict = "unknown"
+identity = ["posthog.api.listed_later.*", "posthog.api.shelf_starred_unknown", "import"]
+
+[[row]]
+case = "RF05"
+rule = "facade-bypass"
+verdict = "unknown"
+identity = ["settings.SHELF_RENDERERS", "posthog.api.shelf_settings", "dotted-path"]
+
+[[row]]
+case = "RY01"
+rule = "facade-bypass"
+verdict = "finding"
+identity = ["products.inventory.backend.logic.reorder_points.reorder_point", "products.reports.backend.logic.relay_use", "import"]
+
+[[row]]
+case = "RY02"
+rule = "facade-bypass"
+verdict = "finding"
+identity = ["products.inventory.backend.logic.reorder_points.reorder_point", "posthog.api.relay_totals", "import"]
+
+[[row]]
+case = "RY03"
+rule = "facade-bypass"
+verdict = "finding"
+identity = ["products.inventory.backend.logic.reorder_points.reorder_point", "products.racks.backend.lab_use", "import"]
 
 [[row]]
 case = "WW08"
@@ -1958,6 +1982,12 @@ case = "PS09"
 rule = "public-surface"
 verdict = "finding"
 identity = ["products.inventory.backend.models.StockItem", "products.legacy.backend.tests.test_widgets", "import"]
+
+[[row]]
+case = "PS10"
+rule = "public-surface"
+verdict = "finding"
+identity = ["products.inventory.backend.logic.stock.log_restock", "products.legacy.backend.tests.test_widgets", "dotted-path"]
 
 [[row]]
 case = "PS14"

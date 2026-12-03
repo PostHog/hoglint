@@ -23,5 +23,5 @@ wiring-watched: products/inventory/turbo.json does not watch products/inventory/
 wiring-watched: products/inventory/turbo.json does not watch products/inventory/backend/logic/reorder.py: a hook callback, or a function that ready() defines, imports this module
 wiring-watched: products/inventory/turbo.json does not watch products/inventory/backend/logic/restock_alerts.py: a test outside the product patches this module
 
-Not shown: 1 more findings, 37 advisory rows, 7 advisory unknowns, 120 old unknowns, 262 old findings in the ledger. Show every row: hoglint check --index --all. Show one rule: hoglint check --index --rule <rule>.
+Not shown: 1 more findings, 37 advisory rows, 7 advisory unknowns, 120 old unknowns, 267 old findings in the ledger. Show every row: hoglint check --index --all. Show one rule: hoglint check --index --rule <rule>.
 What the hook checks and what to do: hoglint help hook.

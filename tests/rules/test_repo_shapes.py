@@ -297,7 +297,7 @@ PUBLIC_SURFACE_CASES = [
         ],
     ),
     (
-        "no dotted path in a test is judged, patch target or not; a test's import stays",
+        "a test's patch target and import are judged; any other dotted path in a test is not",
         [
             (
                 "dotted-path",
@@ -312,6 +312,7 @@ PUBLIC_SURFACE_CASES = [
             ("dotted-path", "posthog.api.thing", "products.billing.backend.logic.charge", (Context.PROD,)),
         ],
         [
+            ("products.billing.backend.logic.charge", "posthog.api.test.test_thing", "dotted-path"),
             ("products.billing.backend.logic.charge", "posthog.api.test.test_thing", "import"),
             ("products.billing.backend.logic.charge", "posthog.api.thing", "dotted-path"),
         ],
