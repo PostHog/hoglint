@@ -169,6 +169,67 @@ def test_engine_and_policy_changes_list_growth_and_shrink_with_their_cause(
     assert result.shrink_causes == causes
 
 
+@pytest.mark.parametrize(
+    ("head_lines", "head_envelope", "code", "policy_allowed"),
+    [
+        # the change's own policy change drops the new line: listed for review, passes
+        ({}, Envelope(policy="new"), 0, 1),
+        # the head policy still finds it: code growth
+        ({"core.b": 1}, Envelope(policy="new"), 1, 0),
+        # a new engine as well could hide growth (a pin bump): code growth
+        ({}, Envelope(engine="new", policy="new"), 1, 0),
+        # the same policy: code growth, whatever the head scan holds
+        ({}, Envelope(), 1, 0),
+    ],
+)
+def test_growth_the_changes_own_policy_change_drops_passes_for_review(
+    head_lines: dict[str, int], head_envelope: Envelope, code: int, policy_allowed: int
+) -> None:
+    base = scan({(INVOICE, "core.a", "write"): 1})
+    head_base = scan({(INVOICE, "core.a", "write"): 1, (INVOICE, "core.b", "write"): 1})
+    head_scan = scan(
+        {(INVOICE, "core.a", "write"): 1, **{(INVOICE, module, "write"): n for module, n in head_lines.items()}},
+        head_envelope,
+    )
+    result = AttributionCheck(base, head_base, head_scan, Renames({})).run()
+    assert (len(result.code_growth), len(result.policy_allowed)) == (code, policy_allowed)
+
+
+CYCLE = "no-new-package-cycles"
+OLD_PAIR = ("alerts", "billing")
+NEW_CYCLE = [("billing", "crm"), ("crm", "billing")]
+RELABELLED_CYCLE = [("billing", "sales"), ("sales", "billing")]
+
+
+def pair_scan(pairs: list[tuple[str, str]], envelope: Envelope | None = None) -> ScanSummary:
+    """A cycle rule whose identity is the package pair, as the policy's package labels name it."""
+    return ScanSummary(
+        envelope=envelope or Envelope(),
+        schema=1,
+        lines={(CYCLE, pair): 1 for pair in pairs},
+        growth={CYCLE: (0, 1)},
+    )
+
+
+@pytest.mark.parametrize(
+    ("head_pairs", "code", "policy_allowed"),
+    [
+        ([OLD_PAIR], 0, 2),
+        ([OLD_PAIR, *RELABELLED_CYCLE], 2, 0),
+        # one dropped old row cannot pay for both grown keys
+        (RELABELLED_CYCLE, 2, 0),
+    ],
+    ids=["the head policy drops the new cycle", "a relabel keeps it", "a relabel and one old row dropped"],
+)
+def test_growth_a_head_policy_that_only_relabels_still_fails(
+    head_pairs: list[tuple[str, str]], code: int, policy_allowed: int
+) -> None:
+    head_base = pair_scan([OLD_PAIR, *NEW_CYCLE])
+    head = pair_scan(head_pairs, Envelope(policy="new"))
+    result = AttributionCheck(pair_scan([OLD_PAIR]), head_base, head, Renames({})).run()
+    assert (len(result.code_growth), len(result.policy_allowed)) == (code, policy_allowed)
+
+
 def test_compare_pairs_swaps_and_labels_policy_changes() -> None:
     base_ledger = LedgerFile(lines={(RULE, (INVOICE, "core.a", "write")): 1}, exists=True)
     head_ledger = LedgerFile(lines={(RULE, (INVOICE, "core.b", "write")): 1}, exists=True)
@@ -435,6 +496,53 @@ def test_growth_a_complete_new_exception_allows_passes_compare_for_review(
     assert compared.returncode == ci, compared.stdout + compared.stderr
     assert says in compared.stdout
     assert "code growth (fails)" not in compared.stdout or ci == 1
+
+
+# Dev tooling the policy marks as test code is out of the rule; growth per product, so a relax in
+# one product never covers growth in another.
+TESTCODE_CONFIG = CONFIG.replace("\n[[assign]]", '\ntestcode = { type = "bool" }\n\n[[assign]]', 1).replace(
+    "select = \"src.package != dst.package and dst.tier == 'product'\"\n"
+    'identity = "module-symbol"\n'
+    'growth_key = ["dst.symbol"]',
+    "select = \"src.package != dst.package and dst.tier == 'product' and src.testcode != true\"\n"
+    'identity = "module-symbol"\n'
+    'growth_key = ["dst.symbol", "src.package"]',
+)
+
+
+@needs_extractor
+@pytest.mark.parametrize(
+    ("assign", "code", "says"),
+    [
+        ("core/api.py", 0, "code growth the change's own policy change allows (needs a person's review) (1)"),
+        ("", 1, "code growth (fails) (1)"),
+        ("products/alerts/logic.py", 1, "code growth (fails) (1)"),
+    ],
+    ids=["the change marks the new import's file as test code", "no policy change", "an unrelated relax"],
+)
+def test_growth_the_changes_own_policy_change_allows_passes_compare_for_review(
+    tmp_path: Path, assign: str, code: int, says: str
+) -> None:
+    assert TESTCODE_CONFIG.count("src.testcode != true") == 1
+    repo = tmp_path / "repo"
+    write_files(repo, {**FILES, "hoglint.toml": TESTCODE_CONFIG})
+    git_in(repo, "init", "-q")
+    assert hoglint(repo, "check", "--write-ledger", "--record-growth").returncode == 0
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "base")
+    git_in(repo, "branch", "base")
+    (repo / "core/api.py").write_text("from products.billing.logic import charge\n")
+    if assign:
+        config = TESTCODE_CONFIG + f'\n[[assign]]\nmatch = "{assign}"\nset = {{ testcode = true }}\n'
+        (repo / "hoglint.toml").write_text(config)
+    assert hoglint(repo, "check", "--write-ledger", "--record-growth").returncode == 0
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "head")
+    compared = hoglint(repo, "compare", "--base", "base")
+    assert compared.returncode == code, compared.stdout + compared.stderr
+    assert says in compared.stdout
+    if assign:
+        assert "relax" in compared.stdout
 
 
 @needs_extractor

@@ -114,6 +114,7 @@ def growth_row(item: GrowthItem) -> str:
 
 
 EXPORTS_TITLE = "old couplings an export this change adds makes findings, in files it does not touch (review)"
+POLICY_ALLOWED_TITLE = "code growth the change's own policy change allows (needs a person's review)"
 LIMITS_TITLE = "new or changed limit sites: the reading does not follow them (a person's review; never blocks)"
 UNWATCHED_TITLE = "files that stop being watched (advisory: a change to one no longer runs the full suite)"
 # What compare says on top of its output and on stderr when the base has no hoglint and no base
@@ -235,6 +236,7 @@ class CompareReport:
                 "code growth a new exception allows (needs a person's review)",
                 [growth_row(g) for g in self.growth.excepted],
             ),
+            (POLICY_ALLOWED_TITLE, [growth_row(g) for g in self.growth.policy_allowed]),
             ("policy entries changed", [f"{c.label:8} {c.change:8} {c.entry}  ({c.why})" for c in self.policy]),
             (
                 "debt the new scanner, policy or environment no longer sees (review)",
@@ -299,6 +301,7 @@ class CompareReport:
             "code growth a new exception allows (needs a person's review)",
             [growth_row(g) for g in self.growth.excepted],
         )
+        section(POLICY_ALLOWED_TITLE, [growth_row(g) for g in self.growth.policy_allowed])
         section("rule growth (passes)", [growth_row(g) for g in self.growth.rule_growth])
         causes = "+".join(self.growth.shrink_causes)
         section(
