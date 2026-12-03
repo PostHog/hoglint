@@ -195,6 +195,41 @@ def test_growth_the_changes_own_policy_change_drops_passes_for_review(
     assert (len(result.code_growth), len(result.policy_allowed)) == (code, policy_allowed)
 
 
+CYCLE = "no-new-package-cycles"
+OLD_PAIR = ("alerts", "billing")
+NEW_CYCLE = [("billing", "crm"), ("crm", "billing")]
+RELABELLED_CYCLE = [("billing", "sales"), ("sales", "billing")]
+
+
+def pair_scan(pairs: list[tuple[str, str]], envelope: Envelope | None = None) -> ScanSummary:
+    """A cycle rule whose identity is the package pair, as the policy's package labels name it."""
+    return ScanSummary(
+        envelope=envelope or Envelope(),
+        schema=1,
+        lines={(CYCLE, pair): 1 for pair in pairs},
+        growth={CYCLE: (0, 1)},
+    )
+
+
+@pytest.mark.parametrize(
+    ("head_pairs", "code", "policy_allowed"),
+    [
+        ([OLD_PAIR], 0, 2),
+        ([OLD_PAIR, *RELABELLED_CYCLE], 2, 0),
+        # one dropped old row cannot pay for both grown keys
+        (RELABELLED_CYCLE, 2, 0),
+    ],
+    ids=["the head policy drops the new cycle", "a relabel keeps it", "a relabel and one old row dropped"],
+)
+def test_growth_a_head_policy_that_only_relabels_still_fails(
+    head_pairs: list[tuple[str, str]], code: int, policy_allowed: int
+) -> None:
+    head_base = pair_scan([OLD_PAIR, *NEW_CYCLE])
+    head = pair_scan(head_pairs, Envelope(policy="new"))
+    result = AttributionCheck(pair_scan([OLD_PAIR]), head_base, head, Renames({})).run()
+    assert (len(result.code_growth), len(result.policy_allowed)) == (code, policy_allowed)
+
+
 def test_compare_pairs_swaps_and_labels_policy_changes() -> None:
     base_ledger = LedgerFile(lines={(RULE, (INVOICE, "core.a", "write")): 1}, exists=True)
     head_ledger = LedgerFile(lines={(RULE, (INVOICE, "core.b", "write")): 1}, exists=True)
