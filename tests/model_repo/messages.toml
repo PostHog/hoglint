@@ -145,6 +145,11 @@ text = "posthog.models.resource_transfer.registered_models names products.legacy
 
 [[finding]]
 rule = "public-surface"
+identity = ["products.inventory.backend.logic.stock.log_restock", "products.legacy.backend.tests.test_widgets", "dotted-path"]
+text = "products.legacy.backend.tests.test_widgets names products.inventory.backend.logic.stock.log_restock, which is not exported to it"
+
+[[finding]]
+rule = "public-surface"
 identity = ["products.inventory.backend.logic.stock", "products.reports.backend.skill_build", "dotted-path"]
 text = "products.reports.backend.skill_build names products.inventory.backend.logic.stock, which is not exported to it"
 
@@ -227,6 +232,16 @@ text = "products.reports.backend.logic.relay_use names products.inventory.backen
 rule = "facade-bypass"
 identity = ["products.inventory.backend.logic.reorder_points.reorder_point", "products.reports.backend.logic.stock_reach", "reference"]
 text = "products.reports.backend.logic.stock_reach names products.inventory.backend.logic.reorder_points.reorder_point through products.inventory.backend.logic.reorder_points.reorder_point; products.inventory.backend.facade.api.reorder_point hands it out to it"
+
+[[finding]]
+rule = "facade-bypass"
+identity = ["products.inventory.backend.logic.restock_alerts.send_restock_alert", "posthog.test.test_patch_targets", "dotted-path"]
+text = "posthog.test.test_patch_targets names products.inventory.backend.logic.restock_alerts.send_restock_alert through products.inventory.backend.logic.restock_alerts.send_restock_alert; products.inventory.backend.facade.api.send_restock_alert hands it out to it"
+
+[[finding]]
+rule = "facade-bypass"
+identity = ["products.inventory.backend.logic.shelf_life.shelf_life_days", "posthog.test.test_stock_views", "dotted-path"]
+text = "posthog.test.test_stock_views names products.inventory.backend.logic.shelf_life.shelf_life_days through products.inventory.backend.presentation.views.shelf_life_days; products.inventory.backend.facade.api.shelf_life_days hands it out to it"
 
 [[finding]]
 rule = "facade-bypass"
@@ -330,8 +345,23 @@ text = "posthog.api.shelf_loaded names posthog.api.shelf_labels.label_for, which
 
 [[finding]]
 rule = "core-internals"
+identity = ["products.shelf.backend.logic.labels.label_for", "posthog.api.shelf_stub", "dotted-path"]
+text = "posthog.api.shelf_stub names posthog.api.shelf_labels.label_for, which is not exported to it"
+
+[[finding]]
+rule = "core-internals"
 identity = ["products.inventory.backend.models.StockItem", "posthog.models.team.team", "dotted-path"]
 text = "posthog.models.team.team names products.inventory.backend.models.StockItem, which is not exported to it"
+
+[[finding]]
+rule = "core-internals"
+identity = ["products.reports.backend.logic.build.run_count", "posthog.test.test_auth", "dotted-path"]
+text = "posthog.test.test_auth names products.reports.backend.logic.build.run_count, which is not exported to it"
+
+[[finding]]
+rule = "core-internals"
+identity = ["products.legacy.backend.logic.widgets.widget_total", "posthog.test.test_patch_targets", "dotted-path"]
+text = "posthog.test.test_patch_targets names products.legacy.backend.logic.widgets.widget_total, which is not exported to it"
 
 [[finding]]
 rule = "core-internals"

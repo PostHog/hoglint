@@ -18,12 +18,14 @@ public-surface: products.reports.backend.logic.fixtures_in_prod names products.c
   fix (safe): If the facade of the product exports the same object, import it from the facade.
   fix (needs care): If the code belongs to the product, move it into the product.
   needs a person: If the facade must export a new name, stop and tell the person. The owners of the product decide what its facade exports.
+  fix (needs care): For a patch target in a test: patch the name in the module of your own package that looks it up, or test through the product's facade instead of patching its internals.
   see: hoglint explain public-surface
 
 facade-bypass: posthog.api.bulk_report names products.catalog.backend.logic.exporters.CatalogExport through products.catalog.backend.logic.exporters.CatalogExport; products.catalog.backend.facade.exporters.CatalogExport hands it out to it
   at posthog/api/bulk_report.py:6
   why: The export already hands out this object. A second way in couples the code to a module the owners of the package may change, and it is the one fix that needs nobody else.
   fix (safe): Import the name from the export the finding names: it hands out the same object to this module.
+  fix (needs care): For a patch target in a test: patch the name in the module of your own package that looks it up, or test through the product's facade instead of patching its internals.
   see: hoglint explain facade-bypass
 
 core-internals: posthog.api.bulk_report names products.catalog.backend.logic.pricing.price_for, which is not exported to it
@@ -31,6 +33,7 @@ core-internals: posthog.api.bulk_report names products.catalog.backend.logic.pri
   why: Core code that uses a product's internals depends on code the owners of the product can change at any time. A core module that re-exports the object hides the coupling but does not remove it.
   fix (needs care): Add a function to the product's facade in this change that does what this code needs, in contract types, and call it. For a query or a write on a model, exporting the model is no fix.
   needs a person: If the facade must export a new name and the change cannot add it, stop and tell the person.
+  fix (needs care): For a patch target in a test: patch the name in the module of your own package that looks it up, or test through the product's facade instead of patching its internals.
   see: hoglint explain core-internals
 
 facade-signature: products.inventory.backend.facade.api.raw_item returns products.inventory.backend.models.StockItem
@@ -67,5 +70,5 @@ public-surface: products.reports.backend.presentation.bulk names products.catalo
 public-surface: products.reports.backend.presentation.bulk names products.catalog.backend.logic.pricing.manager, which is not exported to it
   at products/reports/backend/presentation/bulk.py:4
 
-Not shown: 54 more findings, 25 advisory rows, 7 advisory unknowns, 120 old unknowns, 262 old findings in the ledger. Show every row: hoglint check --index --all. Show one rule: hoglint check --index --rule <rule>.
+Not shown: 54 more findings, 25 advisory rows, 7 advisory unknowns, 120 old unknowns, 268 old findings in the ledger. Show every row: hoglint check --index --all. Show one rule: hoglint check --index --rule <rule>.
 What the hook checks and what to do: hoglint help hook.

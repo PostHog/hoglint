@@ -151,7 +151,7 @@ A helper there may import any product's internals, and code that imports the hel
 - An excluded file stays what it was: names resolve through it and no edge starts there.
   An import of it was always an edge; what it lacked was a rule that asks where it lands.
 - **The PostHog preset's `unjudged-imports`** (D141), blocking and ledgered: code outside the migration context and not labelled history may not import a module in the migration context, labelled history or excluded (`import`, `reference` and `dotted-path` edges, judged at the module the code names).
-  Migrations and history may import each other; a test's patch target is `wiring-watched`'s, as in `public-surface`.
+  Migrations and history may import each other; no dotted path in a test is this rule's, and a test's patch target is `wiring-watched`'s.
   Tests are judged, since `public-surface` judges them too and a relay in a test passes the same rules.
   An unresolved import is an unknown row here, as in `prod-imports-test`: the module it names cannot be told.
 - One rule for both classes: an excluded file and a migration are the same hole, a module whose own imports no rule judges, so they get one question.
@@ -214,13 +214,13 @@ Reading a package from `[discovery] external` still gives its models and the nam
 **Locks A and D are rules** (owner, Dec 2; D132).
 - `facade-bypass` (lock A; architect, D139): code outside a package names an object that the export of the object's own package hands to it, through some other module: the package's internals, a core module that re-exports it, or another package's export.
   - Judged at the origin with `offered = true`, so respelling takes nothing new and a relay hides nothing: another product's facade (Dec 1 attack A2), a core re-export (the limit D129 kept), a module the rules leave out as history (A4).
-  - Allowed: the object's own package's export (`surface.exported and surface.package == dst.package`), and the allowances of `public-surface` (settings, registration points, permanent interfaces for core production code); a dotted path in a test and a registration (`registered`) are no rows.
+  - Allowed: the object's own package's export (`surface.exported and surface.package == dst.package`), and the allowances of `public-surface` (settings, registration points, permanent interfaces for core production code); a dotted path in a test other than a patch target (D152) and a registration (`registered`) are no rows.
   - Blocking, with a ledger. The growth key is the identity, so every new bypass is growth and a removed one pays for none (attacks A6, c07).
   - The fix is always safe and the author's alone: import the name from the export the finding names.
   - The finding names the export: `<module> names <object> through <surface>; <export.name> hands it out to it`.
 - `core-internals` (lock D; architect, D139): core names a product object that no export of the product hands to it, judged at the origin (a core re-export is the same coupling as the product's path).
   - Blocking, with a ledger; tests included (owner, Dec 1): a test's import of a product internal is a row.
-  - Neither rule judges a `dotted-path` edge in a test (`'test' in edge.context`), as 0.3.0 did not (architect, Dec 2; D143). A patch target names where the name is looked up, never an export, and the producer cannot tell a target held in a constant, or a test's data, from a loader's path. Verdict change: the narrowing to `edge.role == 'patch-target'` (attack D4) is undone, so a test's `import_module` of a product internal is no row either.
+  - Of a test's `dotted-path` edges, these rules and `public-surface` judge only patch targets (`edge.role == 'patch-target'`; owner, Dec 3; D152, which supersedes D143 for patch targets). A test that patches another product's internals depends on them as much as one that imports them; the clean fix is to patch through the product's export. In a test, a patch target that names a module of the test's own package is allowed too (production code that patches gets no such allowance, `PS29`), since these rules judge at the origin and a product test patches a name where its own module looks it up. Every other dotted path in a test stays out: a target held in a constant (the producer gives it the role `literal`), a test's data, an `import_module` or `import_string` string.
   - `offered = false`: an object the product's export hands to core is `facade-bypass`'s, so one rule owns each coupling. A module object whose facade exports one of its names is then a bypass, never a free pass (D3).
   - Allowed through the product's own export only, as `facade-bypass`; a relay through another product's export is a row.
   - The growth key adds `src.testcode`, so a test's coupling never pays for a new one in production code (D8).

@@ -13,7 +13,8 @@ core-internals: posthog.api.price_badge names products.catalog.backend.logic.pri
   why: Core code that uses a product's internals depends on code the owners of the product can change at any time. A core module that re-exports the object hides the coupling but does not remove it.
   fix (needs care): Add a function to the product's facade in this change that does what this code needs, in contract types, and call it. For a query or a write on a model, exporting the model is no fix.
   needs a person: If the facade must export a new name and the change cannot add it, stop and tell the person.
+  fix (needs care): For a patch target in a test: patch the name in the module of your own package that looks it up, or test through the product's facade instead of patching its internals.
   see: hoglint explain core-internals
 
-Not shown: 25 advisory rows, 7 advisory unknowns, 120 old unknowns, 262 old findings in the ledger. Show every row: hoglint check --index --all. Show one rule: hoglint check --index --rule <rule>.
+Not shown: 25 advisory rows, 7 advisory unknowns, 120 old unknowns, 268 old findings in the ledger. Show every row: hoglint check --index --all. Show one rule: hoglint check --index --rule <rule>.
 What the hook checks and what to do: hoglint help hook.
