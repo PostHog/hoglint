@@ -7,7 +7,6 @@ and `core-internals` now judge a `patch("...")` target in a test like an import,
 patches another product's internals is a finding; patch through the product's facade instead. A
 patch of a module in the test's own package stays clean. Constants, test data and `import_module`
 strings in tests are still not judged.
-||||||| dd049d7
 
 **`compare` fails when it cannot scan a base that pins an engine.** A source checkout inside the repo that finds no engine in the base, while the base pins one, now exits 2 ("base scan failed") with the reason and the remedy: run an installed engine outside the repo, as CI does, or pass `--base-engine current`. Before, it warned and could pass where CI blocks. A base that pins no engine (it predates hoglint) still passes with a note.
 
