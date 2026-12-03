@@ -1,35 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.3.2
 
 **A test's patch target is judged again.** In the PostHog preset, `public-surface`, `facade-bypass`
 and `core-internals` now judge a `patch("...")` target in a test like an import, so a test that
 patches another product's internals is a finding; patch through the product's facade instead. A
 patch of a module in the test's own package stays clean. Constants, test data and `import_module`
-strings in tests are still not judged.
+strings in tests are still not judged. Write the ledger once after the upgrade
+(`hoglint check --write-ledger --record-growth`) to record the existing patch targets as debt.
 
-**`compare` fails when it cannot scan a base that pins an engine.** A source checkout inside the repo that finds no engine in the base, while the base pins one, now exits 2 ("base scan failed") with the reason and the remedy: run an installed engine outside the repo, as CI does, or pass `--base-engine current`. Before, it warned and could pass where CI blocks. A base that pins no engine (it predates hoglint) still passes with a note.
-
-**The native module moves to patched pyo3 and SQLite.** `hoglint_native` now builds with pyo3
-0.29.0, which fixes an out-of-bounds read in list and tuple iterators (RUSTSEC-2026-0176) and a
-missing `Sync` bound on closures (RUSTSEC-2026-0177). Its bundled SQLite comes from rusqlite 0.41
-and is now 3.54.1, which fixes a read of uninitialized memory through a mismatched `-wal` file
-(RUSTSEC-2026-0459). The fact store and its stored rows do not change.
-
-**`compare` scans the base with the pinned engine from a virtual environment inside the checkout.**
-An installed hoglint in a venv inside the repo (PostHog's dev environment puts one under `.flox/`)
-counted as an engine inside the repo. `compare` then looked for that package in the base commit,
-did not find it, and skipped the base scan as if the base predated hoglint. Without a base scan the
-growth check is skipped and no unknown counts as exposed, so a local `compare` could pass where CI
-blocks. An installed engine now always runs the version the base pins, as in CI. When `compare`
-still runs without a base scan, it says so on the line under the verdict and on stderr: a short
-note when the base predates hoglint, and a warning with the cause and the remedy when the base pins
-an engine that this run could not find (that warning is now a failure, see above).
-
-**Django's default settings resolve.** A setting that no settings module binds now reads Django's
-default, because third-party files now carry `binds` facts. So `import_string(settings.X)` of
-such a setting is an edge to what the default names, not an unknown. The fact cache extracts
-third-party files again once.
+**`compare` fails when it cannot scan a base that pins an engine.** A source checkout inside the
+repo that finds no engine in the base, while the base pins one, now exits 2 ("base scan failed")
+with the reason and the remedy: run an installed engine outside the repo, as CI does, or pass
+`--base-engine current`. Before, it warned and could pass where CI blocks. A base that pins no
+engine (it predates hoglint) still passes with a note.
 
 **A move no longer admits a new package cycle.** A package cycle row that the base did not report
 is now code growth, also when a move made it out of edges that existed before. Before, moving core
@@ -49,6 +33,27 @@ identity, admits no move, as documented; before, its rows on a renamed module pa
 When the scan of the head names a witness it did not count, `compare` reports a failed base scan and
 exits 2 instead of admitting the row. `compare` takes the witnesses from the engine that scans the
 base, so a base that pins an older version can hit that exit 2 on such rows until the pin moves.
+
+**`compare` scans the base with the pinned engine from a virtual environment inside the checkout.**
+An installed hoglint in a venv inside the repo (PostHog's dev environment puts one under `.flox/`)
+counted as an engine inside the repo. `compare` then looked for that package in the base commit,
+did not find it, and skipped the base scan as if the base predated hoglint. Without a base scan the
+growth check is skipped and no unknown counts as exposed, so a local `compare` could pass where CI
+blocks. An installed engine now always runs the version the base pins, as in CI. When `compare`
+still runs without a base scan, it says so on the line under the verdict and on stderr: a short
+note when the base predates hoglint, and a warning with the cause and the remedy when the base pins
+an engine that this run could not find (that warning is now a failure, see above).
+
+**Django's default settings resolve.** A setting that no settings module binds now reads Django's
+default, because third-party files now carry `binds` facts. So `import_string(settings.X)` of
+such a setting is an edge to what the default names, not an unknown. The fact cache extracts
+third-party files again once.
+
+**The native module moves to patched pyo3 and SQLite.** `hoglint_native` now builds with pyo3
+0.29.0, which fixes an out-of-bounds read in list and tuple iterators (RUSTSEC-2026-0176) and a
+missing `Sync` bound on closures (RUSTSEC-2026-0177). Its bundled SQLite comes from rusqlite 0.41
+and is now 3.54.1, which fixes a read of uninitialized memory through a mismatched `-wal` file
+(RUSTSEC-2026-0459). The fact store and its stored rows do not change.
 
 ## 0.3.1
 
