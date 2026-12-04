@@ -34,6 +34,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from hoglint.index import Memo
@@ -532,6 +533,10 @@ def rows_by_target(
     return out
 
 
+def hits_json(hits: list[RemovalHit]) -> list[dict[str, Any]]:
+    return [hit.to_json() for hit in hits]
+
+
 def removal_sections(result: RemovalResult, rerun: str) -> list[Section]:
     """compare's sections of the removal hits, a section per kind with its fix, and of the
     records the ledger must keep, with the command that writes them. Each section shows only
@@ -542,9 +547,7 @@ def removal_sections(result: RemovalResult, rerun: str) -> list[Section]:
         rows = [hit.why for hit in hits]
         tail = (f"fix: {HIT_WAYS[kind][1]}",)
         out.append(
-            Section(
-                HIT_SECTIONS[kind], title, rows, [h.to_json() for h in hits], fails=True, tail=tail, hide_empty=True
-            )
+            Section(HIT_SECTIONS[kind], title, rows, partial(hits_json, hits), fails=True, tail=tail, hide_empty=True)
         )
     missing = result.missing_records
     out.append(
@@ -552,7 +555,7 @@ def removal_sections(result: RemovalResult, rerun: str) -> list[Section]:
             "missing_removal_records",
             MISSING_TITLE,
             [f"{REMOVED_PREFIX}{rule} {package} {origin}" for rule, package, origin in missing],
-            [{"rule": rule, "package": package, "origin": origin} for rule, package, origin in missing],
+            lambda: [{"rule": rule, "package": package, "origin": origin} for rule, package, origin in missing],
             fails=True,
             tail=(f"run `{rerun}`, then stage the ledger. The records only make the policy stricter.",),
             cut=False,

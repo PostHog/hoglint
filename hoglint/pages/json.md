@@ -7,7 +7,7 @@ CI and other programs read it; a person reads the text.
 - The exit code is the same as without `--json`.
 - `check --json` works with `--index` and with `--index --lines`. It takes none of `--rule`, `--write-ledger` and `--changed`.
 - Keys are sorted, and lists are in a fixed order, so the same run prints the same bytes.
-- A config error prints an object too: its `problems` hold one row of kind `config` per error, and the other lists are empty. stderr still says what went wrong.
+- A run that judges nothing prints an object too, with empty lists: a config error (one problem of kind `config` per error) and, for `check --index`, an index with merge conflicts (one problem of kind `merge-conflicts`, exit 2). stderr still says what went wrong.
 - When hoglint could not run at all (exit 3 with one line on stderr), there is no object on stdout. A reader must handle that.
 
 The object is built from the same rows and problems the text prints, so the two do not drift.
@@ -32,7 +32,7 @@ A key that changes meaning or goes away moves the format; a new key does not.
 | `advisory_unknowns` | The incomplete items of advisory rules. They never block. |
 | `attribution` | How the unknowns were attributed: `against` (the commit, such as `HEAD`) and `counts` per label. `null` with no baseline. |
 | `problems` | Every problem that is not a finding, in the order the text prints them (see below). |
-| `rules` | For each rule a row or problem names: `advisory` (the rule never blocks), `why`, `ways` and `explain` (the command that prints its page). A finding row names its rule, and the rule's words are here once. |
+| `rules` | For each rule a row, a problem or a problem's item names: `advisory` (the rule never blocks), `why`, `ways` and `explain` (the command that prints its page). A finding row names its rule, and the rule's words are here once. |
 | `levels` | Per level: `pass` and `fail`, the counts of groups. |
 | `counts` | `new` (new findings of rules that can block; with `--lines` some of them sit outside the staged lines and do not block), `advisory`, `moved`, `accepted` (findings in the ledger), `old_unknowns` and `advisory_unknowns`. |
 | `notes` | Exceptions past their review date: `text`, `exception` and `review_by`. They do not block. |
@@ -76,6 +76,7 @@ A key that changes meaning or goes away moves the format; a new key does not.
 The kinds:
 
 - `config`: the config has an error.
+- `merge-conflicts`: the index holds merge conflicts, so there is no staged tree to check.
 - `unknowns`: blocking unknowns of one rule, kind and cause; `items` are the unknowns, without `blocking` and `staged` (the problem's own `blocking` says it).
 - `removal-comeback`, `removal-record`, `removal-clean`: a removed coupling comes back, a record this change adds names a coupling the code still has, a clean package takes its first row.
 - `removal-records-missing`: removal records the ledger must keep.

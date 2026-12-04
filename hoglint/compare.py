@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any
 
 from hoglint.config.schema import canonical
@@ -116,7 +117,7 @@ def growth_json(item: GrowthItem) -> dict[str, Any]:
 
 
 def grown(key: str, title: str, items: list[GrowthItem], fails: bool = False, review: bool = False) -> Section:
-    return Section(key, title, [growth_row(g) for g in items], [growth_json(g) for g in items], fails, review)
+    return Section(key, title, [growth_row(g) for g in items], partial(growths_json, items), fails, review)
 
 
 def counted(key: str, title: str, lines: list[tuple[LineKey, int]]) -> Section:
@@ -125,8 +126,16 @@ def counted(key: str, title: str, lines: list[tuple[LineKey, int]]) -> Section:
         key,
         title,
         [f"{render_key(line)}  {count}" for line, count in lines],
-        [{**key_json(line), "count": count} for line, count in lines],
+        lambda: [{**key_json(line), "count": count} for line, count in lines],
     )
+
+
+def growths_json(items: list[GrowthItem]) -> list[dict[str, Any]]:
+    return [growth_json(g) for g in items]
+
+
+def obligations_json(obligations: list[Obligation]) -> list[dict[str, Any]]:
+    return [{"rule": rule, "key": key, "reason": reason} for rule, key, reason in obligations]
 
 
 EXPORTS_TITLE = "old couplings an export this change adds makes findings, in files it does not touch (review)"
@@ -260,10 +269,13 @@ class CompareReport:
                 "findings_resolved",
                 "findings resolved",
                 [render_key(key) for key in self.resolved],
-                [key_json(key) for key in self.resolved],
+                lambda: [key_json(key) for key in self.resolved],
             ),
             Section(
-                "findings_new", "findings new", [render_key(key) for key in self.new], [key_json(k) for k in self.new]
+                "findings_new",
+                "findings new",
+                [render_key(key) for key in self.new],
+                lambda: [key_json(k) for k in self.new],
             ),
             counted("ledger_lines_added", "ledger lines added", self.ledger_added),
             counted("ledger_lines_removed", "ledger lines removed", self.ledger_removed),
@@ -271,7 +283,7 @@ class CompareReport:
                 "zero_net_swaps",
                 "zero-net swaps",
                 swaps,
-                [
+                lambda: [
                     {
                         "rule": s.key[0],
                         "key": list(s.key[1]),
@@ -287,27 +299,27 @@ class CompareReport:
                 "policy_changes",
                 "policy entries changed",
                 policy,
-                [{"entry": c.entry, "change": c.change, "label": c.label, "why": c.why} for c in self.policy],
+                lambda: [{"entry": c.entry, "change": c.change, "label": c.label, "why": c.why} for c in self.policy],
                 review=True,
             ),
             Section(
                 "new_group_edges",
                 "new group edges (pair, kind, context)",
                 [" ".join(t) for t in self.new_triples],
-                [{"source": t[0], "target": t[1], "kind": t[2], "context": t[3]} for t in self.new_triples],
+                lambda: [{"source": t[0], "target": t[1], "kind": t[2], "context": t[3]} for t in self.new_triples],
             ),
             Section(
                 "new_limit_sites",
                 LIMITS_TITLE,
                 [site.row() for site in self.new_limits],
-                [site.to_json() for site in self.new_limits],
+                lambda: [site.to_json() for site in self.new_limits],
                 review=True,
             ),
             Section(
                 "unwatched_files",
                 UNWATCHED_TITLE,
                 [f"{group}: {path} (was: {why})" for group, path, why in self.unwatched],
-                [{"group": group, "path": path, "was": why} for group, path, why in self.unwatched],
+                lambda: [{"group": group, "path": path, "was": why} for group, path, why in self.unwatched],
             ),
             grown("code_growth", "code growth (fails)", growth.code_growth, fails=True),
             *removal_sections(self.removals, self.removals_rerun),
@@ -315,7 +327,7 @@ class CompareReport:
                 "new_crossings",
                 NEW_ROWS_TITLE,
                 [row for row, _ in self.new_crossings],
-                [d for _, d in self.new_crossings],
+                lambda: [d for _, d in self.new_crossings],
             ),
             grown("admitted_moves", "admitted moves (review)", growth.admitted_moves, review=True),
             grown("admitted_exports", EXPORTS_TITLE, growth.admitted_exports, review=True),
@@ -326,7 +338,7 @@ class CompareReport:
                 "shrink",
                 SHRINK_TITLE,
                 [f"{growth_row(g)}  [{causes}]" for g in growth.shrink],
-                [{**growth_json(g), "causes": list(growth.shrink_causes)} for g in growth.shrink],
+                lambda: [{**growth_json(g), "causes": list(growth.shrink_causes)} for g in growth.shrink],
                 review=True,
             ),
         ]
@@ -337,7 +349,7 @@ class CompareReport:
                     f"incomplete_{label.value}",
                     title,
                     [f"{rule}: {reason}" for rule, _, reason in obligations],
-                    [{"rule": rule, "key": key, "reason": reason} for rule, key, reason in obligations],
+                    partial(obligations_json, obligations),
                     fails=label in BLOCKING,
                 )
             )

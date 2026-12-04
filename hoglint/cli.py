@@ -91,7 +91,7 @@ from hoglint.model import Finding, FindingStatus, Graph, IncompleteCause
 from hoglint.native.bridge import engine_errors
 from hoglint.native.labels import NativeLabeler
 from hoglint.native.source import NativeGraphSource, batch_mode
-from hoglint.output import FORMAT, config_error_json, dumps
+from hoglint.output import FORMAT, dumps, unjudged_json
 from hoglint.outputs.tach_map import TachMap
 from hoglint.report import HOOK_VIEW, Attributed, CheckReport, Policy, ReadTimeOwners, View
 from hoglint.rules.base import EdgeRule
@@ -403,6 +403,8 @@ DROP_LEVELS_WAY_OUT = (
 COULD_NOT_RUN = 3
 # The verdict of `--json` when the config cannot be read; each problem is one of its rows.
 CONFIG_ERROR = "hoglint: the config has an error, so hoglint cannot decide."
+MERGE_CONFLICTS = "the index holds merge conflicts, so there is no staged tree to check"
+UNDECIDED = "hoglint: the index holds merge conflicts, so hoglint cannot decide."
 HOOK_COULD_NOT_RUN = (
     "hoglint did not check this commit, because hoglint could not run: {reason}. The commit continues. "
     "CI runs the full check. To repair hoglint, see `hoglint help hook`."
@@ -1188,7 +1190,9 @@ class Commands:
             )
         tree = self.snapshots.write_tree()
         if not tree:
-            sys.stderr.write("the index holds merge conflicts, so there is no staged tree to check\n")
+            sys.stderr.write(f"{MERGE_CONFLICTS}\n")
+            if view.json:
+                sys.stdout.write(dumps(unjudged_json("check", "merge-conflicts", [MERGE_CONFLICTS], 2, UNDECIDED)))
             return 2
         head = self.snapshots.tree_of("HEAD")
         try:
@@ -1211,7 +1215,9 @@ class Commands:
             sys.stderr.write("config error:\n" + "".join(f"  {problem}\n" for problem in error.problems))
             sys.stderr.write(UNJUDGED_CONFIG + "\n")
             if view.json:
-                sys.stdout.write(dumps(config_error_json("check", error.problems, COULD_NOT_RUN, UNJUDGED_CONFIG)))
+                sys.stdout.write(
+                    dumps(unjudged_json("check", "config", error.problems, COULD_NOT_RUN, UNJUDGED_CONFIG))
+                )
             return COULD_NOT_RUN
 
     def check_tree(
@@ -1996,7 +2002,7 @@ def command(args: argparse.Namespace) -> int:
         except (ConfigError, RepoRootError) as error:
             sys.stderr.write("config error:\n" + "".join(f"  {problem}\n" for problem in error.problems))
             if args.command in ("check", "compare") and args.json:
-                sys.stdout.write(dumps(config_error_json(args.command, error.problems, 2, CONFIG_ERROR)))
+                sys.stdout.write(dumps(unjudged_json(args.command, "config", error.problems, 2, CONFIG_ERROR)))
             return 2
         finally:
             commands.snapshots.close()

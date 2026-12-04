@@ -930,6 +930,21 @@
       ],
       "why": "Rules that read the import graph cannot judge a computed import. hoglint does not follow this channel."
     },
+    "facade-bypass": {
+      "advisory": false,
+      "explain": "hoglint explain facade-bypass",
+      "ways": [
+        {
+          "safety": "safe",
+          "text": "Import the name from the export the finding names: it hands out the same object to this module."
+        },
+        {
+          "safety": "care",
+          "text": "For a patch target in a test: patch the name in the module of your own package that looks it up, or test through the product's facade instead of patching its internals."
+        }
+      ],
+      "why": "The export already hands out this object. A second way in couples the code to a module the owners of the package may change, and it is the one fix that needs nobody else."
+    },
     "facade-logic": {
       "advisory": false,
       "explain": "hoglint explain facade-logic",

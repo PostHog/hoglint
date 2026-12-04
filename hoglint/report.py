@@ -967,6 +967,7 @@ class CheckReport:
         lines = self.lines_json()
         rows = [*findings, *unknowns, *advisory_unknowns, *(lines or {}).get("debt", [])]
         used = {row["rule"] for row in rows} | {problem.see for problem, _ in problems if problem.see}
+        used |= {item["rule"] for problem, _ in problems for item in problem.items if "rule" in item}
         summary = self.summary
         advisory, old_unknowns, accepted = self.counts()
         return {

@@ -16,12 +16,14 @@ import re
 import json
 import shutil
 import contextlib
+import subprocess
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 
+from hoglint import compare as compare_module
 from hoglint.cli import Commands, main
 from hoglint.compare import BASE_PREDATES, CompareReport
 from hoglint.ledger.growth import GrowthResult
@@ -40,6 +42,7 @@ from model_repo.test_hook_lines import CATALOG_API, CATALOG_DEBT_LINES, touch_li
 from model_repo.test_hook_output import (
     DAY,
     FAILING_CLAIMS,
+    ONE_FINDING,
     SUMMARY_KEY,
     blocking_incomplete,
     claim_fails,
@@ -161,6 +164,7 @@ PROBLEM_KINDS = {
     "exception-invalid",
     "claim-failed",
     "claim-unreadable",
+    "merge-conflicts",
 }
 
 # The lines a text view prints at the line start that the JSON does not mirror, by why not.
@@ -362,6 +366,7 @@ def check_check(data: dict[str, Any]) -> None:
         assert set(rule) == RULE_KEYS, rule
         check_ways(rule["ways"])
     used = {row["rule"] for row in data["findings"]}
+    used |= {item["rule"] for problem in data["problems"] for item in problem["items"] if "rule" in item}
     assert used <= set(data["rules"]), used - set(data["rules"])
     assert set(data["counts"]) == CHECK_COUNTS
     assert all(set(note) == NOTE_KEYS for note in data["notes"])
@@ -749,3 +754,33 @@ def test_the_base_of_compare_says_why_it_was_not_scanned(failure: str, note: str
     assert data["base"]["growth_skipped"] == skipped
     assert data["headline"] == report.render(code, "hoglint compare --base base").splitlines()[0]
     assert ("the base scan failed" in data["headline"]) == bool(failure)
+
+
+def test_an_index_with_merge_conflicts_prints_an_undecided_object(base: Path, tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    shutil.copytree(base, repo, symlinks=True)
+    git(repo, "checkout", "-qb", "other")
+    write(repo, *ONE_FINDING)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "other side")
+    git(repo, "checkout", "-q", "-")
+    write(repo, ONE_FINDING[0], "VALUE = 1\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "this side")
+    subprocess.run(["git", "-C", str(repo), "merge", "-q", "other"], capture_output=True, check=False)
+    with pytest.MonkeyPatch.context() as patch, stub_site():
+        patch.setenv("XDG_CACHE_HOME", str(base.parent / "cache"))
+        data = json.loads(run_main(repo, "check", "--index", "--json"))
+    assert (data["exit_code"], data["verdict"]) == (2, "undecided")
+    assert [problem["kind"] for problem in data["problems"]] == ["merge-conflicts"]
+    check_check(data)
+
+
+def test_the_short_view_of_compare_builds_no_row_data(monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(*_: object) -> dict[str, Any]:
+        raise AssertionError("the short view built a row's data")
+
+    monkeypatch.setattr(compare_module, "key_json", refuse)
+    report = CompareReport(resolved=[("public-surface", ("billing.models.Invoice", "core.api"))])
+    assert "resolved 1" in report.render(0, "hoglint compare --base base")
+    assert "findings resolved (1)" in report.render_all()

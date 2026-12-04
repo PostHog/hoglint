@@ -8,6 +8,7 @@ same rows and problems its text prints, and holds every row: the text's cuts do 
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -27,12 +28,12 @@ def ways_json(ways: tuple[tuple[str, str], ...] | list[tuple[str, str]]) -> list
     return [{"safety": safety, "text": text} for safety, text in ways]
 
 
-def config_error_json(command: str, problems: list[str], code: int, headline: str) -> dict[str, Any]:
-    """The object of a run whose config cannot be read: the keys of the command's report, empty,
-    and one problem per config problem."""
+def unjudged_json(command: str, kind: str, problems: list[str], code: int, headline: str) -> dict[str, Any]:
+    """The object of a run that judged nothing, such as one whose config cannot be read: the keys
+    of the command's report, empty, and one problem of `kind` per problem."""
     rows = [
         {
-            "kind": "config",
+            "kind": kind,
             "title": problem,
             "blocking": code != 3,
             "rows": [],
@@ -79,14 +80,15 @@ def config_error_json(command: str, problems: list[str], code: int, headline: st
 @dataclass(frozen=True, slots=True)
 class Section:
     """One titled list of rows of compare's report. `key` names it in the JSON; `rows` are the
-    text rows and `items` the same rows as data. `fails`: its rows fail the change; `review`: a
+    text rows, and `data` makes the same rows as data, only for the JSON: a text view of a large
+    change makes none. `fails`: its rows fail the change; `review`: a
     person reviews them. `tail` prints under the rows. `cut`: the short view shows the first rows
     only. `hide_empty`: the full view leaves it out when it has no row."""
 
     key: str
     title: str
     rows: list[str]
-    items: list[dict[str, Any]]
+    data: Callable[[], list[dict[str, Any]]]
     fails: bool = False
     review: bool = False
     tail: tuple[str, ...] = ()
@@ -105,4 +107,10 @@ class Section:
         return out
 
     def to_json(self) -> dict[str, Any]:
-        return {"title": self.title, "fails": self.fails, "review": self.review, "rows": self.rows, "items": self.items}
+        return {
+            "title": self.title,
+            "fails": self.fails,
+            "review": self.review,
+            "rows": self.rows,
+            "items": self.data(),
+        }
