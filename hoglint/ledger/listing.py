@@ -57,6 +57,11 @@ def git(repo: Path, *args: str, stdin: str | None = None) -> str:
     ).stdout
 
 
+def git_bytes(repo: Path, *args: str) -> bytes:
+    """`git` for output that is read as bytes, such as a patch whose lines need not be UTF-8."""
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, check=True).stdout
+
+
 def records(output: str) -> list[str]:
     """The records of NUL-separated git output (`-z`)."""
     return [record for record in output.split("\0") if record]

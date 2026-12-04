@@ -162,12 +162,35 @@ def test_a_finding_blocks_when_any_of_its_places_is_staged(repo: Path) -> None:
     assert OUTSIDE not in text
 
 
-def test_an_unknown_on_a_staged_line_stops_the_commit(repo: Path) -> None:
-    write(repo, "posthog/api/plugin_loader.py", LOADER)
+@pytest.mark.parametrize(
+    ("change", "expected_code", "expected_text"),
+    [
+        (lambda repo: write(repo, "posthog/api/plugin_loader.py", LOADER), 2, "posthog/api/plugin_loader.py:"),
+        (lambda repo: write(repo, "posthog/temporal/alerts/checks_more.py", ""), 1, "temporal-placement: "),
+        (
+            lambda repo: git(repo, "rm", "-q", SHELF_COUNTS),
+            1,
+            "hoglint.ledger records 1 finding that the code no longer has.",
+        ),
+        (lambda repo: edit(repo, "hoglint.toml", "[discovery]", "[bogus]\n\n[discovery]"), 2, "bogus"),
+        (lambda repo: git(repo, "rm", "-q", "tools/hoglint/presets/posthog.toml"), 2, ""),
+    ],
+    ids=[
+        "unknown-on-a-staged-line",
+        "new-file-finding-with-no-line",
+        "deleted-file-with-debt",
+        "staged-config-error",
+        "deleted-preset",
+    ],
+)
+def test_what_the_commit_stages_stops_it(
+    repo: Path, change: Callable[[Path], None], expected_code: int, expected_text: str
+) -> None:
+    change(repo)
     git(repo, "add", "-A")
     code, text = hook(repo)
-    assert code == 2, text
-    assert "posthog/api/plugin_loader.py:" in text
+    assert code == expected_code, text
+    assert expected_text in text
 
 
 def test_a_break_on_lines_the_commit_does_not_change_is_counted(repo: Path) -> None:
@@ -212,14 +235,6 @@ def test_debt_in_a_renamed_file_does_not_block(repo: Path) -> None:
     assert NUDGE not in text
 
 
-def test_a_new_file_blocks_a_finding_with_no_line(repo: Path) -> None:
-    write(repo, "posthog/temporal/alerts/checks_more.py", "")
-    git(repo, "add", "-A")
-    code, text = hook(repo)
-    assert code == 1, text
-    assert "temporal-placement: " in text
-
-
 def test_a_fix_that_leaves_a_stale_ledger_line_blocks_until_the_ledger_shrinks(repo: Path) -> None:
     write(repo, SHELF_COUNTS, "def shelves_in_report(team_id: int) -> int:\n    return 0\n")
     git(repo, "add", "-A")
@@ -231,13 +246,6 @@ def test_a_fix_that_leaves_a_stale_ledger_line_blocks_until_the_ledger_shrinks(r
     git(repo, "add", "--", "hoglint.ledger")
     code, text = hook(repo)
     assert (code, text.splitlines()[0]) == (0, CLEAN), text
-
-
-def test_a_deleted_file_with_debt_blocks_until_the_ledger_shrinks(repo: Path) -> None:
-    git(repo, "rm", "-q", SHELF_COUNTS)
-    code, text = hook(repo)
-    assert code == 1, text
-    assert "hoglint.ledger records 1 finding that the code no longer has." in text
 
 
 def test_a_stale_line_an_earlier_commit_left_is_counted(repo: Path) -> None:
@@ -252,20 +260,6 @@ def test_a_stale_line_an_earlier_commit_left_is_counted(repo: Path) -> None:
     code, text = hook(repo)
     assert code == 0, text
     assert f"1 other problem {OUTSIDE}" in text.splitlines()
-
-
-def test_a_config_error_the_commit_stages_blocks(repo: Path) -> None:
-    edit(repo, "hoglint.toml", "[discovery]", "[bogus]\n\n[discovery]")
-    git(repo, "add", "-A")
-    code, text = hook(repo)
-    assert code == 2, text
-    assert "bogus" in text
-
-
-def test_a_commit_that_deletes_the_preset_blocks(repo: Path) -> None:
-    git(repo, "rm", "-q", "tools/hoglint/presets/posthog.toml")
-    code, text = hook(repo)
-    assert code == 2, text
 
 
 def test_a_config_error_the_commit_does_not_stage_lets_it_continue(repo: Path) -> None:

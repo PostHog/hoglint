@@ -276,12 +276,11 @@ class RecordingCommands(Commands):
         view: Any = HOOK_VIEW,
         moved: Any = frozenset(),
         removals: Any = None,
-        staged: Any = None,
     ) -> int:
         self.reported = summary
         self.against = attributed.against if attributed is not None else ""
         return super().report(
-            summary, config, policy_root, files_root, touched, attributed, grown, view, moved, removals, staged
+            summary, config, policy_root, files_root, touched, attributed, grown, view, moved, removals
         )
 
     def reuse(self) -> dict[str, Any]:

@@ -140,9 +140,10 @@ class Snapshots:
         raise EngineError(f"git write-tree failed: {completed.stderr.strip()[-500:]}")
 
     @staticmethod
-    def write_config(files: TreeFiles, target: Path) -> None:
-        """Writes the config and every repo file its `extends` chain names. A file that does not
-        parse ends the chain there; loading the config reports it."""
+    def write_config(files: TreeFiles, target: Path) -> list[str]:
+        """Writes the config and every repo file its `extends` chain names, and returns their
+        paths, the ones the tree does not hold included. A file that does not parse ends the
+        chain there; loading the config reports it."""
         pending = [CONFIG_FILE]
         written: set[str] = set()
         while pending:
@@ -157,21 +158,22 @@ class Snapshots:
                 continue
             entries = [extends] if isinstance(extends, str) else extends
             pending.extend(e for e in entries if isinstance(e, str) and not e.startswith(PACK_PREFIX))
+        return sorted(written)
 
-    def config_of(self, tree: str) -> tuple[TreeFiles, Path]:
+    def config_of(self, tree: str) -> tuple[TreeFiles, Path, list[str]]:
         """The tree's config and the files it extends, written alone into a scratch directory,
-        and the tree's files to write more from."""
+        the tree's files to write more from, and the paths of the config's `extends` chain."""
         files = TreeFiles(TreeListing.of(self.repo, tree))
         target = Path(tempfile.mkdtemp(prefix="policy-", dir=self.work_dir))
-        self.write_config(files, target)
-        return files, target
+        paths = self.write_config(files, target)
+        return files, target, paths
 
     def policy_of(self, tree: str) -> Path:
         """The tree's policy, written alone into a scratch directory: the config and the files it
         extends, then the ledger, the exceptions and the data files the policy names. The code is
         read from the tree by blob id, so nothing else of the tree is written. The config is read
         here for those paths only (`historical`); a caller that checks the tree's policy loads it."""
-        files, target = self.config_of(tree)
+        files, target, _ = self.config_of(tree)
         if not (target / CONFIG_FILE).is_file():
             return target
         config = load_config(target, target / CONFIG_FILE, historical=True)
@@ -1163,8 +1165,9 @@ class Commands:
         from that tree: code, policy, side inputs and the owners it prints. Without it, the run
         reads HEAD's tree when the working tree holds HEAD's inputs, else the working tree. The
         removal records and clean packages judge the run against HEAD, or against the merge base
-        with `base`. With `lines` (and `index`), only what the commit's staged lines own blocks
-        (lines.py); a config error in a file the commit does not stage exits 3."""
+        with `base`. With `lines` (and `index`), the view carries the commit's staged lines, and
+        only what they own blocks (lines.py); a config error in a file the commit does not stage
+        exits 3."""
         if not index:
             config = load_config(self.repo, self.repo / CONFIG_FILE)
             tree = self.worktree_tree(config)
@@ -1175,27 +1178,27 @@ class Commands:
         if not tree:
             sys.stderr.write("the index holds merge conflicts, so there is no staged tree to check\n")
             return 2
-        staged = StagedLines.read(self.repo, self.snapshots.tree_of("HEAD"), tree) if lines else None
+        head = self.snapshots.tree_of("HEAD")
+        if lines:
+            view = dataclasses.replace(view, staged=StagedLines.read(self.repo, head, tree))
         try:
             policy_root = self.snapshots.policy_of(tree)
             config = load_config(policy_root, policy_root / CONFIG_FILE)
             return self.check_tree(
-                policy_root, config, tree, True, write_ledger, changed, record_growth, view, drop_levels, base, staged
+                policy_root, config, tree, True, write_ledger, changed, record_growth, view, drop_levels, base
             )
         except ConfigError as error:
-            head = self.snapshots.tree_of("HEAD")
-            config_paths = [*self.config_paths(tree), *(self.config_paths(head) if head else [])]
-            if staged is None or staged.stages(config_paths):
+            if view.staged is None:
+                raise
+            _, _, config_paths = self.snapshots.config_of(tree)
+            head_config_paths: list[str] = []
+            if head:
+                _, _, head_config_paths = self.snapshots.config_of(head)
+            if view.staged.owns_config_error(config_paths, head_config_paths):
                 raise
             sys.stderr.write("config error:\n" + "".join(f"  {problem}\n" for problem in error.problems))
             sys.stderr.write(UNJUDGED_CONFIG + "\n")
             return COULD_NOT_RUN
-
-    def config_paths(self, tree: str) -> list[str]:
-        """The config of `tree` and the repo files its `extends` chain names. A config error is the
-        commit's when it stages one of them, in its own tree or in HEAD's (a deleted preset)."""
-        _, root = self.snapshots.config_of(tree)
-        return [path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file()]
 
     def check_tree(
         self,
@@ -1209,9 +1212,8 @@ class Commands:
         view: View,
         drop_levels: bool,
         base: str,
-        staged: StagedLines | None = None,
     ) -> int:
-        """`check` of `tree` under the policy at `policy_root`; `staged` gives the line scope."""
+        """`check` of `tree` under the policy at `policy_root`."""
         files_root = self.runner.files_root(self.repo, tree, config)
         ledger = LedgerFile.read(policy_root / config.ledger.file)
         # Recorded growth needs no judgment of moves.
@@ -1227,17 +1229,7 @@ class Commands:
                 grown = self.ledger_growth(head, ledger, moved)
                 removals = self.check_removals(policy_root, baseline.config, stored, ledger, tree, index, base)
                 return self.report(
-                    stored,
-                    baseline.config,
-                    policy_root,
-                    files_root,
-                    None,
-                    attributed,
-                    grown,
-                    view,
-                    moved,
-                    removals,
-                    staged,
+                    stored, baseline.config, policy_root, files_root, None, attributed, grown, view, moved, removals
                 )
         run = self.runner.run(
             policy_root, self.repo, staged=index, rewrite_ledger=write_ledger, tree=tree, files_root=files_root
@@ -1270,9 +1262,7 @@ class Commands:
             self.summaries.put(summary.envelope, summary)
         attributed = self.baselines.attribute(baseline, summary)
         grown = [] if write_ledger else self.ledger_growth(head, ledger, moved)
-        return self.report(
-            summary, run.config, policy_root, files_root, None, attributed, grown, view, moved, removals, staged
-        )
+        return self.report(summary, run.config, policy_root, files_root, None, attributed, grown, view, moved, removals)
 
     def check_removals(
         self,
@@ -1304,7 +1294,7 @@ class Commands:
 
     def ledger_path_at(self, tree: str, config: Config) -> str:
         """The ledger file the config of `tree` names; `config`'s when the tree has no config."""
-        _, root = self.snapshots.config_of(tree)
+        _, root, _ = self.snapshots.config_of(tree)
         if not (root / CONFIG_FILE).is_file():
             return config.ledger.file
         return load_config(root, root / CONFIG_FILE, historical=True).ledger.file
@@ -1321,14 +1311,14 @@ class Commands:
         view: View = HOOK_VIEW,
         moved: frozenset[LineKey] = frozenset(),
         removals: RemovalResult | None = None,
-        staged: StagedLines | None = None,
     ) -> int:
         """Prints the check report of a summary and returns its exit code. Owners are read from
-        `files_root`, the run's own files. `staged` gives the line scope: a stale ledger line then
-        needs HEAD's scan, to tell whether the commit caused it."""
+        `files_root`, the run's own files. With the view's line scope, a stale ledger line needs
+        HEAD's scan, to tell whether the commit caused it."""
         owners = ReadTimeOwners(PolicyFiles(config).anchored(policy_root, self.repo), summary.modules, files_root)
         today = self.runner.today or datetime.date.today()
         policy = Policy.of(config, CONFIG_FILE)
+        staged = view.staged
         if staged is not None:
             caused = self.caused_stale(policy_root, summary, staged)
             scoped = LineReport(
@@ -1341,13 +1331,10 @@ class Commands:
         return report.exit_code()
 
     def caused_stale(self, policy_root: Path, summary: ScanSummary, staged: StagedLines) -> frozenset[LineKey]:
-        """The stale ledger lines the staged commit caused, judged against HEAD's scan, which is
-        read only when the run has a stale line."""
-        equality = summary.equality
-        stale = equality is not None and any(not is_level_line(diff.key) for diff in equality.stale)
-        if not stale or not self.snapshots.tree_of("HEAD"):
+        """The stale ledger lines the staged commit caused, judged against HEAD's scan."""
+        if not self.snapshots.tree_of("HEAD"):
             return frozenset()
-        return caused_stale(summary, self.baselines.head_scan(policy_root, frozenset(), staged=True), staged)
+        return caused_stale(summary, lambda: self.baselines.head_scan(policy_root, frozenset(), staged=True), staged)
 
     def write_outputs(self, run: Run) -> None:
         for output in run.config.outputs.values():
@@ -1789,13 +1776,6 @@ def add_view_arguments(command: argparse.ArgumentParser) -> None:
     command.add_argument("--rule", default="", help="print the rows of one rule")
 
 
-def view_of(args: argparse.Namespace, rerun: str) -> View:
-    """The rows a report prints; `rerun` is the command, which the output names for more rows."""
-    if getattr(args, "index", False):
-        rerun += " --index"
-    return View(rerun=rerun, all=args.all, rule=args.rule, program=program_name())
-
-
 def program_name() -> str:
     """The command a reader runs for a hint: `hoglint` when it is on PATH, else the path this
     process was started by, such as a virtual environment's script that a hook found."""
@@ -1805,6 +1785,24 @@ def program_name() -> str:
     if started.name == "hoglint" and started.is_file():
         return str(started)
     return "hoglint"
+
+
+def view_of(args: argparse.Namespace, rerun: str) -> View:
+    """The rows a report prints; `rerun` is the command, which the output names for more rows.
+    Only the hook's line scope (`--lines`) names the command that ran in its hints."""
+    if getattr(args, "index", False):
+        rerun += " --index"
+    program = program_name() if getattr(args, "lines", False) else "hoglint"
+    return View(rerun=rerun, all=args.all, rule=args.rule, program=program)
+
+
+def refuse_flag_conflicts(commands: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """`check --lines` is the hook's mode: it reads the index and prints its own view."""
+    if args.command != "check" or not args.lines:
+        return
+    if args.index and not (args.write_ledger or args.changed or args.all or args.rule):
+        return
+    commands.error("--lines needs --index, and takes none of --write-ledger, --changed, --all and --rule")
 
 
 def parser() -> argparse.ArgumentParser:
@@ -1998,12 +1996,7 @@ def main(argv: list[str] | None = None) -> int:
     crash, and a Rust panic, which PyO3 raises as a BaseException."""
     commands = parser()
     args = commands.parse_args(argv)
-    if (
-        args.command == "check"
-        and args.lines
-        and (not args.index or args.write_ledger or args.changed or args.all or args.rule)
-    ):
-        commands.error("--lines needs --index, and takes none of --write-ledger, --changed, --all and --rule")
+    refuse_flag_conflicts(commands, args)
     if args.command == "help":
         return show_page(args.topic)
     try:

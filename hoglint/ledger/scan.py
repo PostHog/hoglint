@@ -51,8 +51,8 @@ from hoglint.index import Memo
 from hoglint.ledger.cache import write_atomic
 from hoglint.ledger.couplings import Coupling, CouplingScan
 from hoglint.ledger.envelope import PROTOCOL, Envelope, short_digest
-from hoglint.ledger.equality import EqualityResult
-from hoglint.ledger.file import LedgerFile, LineKey, parse_key, render_key
+from hoglint.ledger.equality import EqualityResult, LineDiff
+from hoglint.ledger.file import LedgerFile, LineKey, is_level_line, parse_key, render_key
 from hoglint.ledger.records import (
     BlockRecord,
     ExceptionsRecord,
@@ -314,6 +314,13 @@ class ScanSummary:
                 if reasons:
                     out.append((name, group, where, reasons))
         return out
+
+    def stale_findings(self) -> list[LineDiff]:
+        """The ledger's stale lines of findings. A stale level line is a group that lost a level,
+        which a person decides, so it is judged on its own."""
+        if self.equality is None:
+            return []
+        return [diff for diff in self.equality.stale if not is_level_line(diff.key)]
 
     @property
     def unread(self) -> list[str]:
