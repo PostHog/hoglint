@@ -787,7 +787,7 @@ Ten findings on how core derives the slots of a contract surface. None shows on 
 
 ## The hook's line scope (Dec 4)
 
-**D154 (the owner, Dec 4; built by a build agent for the architect). `check --index --lines` scopes the hook to the commit's staged lines; there is no hook command.**
+**D155 (the owner, Dec 4; built by a build agent for the architect). `check --index --lines` scopes the hook to the commit's staged lines; there is no hook command.**
 - The owner's pick: shape 3b of the blind hook-shape review. Hoglint gets a line scope on `check`; PostHog's hook calls Hoglint and reads its exit code. The rules about committing ledger lines or exceptions alone are dropped.
 - Decided by the owner: a finding of a blocking rule blocks only when one of its places (any witness) sits on a staged added or edited line, or in a new file; the rest is counted in one line for CI. A stale ledger line the commit causes blocks, with `hoglint ledger shrink`. A config error the commit stages blocks (exit 2); one it does not stage exits 3. Advisory rows on staged lines get one line each. Accepted debt on changed lines is listed, capped and never blocks. Every row in scope prints. Exit codes stay 0, 1, 2 and 3.
 - Mine (build agent): "caused" is a drop in the count against HEAD's scan under the run's policy, over a witness on a removed line, because a facade export that clears old findings also leaves stale lines the commit caused; lines whose HEAD witnesses sit in a renamed file stay counted, because a move needs `--write-ledger`, not `ledger shrink`.

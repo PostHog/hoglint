@@ -1,7 +1,7 @@
 # 8. The fast hook: the reuse plan, its stages, and three roads turned down
 
 > Design record by topic, compiled Nov 11, 2026, from the decision log and the research.
-> Current as of Dec 4, 2026. D154 (the line scope, `check --index --lines`) is the latest change.
+> Current as of Dec 4, 2026. D155 (the line scope, `check --index --lines`) is the latest change.
 
 ## Decided
 
@@ -42,7 +42,7 @@ It may check a subset (the staged files and everything related) if the lint qual
 - Size estimate: 13,200-20,700 lines for all eight stages, against 25,263 lines for the native port so far.
   Size was not set as a limit (owner, Nov 11); that is a statement about effort, not a choice of road.
 
-**The line scope: `check --index --lines`, not a hook command** (owner, Dec 4; D154).
+**The line scope: `check --index --lines`, not a hook command** (owner, Dec 4; D155).
 The owner picked shape 3b of the hook-shape review: no dedicated hook command and no JSON adapter; Hoglint gets a line scope on `check`, and PostHog's hook becomes an exit-code check that calls Hoglint directly.
 - The diff: `git diff-tree -r -M -z --raw -p -U0 --inter-hunk-context=0` of HEAD's tree against the tree the scan read (the index written once), so the scan and the diff read one snapshot. Paths come from the NUL-separated records, hunks from the patch in the same order. Plumbing reads no porcelain diff config.
 - What blocks: a new finding of a blocking rule, a removal hit or a blocking unknown with a place (any witness, or the shown site) on an added or edited line or in a new file; a finding with no place when its module's file is new; a stale ledger line the commit caused; ledger growth; the removal records the commit owes; header problems when the ledger is staged; exception problems when the exceptions file is staged; a config error in the config or its `extends` chain when the commit stages one of them.
