@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+**A hook can name a model by its label.** A `[django] hooks` table takes `app_label` and
+`model_name`, the arguments that name a model by Django app label and model name, by keyword and
+position as `callables` does (`app_label = ["app_label", 1], model_name = ["model_name", 2]`). A
+call with two string literals there registers that model into the hook's module, as a model class
+argument does since 0.3.0, so the crossing rules judge it. A call whose label Hoglint cannot read
+is an unresolved edge, so the call is incomplete. Hooks without the keys are unchanged.
+
 **`check --index --lines` scopes the hook to the commit's staged lines.** A hook can call
 `hoglint check --index --lines` and read its exit code, with no filter of its own. A new finding
 blocks only when one of its places sits on a line the commit adds or edits, or in a new file; debt
