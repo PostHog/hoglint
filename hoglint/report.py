@@ -17,10 +17,11 @@ from pathlib import Path
 
 from hoglint.config.model import Config, RuleSpec
 from hoglint.labels import Labeler
+from hoglint.ledger.equality import LineDiff
 from hoglint.ledger.file import LineChange, LineKey, change_row, is_level_line, render_key
 from hoglint.ledger.obligations import BLOCKING, Attribution, Labels
 from hoglint.ledger.records import FindingRecord, IncompleteRecord, touches
-from hoglint.ledger.removals import HIT_TITLES, HIT_WAYS, MISSING_TITLE, RemovalResult
+from hoglint.ledger.removals import HIT_TITLES, HIT_WAYS, MISSING_TITLE, RemovalHit, RemovalResult
 from hoglint.ledger.scan import ScanSummary
 from hoglint.model import FindingStatus, Graph, IncompleteCause, IncompleteKind
 from hoglint.plugins import REGISTRY
@@ -351,11 +352,11 @@ class CheckReport:
             return rows
         return [*rows[:shown], f"and {len(rows) - shown} more: {self.rerun} --all"]
 
-    def unknown_problems(self) -> list[Problem]:
-        """One problem per rule, kind and cause of the blocking unknowns, a row per place: the ways
-        out are the same for each place of a kind."""
+    def unknown_problems(self, unknowns: list[tuple[IncompleteRecord, str]] | None = None) -> list[Problem]:
+        """One problem per rule, kind and cause of the blocking unknowns (or of `unknowns`), a row
+        per place: the ways out are the same for each place of a kind."""
         groups: dict[tuple[str, IncompleteKind, str], list[IncompleteRecord]] = {}
-        for item, cause in self.blocking_unknowns():
+        for item, cause in self.blocking_unknowns() if unknowns is None else unknowns:
             groups.setdefault((item.rule, item.kind, cause), []).append(item)
         out = []
         for (rule, kind, cause), items in groups.items():
@@ -373,71 +374,87 @@ class CheckReport:
         return out
 
     def ledger_problems(self) -> list[Problem]:
-        ledger = self.policy.ledger
         equality = self.summary.equality
-        out = []
-        moved = self.moved_findings()
-        if moved:
-            rows = self.cut([f"moved  {render_key(finding.key)}" for finding in moved], ROWS_SHOWN)
-            why = "why: a ledger line names the place of a finding. A move to a new place adds no debt."
-            fix = f"{SAFETY_LABELS['safe']}: {WRITE_MOVES.format(ledger=ledger)}"
-            title = f"{plural(len(moved), 'finding')} moved, and {ledger} records the old place."
-            out.append(Problem(title, (*rows, why, fix)))
+        out = self.moved_problems(self.moved_findings())
         if equality is not None and not equality.equal:
-            out.extend(
-                Problem(f"{ledger}: {header}.", ("needs a person: stop and tell the person.",))
-                for header in equality.header
-            )
-            findings = [d for d in equality.stale if not is_level_line(d.key)]
-            if findings:
-                rows = self.cut(
-                    [f"stale  {render_key(d.key)}  {d.recorded} -> {d.scanned}" for d in findings], ROWS_SHOWN
-                )
-                why = "why: the ledger must equal the scan, so a fixed finding leaves the ledger."
-                fix = f"{SAFETY_LABELS['safe']}: {SHRINK.format(ledger=ledger)}"
-                out.append(
-                    Problem(
-                        f"{ledger} records {plural(len(findings), 'finding')} that the code no longer has.",
-                        (*rows, why, fix),
-                    )
-                )
-            lost = [d for d in equality.stale if is_level_line(d.key)]
-            if lost:
-                rows = self.cut([f"stale  {render_key(d.key)}  {d.recorded} -> {d.scanned}" for d in lost], ROWS_SHOWN)
-                why = (
-                    "why: a level line records a group that passes a level. "
-                    "The code no longer passes it, so the group loses the level."
-                )
-                person = f"{SAFETY_LABELS['person']}: {LOSE_LEVEL.format(ledger=ledger)}"
-                verb = "passes" if len(lost) == 1 else "pass"
-                out.append(
-                    Problem(
-                        f"{ledger} records {plural(len(lost), 'group')} that no longer {verb} a level.",
-                        (*rows, why, person),
-                    )
-                )
-            levels = [d for d in equality.new if is_level_line(d.key)]
-            if levels:
-                rows = [f"new  {render_key(d.key)}".replace("\t", " ") for d in levels]
-                fix = (
-                    f"{SAFETY_LABELS['safe']}: run `hoglint check --write-ledger`, then stage {ledger}. "
-                    "A level line records a group that passes a level, and it is no debt."
-                )
-                out.append(
-                    Problem(
-                        f"{ledger} does not record {plural(len(levels), 'group')} that now pass a level.", (*rows, fix)
-                    )
-                )
-        if self.grown:
-            rows = self.cut([change_row(change) for change in self.grown], ROWS_SHOWN)
-            fix = f"{SAFETY_LABELS['person']}: new debt needs a person. Remove the lines and fix the findings, or stop and tell the person."
-            out.append(
-                Problem(
-                    f"This change adds {plural(len(self.grown), 'line')} to {ledger}, with no policy change.",
-                    (*rows, fix),
-                )
-            )
+            out.extend(self.header_problems())
+            out.extend(self.stale_problems([d for d in equality.stale if not is_level_line(d.key)]))
+            out.extend(self.lost_level_problems())
+            out.extend(self.new_level_problems())
+        out.extend(self.growth_problems())
         return out
+
+    def moved_problems(self, moved: list[FindingRecord]) -> list[Problem]:
+        if not moved:
+            return []
+        ledger = self.policy.ledger
+        rows = self.cut([f"moved  {render_key(finding.key)}" for finding in moved], ROWS_SHOWN)
+        why = "why: a ledger line names the place of a finding. A move to a new place adds no debt."
+        fix = f"{SAFETY_LABELS['safe']}: {WRITE_MOVES.format(ledger=ledger)}"
+        title = f"{plural(len(moved), 'finding')} moved, and {ledger} records the old place."
+        return [Problem(title, (*rows, why, fix))]
+
+    def header_problems(self) -> list[Problem]:
+        equality = self.summary.equality
+        if equality is None:
+            return []
+        return [
+            Problem(f"{self.policy.ledger}: {header}.", ("needs a person: stop and tell the person.",))
+            for header in equality.header
+        ]
+
+    def stale_problems(self, findings: list[LineDiff]) -> list[Problem]:
+        """The ledger's lines of findings that the code no longer has, as one problem."""
+        if not findings:
+            return []
+        ledger = self.policy.ledger
+        rows = self.cut([f"stale  {render_key(d.key)}  {d.recorded} -> {d.scanned}" for d in findings], ROWS_SHOWN)
+        why = "why: the ledger must equal the scan, so a fixed finding leaves the ledger."
+        fix = f"{SAFETY_LABELS['safe']}: {SHRINK.format(ledger=ledger)}"
+        title = f"{ledger} records {plural(len(findings), 'finding')} that the code no longer has."
+        return [Problem(title, (*rows, why, fix))]
+
+    def lost_level_problems(self) -> list[Problem]:
+        equality = self.summary.equality
+        lost = [d for d in equality.stale if is_level_line(d.key)] if equality is not None else []
+        if not lost:
+            return []
+        ledger = self.policy.ledger
+        rows = self.cut([f"stale  {render_key(d.key)}  {d.recorded} -> {d.scanned}" for d in lost], ROWS_SHOWN)
+        why = (
+            "why: a level line records a group that passes a level. "
+            "The code no longer passes it, so the group loses the level."
+        )
+        person = f"{SAFETY_LABELS['person']}: {LOSE_LEVEL.format(ledger=ledger)}"
+        verb = "passes" if len(lost) == 1 else "pass"
+        return [
+            Problem(
+                f"{ledger} records {plural(len(lost), 'group')} that no longer {verb} a level.", (*rows, why, person)
+            )
+        ]
+
+    def new_level_problems(self) -> list[Problem]:
+        equality = self.summary.equality
+        levels = [d for d in equality.new if is_level_line(d.key)] if equality is not None else []
+        if not levels:
+            return []
+        ledger = self.policy.ledger
+        rows = [f"new  {render_key(d.key)}".replace("\t", " ") for d in levels]
+        fix = (
+            f"{SAFETY_LABELS['safe']}: run `hoglint check --write-ledger`, then stage {ledger}. "
+            "A level line records a group that passes a level, and it is no debt."
+        )
+        return [
+            Problem(f"{ledger} does not record {plural(len(levels), 'group')} that now pass a level.", (*rows, fix))
+        ]
+
+    def growth_problems(self) -> list[Problem]:
+        if not self.grown:
+            return []
+        rows = self.cut([change_row(change) for change in self.grown], ROWS_SHOWN)
+        fix = f"{SAFETY_LABELS['person']}: new debt needs a person. Remove the lines and fix the findings, or stop and tell the person."
+        title = f"This change adds {plural(len(self.grown), 'line')} to {self.policy.ledger}, with no policy change."
+        return [Problem(title, (*rows, fix))]
 
     def exception_problems(self) -> list[Problem]:
         exceptions = self.policy.exceptions
@@ -504,20 +521,25 @@ class CheckReport:
     def removal_problems(self) -> list[Problem]:
         """One problem per kind of removal hit, a row per hit, and one for the removal records the
         ledger must keep."""
-        removals = self.removals
-        if removals is None:
+        if self.removals is None:
             return []
+        return [*self.hit_problems(self.removals.hits), *self.missing_record_problems()]
+
+    def hit_problems(self, hits: list[RemovalHit]) -> list[Problem]:
         out = []
         for kind, title in HIT_TITLES.items():
-            rows = [hit.why for hit in removals.hits if hit.kind == kind]
+            rows = [hit.why for hit in hits if hit.kind == kind]
             if rows:
                 safety, way = HIT_WAYS[kind]
                 out.append(Problem(f"{title}:", (*self.cut(rows, ROWS_SHOWN), f"{SAFETY_LABELS[safety]}: {way}")))
-        if removals.missing_records:
-            rows = [f"{rule} {package} {origin}" for rule, package, origin in removals.missing_records]
-            fix = f"{SAFETY_LABELS['safe']}: {RECORD_REMOVALS.format(ledger=self.policy.ledger)}"
-            out.append(Problem(f"{MISSING_TITLE}:", (*self.cut(rows, ROWS_SHOWN), fix)))
         return out
+
+    def missing_record_problems(self) -> list[Problem]:
+        if self.removals is None or not self.removals.missing_records:
+            return []
+        rows = [f"{rule} {package} {origin}" for rule, package, origin in self.removals.missing_records]
+        fix = f"{SAFETY_LABELS['safe']}: {RECORD_REMOVALS.format(ledger=self.policy.ledger)}"
+        return [Problem(f"{MISSING_TITLE}:", (*self.cut(rows, ROWS_SHOWN), fix))]
 
     def problems(self) -> list[Problem]:
         return [
