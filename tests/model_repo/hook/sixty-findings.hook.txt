@@ -70,5 +70,5 @@ public-surface: products.reports.backend.presentation.bulk names products.catalo
 public-surface: products.reports.backend.presentation.bulk names products.catalog.backend.logic.pricing.manager, which is not exported to it
   at products/reports/backend/presentation/bulk.py:4
 
-Not shown: 54 more findings, 25 advisory rows, 7 advisory unknowns, 120 old unknowns, 268 old findings in the ledger. Show every row: hoglint check --index --all. Show one rule: hoglint check --index --rule <rule>.
+Not shown: 54 more findings, 25 advisory rows, 7 advisory unknowns, 122 old unknowns, 272 old findings in the ledger. Show every row: hoglint check --index --all. Show one rule: hoglint check --index --rule <rule>.
 What the hook checks and what to do: hoglint help hook.
