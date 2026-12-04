@@ -13,7 +13,7 @@ from __future__ import annotations
 import os
 import re
 import datetime
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
@@ -21,13 +21,28 @@ from pathlib import Path
 from hoglint.ledger.envelope import EngineError
 from hoglint.ledger.equality import LineDiff
 from hoglint.ledger.file import LineChange, LineKey, render_key
-from hoglint.ledger.listing import TreeListing, git_bytes
+from hoglint.ledger.listing import SOURCE_SUFFIXES, TreeListing, git_bytes
 from hoglint.ledger.records import FindingRecord, IncompleteRecord
 from hoglint.ledger.removals import RemovalHit, RemovalResult
 from hoglint.ledger.scan import ScanSummary
-from hoglint.model import FindingStatus, IncompleteCause
+from hoglint.model import FindingStatus, IncompleteCause, IncompleteKind
 from hoglint.report import PAGE, Attributed, CheckReport, Policy, Problem, ReadTimeOwners, View, plural
 
+# `--text`: a `binary` or `-diff` attribute would hide the hunks of a source file.
+PATCH_FLAGS = (
+    "-r",
+    "-M",
+    "-z",
+    "--raw",
+    "-p",
+    "--text",
+    "-U0",
+    "--inter-hunk-context=0",
+    "--no-color",
+    "--no-ext-diff",
+)
+# The bytes of paths one `diff-tree` gets, well under the smallest command line limit.
+PATHSPEC_BYTES = 100_000
 HUNK = re.compile(rb"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 DEBT_SHOWN = 10
 CLEAN = "hoglint: no new problems on your staged lines."
@@ -57,6 +72,23 @@ def line_range(start: bytes, count: bytes | None) -> range:
     return range(int(start), int(start) + size)
 
 
+def pathspec_chunks(pairs: list[tuple[str, str]]) -> Iterator[list[str]]:
+    """The paths of `pairs`, in chunks that each fit a command line; a rename's two paths share
+    a chunk, so git finds the same rename again."""
+    chunk: list[str] = []
+    size = 0
+    for pair in dict.fromkeys(pairs):
+        paths = list(dict.fromkeys(pair))
+        cost = sum(len(os.fsencode(path)) + 1 for path in paths)
+        if chunk and size + cost > PATHSPEC_BYTES:
+            yield chunk
+            chunk, size = [], 0
+        chunk.extend(paths)
+        size += cost
+    if chunk:
+        yield chunk
+
+
 def place_of(path: str, line: int) -> str:
     return f"{path}:{line}"
 
@@ -72,37 +104,39 @@ class StagedLines:
     deleted_files: set[str] = field(default_factory=set)
     renamed_from: set[str] = field(default_factory=set)
     paths: set[str] = field(default_factory=set)
+    pairs: list[tuple[str, str]] = field(default_factory=list)
 
     @staticmethod
-    def read(repo: Path, head_tree: str, tree: str) -> StagedLines:
-        """The diff of `head_tree` against `tree`; with no HEAD tree, every file of `tree` is new.
-        Plumbing reads no porcelain diff config, and `-z` keeps every path as git stores it."""
+    def files(repo: Path, head_tree: str, tree: str) -> StagedLines:
+        """The files the diff of `head_tree` against `tree` adds, deletes, renames and changes,
+        with no lines; with no HEAD tree, every file of `tree` is new. Plumbing reads no porcelain
+        diff config, and `-z` keeps every path as git stores it."""
         if not head_tree:
             paths = set(TreeListing.of(repo, tree).paths)
             return StagedLines(new_files=set(paths), paths=paths)
-        # `--text`: a `binary` or `-diff` attribute would hide the hunks of a source file.
-        flags = [
-            "-r",
-            "-M",
-            "-z",
-            "--raw",
-            "-p",
-            "--text",
-            "-U0",
-            "--inter-hunk-context=0",
-            "--no-color",
-            "--no-ext-diff",
-        ]
-        return StagedLines.parse(git_bytes(repo, "diff-tree", *flags, head_tree, tree))
+        staged = StagedLines()
+        staged.read_records(git_bytes(repo, "diff-tree", "-r", "-M", "-z", "--raw", head_tree, tree).split(b"\0"))
+        return staged
 
     @staticmethod
-    def parse(output: bytes) -> StagedLines:
-        """The raw records come first, NUL-separated (`:<modes> <ids> <status>`, then one path, or
-        two for a rename or copy); the patch follows in the same order, one `diff --git` section
-        per record. Paths are read from the records only; the patch gives the hunks."""
-        staged = StagedLines()
-        files: list[tuple[str, str]] = []
-        fields = output.split(b"\0")
+    def read(repo: Path, head_tree: str, tree: str, policy_paths: Iterable[str] = ()) -> StagedLines:
+        """`files`, with the lines of each file that can hold a place of a row: a source file,
+        or a file of the policy. The patch of any other file, a large binary say, is never read."""
+        staged = StagedLines.files(repo, head_tree, tree)
+        policy = set(policy_paths)
+        wanted = [
+            pair for pair in staged.pairs if any(path.endswith(SOURCE_SUFFIXES) or path in policy for path in pair)
+        ]
+        for chunk in pathspec_chunks(wanted):
+            staged.read_lines(
+                git_bytes(repo, "--literal-pathspecs", "diff-tree", *PATCH_FLAGS, head_tree, tree, "--", *chunk)
+            )
+        return staged
+
+    def read_records(self, fields: list[bytes]) -> int:
+        """Reads the raw records (`:<modes> <ids> <status>`, then one path, or two for a rename or
+        copy) at the start of NUL-separated `fields`, and returns where they end. Each record's
+        (old, new) pair is listed once per patch section git prints for it."""
         at = 0
         while at < len(fields) and fields[at].startswith(b":"):
             status = fields[at].split(b" ")[-1][:1].decode()
@@ -112,19 +146,31 @@ class StagedLines:
                 new = os.fsdecode(fields[at])
                 at += 1
             if status == "A":
-                staged.new_files.add(new)
+                self.new_files.add(new)
             elif status == "D":
-                staged.deleted_files.add(old)
+                self.deleted_files.add(old)
             elif status == "R":
-                staged.renamed_from.add(old)
-            staged.paths.update((old, new))
-            files.append((old, new))
+                self.renamed_from.add(old)
+            self.paths.update((old, new))
+            self.pairs.append((old, new))
             if status == "T":
                 # git prints a type change (a file to a symlink, say) as a delete and an add: two
                 # patch sections for one record, so the file is listed twice.
-                files.append((old, new))
-        staged.read_hunks(b"\0".join(fields[at:]).lstrip(b"\0"), files)
-        return staged
+                self.pairs.append((old, new))
+        return at
+
+    def read_lines(self, output: bytes) -> None:
+        """The lines of one `diff-tree --raw -p` output: its raw records come first, then the
+        patch in the same order, one `diff --git` section per record. Paths are read from the
+        records only; the patch gives the hunks."""
+        part = StagedLines()
+        fields = output.split(b"\0")
+        at = part.read_records(fields)
+        part.read_hunks(b"\0".join(fields[at:]).lstrip(b"\0"), part.pairs)
+        for path, lines in part.added.items():
+            self.added.setdefault(path, set()).update(lines)
+        for path, lines in part.removed.items():
+            self.removed.setdefault(path, set()).update(lines)
 
     def read_hunks(self, patch: bytes, files: list[tuple[str, str]]) -> None:
         """Each hunk's lines, by the file of its section. Inside a hunk every line is content,
@@ -157,6 +203,11 @@ class StagedLines:
     def on_line(self, path: str, line: int) -> bool:
         """Whether a place is on a line the commit adds or edits; any place in a new file is."""
         return path in self.new_files or (line > 0 and line in self.added.get(path, ()))
+
+    def changes_file(self, path: str) -> bool:
+        """Whether the commit adds the file or changes its bytes; a file that only moved or only
+        changed its mode is not."""
+        return path in self.new_files or bool(self.added.get(path))
 
     def owns_config_error(self, config_paths: Iterable[str], head_config_paths: Iterable[str]) -> bool:
         """A config error is the commit's when it stages a file of the config's `extends` chain:
@@ -226,6 +277,9 @@ class LineReport(CheckReport):
         return self.module_is_new(finding.subjects)
 
     def owns_unknown(self, item: IncompleteRecord) -> bool:
+        if item.kind == IncompleteKind.UNREADABLE:
+            # The record names the file it cannot read only in its key.
+            return self.staged.changes_file(item.key)
         if item.path:
             return self.staged.on_line(item.path, item.line)
         return self.module_is_new(item.subjects)
@@ -288,15 +342,20 @@ class LineReport(CheckReport):
         ]
         return owned, others
 
+    @staticmethod
+    def hoglint_failed(item: IncompleteRecord, cause: str) -> bool:
+        """Whether a part of hoglint failed on the code. A file hoglint cannot read carries the
+        same cause, but the fault is in the file the commit stages."""
+        return cause == IncompleteCause.EXTRACTOR.value and item.kind != IncompleteKind.UNREADABLE
+
     def only_hoglint_failed(self) -> bool:
         """Whether every problem the commit owns is code that a part of hoglint failed on."""
         unknowns, _ = self.unknowns_split
         owned, _ = self.problems_split
-        extractor = IncompleteCause.EXTRACTOR.value
         return (
             bool(unknowns)
             and len(owned) == len(self.unknown_problems(unknowns))
-            and all(cause == extractor for _, cause in unknowns)
+            and all(self.hoglint_failed(item, cause) for item, cause in unknowns)
         )
 
     # ── exit code ──
@@ -307,7 +366,7 @@ class LineReport(CheckReport):
         blocking, _ = self.findings
         owned, _ = self.problems_split
         unknowns, _ = self.unknowns_split
-        if any(cause != IncompleteCause.EXTRACTOR.value for _, cause in unknowns):
+        if not all(self.hoglint_failed(item, cause) for item, cause in unknowns):
             return 2
         if self.only_hoglint_failed() and not blocking:
             return 3
@@ -331,8 +390,9 @@ class LineReport(CheckReport):
         """Accepted findings with a place on a changed line, one row each at its first such place,
         cut at `DEBT_SHOWN`."""
         rows = []
-        for finding in self.summary.findings.with_status(FindingStatus.ACCEPTED):
-            places = sorted(place for place in self.places(finding) if place[1] > 0 and self.staged.on_line(*place))
+        on_line = self.staged.on_line
+        for finding in self.summary.findings.placed(FindingStatus.ACCEPTED, on_line):
+            places = sorted(place for place in self.places(finding) if place[1] > 0 and on_line(*place))
             if places:
                 path, line = places[0]
                 identity = render_key(finding.key).replace("\t", " ")

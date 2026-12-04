@@ -193,6 +193,25 @@ def test_what_the_commit_stages_stops_it(
     assert expected_text in text
 
 
+def test_a_staged_file_hoglint_cannot_read_stops_the_commit(repo: Path) -> None:
+    (repo / "posthog/api/dangling.py").symlink_to("missing.py")
+    git(repo, "add", "-A")
+    code, text = hook(repo)
+    assert code == 2, text
+    assert "posthog/api/dangling.py" in text
+
+
+def test_a_staged_error_behind_a_linked_config_stops_the_commit(repo: Path) -> None:
+    target = "tools/hoglint/main.toml"
+    (repo / "hoglint.toml").rename(repo / target)
+    (repo / "hoglint.toml").symlink_to(target)
+    commit(repo, "a linked config")
+    write(repo, target, (repo / target).read_text() + "\n[[[not toml\n")
+    git(repo, "add", "-A")
+    code, text = hook(repo)
+    assert code == 2, text
+
+
 def test_a_break_on_lines_the_commit_does_not_change_is_counted(repo: Path) -> None:
     # The contracts module's import of the enums module, an unchanged line, no longer resolves.
     git(repo, "rm", "-q", "products/inventory/backend/facade/enums.py")

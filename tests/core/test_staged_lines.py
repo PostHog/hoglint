@@ -4,9 +4,13 @@ paths hold and whatever the user's git config says."""
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
+from hoglint import lines
 from hoglint.lines import StagedLines
 
 
@@ -116,3 +120,27 @@ def test_a_type_change_and_a_no_diff_attribute_keep_the_lines(tmp_path: Path) ->
 
     assert found.added["code.py"] == {2}
     assert "linked.py" in found.paths
+
+
+def test_a_large_binary_gets_no_patch_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = tmp_path
+    size = 4 * 1024 * 1024
+    committed(repo, {"code.py": numbered(3)})
+    (repo / "big.bin").write_bytes(os.urandom(size))
+    (repo / "code.py").write_text(numbered(3).replace("line 2", "line two"))
+    git(repo, "add", "-A")
+    read: list[int] = []
+
+    def counted(repo: Path, *args: str) -> bytes:
+        output = real(repo, *args)
+        read.append(len(output))
+        return output
+
+    real = lines.git_bytes
+    monkeypatch.setattr(lines, "git_bytes", counted)
+
+    found = staged(repo)
+
+    assert found.added["code.py"] == {2}
+    assert found.new_files == {"big.bin"}
+    assert sum(read) < size // 100, read

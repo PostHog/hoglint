@@ -11,7 +11,7 @@ the snapshot's owners files when it renders them.
 from __future__ import annotations
 
 import datetime
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
@@ -171,6 +171,9 @@ class StoredFindings:
     WITNESS_PATH: Final = 1
     WITNESS_LINE: Final = 2
     WITNESS_TARGETS: Final = 5
+    # The places a reader reads in a stored shown message (`ShownRecord.to_json`).
+    SHOWN_PATH: Final = 1
+    SHOWN_LINE: Final = 2
 
     def __init__(self, rows: list[Any] | None = None) -> None:
         self.rows: list[Any] = rows if rows is not None else []
@@ -225,6 +228,23 @@ class StoredFindings:
     def with_status(self, status: FindingStatus) -> list[FindingRecord]:
         value = status.value
         return [FindingRecord.from_json(row) for row in self.rows if row[self.STATUS] == value]
+
+    def placed(self, status: FindingStatus, chosen: Callable[[str, int], bool]) -> list[FindingRecord]:
+        """The findings of `status` with a place (a witness, or where the finding is shown, with
+        a file and a line) that `chosen` picks. Only those rows are decoded."""
+        value = status.value
+        path, line = self.WITNESS_PATH, self.WITNESS_LINE
+        out = []
+        for row in self.rows:
+            if row[self.STATUS] != value:
+                continue
+            places = [(witness[path], witness[line]) for witness in row[self.WITNESSES]]
+            shown = row[self.SHOWN]
+            if shown is not None:
+                places.append((shown[self.SHOWN_PATH], shown[self.SHOWN_LINE]))
+            if any(place and number > 0 and chosen(place, int(number)) for place, number in places):
+                out.append(FindingRecord.from_json(row))
+        return out
 
     def count(self, status: FindingStatus) -> int:
         value = status.value

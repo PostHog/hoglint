@@ -141,28 +141,33 @@ class Links:
     def resolve(self, path: str) -> str | None:
         """`path` with each link on the way followed; None when a link loops or leaves the tree.
         A part that is no link is kept as it is, whether the snapshot holds it or not."""
+        final, _ = self.walk(path)
+        return final
+
+    def walk(self, path: str) -> tuple[str | None, list[str]]:
+        """`resolve`, and the links it followed on the way, in order."""
+        followed: list[str] = []
         done: list[str] = []
         pending = path.split("/")
-        hops = 0
         while pending:
             part = pending.pop(0)
             if part in ("", "."):
                 continue
             if part == "..":
                 if not done:
-                    return None
+                    return None, followed
                 done.pop()
                 continue
             here = "/".join([*done, part])
             if not self.is_link(here):
                 done.append(part)
                 continue
-            hops += 1
+            followed.append(here)
             text = self.texts[here]
-            if hops > MAX_LINK_HOPS or text.startswith("/"):
-                return None
+            if len(followed) > MAX_LINK_HOPS or text.startswith("/"):
+                return None, followed
             pending = [*text.split("/"), *pending]
-        return "/".join(done)
+        return "/".join(done), followed
 
 
 class Listing:

@@ -73,7 +73,7 @@ from hoglint.ledger.file import (
 )
 from hoglint.ledger.growth import AttributionCheck, Renames
 from hoglint.ledger.inputs import InputDigests, RunInputs, TreeFiles
-from hoglint.ledger.listing import TreeListing, WorktreeStatus, check_root, git, records
+from hoglint.ledger.listing import LINK_MODE, TreeListing, WorktreeStatus, check_root, git, records
 from hoglint.ledger.obligations import attribute
 from hoglint.ledger.removals import (
     RecordKey,
@@ -142,15 +142,20 @@ class Snapshots:
     @staticmethod
     def write_config(files: TreeFiles, target: Path) -> list[str]:
         """Writes the config and every repo file its `extends` chain names, and returns their
-        paths, the ones the tree does not hold included. A file that does not parse ends the
-        chain there; loading the config reports it."""
+        paths, the ones the tree does not hold included, and the paths of the links on the way
+        and the files they lead to. A file that does not parse ends the chain there; loading the
+        config reports it."""
         pending = [CONFIG_FILE]
         written: set[str] = set()
+        behind_links: set[str] = set()
         while pending:
             path = posixpath.normpath(pending.pop())
             if path in written:
                 continue
             written.add(path)
+            if files.listing.modes.get(path) == LINK_MODE:
+                final, followed = files.listing.links.walk(path)
+                behind_links.update([*followed, *([final] if final is not None else [])])
             files.write(target, [path])
             try:
                 extends = tomllib.loads((target / path).read_text()).get("extends", [])
@@ -158,7 +163,7 @@ class Snapshots:
                 continue
             entries = [extends] if isinstance(extends, str) else extends
             pending.extend(e for e in entries if isinstance(e, str) and not e.startswith(PACK_PREFIX))
-        return sorted(written)
+        return sorted(written | behind_links)
 
     def config_of(self, tree: str) -> tuple[TreeFiles, Path, list[str]]:
         """The tree's config and the files it extends, written alone into a scratch directory,
@@ -168,17 +173,19 @@ class Snapshots:
         paths = self.write_config(files, target)
         return files, target, paths
 
-    def policy_of(self, tree: str) -> Path:
+    def policy_of(self, tree: str) -> tuple[Path, list[str]]:
         """The tree's policy, written alone into a scratch directory: the config and the files it
-        extends, then the ledger, the exceptions and the data files the policy names. The code is
-        read from the tree by blob id, so nothing else of the tree is written. The config is read
-        here for those paths only (`historical`); a caller that checks the tree's policy loads it."""
-        files, target, _ = self.config_of(tree)
+        extends, then the ledger, the exceptions and the data files the policy names; and the
+        paths of those files. The code is read from the tree by blob id, so nothing else of the
+        tree is written. The config is read here for those paths only (`historical`); a caller
+        that checks the tree's policy loads it."""
+        files, target, paths = self.config_of(tree)
         if not (target / CONFIG_FILE).is_file():
-            return target
+            return target, paths
         config = load_config(target, target / CONFIG_FILE, historical=True)
-        files.write(target, [config.ledger.file, config.ledger.exceptions, *PolicyFiles(config).paths()])
-        return target
+        named = [config.ledger.file, config.ledger.exceptions, *PolicyFiles(config).paths()]
+        files.write(target, named)
+        return target, [*paths, *named]
 
     def commit(self, ref: str) -> Path:
         """A detached git worktree of the commit, so discovery can list files with git."""
@@ -1179,22 +1186,22 @@ class Commands:
             sys.stderr.write("the index holds merge conflicts, so there is no staged tree to check\n")
             return 2
         head = self.snapshots.tree_of("HEAD")
-        if lines:
-            view = dataclasses.replace(view, staged=StagedLines.read(self.repo, head, tree))
         try:
-            policy_root = self.snapshots.policy_of(tree)
+            policy_root, policy_paths = self.snapshots.policy_of(tree)
             config = load_config(policy_root, policy_root / CONFIG_FILE)
+            if lines:
+                view = dataclasses.replace(view, staged=StagedLines.read(self.repo, head, tree, policy_paths))
             return self.check_tree(
                 policy_root, config, tree, True, write_ledger, changed, record_growth, view, drop_levels, base
             )
         except ConfigError as error:
-            if view.staged is None:
+            if not lines:
                 raise
             _, _, config_paths = self.snapshots.config_of(tree)
             head_config_paths: list[str] = []
             if head:
                 _, _, head_config_paths = self.snapshots.config_of(head)
-            if view.staged.owns_config_error(config_paths, head_config_paths):
+            if StagedLines.files(self.repo, head, tree).owns_config_error(config_paths, head_config_paths):
                 raise
             sys.stderr.write("config error:\n" + "".join(f"  {problem}\n" for problem in error.problems))
             sys.stderr.write(UNJUDGED_CONFIG + "\n")
