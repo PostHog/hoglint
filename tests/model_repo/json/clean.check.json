@@ -1,0 +1,2702 @@
+{
+  "advisory_unknowns": [
+    {
+      "blocking": false,
+      "cause": "advisory",
+      "key": "products.catalog.backend.facade.handout|sandbox.shapes.SandboxView",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place 'sandbox.shapes.SandboxView' for coverage",
+      "rule": "reached-watched",
+      "staged": null,
+      "subjects": [
+        "products.catalog.backend.facade.handout"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "advisory",
+      "key": "products.catalog.backend.facade.handout|scripts.shapes.ExternalView",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place 'scripts.shapes.ExternalView' for coverage",
+      "rule": "reached-watched",
+      "staged": null,
+      "subjects": [
+        "products.catalog.backend.facade.handout"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "advisory",
+      "key": "products.legacy.backend.facade.aboveworkers|......gone",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place '......gone' for coverage",
+      "rule": "reached-watched",
+      "staged": null,
+      "subjects": [
+        "products.legacy.backend.facade.aboveworkers"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "advisory",
+      "key": "products.legacy.backend.facade.aboveworkers|......gone",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place '......gone' for coverage",
+      "rule": "reached-watched",
+      "staged": null,
+      "subjects": [
+        "products.legacy.backend.facade.aboveworkers"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "advisory",
+      "key": "products.legacy.backend.logic.widgets|scripts.helpers.slug",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place 'scripts.helpers.slug' for coverage",
+      "rule": "reached-watched",
+      "staged": null,
+      "subjects": [
+        "products.legacy.backend.logic.widgets"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "advisory",
+      "key": "posthog.settings.web|import|products.gatekeeper.backend.facade.trail",
+      "kind": "unresolved",
+      "line": 1,
+      "path": "posthog/request_log.py",
+      "reason": "import 'products.gatekeeper.backend.facade.trail' did not resolve",
+      "rule": "request-path",
+      "staged": null,
+      "subjects": [
+        "posthog.settings.web"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "advisory",
+      "key": "posthog.settings.web|dotted-path|products.gatekeeper.backend.throttles.GateThrottle",
+      "kind": "unknown-label",
+      "line": 27,
+      "path": "posthog/settings/web.py",
+      "reason": "cannot tell whether to follow dotted-path 'products.gatekeeper.backend.throttles.GateThrottle'",
+      "rule": "request-path",
+      "staged": null,
+      "subjects": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.throttles"
+      ]
+    }
+  ],
+  "attribution": {
+    "against": "HEAD",
+    "counts": {
+      "ambiguous": 0,
+      "inherited": 122,
+      "introduced": 0
+    }
+  },
+  "command": "check",
+  "counts": {
+    "accepted": 272,
+    "advisory": 25,
+    "advisory_unknowns": 7,
+    "moved": 0,
+    "new": 0,
+    "old_unknowns": 122
+  },
+  "exit_code": 0,
+  "findings": [
+    {
+      "blocking": false,
+      "identity": [
+        "products/access_control/backend/facade/{contracts.py,contracts}"
+      ],
+      "line": null,
+      "message": "products/access_control lacks backend/facade/{contracts.py,contracts}",
+      "module": "products.access_control",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "products.access_control"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/batch_exports/backend/facade/api.py"
+      ],
+      "line": null,
+      "message": "products/batch_exports lacks backend/facade/api.py",
+      "module": "products.batch_exports",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "products.batch_exports"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/batch_exports/backend/facade/{contracts.py,contracts}"
+      ],
+      "line": null,
+      "message": "products/batch_exports lacks backend/facade/{contracts.py,contracts}",
+      "module": "products.batch_exports",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "products.batch_exports"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/gatekeeper/backend/facade/{contracts.py,contracts}"
+      ],
+      "line": null,
+      "message": "products/gatekeeper lacks backend/facade/{contracts.py,contracts}",
+      "module": "products.gatekeeper",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "products.gatekeeper"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/kiosk/backend/facade/api.py"
+      ],
+      "line": null,
+      "message": "products/kiosk lacks backend/facade/api.py",
+      "module": "products.kiosk",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "products.kiosk"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/kiosk/backend/facade/{contracts.py,contracts}"
+      ],
+      "line": null,
+      "message": "products/kiosk lacks backend/facade/{contracts.py,contracts}",
+      "module": "products.kiosk",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "products.kiosk"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/notifications/backend/facade/{contracts.py,contracts}"
+      ],
+      "line": null,
+      "message": "products/notifications lacks backend/facade/{contracts.py,contracts}",
+      "module": "products.notifications",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "products.notifications"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/racks/backend/facade/api.py"
+      ],
+      "line": null,
+      "message": "products/racks/backend/facade/api.py defines no function",
+      "module": "products.racks",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "products.racks"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/reports/backend/facade/{contracts.py,contracts}"
+      ],
+      "line": null,
+      "message": "products/reports lacks backend/facade/{contracts.py,contracts}",
+      "module": "products.reports",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "products.reports"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/visual_review/backend/facade/api.py"
+      ],
+      "line": null,
+      "message": "products/visual_review lacks backend/facade/api.py",
+      "module": "products.visual_review",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "products.visual_review"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/visual_review/backend/facade/{contracts.py,contracts}"
+      ],
+      "line": null,
+      "message": "products/visual_review lacks backend/facade/{contracts.py,contracts}",
+      "module": "products.visual_review",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "products.visual_review"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/warehouse_sources/backend/facade/api.py"
+      ],
+      "line": null,
+      "message": "products/warehouse_sources lacks backend/facade/api.py",
+      "module": "products.warehouse_sources",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "products.warehouse_sources"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/warehouse_sources/backend/facade/{contracts.py,contracts}"
+      ],
+      "line": null,
+      "message": "products/warehouse_sources lacks backend/facade/{contracts.py,contracts}",
+      "module": "products.warehouse_sources",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "products.warehouse_sources"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [],
+      "line": 1,
+      "message": "products.reports.backend.health_checks reaches posthog.dags.backfill.backfill_partition: products.reports.backend.health_checks -> posthog.dags.backfill.backfill_partition",
+      "module": "products.reports.backend.health_checks",
+      "owners": [],
+      "path": "products/reports/backend/health_checks.py",
+      "rule": "health-checks-no-dags",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "products.reports.backend.health_checks",
+        "posthog.dags.backfill"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 34,
+          "kind": "import",
+          "line": 1,
+          "path": "products/reports/backend/health_checks.py",
+          "surface": "posthog.dags.backfill.backfill_partition",
+          "targets": [
+            "posthog.dags.backfill.backfill_partition"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "ee.settings",
+        "products.gatekeeper.backend.admin_gate"
+      ],
+      "line": 4,
+      "message": "ee.settings reaches products.gatekeeper.backend.admin_gate.AdminGateMiddleware: ee.settings -> products.gatekeeper.backend.admin_gate.AdminGateMiddleware",
+      "module": "ee.settings",
+      "owners": [],
+      "path": "ee/settings.py",
+      "rule": "request-path",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "ee.settings",
+        "products.gatekeeper.backend.admin_gate"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 21,
+          "kind": "dotted-path",
+          "line": 4,
+          "path": "ee/settings.py",
+          "surface": "products.gatekeeper.backend.admin_gate.AdminGateMiddleware",
+          "targets": [
+            "products.gatekeeper.backend.admin_gate.AdminGateMiddleware"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "posthog.api.routing",
+        "products.gatekeeper.backend.facade.api"
+      ],
+      "line": 1,
+      "message": "posthog.api.routing reaches products.gatekeeper.backend.facade.api: posthog.api.routing -> posthog.auth.authenticate -> products.gatekeeper.backend.facade.api",
+      "module": "posthog.api.routing",
+      "owners": [],
+      "path": "posthog/api/routing.py",
+      "rule": "request-path",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "posthog.api.routing",
+        "products.gatekeeper.backend.facade.api"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 25,
+          "kind": "import",
+          "line": 1,
+          "path": "posthog/api/routing.py",
+          "surface": "posthog.auth.authenticate",
+          "targets": [
+            "posthog.auth.authenticate"
+          ]
+        },
+        {
+          "column": 47,
+          "kind": "import",
+          "line": 1,
+          "path": "posthog/auth.py",
+          "surface": "products.gatekeeper.backend.facade.api",
+          "targets": [
+            "products.gatekeeper.backend.facade.api"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "posthog.api.routing",
+        "products.gatekeeper.backend.logic.decisions"
+      ],
+      "line": 1,
+      "message": "posthog.api.routing reaches products.gatekeeper.backend.logic.decisions: posthog.api.routing -> posthog.auth.authenticate -> products.gatekeeper.backend.facade.api -> products.gatekeeper.backend.logic.decisions",
+      "module": "posthog.api.routing",
+      "owners": [],
+      "path": "posthog/api/routing.py",
+      "rule": "request-path",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "posthog.api.routing",
+        "products.gatekeeper.backend.logic.decisions"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 25,
+          "kind": "import",
+          "line": 1,
+          "path": "posthog/api/routing.py",
+          "surface": "posthog.auth.authenticate",
+          "targets": [
+            "posthog.auth.authenticate"
+          ]
+        },
+        {
+          "column": 47,
+          "kind": "import",
+          "line": 1,
+          "path": "posthog/auth.py",
+          "surface": "products.gatekeeper.backend.facade.api",
+          "targets": [
+            "products.gatekeeper.backend.facade.api"
+          ]
+        },
+        {
+          "column": 46,
+          "kind": "import",
+          "line": 1,
+          "path": "products/gatekeeper/backend/facade/api.py",
+          "surface": "products.gatekeeper.backend.logic.decisions",
+          "targets": [
+            "products.gatekeeper.backend.logic.decisions"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "posthog.settings.loaders",
+        "products.legacy.backend.logic.labeler"
+      ],
+      "line": 2,
+      "message": "posthog.settings.loaders reaches products.legacy.backend.logic.labeler.widget_label: posthog.settings.loaders -> products.legacy.backend.logic.labeler.widget_label",
+      "module": "posthog.settings.loaders",
+      "owners": [],
+      "path": "posthog/settings/loaders.py",
+      "rule": "request-path",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "posthog.settings.loaders",
+        "products.legacy.backend.logic.labeler"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 16,
+          "kind": "dotted-path",
+          "line": 2,
+          "path": "posthog/settings/loaders.py",
+          "surface": "products.legacy.backend.logic.labeler.widget_label",
+          "targets": [
+            "products.legacy.backend.logic.labeler.widget_label"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.debug_gate"
+      ],
+      "line": 18,
+      "message": "posthog.settings.web reaches products.gatekeeper.backend.debug_gate.DebugGateMiddleware: posthog.settings.web -> products.gatekeeper.backend.debug_gate.DebugGateMiddleware",
+      "module": "posthog.settings.web",
+      "owners": [],
+      "path": "posthog/settings/web.py",
+      "rule": "request-path",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.debug_gate"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 16,
+          "kind": "dotted-path",
+          "line": 18,
+          "path": "posthog/settings/web.py",
+          "surface": "products.gatekeeper.backend.debug_gate.DebugGateMiddleware",
+          "targets": [
+            "products.gatekeeper.backend.debug_gate.DebugGateMiddleware"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.facade.lazy_gate"
+      ],
+      "line": 22,
+      "message": "posthog.settings.web reaches products.gatekeeper.backend.facade.lazy_gate: posthog.settings.web -> products.gatekeeper.backend.middleware.GateSessionMiddleware -> products.gatekeeper.backend.facade.lazy_gate",
+      "module": "posthog.settings.web",
+      "owners": [],
+      "path": "posthog/settings/web.py",
+      "rule": "request-path",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.facade.lazy_gate"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 4,
+          "kind": "dotted-path",
+          "line": 22,
+          "path": "posthog/settings/web.py",
+          "surface": "products.gatekeeper.backend.middleware.GateSessionMiddleware",
+          "targets": [
+            "products.gatekeeper.backend.middleware.GateSessionMiddleware"
+          ]
+        },
+        {
+          "column": 47,
+          "kind": "import",
+          "line": 1,
+          "path": "products/gatekeeper/backend/middleware.py",
+          "surface": "products.gatekeeper.backend.facade.lazy_gate",
+          "targets": [
+            "products.gatekeeper.backend.facade.lazy_gate"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.logic.session"
+      ],
+      "line": 22,
+      "message": "posthog.settings.web reaches products.gatekeeper.backend.logic.session.touch_session: posthog.settings.web -> products.gatekeeper.backend.middleware.GateSessionMiddleware -> products.gatekeeper.backend.logic.session.touch_session",
+      "module": "posthog.settings.web",
+      "owners": [],
+      "path": "posthog/settings/web.py",
+      "rule": "request-path",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.logic.session"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 4,
+          "kind": "dotted-path",
+          "line": 22,
+          "path": "posthog/settings/web.py",
+          "surface": "products.gatekeeper.backend.middleware.GateSessionMiddleware",
+          "targets": [
+            "products.gatekeeper.backend.middleware.GateSessionMiddleware"
+          ]
+        },
+        {
+          "column": 54,
+          "kind": "import",
+          "line": 2,
+          "path": "products/gatekeeper/backend/middleware.py",
+          "surface": "products.gatekeeper.backend.logic.session.touch_session",
+          "targets": [
+            "products.gatekeeper.backend.logic.session.touch_session"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.middleware"
+      ],
+      "line": 22,
+      "message": "posthog.settings.web reaches products.gatekeeper.backend.middleware.GateSessionMiddleware: posthog.settings.web -> products.gatekeeper.backend.middleware.GateSessionMiddleware",
+      "module": "posthog.settings.web",
+      "owners": [],
+      "path": "posthog/settings/web.py",
+      "rule": "request-path",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.middleware"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 4,
+          "kind": "dotted-path",
+          "line": 22,
+          "path": "posthog/settings/web.py",
+          "surface": "products.gatekeeper.backend.middleware.GateSessionMiddleware",
+          "targets": [
+            "products.gatekeeper.backend.middleware.GateSessionMiddleware"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.session_gate"
+      ],
+      "line": 32,
+      "message": "posthog.settings.web reaches products.gatekeeper.backend.session_gate.SessionGateBackend: posthog.settings.web -> products.gatekeeper.backend.session_gate.SessionGateBackend",
+      "module": "posthog.settings.web",
+      "owners": [],
+      "path": "posthog/settings/web.py",
+      "rule": "request-path",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.session_gate"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 18,
+          "kind": "dotted-path",
+          "line": 32,
+          "path": "posthog/settings/web.py",
+          "surface": "products.gatekeeper.backend.session_gate.SessionGateBackend",
+          "targets": [
+            "products.gatekeeper.backend.session_gate.SessionGateBackend"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.token_check"
+      ],
+      "line": 38,
+      "message": "posthog.settings.web reaches products.gatekeeper.backend.token_check.TokenCheck: posthog.settings.web -> products.gatekeeper.backend.token_check.TokenCheck",
+      "module": "posthog.settings.web",
+      "owners": [],
+      "path": "posthog/settings/web.py",
+      "rule": "request-path",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.token_check"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 12,
+          "kind": "dotted-path",
+          "line": 38,
+          "path": "posthog/settings/web.py",
+          "surface": "products.gatekeeper.backend.token_check.TokenCheck",
+          "targets": [
+            "products.gatekeeper.backend.token_check.TokenCheck"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.validator"
+      ],
+      "line": 44,
+      "message": "posthog.settings.web reaches products.gatekeeper.backend.validator.GateValidator: posthog.settings.web -> products.gatekeeper.backend.validator.GateValidator",
+      "module": "posthog.settings.web",
+      "owners": [],
+      "path": "posthog/settings/web.py",
+      "rule": "request-path",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.validator"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 45,
+          "kind": "dotted-path",
+          "line": 44,
+          "path": "posthog/settings/web.py",
+          "surface": "products.gatekeeper.backend.validator.GateValidator",
+          "targets": [
+            "products.gatekeeper.backend.validator.GateValidator"
+          ]
+        }
+      ]
+    }
+  ],
+  "format": 1,
+  "headline": "hoglint: no new problems.",
+  "levels": {
+    "isolated": {
+      "fail": 12,
+      "pass": 2
+    }
+  },
+  "lines": null,
+  "notes": [],
+  "problems": [],
+  "rules": {
+    "config:stale-name": {
+      "advisory": false,
+      "explain": null,
+      "ways": [],
+      "why": ""
+    },
+    "config:undeclared-registry": {
+      "advisory": false,
+      "explain": null,
+      "ways": [],
+      "why": ""
+    },
+    "core-internals": {
+      "advisory": false,
+      "explain": "hoglint explain core-internals",
+      "ways": [
+        {
+          "safety": "care",
+          "text": "Add a function to the product's facade in this change that does what this code needs, in contract types, and call it. For a query or a write on a model, exporting the model is no fix."
+        },
+        {
+          "safety": "person",
+          "text": "If the facade must export a new name and the change cannot add it, stop and tell the person."
+        },
+        {
+          "safety": "care",
+          "text": "For a patch target in a test: patch the name in the module of your own package that looks it up, or test through the product's facade instead of patching its internals."
+        }
+      ],
+      "why": "Core code that uses a product's internals depends on code the owners of the product can change at any time. A core module that re-exports the object hides the coupling but does not remove it."
+    },
+    "dynamic-imports": {
+      "advisory": false,
+      "explain": "hoglint explain dynamic-imports",
+      "ways": [
+        {
+          "safety": "safe",
+          "text": "If the set of modules is fixed, import each module by its name."
+        },
+        {
+          "safety": "person",
+          "text": "If core loads modules by a pattern, stop and tell the person. A registry loader in the root config declares the pattern."
+        }
+      ],
+      "why": "Rules that read the import graph cannot judge a computed import. hoglint does not follow this channel."
+    },
+    "facade-logic": {
+      "advisory": false,
+      "explain": "hoglint explain facade-logic",
+      "ways": [
+        {
+          "safety": "care",
+          "text": "Move the body into the internals of the product, for example backend/logic/. Re-export the name in the capability module."
+        },
+        {
+          "safety": "person",
+          "text": "If the function must stay in the facade, stop and tell the person."
+        }
+      ],
+      "why": "Core runs the code of a capability module. The code must live in the internals of the product, where core runs it, not in the facade."
+    },
+    "get-model": {
+      "advisory": false,
+      "explain": "hoglint explain get-model",
+      "ways": [
+        {
+          "safety": "care",
+          "text": "Use a facade function of the product that owns the model."
+        },
+        {
+          "safety": "person",
+          "text": "If the code must load the model by its label, stop and tell the person."
+        }
+      ],
+      "why": "A model label in a string hides a dependency on the model of another product. The rule counts each one, so a new one shows in review."
+    },
+    "has-facade": {
+      "advisory": true,
+      "explain": "hoglint explain has-facade",
+      "ways": [
+        {
+          "safety": "care",
+          "text": "Add backend/facade/contracts.py and backend/facade/api.py to the product."
+        }
+      ],
+      "why": "The Isolated level needs a facade: a contracts module and an api module that defines a function."
+    },
+    "health-checks-no-dags": {
+      "advisory": true,
+      "explain": "hoglint explain health-checks-no-dags",
+      "ways": [
+        {
+          "safety": "care",
+          "text": "Remove the import, or move it into the function that needs it."
+        }
+      ],
+      "why": "Health checks run in processes without Dagster. An import of posthog.dags fails there."
+    },
+    "installs": {
+      "advisory": false,
+      "explain": "hoglint explain installs",
+      "ways": [
+        {
+          "safety": "safe",
+          "text": "Call the hook through its module-level name: import the function and call it."
+        }
+      ],
+      "why": "A callback that crosses a package must go through a hook that hoglint can find. Then wiring-watched can check that the module of the callback is watched."
+    },
+    "leaves-stay-leaves": {
+      "advisory": false,
+      "explain": "hoglint explain leaves-stay-leaves",
+      "ways": [
+        {
+          "safety": "care",
+          "text": "Remove the import. Pass the value in as an argument, or move the code that needs the app out of the leaf package."
+        }
+      ],
+      "why": "A leaf package (packages/*) ships alone. It must install and import without the app."
+    },
+    "migration-database": {
+      "advisory": false,
+      "explain": "hoglint explain migration-database",
+      "ways": [
+        {
+          "safety": "care",
+          "text": "Remove the dependency, or move the migration to the app whose database it uses."
+        },
+        {
+          "safety": "person",
+          "text": "If the dependency is correct, stop and tell the person. The Django migration test decides."
+        }
+      ],
+      "why": "A migration must depend only on migrations that run on the same databases. Otherwise the setup of a database fails."
+    },
+    "no-new-package-cycles": {
+      "advisory": false,
+      "explain": "hoglint explain no-new-package-cycles",
+      "ways": [
+        {
+          "safety": "care",
+          "text": "Remove the new dependency. Use a hook that the other product exports, or move the shared code to the product that owns it."
+        },
+        {
+          "safety": "person",
+          "text": "If the dependency is correct, stop and tell the person."
+        }
+      ],
+      "why": "Products must not form a cycle. A cycle makes the products one unit for tests and for change."
+    },
+    "orm-independent": {
+      "advisory": false,
+      "explain": "hoglint explain orm-independent",
+      "ways": [
+        {
+          "safety": "care",
+          "text": "Pass the values that the function needs, such as an id or a few fields, not the model."
+        }
+      ],
+      "why": "Framework-level core packages use Django but not its models. Then they work for any app."
+    },
+    "product-code-at-home": {
+      "advisory": false,
+      "explain": "hoglint explain product-code-at-home",
+      "ways": [
+        {
+          "safety": "care",
+          "text": "Move the file to products/<product>/backend/. Update its imports."
+        },
+        {
+          "safety": "person",
+          "text": "If the file is core code, stop and tell the person. The preset sets which files belong to a product."
+        }
+      ],
+      "why": "Product code lives under products/<product>/. Then the product owns its files and its tests."
+    },
+    "public-surface": {
+      "advisory": false,
+      "explain": "hoglint explain public-surface",
+      "ways": [
+        {
+          "safety": "safe",
+          "text": "If the facade of the product exports the same object, import it from the facade."
+        },
+        {
+          "safety": "care",
+          "text": "If the code belongs to the product, move it into the product."
+        },
+        {
+          "safety": "person",
+          "text": "If the facade must export a new name, stop and tell the person. The owners of the product decide what its facade exports."
+        },
+        {
+          "safety": "care",
+          "text": "For a patch target in a test: patch the name in the module of your own package that looks it up, or test through the product's facade instead of patching its internals."
+        }
+      ],
+      "why": "Code outside a product must use the product only through its facade. A name from inside the product makes a coupling that the owners of the product cannot see."
+    },
+    "reached-watched": {
+      "advisory": true,
+      "explain": "hoglint explain reached-watched",
+      "ways": [
+        {
+          "safety": "safe",
+          "text": "Add the file to the inputs of backend:contract-check in the turbo.json of the product. This can only run more tests, never fewer."
+        },
+        {
+          "safety": "care",
+          "text": "Make the outside code use the facade. Then the file needs no watch."
+        }
+      ],
+      "why": "Code outside the product reaches this file past the facade. When the file changes, the tests of that code must run."
+    },
+    "receiver-direction": {
+      "advisory": false,
+      "explain": "hoglint explain receiver-direction",
+      "ways": [
+        {
+          "safety": "care",
+          "text": "Register a callback through a hook that the other product exports."
+        },
+        {
+          "safety": "person",
+          "text": "If the other product has no hook, stop and tell the person. Its owners decide whether to add one."
+        }
+      ],
+      "why": "A product must not listen to the signals of another product. The sender cannot see its listeners, so a change there can break this product with no failed test."
+    },
+    "request-path": {
+      "advisory": true,
+      "explain": "hoglint explain request-path",
+      "ways": [
+        {
+          "safety": "safe",
+          "text": "No action is needed here. If wiring-watched reports the file, add the file to the contract-check inputs."
+        }
+      ],
+      "why": "A product file that the request pipeline of core imports is a watched file, and wiring-watched checks it. This rule makes a list and never blocks."
+    },
+    "wiring-watched": {
+      "advisory": false,
+      "explain": "hoglint explain wiring-watched",
+      "ways": [
+        {
+          "safety": "safe",
+          "text": "Add the file to the inputs of backend:contract-check in the turbo.json of the product. This can only run more tests, never fewer."
+        }
+      ],
+      "why": "Core or another package runs this file without an import that turbo can see. When the file changes, the full test suite must run."
+    }
+  },
+  "unknowns": [
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "django.db.transaction.atomik",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "django.db.transaction.atomik is named by [discovery] reference_names but no symbol has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "posthog.models.scoping_compat.unscoped",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "posthog.models.scoping_compat.unscoped is named by [discovery] reference_names but is a re-export of posthog.models.scoping.unscoped, which its uses resolve to",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "posthog/api/rest_router.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "posthog/api/rest_router.py is named by [[assign]] posthog/api/__init__.py, posthog/api/rest_router.py, posthog/urls.py, posthog/ee_urls.py, posthog/product_urls.py, posthog/products.py, posthog/apps.py, posthog/settings/**  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "posthog/api/view_base.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "posthog/api/view_base.py is named by [[assign]] posthog/api/view_base.py  (hoglint.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "posthog/cache_utils.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "posthog/cache_utils.py is named by [[assign]] common/**, posthog/db_backends/**, posthog/redis.py, posthog/cache_utils.py  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "posthog/ee_urls.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "posthog/ee_urls.py is named by [[assign]] posthog/api/__init__.py, posthog/api/rest_router.py, posthog/urls.py, posthog/ee_urls.py, posthog/product_urls.py, posthog/products.py, posthog/apps.py, posthog/settings/**  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "posthog/management/commands/execute_temporal_workflow.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "posthog/management/commands/execute_temporal_workflow.py is named by [[assign]] posthog/management/commands/start_temporal_worker.py, posthog/management/commands/execute_temporal_workflow.py, posthog/management/commands/start_temporal_workflow.py, posthog/temporal/schedule.py, posthog/temporal/common/worker.py, posthog/temporal/ai/__init__.py, posthog/temporal/health_checks/registry.py, posthog/hogql_queries/query_runner.py, posthog/tasks/scheduled.py, posthog/apps.py, ee/hogai/core/agent_modes/presets/**  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "posthog/management/commands/reset_test_clickhouse_db.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "posthog/management/commands/reset_test_clickhouse_db.py is named by [[assign]] products/*/backend/facade/testing.py, products/warehouse_sources/backend/facade/_access_control_base.py, products/warehouse_sources/sources/sdk/testing.py, posthog/management/commands/setup_test_environment.py, posthog/management/commands/reset_test_clickhouse_db.py, products/signals/eval/**, posthog/hogql/scripts/**, products/aeo/backend/management/commands/seed_aeo_prompts.py, products/customer_analytics/backend/management/commands/seed_customer_analytics_accounts.py, products/engineering_analytics/backend/management/commands/seed_engineering_analytics.py, products/knowledge_writer/backend/management/commands/knowledge_writer_pr_smoke.py, products/mcp_analytics/backend/management/commands/seed_mcp_sessions.py, products/signals/backend/management/commands/seed_inbox_data.py, products/signals/backend/management/commands/seed_refund_test_data.py, products/tasks/backend/management/commands/bake_dev_stack_image.py, products/tasks/backend/management/commands/demo_mts_example.py, products/visual_review/backend/management/commands/seed_dummy_runs.py, products/visual_review/backend/management/commands/seed_snapshot_history.py, products/web_analytics/backend/management/commands/generate_aeo_content.py  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "posthog/management/commands/setup_test_environment.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "posthog/management/commands/setup_test_environment.py is named by [[assign]] products/*/backend/facade/testing.py, products/warehouse_sources/backend/facade/_access_control_base.py, products/warehouse_sources/sources/sdk/testing.py, posthog/management/commands/setup_test_environment.py, posthog/management/commands/reset_test_clickhouse_db.py, products/signals/eval/**, posthog/hogql/scripts/**, products/aeo/backend/management/commands/seed_aeo_prompts.py, products/customer_analytics/backend/management/commands/seed_customer_analytics_accounts.py, products/engineering_analytics/backend/management/commands/seed_engineering_analytics.py, products/knowledge_writer/backend/management/commands/knowledge_writer_pr_smoke.py, products/mcp_analytics/backend/management/commands/seed_mcp_sessions.py, products/signals/backend/management/commands/seed_inbox_data.py, products/signals/backend/management/commands/seed_refund_test_data.py, products/tasks/backend/management/commands/bake_dev_stack_image.py, products/tasks/backend/management/commands/demo_mts_example.py, products/visual_review/backend/management/commands/seed_dummy_runs.py, products/visual_review/backend/management/commands/seed_snapshot_history.py, products/web_analytics/backend/management/commands/generate_aeo_content.py  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "posthog/management/commands/start_temporal_workflow.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "posthog/management/commands/start_temporal_workflow.py is named by [[assign]] posthog/management/commands/start_temporal_worker.py, posthog/management/commands/execute_temporal_workflow.py, posthog/management/commands/start_temporal_workflow.py, posthog/temporal/schedule.py, posthog/temporal/common/worker.py, posthog/temporal/ai/__init__.py, posthog/temporal/health_checks/registry.py, posthog/hogql_queries/query_runner.py, posthog/tasks/scheduled.py, posthog/apps.py, ee/hogai/core/agent_modes/presets/**  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "posthog/product_urls.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "posthog/product_urls.py is named by [[assign]] posthog/api/__init__.py, posthog/api/rest_router.py, posthog/urls.py, posthog/ee_urls.py, posthog/product_urls.py, posthog/products.py, posthog/apps.py, posthog/settings/**  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "posthog/temporal/ai/__init__.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "posthog/temporal/ai/__init__.py is named by [[assign]] posthog/management/commands/start_temporal_worker.py, posthog/management/commands/execute_temporal_workflow.py, posthog/management/commands/start_temporal_workflow.py, posthog/temporal/schedule.py, posthog/temporal/common/worker.py, posthog/temporal/ai/__init__.py, posthog/temporal/health_checks/registry.py, posthog/hogql_queries/query_runner.py, posthog/tasks/scheduled.py, posthog/apps.py, ee/hogai/core/agent_modes/presets/**  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "posthog/temporal/codec_server.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "posthog/temporal/codec_server.py is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "posthog/temporal/conftest.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "posthog/temporal/conftest.py is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "posthog/temporal/oauth.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "posthog/temporal/oauth.py is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "posthog/temporal/schedule.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "posthog/temporal/schedule.py is named by [[assign]] posthog/management/commands/start_temporal_worker.py, posthog/management/commands/execute_temporal_workflow.py, posthog/management/commands/start_temporal_workflow.py, posthog/temporal/schedule.py, posthog/temporal/common/worker.py, posthog/temporal/ai/__init__.py, posthog/temporal/health_checks/registry.py, posthog/hogql_queries/query_runner.py, posthog/tasks/scheduled.py, posthog/apps.py, ee/hogai/core/agent_modes/presets/**  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "posthog/temporal/schedule.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "posthog/temporal/schedule.py is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "posthog/temporal/tests/__init__.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "posthog/temporal/tests/__init__.py is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "posthog/temporal/tests/conftest.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "posthog/temporal/tests/conftest.py is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "posthog/temporal/tests/test_asyncify.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "posthog/temporal/tests/test_asyncify.py is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "posthog/temporal/tests/test_clickhouse.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "posthog/temporal/tests/test_clickhouse.py is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "posthog/temporal/tests/test_codec_server.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "posthog/temporal/tests/test_codec_server.py is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "posthog/temporal/tests/test_encryption_codec.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "posthog/temporal/tests/test_encryption_codec.py is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "posthog/temporal/tests/test_oauth.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "posthog/temporal/tests/test_oauth.py is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "posthog/temporal/tests/test_schedule.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "posthog/temporal/tests/test_schedule.py is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "posthog/temporal/tests/test_shutdown.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "posthog/temporal/tests/test_shutdown.py is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "posthog/temporal/tests/test_slo_interceptor.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "posthog/temporal/tests/test_slo_interceptor.py is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "posthog/temporal/utils.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "posthog/temporal/utils.py is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.access_control.backend.presentation.access_control.UserAccessControlSerializerMixin",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "products.access_control.backend.presentation.access_control.UserAccessControlSerializerMixin is named by [exports.access-control-mixins]  (tools/hoglint/presets/posthog.toml) but no symbol has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.access_control.backend.presentation.access_control_organization_members.OrganizationMemberProjectAccessViewSetMixin",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "products.access_control.backend.presentation.access_control_organization_members.OrganizationMemberProjectAccessViewSetMixin is named by [exports.access-control-mixins]  (tools/hoglint/presets/posthog.toml) but no symbol has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.access_control.backend.presentation.access_control_settings.AccessControlSettingsViewSetMixin",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "products.access_control.backend.presentation.access_control_settings.AccessControlSettingsViewSetMixin is named by [exports.access-control-mixins]  (tools/hoglint/presets/posthog.toml) but no symbol has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.access_control.backend.presentation.role.RestrictedMemberVisibilityMixin",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "products.access_control.backend.presentation.role.RestrictedMemberVisibilityMixin is named by [exports.access-control-mixins]  (tools/hoglint/presets/posthog.toml) but no symbol has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products/aeo/backend/management/commands/seed_aeo_prompts.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "products/aeo/backend/management/commands/seed_aeo_prompts.py is named by [[assign]] products/*/backend/facade/testing.py, products/warehouse_sources/backend/facade/_access_control_base.py, products/warehouse_sources/sources/sdk/testing.py, posthog/management/commands/setup_test_environment.py, posthog/management/commands/reset_test_clickhouse_db.py, products/signals/eval/**, posthog/hogql/scripts/**, products/aeo/backend/management/commands/seed_aeo_prompts.py, products/customer_analytics/backend/management/commands/seed_customer_analytics_accounts.py, products/engineering_analytics/backend/management/commands/seed_engineering_analytics.py, products/knowledge_writer/backend/management/commands/knowledge_writer_pr_smoke.py, products/mcp_analytics/backend/management/commands/seed_mcp_sessions.py, products/signals/backend/management/commands/seed_inbox_data.py, products/signals/backend/management/commands/seed_refund_test_data.py, products/tasks/backend/management/commands/bake_dev_stack_image.py, products/tasks/backend/management/commands/demo_mts_example.py, products/visual_review/backend/management/commands/seed_dummy_runs.py, products/visual_review/backend/management/commands/seed_snapshot_history.py, products/web_analytics/backend/management/commands/generate_aeo_content.py  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products/customer_analytics/backend/management/commands/seed_customer_analytics_accounts.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "products/customer_analytics/backend/management/commands/seed_customer_analytics_accounts.py is named by [[assign]] products/*/backend/facade/testing.py, products/warehouse_sources/backend/facade/_access_control_base.py, products/warehouse_sources/sources/sdk/testing.py, posthog/management/commands/setup_test_environment.py, posthog/management/commands/reset_test_clickhouse_db.py, products/signals/eval/**, posthog/hogql/scripts/**, products/aeo/backend/management/commands/seed_aeo_prompts.py, products/customer_analytics/backend/management/commands/seed_customer_analytics_accounts.py, products/engineering_analytics/backend/management/commands/seed_engineering_analytics.py, products/knowledge_writer/backend/management/commands/knowledge_writer_pr_smoke.py, products/mcp_analytics/backend/management/commands/seed_mcp_sessions.py, products/signals/backend/management/commands/seed_inbox_data.py, products/signals/backend/management/commands/seed_refund_test_data.py, products/tasks/backend/management/commands/bake_dev_stack_image.py, products/tasks/backend/management/commands/demo_mts_example.py, products/visual_review/backend/management/commands/seed_dummy_runs.py, products/visual_review/backend/management/commands/seed_snapshot_history.py, products/web_analytics/backend/management/commands/generate_aeo_content.py  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products/engineering_analytics/backend/management/commands/seed_engineering_analytics.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "products/engineering_analytics/backend/management/commands/seed_engineering_analytics.py is named by [[assign]] products/*/backend/facade/testing.py, products/warehouse_sources/backend/facade/_access_control_base.py, products/warehouse_sources/sources/sdk/testing.py, posthog/management/commands/setup_test_environment.py, posthog/management/commands/reset_test_clickhouse_db.py, products/signals/eval/**, posthog/hogql/scripts/**, products/aeo/backend/management/commands/seed_aeo_prompts.py, products/customer_analytics/backend/management/commands/seed_customer_analytics_accounts.py, products/engineering_analytics/backend/management/commands/seed_engineering_analytics.py, products/knowledge_writer/backend/management/commands/knowledge_writer_pr_smoke.py, products/mcp_analytics/backend/management/commands/seed_mcp_sessions.py, products/signals/backend/management/commands/seed_inbox_data.py, products/signals/backend/management/commands/seed_refund_test_data.py, products/tasks/backend/management/commands/bake_dev_stack_image.py, products/tasks/backend/management/commands/demo_mts_example.py, products/visual_review/backend/management/commands/seed_dummy_runs.py, products/visual_review/backend/management/commands/seed_snapshot_history.py, products/web_analytics/backend/management/commands/generate_aeo_content.py  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products/error_tracking/backend/embedding.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "products/error_tracking/backend/embedding.py is named by [[assign]] products/error_tracking/backend/sql.py, products/error_tracking/backend/sql/**, products/error_tracking/backend/embedding.py, products/error_tracking/backend/embedding/**, products/error_tracking/backend/indexed_embedding.py, products/error_tracking/backend/indexed_embedding/**, products/batch_exports/backend/sql.py, products/batch_exports/backend/sql/**, products/warehouse_sources/backend/models/**, products/warehouse_sources/backend/temporal/data_imports/sources/common/**, products/warehouse_sources/backend/temporal/data_imports/sources/generated_configs/postgres.py, products/warehouse_sources/backend/temporal/data_imports/sources/google_search_console/**, products/warehouse_sources/backend/temporal/data_imports/sources/mysql/**, products/warehouse_sources/backend/temporal/data_imports/sources/postgres/**, products/warehouse_sources/backend/temporal/data_imports/sources/redshift/**, products/warehouse_sources/backend/temporal/data_imports/sources/salesforce/**, products/warehouse_sources/backend/temporal/data_imports/sources/snowflake/**, products/warehouse_sources/backend/temporal/data_imports/sources/stripe/**  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products/error_tracking/backend/indexed_embedding.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "products/error_tracking/backend/indexed_embedding.py is named by [[assign]] products/error_tracking/backend/sql.py, products/error_tracking/backend/sql/**, products/error_tracking/backend/embedding.py, products/error_tracking/backend/embedding/**, products/error_tracking/backend/indexed_embedding.py, products/error_tracking/backend/indexed_embedding/**, products/batch_exports/backend/sql.py, products/batch_exports/backend/sql/**, products/warehouse_sources/backend/models/**, products/warehouse_sources/backend/temporal/data_imports/sources/common/**, products/warehouse_sources/backend/temporal/data_imports/sources/generated_configs/postgres.py, products/warehouse_sources/backend/temporal/data_imports/sources/google_search_console/**, products/warehouse_sources/backend/temporal/data_imports/sources/mysql/**, products/warehouse_sources/backend/temporal/data_imports/sources/postgres/**, products/warehouse_sources/backend/temporal/data_imports/sources/redshift/**, products/warehouse_sources/backend/temporal/data_imports/sources/salesforce/**, products/warehouse_sources/backend/temporal/data_imports/sources/snowflake/**, products/warehouse_sources/backend/temporal/data_imports/sources/stripe/**  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products/error_tracking/backend/sql.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "products/error_tracking/backend/sql.py is named by [[assign]] products/error_tracking/backend/sql.py, products/error_tracking/backend/sql/**, products/error_tracking/backend/embedding.py, products/error_tracking/backend/embedding/**, products/error_tracking/backend/indexed_embedding.py, products/error_tracking/backend/indexed_embedding/**, products/batch_exports/backend/sql.py, products/batch_exports/backend/sql/**, products/warehouse_sources/backend/models/**, products/warehouse_sources/backend/temporal/data_imports/sources/common/**, products/warehouse_sources/backend/temporal/data_imports/sources/generated_configs/postgres.py, products/warehouse_sources/backend/temporal/data_imports/sources/google_search_console/**, products/warehouse_sources/backend/temporal/data_imports/sources/mysql/**, products/warehouse_sources/backend/temporal/data_imports/sources/postgres/**, products/warehouse_sources/backend/temporal/data_imports/sources/redshift/**, products/warehouse_sources/backend/temporal/data_imports/sources/salesforce/**, products/warehouse_sources/backend/temporal/data_imports/sources/snowflake/**, products/warehouse_sources/backend/temporal/data_imports/sources/stripe/**  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products/knowledge_writer/backend/management/commands/knowledge_writer_pr_smoke.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "products/knowledge_writer/backend/management/commands/knowledge_writer_pr_smoke.py is named by [[assign]] products/*/backend/facade/testing.py, products/warehouse_sources/backend/facade/_access_control_base.py, products/warehouse_sources/sources/sdk/testing.py, posthog/management/commands/setup_test_environment.py, posthog/management/commands/reset_test_clickhouse_db.py, products/signals/eval/**, posthog/hogql/scripts/**, products/aeo/backend/management/commands/seed_aeo_prompts.py, products/customer_analytics/backend/management/commands/seed_customer_analytics_accounts.py, products/engineering_analytics/backend/management/commands/seed_engineering_analytics.py, products/knowledge_writer/backend/management/commands/knowledge_writer_pr_smoke.py, products/mcp_analytics/backend/management/commands/seed_mcp_sessions.py, products/signals/backend/management/commands/seed_inbox_data.py, products/signals/backend/management/commands/seed_refund_test_data.py, products/tasks/backend/management/commands/bake_dev_stack_image.py, products/tasks/backend/management/commands/demo_mts_example.py, products/visual_review/backend/management/commands/seed_dummy_runs.py, products/visual_review/backend/management/commands/seed_snapshot_history.py, products/web_analytics/backend/management/commands/generate_aeo_content.py  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products/mcp_analytics/backend/management/commands/seed_mcp_sessions.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "products/mcp_analytics/backend/management/commands/seed_mcp_sessions.py is named by [[assign]] products/*/backend/facade/testing.py, products/warehouse_sources/backend/facade/_access_control_base.py, products/warehouse_sources/sources/sdk/testing.py, posthog/management/commands/setup_test_environment.py, posthog/management/commands/reset_test_clickhouse_db.py, products/signals/eval/**, posthog/hogql/scripts/**, products/aeo/backend/management/commands/seed_aeo_prompts.py, products/customer_analytics/backend/management/commands/seed_customer_analytics_accounts.py, products/engineering_analytics/backend/management/commands/seed_engineering_analytics.py, products/knowledge_writer/backend/management/commands/knowledge_writer_pr_smoke.py, products/mcp_analytics/backend/management/commands/seed_mcp_sessions.py, products/signals/backend/management/commands/seed_inbox_data.py, products/signals/backend/management/commands/seed_refund_test_data.py, products/tasks/backend/management/commands/bake_dev_stack_image.py, products/tasks/backend/management/commands/demo_mts_example.py, products/visual_review/backend/management/commands/seed_dummy_runs.py, products/visual_review/backend/management/commands/seed_snapshot_history.py, products/web_analytics/backend/management/commands/generate_aeo_content.py  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products/signals/backend/management/commands/seed_inbox_data.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "products/signals/backend/management/commands/seed_inbox_data.py is named by [[assign]] products/*/backend/facade/testing.py, products/warehouse_sources/backend/facade/_access_control_base.py, products/warehouse_sources/sources/sdk/testing.py, posthog/management/commands/setup_test_environment.py, posthog/management/commands/reset_test_clickhouse_db.py, products/signals/eval/**, posthog/hogql/scripts/**, products/aeo/backend/management/commands/seed_aeo_prompts.py, products/customer_analytics/backend/management/commands/seed_customer_analytics_accounts.py, products/engineering_analytics/backend/management/commands/seed_engineering_analytics.py, products/knowledge_writer/backend/management/commands/knowledge_writer_pr_smoke.py, products/mcp_analytics/backend/management/commands/seed_mcp_sessions.py, products/signals/backend/management/commands/seed_inbox_data.py, products/signals/backend/management/commands/seed_refund_test_data.py, products/tasks/backend/management/commands/bake_dev_stack_image.py, products/tasks/backend/management/commands/demo_mts_example.py, products/visual_review/backend/management/commands/seed_dummy_runs.py, products/visual_review/backend/management/commands/seed_snapshot_history.py, products/web_analytics/backend/management/commands/generate_aeo_content.py  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products/signals/backend/management/commands/seed_refund_test_data.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "products/signals/backend/management/commands/seed_refund_test_data.py is named by [[assign]] products/*/backend/facade/testing.py, products/warehouse_sources/backend/facade/_access_control_base.py, products/warehouse_sources/sources/sdk/testing.py, posthog/management/commands/setup_test_environment.py, posthog/management/commands/reset_test_clickhouse_db.py, products/signals/eval/**, posthog/hogql/scripts/**, products/aeo/backend/management/commands/seed_aeo_prompts.py, products/customer_analytics/backend/management/commands/seed_customer_analytics_accounts.py, products/engineering_analytics/backend/management/commands/seed_engineering_analytics.py, products/knowledge_writer/backend/management/commands/knowledge_writer_pr_smoke.py, products/mcp_analytics/backend/management/commands/seed_mcp_sessions.py, products/signals/backend/management/commands/seed_inbox_data.py, products/signals/backend/management/commands/seed_refund_test_data.py, products/tasks/backend/management/commands/bake_dev_stack_image.py, products/tasks/backend/management/commands/demo_mts_example.py, products/visual_review/backend/management/commands/seed_dummy_runs.py, products/visual_review/backend/management/commands/seed_snapshot_history.py, products/web_analytics/backend/management/commands/generate_aeo_content.py  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products/tasks/backend/management/commands/bake_dev_stack_image.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "products/tasks/backend/management/commands/bake_dev_stack_image.py is named by [[assign]] products/*/backend/facade/testing.py, products/warehouse_sources/backend/facade/_access_control_base.py, products/warehouse_sources/sources/sdk/testing.py, posthog/management/commands/setup_test_environment.py, posthog/management/commands/reset_test_clickhouse_db.py, products/signals/eval/**, posthog/hogql/scripts/**, products/aeo/backend/management/commands/seed_aeo_prompts.py, products/customer_analytics/backend/management/commands/seed_customer_analytics_accounts.py, products/engineering_analytics/backend/management/commands/seed_engineering_analytics.py, products/knowledge_writer/backend/management/commands/knowledge_writer_pr_smoke.py, products/mcp_analytics/backend/management/commands/seed_mcp_sessions.py, products/signals/backend/management/commands/seed_inbox_data.py, products/signals/backend/management/commands/seed_refund_test_data.py, products/tasks/backend/management/commands/bake_dev_stack_image.py, products/tasks/backend/management/commands/demo_mts_example.py, products/visual_review/backend/management/commands/seed_dummy_runs.py, products/visual_review/backend/management/commands/seed_snapshot_history.py, products/web_analytics/backend/management/commands/generate_aeo_content.py  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products/tasks/backend/management/commands/demo_mts_example.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "products/tasks/backend/management/commands/demo_mts_example.py is named by [[assign]] products/*/backend/facade/testing.py, products/warehouse_sources/backend/facade/_access_control_base.py, products/warehouse_sources/sources/sdk/testing.py, posthog/management/commands/setup_test_environment.py, posthog/management/commands/reset_test_clickhouse_db.py, products/signals/eval/**, posthog/hogql/scripts/**, products/aeo/backend/management/commands/seed_aeo_prompts.py, products/customer_analytics/backend/management/commands/seed_customer_analytics_accounts.py, products/engineering_analytics/backend/management/commands/seed_engineering_analytics.py, products/knowledge_writer/backend/management/commands/knowledge_writer_pr_smoke.py, products/mcp_analytics/backend/management/commands/seed_mcp_sessions.py, products/signals/backend/management/commands/seed_inbox_data.py, products/signals/backend/management/commands/seed_refund_test_data.py, products/tasks/backend/management/commands/bake_dev_stack_image.py, products/tasks/backend/management/commands/demo_mts_example.py, products/visual_review/backend/management/commands/seed_dummy_runs.py, products/visual_review/backend/management/commands/seed_snapshot_history.py, products/web_analytics/backend/management/commands/generate_aeo_content.py  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products/visual_review/backend/management/commands/seed_snapshot_history.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "products/visual_review/backend/management/commands/seed_snapshot_history.py is named by [[assign]] products/*/backend/facade/testing.py, products/warehouse_sources/backend/facade/_access_control_base.py, products/warehouse_sources/sources/sdk/testing.py, posthog/management/commands/setup_test_environment.py, posthog/management/commands/reset_test_clickhouse_db.py, products/signals/eval/**, posthog/hogql/scripts/**, products/aeo/backend/management/commands/seed_aeo_prompts.py, products/customer_analytics/backend/management/commands/seed_customer_analytics_accounts.py, products/engineering_analytics/backend/management/commands/seed_engineering_analytics.py, products/knowledge_writer/backend/management/commands/knowledge_writer_pr_smoke.py, products/mcp_analytics/backend/management/commands/seed_mcp_sessions.py, products/signals/backend/management/commands/seed_inbox_data.py, products/signals/backend/management/commands/seed_refund_test_data.py, products/tasks/backend/management/commands/bake_dev_stack_image.py, products/tasks/backend/management/commands/demo_mts_example.py, products/visual_review/backend/management/commands/seed_dummy_runs.py, products/visual_review/backend/management/commands/seed_snapshot_history.py, products/web_analytics/backend/management/commands/generate_aeo_content.py  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products/warehouse_sources/backend/facade/_access_control_base.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "products/warehouse_sources/backend/facade/_access_control_base.py is named by [[assign]] products/*/backend/facade/testing.py, products/warehouse_sources/backend/facade/_access_control_base.py, products/warehouse_sources/sources/sdk/testing.py, posthog/management/commands/setup_test_environment.py, posthog/management/commands/reset_test_clickhouse_db.py, products/signals/eval/**, posthog/hogql/scripts/**, products/aeo/backend/management/commands/seed_aeo_prompts.py, products/customer_analytics/backend/management/commands/seed_customer_analytics_accounts.py, products/engineering_analytics/backend/management/commands/seed_engineering_analytics.py, products/knowledge_writer/backend/management/commands/knowledge_writer_pr_smoke.py, products/mcp_analytics/backend/management/commands/seed_mcp_sessions.py, products/signals/backend/management/commands/seed_inbox_data.py, products/signals/backend/management/commands/seed_refund_test_data.py, products/tasks/backend/management/commands/bake_dev_stack_image.py, products/tasks/backend/management/commands/demo_mts_example.py, products/visual_review/backend/management/commands/seed_dummy_runs.py, products/visual_review/backend/management/commands/seed_snapshot_history.py, products/web_analytics/backend/management/commands/generate_aeo_content.py  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products/warehouse_sources/backend/temporal/data_imports/sources/generated_configs/postgres.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "products/warehouse_sources/backend/temporal/data_imports/sources/generated_configs/postgres.py is named by [[assign]] products/error_tracking/backend/sql.py, products/error_tracking/backend/sql/**, products/error_tracking/backend/embedding.py, products/error_tracking/backend/embedding/**, products/error_tracking/backend/indexed_embedding.py, products/error_tracking/backend/indexed_embedding/**, products/batch_exports/backend/sql.py, products/batch_exports/backend/sql/**, products/warehouse_sources/backend/models/**, products/warehouse_sources/backend/temporal/data_imports/sources/common/**, products/warehouse_sources/backend/temporal/data_imports/sources/generated_configs/postgres.py, products/warehouse_sources/backend/temporal/data_imports/sources/google_search_console/**, products/warehouse_sources/backend/temporal/data_imports/sources/mysql/**, products/warehouse_sources/backend/temporal/data_imports/sources/postgres/**, products/warehouse_sources/backend/temporal/data_imports/sources/redshift/**, products/warehouse_sources/backend/temporal/data_imports/sources/salesforce/**, products/warehouse_sources/backend/temporal/data_imports/sources/snowflake/**, products/warehouse_sources/backend/temporal/data_imports/sources/stripe/**  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products/web_analytics/backend/management/commands/generate_aeo_content.py",
+      "kind": "stale-name",
+      "line": null,
+      "path": null,
+      "reason": "products/web_analytics/backend/management/commands/generate_aeo_content.py is named by [[assign]] products/*/backend/facade/testing.py, products/warehouse_sources/backend/facade/_access_control_base.py, products/warehouse_sources/sources/sdk/testing.py, posthog/management/commands/setup_test_environment.py, posthog/management/commands/reset_test_clickhouse_db.py, products/signals/eval/**, posthog/hogql/scripts/**, products/aeo/backend/management/commands/seed_aeo_prompts.py, products/customer_analytics/backend/management/commands/seed_customer_analytics_accounts.py, products/engineering_analytics/backend/management/commands/seed_engineering_analytics.py, products/knowledge_writer/backend/management/commands/knowledge_writer_pr_smoke.py, products/mcp_analytics/backend/management/commands/seed_mcp_sessions.py, products/signals/backend/management/commands/seed_inbox_data.py, products/signals/backend/management/commands/seed_refund_test_data.py, products/tasks/backend/management/commands/bake_dev_stack_image.py, products/tasks/backend/management/commands/demo_mts_example.py, products/visual_review/backend/management/commands/seed_dummy_runs.py, products/visual_review/backend/management/commands/seed_snapshot_history.py, products/web_analytics/backend/management/commands/generate_aeo_content.py  (tools/hoglint/presets/posthog.toml) but no file has it",
+      "rule": "config:stale-name",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "posthog/activity_log.py|posthog.products.load_product_modules|activity_log_config",
+      "kind": "undeclared-registry",
+      "line": null,
+      "path": null,
+      "reason": "posthog/activity_log.py:6 calls posthog.products.load_product_modules('activity_log_config'), and no [registries.<name>] entry of that loader declares its module: the modules it loads are unknown until a [registries.<name>] entry names them",
+      "rule": "config:undeclared-registry",
+      "staged": null,
+      "subjects": []
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "sandbox.shapes|import|products.inventory.backend.models.StockItem",
+      "kind": "unknown-label",
+      "line": 3,
+      "path": "sandbox/shapes.py",
+      "reason": "selection reads unknown src.tier, src.package",
+      "rule": "core-internals",
+      "staged": null,
+      "subjects": [
+        "sandbox.shapes",
+        "products.inventory.backend.models"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "scripts.new_tool|import|products.legacy.backend.logic.widgets.widget_total",
+      "kind": "unknown-label",
+      "line": 1,
+      "path": "scripts/new_tool.py",
+      "reason": "selection reads unknown src.tier, src.package",
+      "rule": "core-internals",
+      "staged": null,
+      "subjects": [
+        "scripts.new_tool",
+        "products.legacy.backend.logic.widgets"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "scripts.shapes|import|products.inventory.backend.models.StockItem",
+      "kind": "unknown-label",
+      "line": 3,
+      "path": "scripts/shapes.py",
+      "reason": "selection reads unknown src.tier, src.package",
+      "rule": "core-internals",
+      "staged": null,
+      "subjects": [
+        "scripts.shapes",
+        "products.inventory.backend.models"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.legacy.backend.health_checks|dynamic-import|",
+      "kind": "not-modelled",
+      "line": 11,
+      "path": "products/legacy/backend/health_checks.py",
+      "reason": "dynamic-import '' did not resolve",
+      "rule": "dynamic-imports",
+      "staged": null,
+      "subjects": [
+        "products.legacy.backend.health_checks"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.legacy.backend.logic.widgets|dynamic-import|",
+      "kind": "not-modelled",
+      "line": 50,
+      "path": "products/legacy/backend/logic/widgets.py",
+      "reason": "dynamic-import '' did not resolve",
+      "rule": "dynamic-imports",
+      "staged": null,
+      "subjects": [
+        "products.legacy.backend.logic.widgets"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.legacy.backend.facade.aboveworkers|declares|products.legacy.backend.facade.aboveworkers.start_above",
+      "kind": "unknown-label",
+      "line": 6,
+      "path": "products/legacy/backend/facade/aboveworkers.py",
+      "reason": "selection reads unknown src.handout_zones",
+      "rule": "facade-logic",
+      "staged": null,
+      "subjects": [
+        "products.legacy.backend.facade.aboveworkers"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.legacy.backend.facade.lazygoneworkers|declares|products.legacy.backend.facade.lazygoneworkers.start_gone",
+      "kind": "unknown-label",
+      "line": 10,
+      "path": "products/legacy/backend/facade/lazygoneworkers.py",
+      "reason": "selection reads unknown src.handout_zones",
+      "rule": "facade-logic",
+      "staged": null,
+      "subjects": [
+        "products.legacy.backend.facade.lazygoneworkers"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.legacy.backend.logic.widgets|model-label|apps.get_model",
+      "kind": "not-modelled",
+      "line": 46,
+      "path": "products/legacy/backend/logic/widgets.py",
+      "reason": "model-label 'apps.get_model' did not resolve",
+      "rule": "get-model",
+      "staged": null,
+      "subjects": [
+        "products.legacy.backend.logic.widgets"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.gatekeeper.backend.wiring|installs|registry.register_post_delete_hook",
+      "kind": "not-modelled",
+      "line": 5,
+      "path": "products/gatekeeper/backend/wiring.py",
+      "reason": "installs 'registry.register_post_delete_hook' did not resolve",
+      "rule": "installs",
+      "staged": null,
+      "subjects": [
+        "products.gatekeeper.backend.wiring"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.gatekeeper.backend.wiring|installs|self.registry.register_post_delete_hook",
+      "kind": "not-modelled",
+      "line": 13,
+      "path": "products/gatekeeper/backend/wiring.py",
+      "reason": "installs 'self.registry.register_post_delete_hook' did not resolve",
+      "rule": "installs",
+      "staged": null,
+      "subjects": [
+        "products.gatekeeper.backend.wiring"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.notifications.backend.wiring|installs|registry.register_post_delete_hook",
+      "kind": "not-modelled",
+      "line": 5,
+      "path": "products/notifications/backend/wiring.py",
+      "reason": "installs 'registry.register_post_delete_hook' did not resolve",
+      "rule": "installs",
+      "staged": null,
+      "subjects": [
+        "products.notifications.backend.wiring"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.reports.backend.logic.console_pages|installs|self.registry.register_moved_action",
+      "kind": "not-modelled",
+      "line": 17,
+      "path": "products/reports/backend/logic/console_pages.py",
+      "reason": "installs 'self.registry.register_moved_action' did not resolve",
+      "rule": "installs",
+      "staged": null,
+      "subjects": [
+        "products.reports.backend.logic.console_pages"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "sandbox.shapes|import|pydantic.BaseModel",
+      "kind": "unknown-label",
+      "line": 1,
+      "path": "sandbox/shapes.py",
+      "reason": "selection reads unknown src.tier",
+      "rule": "leaves-stay-leaves",
+      "staged": null,
+      "subjects": [
+        "sandbox.shapes",
+        "pydantic.BaseModel"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "sandbox.shapes|import|products.inventory.backend.models.StockItem",
+      "kind": "unknown-label",
+      "line": 3,
+      "path": "sandbox/shapes.py",
+      "reason": "selection reads unknown src.tier",
+      "rule": "leaves-stay-leaves",
+      "staged": null,
+      "subjects": [
+        "sandbox.shapes",
+        "products.inventory.backend.models"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "scripts.new_tool|import|products.legacy.backend.logic.widgets.widget_total",
+      "kind": "unknown-label",
+      "line": 1,
+      "path": "scripts/new_tool.py",
+      "reason": "selection reads unknown src.tier",
+      "rule": "leaves-stay-leaves",
+      "staged": null,
+      "subjects": [
+        "scripts.new_tool",
+        "products.legacy.backend.logic.widgets"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "scripts.shapes|import|pydantic.BaseModel",
+      "kind": "unknown-label",
+      "line": 1,
+      "path": "scripts/shapes.py",
+      "reason": "selection reads unknown src.tier",
+      "rule": "leaves-stay-leaves",
+      "staged": null,
+      "subjects": [
+        "scripts.shapes",
+        "pydantic.BaseModel"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "scripts.shapes|import|products.inventory.backend.models.StockItem",
+      "kind": "unknown-label",
+      "line": 3,
+      "path": "scripts/shapes.py",
+      "reason": "selection reads unknown src.tier",
+      "rule": "leaves-stay-leaves",
+      "staged": null,
+      "subjects": [
+        "scripts.shapes",
+        "products.inventory.backend.models"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.reports.backend.migrations.0002_extend|migration-parent|dependencies += {\"list\": [{\"tuple\": [{\"s\": \"legacy\"}, {\"s\": \"0001_initial\"}]}]}",
+      "kind": "not-modelled",
+      "line": 4,
+      "path": "products/reports/backend/migrations/0002_extend.py",
+      "reason": "migration-parent 'dependencies += {\"list\": [{\"tuple\": [{\"s\": \"legacy\"}, {\"s\": \"0001_initial\"}]}]}' did not resolve",
+      "rule": "migration-database",
+      "staged": null,
+      "subjects": [
+        "products.reports.backend.migrations.0002_extend"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.catalog.backend.facade.api|import|posthog.models.ghost.Ghost",
+      "kind": "unresolved",
+      "line": 7,
+      "path": "products/catalog/backend/facade/api.py",
+      "reason": "import 'posthog.models.ghost.Ghost' did not resolve",
+      "rule": "no-new-package-cycles",
+      "staged": null,
+      "subjects": [
+        "products.catalog.backend.facade.api"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.catalog.backend.facade.api|reference|posthog.models.ghost.Ghost",
+      "kind": "unresolved",
+      "line": 160,
+      "path": "products/catalog/backend/facade/api.py",
+      "reason": "reference 'posthog.models.ghost.Ghost' did not resolve",
+      "rule": "no-new-package-cycles",
+      "staged": null,
+      "subjects": [
+        "products.catalog.backend.facade.api"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.catalog.backend.facade.handout|import|sandbox.shapes.SandboxView",
+      "kind": "unknown-label",
+      "line": 2,
+      "path": "products/catalog/backend/facade/handout.py",
+      "reason": "selection reads an unknown value",
+      "rule": "no-new-package-cycles",
+      "staged": null,
+      "subjects": [
+        "products.catalog.backend.facade.handout",
+        "sandbox.shapes"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.catalog.backend.facade.handout|import|scripts.shapes.ExternalView",
+      "kind": "unknown-label",
+      "line": 3,
+      "path": "products/catalog/backend/facade/handout.py",
+      "reason": "selection reads an unknown value",
+      "rule": "no-new-package-cycles",
+      "staged": null,
+      "subjects": [
+        "products.catalog.backend.facade.handout",
+        "scripts.shapes"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.catalog.backend.logic.errors|import|products.catalog.backend.logic.nowhere.MissingFailure",
+      "kind": "unresolved",
+      "line": 7,
+      "path": "products/catalog/backend/logic/errors.py",
+      "reason": "import 'products.catalog.backend.logic.nowhere.MissingFailure' did not resolve",
+      "rule": "no-new-package-cycles",
+      "staged": null,
+      "subjects": [
+        "products.catalog.backend.logic.errors"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.catalog.backend.logic.errors|reference|products.catalog.backend.logic.nowhere.MissingFailure",
+      "kind": "unresolved",
+      "line": 51,
+      "path": "products/catalog/backend/logic/errors.py",
+      "reason": "reference 'products.catalog.backend.logic.nowhere.MissingFailure' did not resolve",
+      "rule": "no-new-package-cycles",
+      "staged": null,
+      "subjects": [
+        "products.catalog.backend.logic.errors"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.legacy.backend.facade.aboveworkers|import|......gone",
+      "kind": "unresolved",
+      "line": 1,
+      "path": "products/legacy/backend/facade/aboveworkers.py",
+      "reason": "import '......gone' did not resolve",
+      "rule": "no-new-package-cycles",
+      "staged": null,
+      "subjects": [
+        "products.legacy.backend.facade.aboveworkers"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.legacy.backend.facade.api_scope_gone|import|posthog.models.scoping.gone_unscoped",
+      "kind": "unresolved",
+      "line": 1,
+      "path": "products/legacy/backend/facade/api_scope_gone.py",
+      "reason": "import 'posthog.models.scoping.gone_unscoped' did not resolve",
+      "rule": "no-new-package-cycles",
+      "staged": null,
+      "subjects": [
+        "products.legacy.backend.facade.api_scope_gone"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.legacy.backend.facade.lazygoneworkers|import|products.legacy.backend.temporal.gone.run_gone",
+      "kind": "unresolved",
+      "line": 1,
+      "path": "products/legacy/backend/facade/lazygoneworkers.py",
+      "reason": "import 'products.legacy.backend.temporal.gone.run_gone' did not resolve",
+      "rule": "no-new-package-cycles",
+      "staged": null,
+      "subjects": [
+        "products.legacy.backend.facade.lazygoneworkers"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.legacy.backend.logic.widgets|import|scripts.helpers.slug",
+      "kind": "unknown-label",
+      "line": 8,
+      "path": "products/legacy/backend/logic/widgets.py",
+      "reason": "selection reads an unknown value",
+      "rule": "no-new-package-cycles",
+      "staged": null,
+      "subjects": [
+        "products.legacy.backend.logic.widgets",
+        "scripts.helpers"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.legacy.backend.logic.widgets|model-label|apps.get_model",
+      "kind": "not-modelled",
+      "line": 46,
+      "path": "products/legacy/backend/logic/widgets.py",
+      "reason": "model-label 'apps.get_model' did not resolve",
+      "rule": "no-new-package-cycles",
+      "staged": null,
+      "subjects": [
+        "products.legacy.backend.logic.widgets"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "sandbox.shapes|import|products.inventory.backend.models.StockItem",
+      "kind": "unknown-label",
+      "line": 3,
+      "path": "sandbox/shapes.py",
+      "reason": "selection reads an unknown value",
+      "rule": "no-new-package-cycles",
+      "staged": null,
+      "subjects": [
+        "sandbox.shapes",
+        "products.inventory.backend.models"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "sandbox.shapes|reference|products.inventory.backend.models.StockItem",
+      "kind": "unknown-label",
+      "line": 7,
+      "path": "sandbox/shapes.py",
+      "reason": "selection reads an unknown value",
+      "rule": "no-new-package-cycles",
+      "staged": null,
+      "subjects": [
+        "sandbox.shapes",
+        "products.inventory.backend.models"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "scripts.new_tool|import|products.legacy.backend.logic.widgets.widget_total",
+      "kind": "unknown-label",
+      "line": 1,
+      "path": "scripts/new_tool.py",
+      "reason": "selection reads an unknown value",
+      "rule": "no-new-package-cycles",
+      "staged": null,
+      "subjects": [
+        "scripts.new_tool",
+        "products.legacy.backend.logic.widgets"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "scripts.shapes|import|products.inventory.backend.models.StockItem",
+      "kind": "unknown-label",
+      "line": 3,
+      "path": "scripts/shapes.py",
+      "reason": "selection reads an unknown value",
+      "rule": "no-new-package-cycles",
+      "staged": null,
+      "subjects": [
+        "scripts.shapes",
+        "products.inventory.backend.models"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "scripts.shapes|reference|products.inventory.backend.models.StockItem",
+      "kind": "unknown-label",
+      "line": 7,
+      "path": "scripts/shapes.py",
+      "reason": "selection reads an unknown value",
+      "rule": "no-new-package-cycles",
+      "staged": null,
+      "subjects": [
+        "scripts.shapes",
+        "products.inventory.backend.models"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "posthog.egress.client|exposes|typing.Any",
+      "kind": "unknown-label",
+      "line": 15,
+      "path": "posthog/egress/client.py",
+      "reason": "posthog.egress.client.forward: param:kwargs has no usable type (typing.Any)",
+      "rule": "orm-independent",
+      "staged": null,
+      "subjects": [
+        "posthog.egress.client",
+        "typing.Any"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "sandbox.shapes",
+      "kind": "unknown-label",
+      "line": null,
+      "path": null,
+      "reason": "cannot tell whether this entity is selected",
+      "rule": "product-code-at-home",
+      "staged": null,
+      "subjects": [
+        "sandbox.shapes"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "scripts.helpers",
+      "kind": "unknown-label",
+      "line": null,
+      "path": null,
+      "reason": "cannot tell whether this entity is selected",
+      "rule": "product-code-at-home",
+      "staged": null,
+      "subjects": [
+        "scripts.helpers"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "scripts.new_tool",
+      "kind": "unknown-label",
+      "line": null,
+      "path": null,
+      "reason": "cannot tell whether this entity is selected",
+      "rule": "product-code-at-home",
+      "staged": null,
+      "subjects": [
+        "scripts.new_tool"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "scripts.shapes",
+      "kind": "unknown-label",
+      "line": null,
+      "path": null,
+      "reason": "cannot tell whether this entity is selected",
+      "rule": "product-code-at-home",
+      "staged": null,
+      "subjects": [
+        "scripts.shapes"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.catalog.backend.facade.handout|import|sandbox.shapes.SandboxView",
+      "kind": "unknown-label",
+      "line": 2,
+      "path": "products/catalog/backend/facade/handout.py",
+      "reason": "selection reads unknown dst.package, dst.tier",
+      "rule": "public-surface",
+      "staged": null,
+      "subjects": [
+        "products.catalog.backend.facade.handout",
+        "sandbox.shapes"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.catalog.backend.facade.handout|import|scripts.shapes.ExternalView",
+      "kind": "unknown-label",
+      "line": 3,
+      "path": "products/catalog/backend/facade/handout.py",
+      "reason": "selection reads unknown dst.package, dst.tier",
+      "rule": "public-surface",
+      "staged": null,
+      "subjects": [
+        "products.catalog.backend.facade.handout",
+        "scripts.shapes"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.legacy.backend.logic.widgets|import|scripts.helpers.slug",
+      "kind": "unknown-label",
+      "line": 8,
+      "path": "products/legacy/backend/logic/widgets.py",
+      "reason": "selection reads unknown dst.package, dst.tier",
+      "rule": "public-surface",
+      "staged": null,
+      "subjects": [
+        "products.legacy.backend.logic.widgets",
+        "scripts.helpers"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "sandbox.shapes|import|products.inventory.backend.models.StockItem",
+      "kind": "unknown-label",
+      "line": 3,
+      "path": "sandbox/shapes.py",
+      "reason": "selection reads unknown src.package, src.tier",
+      "rule": "public-surface",
+      "staged": null,
+      "subjects": [
+        "sandbox.shapes",
+        "products.inventory.backend.models"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "scripts.new_tool|import|products.legacy.backend.logic.widgets.widget_total",
+      "kind": "unknown-label",
+      "line": 1,
+      "path": "scripts/new_tool.py",
+      "reason": "selection reads unknown src.package, src.tier",
+      "rule": "public-surface",
+      "staged": null,
+      "subjects": [
+        "scripts.new_tool",
+        "products.legacy.backend.logic.widgets"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "scripts.shapes|import|products.inventory.backend.models.StockItem",
+      "kind": "unknown-label",
+      "line": 3,
+      "path": "scripts/shapes.py",
+      "reason": "selection reads unknown src.package, src.tier",
+      "rule": "public-surface",
+      "staged": null,
+      "subjects": [
+        "scripts.shapes",
+        "products.inventory.backend.models"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "posthog.api.file_system.deletion|register_file_system_type",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place 'register_file_system_type' for coverage",
+      "rule": "reached-watched",
+      "staged": null,
+      "subjects": [
+        "posthog.api.file_system.deletion"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "posthog.api.file_system.deletion|register_file_system_type",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place 'register_file_system_type' for coverage",
+      "rule": "reached-watched",
+      "staged": null,
+      "subjects": [
+        "posthog.api.file_system.deletion"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "posthog.api.shelf_settings|settings.SHELF_RENDERERS",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place 'settings.SHELF_RENDERERS' for coverage",
+      "rule": "reached-watched",
+      "staged": null,
+      "subjects": [
+        "posthog.api.shelf_settings"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "posthog.api.shelf_settings|settings.SHELF_RENDERERS",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place 'settings.SHELF_RENDERERS' for coverage",
+      "rule": "reached-watched",
+      "staged": null,
+      "subjects": [
+        "posthog.api.shelf_settings"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "posthog.request_log|products.gatekeeper.backend.facade.trail",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place 'products.gatekeeper.backend.facade.trail' for coverage",
+      "rule": "reached-watched",
+      "staged": null,
+      "subjects": [
+        "posthog.request_log"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "sandbox.shapes|products.inventory.backend.models.StockItem",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place 'products.inventory.backend.models.StockItem' for coverage",
+      "rule": "reached-watched",
+      "staged": null,
+      "subjects": [
+        "sandbox.shapes"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "sandbox.shapes|products.inventory.backend.models.StockItem",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place 'products.inventory.backend.models.StockItem' for coverage",
+      "rule": "reached-watched",
+      "staged": null,
+      "subjects": [
+        "sandbox.shapes"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "scripts.new_tool|products.legacy.backend.logic.widgets.widget_total",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place 'products.legacy.backend.logic.widgets.widget_total' for coverage",
+      "rule": "reached-watched",
+      "staged": null,
+      "subjects": [
+        "scripts.new_tool"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "scripts.shapes|products.inventory.backend.models.StockItem",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place 'products.inventory.backend.models.StockItem' for coverage",
+      "rule": "reached-watched",
+      "staged": null,
+      "subjects": [
+        "scripts.shapes"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "scripts.shapes|products.inventory.backend.models.StockItem",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place 'products.inventory.backend.models.StockItem' for coverage",
+      "rule": "reached-watched",
+      "staged": null,
+      "subjects": [
+        "scripts.shapes"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.gatekeeper.backend.apps|signal|label",
+      "kind": "not-modelled",
+      "line": 19,
+      "path": "products/gatekeeper/backend/apps.py",
+      "reason": "signal 'label' did not resolve",
+      "rule": "receiver-direction",
+      "staged": null,
+      "subjects": [
+        "products.gatekeeper.backend.apps"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.racks.backend.team_listeners|signal|<expression>",
+      "kind": "unresolved",
+      "line": 11,
+      "path": "products/racks/backend/team_listeners.py",
+      "reason": "signal '<expression>' did not resolve",
+      "rule": "receiver-direction",
+      "staged": null,
+      "subjects": [
+        "products.racks.backend.team_listeners"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.reports.backend.stock_receivers|signal|<Call>",
+      "kind": "not-modelled",
+      "line": 11,
+      "path": "products/reports/backend/stock_receivers.py",
+      "reason": "signal '<Call>' did not resolve",
+      "rule": "receiver-direction",
+      "staged": null,
+      "subjects": [
+        "products.reports.backend.stock_receivers"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.gatekeeper.backend.apps|label",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place 'label' for coverage",
+      "rule": "wiring-watched",
+      "staged": null,
+      "subjects": [
+        "products.gatekeeper.backend.apps"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.gatekeeper.backend.wiring|registry.register_post_delete_hook",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place 'registry.register_post_delete_hook' for coverage",
+      "rule": "wiring-watched",
+      "staged": null,
+      "subjects": [
+        "products.gatekeeper.backend.wiring"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.gatekeeper.backend.wiring|registry.register_post_delete_hook",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place 'registry.register_post_delete_hook' for coverage",
+      "rule": "wiring-watched",
+      "staged": null,
+      "subjects": [
+        "products.gatekeeper.backend.wiring"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.gatekeeper.backend.wiring|self.registry.register_post_delete_hook",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place 'self.registry.register_post_delete_hook' for coverage",
+      "rule": "wiring-watched",
+      "staged": null,
+      "subjects": [
+        "products.gatekeeper.backend.wiring"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.gatekeeper.backend.wiring|self.registry.register_post_delete_hook",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place 'self.registry.register_post_delete_hook' for coverage",
+      "rule": "wiring-watched",
+      "staged": null,
+      "subjects": [
+        "products.gatekeeper.backend.wiring"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.notifications.backend.wiring|registry.register_post_delete_hook",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place 'registry.register_post_delete_hook' for coverage",
+      "rule": "wiring-watched",
+      "staged": null,
+      "subjects": [
+        "products.notifications.backend.wiring"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.notifications.backend.wiring|registry.register_post_delete_hook",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place 'registry.register_post_delete_hook' for coverage",
+      "rule": "wiring-watched",
+      "staged": null,
+      "subjects": [
+        "products.notifications.backend.wiring"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.racks.backend.hooks|products.inventory.backend.facade.hooks.register_restock_hook",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place 'products.inventory.backend.facade.hooks.register_restock_hook' for coverage",
+      "rule": "wiring-watched",
+      "staged": null,
+      "subjects": [
+        "products.racks.backend.hooks"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.racks.backend.team_listeners|<expression>",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place '<expression>' for coverage",
+      "rule": "wiring-watched",
+      "staged": null,
+      "subjects": [
+        "products.racks.backend.team_listeners"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.racks.backend.temporal|products.racks.backend.temporal.WORKFLOWS",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot read every item of 'products.racks.backend.temporal.WORKFLOWS', so the modules that define them are unknown",
+      "rule": "wiring-watched",
+      "staged": null,
+      "subjects": [
+        "products.racks.backend.temporal"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.racks.backend.temporal|products.racks.backend.temporal.WORKFLOWS",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot read every item of 'products.racks.backend.temporal.WORKFLOWS', so the modules that define them are unknown",
+      "rule": "wiring-watched",
+      "staged": null,
+      "subjects": [
+        "products.racks.backend.temporal"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.reports.backend.logic.console_pages|self.registry.register_moved_action",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place 'self.registry.register_moved_action' for coverage",
+      "rule": "wiring-watched",
+      "staged": null,
+      "subjects": [
+        "products.reports.backend.logic.console_pages"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "products.reports.backend.stock_receivers|<Call>",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place '<Call>' for coverage",
+      "rule": "wiring-watched",
+      "staged": null,
+      "subjects": [
+        "products.reports.backend.stock_receivers"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "rules.request-path|posthog.settings.web|import|products.gatekeeper.backend.facade.trail",
+      "kind": "unresolved",
+      "line": 1,
+      "path": "posthog/request_log.py",
+      "reason": "rule request-path cannot tell: import 'products.gatekeeper.backend.facade.trail' did not resolve",
+      "rule": "wiring-watched",
+      "staged": null,
+      "subjects": [
+        "posthog.settings.web"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "inherited",
+      "key": "rules.request-path|posthog.settings.web|dotted-path|products.gatekeeper.backend.throttles.GateThrottle",
+      "kind": "unknown-label",
+      "line": 27,
+      "path": "posthog/settings/web.py",
+      "reason": "rule request-path cannot tell: cannot tell whether to follow dotted-path 'products.gatekeeper.backend.throttles.GateThrottle'",
+      "rule": "wiring-watched",
+      "staged": null,
+      "subjects": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.throttles"
+      ]
+    }
+  ],
+  "verdict": "pass"
+}

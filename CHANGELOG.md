@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+**`check --json` and `compare --json` print the report as one JSON object.** CI can read
+Hoglint's verdict, findings, unknowns, problems and compare's sections without parsing the text.
+The object holds every row, none cut, whatever the text view would show; the exit code is the same.
+It works with `check --index` and `check --index --lines`, and a config error prints an object
+too. The contract is versioned (`"format": 1`, apart from the `watched` format), its keys are
+stable and sorted, and `hoglint help json` describes them. `--json` takes none of `--rule`,
+`--write-ledger` and `--changed`.
+
 **A hook can name a model by its label.** A `[django] hooks` table takes `app_label` and
 `model_name`, the arguments that name a model by Django app label and model name, by keyword and
 position as `callables` does (`app_label = ["app_label", 1], model_name = ["model_name", 2]`). A

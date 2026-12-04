@@ -91,6 +91,7 @@ from hoglint.model import Finding, FindingStatus, Graph, IncompleteCause
 from hoglint.native.bridge import engine_errors
 from hoglint.native.labels import NativeLabeler
 from hoglint.native.source import NativeGraphSource, batch_mode
+from hoglint.output import FORMAT, dumps, unjudged_json
 from hoglint.outputs.tach_map import TachMap
 from hoglint.report import HOOK_VIEW, Attributed, CheckReport, Policy, ReadTimeOwners, View
 from hoglint.rules.base import EdgeRule
@@ -400,6 +401,10 @@ DROP_LEVELS_WAY_OUT = (
 # What a command that could not run at all prints, in one line (D104.3, D111). The hook's command
 # lets the commit through on exit 3; CI runs the full check.
 COULD_NOT_RUN = 3
+# The verdict of `--json` when the config cannot be read; each problem is one of its rows.
+CONFIG_ERROR = "hoglint: the config has an error, so hoglint cannot decide."
+MERGE_CONFLICTS = "the index holds merge conflicts, so there is no staged tree to check"
+UNDECIDED = "hoglint: the index holds merge conflicts, so hoglint cannot decide."
 HOOK_COULD_NOT_RUN = (
     "hoglint did not check this commit, because hoglint could not run: {reason}. The commit continues. "
     "CI runs the full check. To repair hoglint, see `hoglint help hook`."
@@ -836,7 +841,8 @@ class Baseline:
     tree's for a staged run, so the run's summary is stored for the next commit, and HEAD's for a
     working tree that holds HEAD's inputs. A run of the working tree itself has none, so it is
     never stored and never read from the store. `reference` is None when the run itself is the baseline (`is_self`) or
-    when there is no commit to compare with. `config` is the run's policy, as the key read it."""
+    when there is no commit to compare with. `config` is the run's policy, as the key read it. `ref` names the commit
+    `against` describes, without where its scan came from."""
 
     envelope: Envelope
     against: str
@@ -844,6 +850,7 @@ class Baseline:
     reference: dict[Obligation, list[str]] | None = None
     is_self: bool = False
     staged: bool = False
+    ref: str = "HEAD"
 
 
 class Baselines:
@@ -868,7 +875,7 @@ class Baselines:
         wanted, config = self.engine.envelope_at(policy_root, self.repo, head_tree)
         own = dataclasses.replace(wanted, inputs=self.engine.inputs(self.repo, tree, config))
         if not head_tree:
-            return Baseline(own, "nothing (no commit yet)", config, staged=staged)
+            return Baseline(own, "nothing (no commit yet)", config, staged=staged, ref="nothing")
         short = head_tree[:12]
         stored = self.store.get(wanted, frozenset({"envelope", "incompletes"}))
         if stored is not None:
@@ -919,7 +926,7 @@ class Baselines:
     def attribute(self, baseline: Baseline, summary: ScanSummary) -> Attributed:
         head = summary.obligations()
         reference = head if baseline.is_self else baseline.reference
-        return Attributed(attribute(head, reference), baseline.against)
+        return Attributed(attribute(head, reference), baseline.against, baseline.ref)
 
 
 def offers_of_edge(evaluator: Any, at: int, spec: RuleSpec, handle: int) -> dict[int, tuple[str, bool, bool]]:
@@ -1183,7 +1190,9 @@ class Commands:
             )
         tree = self.snapshots.write_tree()
         if not tree:
-            sys.stderr.write("the index holds merge conflicts, so there is no staged tree to check\n")
+            sys.stderr.write(f"{MERGE_CONFLICTS}\n")
+            if view.json:
+                sys.stdout.write(dumps(unjudged_json("check", "merge-conflicts", [MERGE_CONFLICTS], 2, UNDECIDED)))
             return 2
         head = self.snapshots.tree_of("HEAD")
         try:
@@ -1205,6 +1214,10 @@ class Commands:
                 raise
             sys.stderr.write("config error:\n" + "".join(f"  {problem}\n" for problem in error.problems))
             sys.stderr.write(UNJUDGED_CONFIG + "\n")
+            if view.json:
+                sys.stdout.write(
+                    dumps(unjudged_json("check", "config", error.problems, COULD_NOT_RUN, UNJUDGED_CONFIG))
+                )
             return COULD_NOT_RUN
 
     def check_tree(
@@ -1331,10 +1344,10 @@ class Commands:
             scoped = LineReport(
                 summary, owners, today, policy, view, attributed, grown or [], moved, removals, staged, caused
             )
-            sys.stdout.write(scoped.render())
+            sys.stdout.write(scoped.render_json() if view.json else scoped.render())
             return scoped.exit_code()
         report = CheckReport(summary, owners, today, policy, view, touched, attributed, grown, moved, removals)
-        sys.stdout.write(report.render())
+        sys.stdout.write(report.render_json() if view.json else report.render())
         return report.exit_code()
 
     def caused_stale(self, policy_root: Path, summary: ScanSummary, staged: StagedLines) -> frozenset[LineKey]:
@@ -1615,13 +1628,17 @@ class Commands:
         code = report.exit_code(head.result.failed(), bool(head.result.blocking_incomplete()))
         if report.base_note:
             sys.stderr.write(f"{report.base_note}\n")
+        check = CheckReport(scans.head, owners, today, policy, head_view, attributed=attributed)
+        if view.json:
+            sys.stdout.write(dumps(report.to_json(code, check.to_json())))
+            return code
         sys.stdout.write(report.render_all() if view.all else report.render(code, head_view.rerun))
-        sys.stdout.write(CheckReport(scans.head, owners, today, policy, head_view, attributed=attributed).render())
+        sys.stdout.write(check.render())
         return code
 
     def unwatched(
         self, head: Run, head_tree: str, base_root: Path, base_tree: str, base_head: RunResult | None
-    ) -> list[str]:
+    ) -> list[tuple[str, str, str]]:
         """The files that stop being watched from the base to the head, both read under the head's
         policy, so the rows come from code changes: what `hoglint watched` derives at each side.
         None without a level that a group claims."""
@@ -1781,6 +1798,12 @@ def engine_name(value: str) -> str:
 def add_view_arguments(command: argparse.ArgumentParser) -> None:
     command.add_argument("--all", action="store_true", help="print every row: each finding, advisory row and unknown")
     command.add_argument("--rule", default="", help="print the rows of one rule")
+    command.add_argument(
+        "--json",
+        action="store_true",
+        help=f"print one JSON object (format {FORMAT}) instead of the text: the verdict, every row and problem, none "
+        "cut, with the same exit code. `hoglint help json` describes its keys",
+    )
 
 
 def program_name() -> str:
@@ -1800,11 +1823,17 @@ def view_of(args: argparse.Namespace, rerun: str) -> View:
     if getattr(args, "index", False):
         rerun += " --index"
     program = program_name() if getattr(args, "lines", False) else "hoglint"
-    return View(rerun=rerun, all=args.all, rule=args.rule, program=program)
+    return View(rerun=rerun, all=args.all, rule=args.rule, program=program, json=args.json)
 
 
 def refuse_flag_conflicts(commands: argparse.ArgumentParser, args: argparse.Namespace) -> None:
-    """`check --lines` is the hook's mode: it reads the index and prints its own view."""
+    """`check --lines` is the hook's mode: it reads the index and prints its own view. `--json`
+    holds every row, so it takes no `--rule`, and `check --json` judges: it writes no ledger and
+    is not the advisory `--changed`."""
+    if args.command not in ("check", "compare"):
+        return
+    if args.json and (args.rule or getattr(args, "write_ledger", False) or getattr(args, "changed", False)):
+        commands.error("--json takes none of --rule, --write-ledger and --changed")
     if args.command != "check" or not args.lines:
         return
     if args.index and not (args.write_ledger or args.changed or args.all or args.rule):
@@ -1865,8 +1894,11 @@ def parser() -> argparse.ArgumentParser:
             lines=args.lines,
         )
     )
-    page = sub.add_parser("help", help="print a page: hook, what the pre-commit hook checks and what to do")
-    page.add_argument("topic", choices=("hook",))
+    page = sub.add_parser(
+        "help",
+        help="print a page: hook, what the pre-commit hook checks and what to do; json, the keys of `--json`",
+    )
+    page.add_argument("topic", choices=("hook", "json"))
     ledger = sub.add_parser(
         "ledger", help="shrink: remove stale ledger lines; it never adds a line, and keeps level lines"
     )
@@ -1969,6 +2001,8 @@ def command(args: argparse.Namespace) -> int:
                 return args.handler(commands, args)
         except (ConfigError, RepoRootError) as error:
             sys.stderr.write("config error:\n" + "".join(f"  {problem}\n" for problem in error.problems))
+            if args.command in ("check", "compare") and args.json:
+                sys.stdout.write(dumps(unjudged_json(args.command, "config", error.problems, 2, CONFIG_ERROR)))
             return 2
         finally:
             commands.snapshots.close()

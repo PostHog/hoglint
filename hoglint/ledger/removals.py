@@ -34,12 +34,14 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from hoglint.index import Memo
 from hoglint.ledger.file import REMOVED_PREFIX, LineKey
 from hoglint.ledger.records import StoredFindings
 from hoglint.model import FindingStatus, Graph
+from hoglint.output import Section
 from hoglint.rules.engine import RunResult
 
 if TYPE_CHECKING:
@@ -306,6 +308,18 @@ class RemovalHit:
     row: RemovalRow
     why: str
 
+    def to_json(self) -> dict[str, Any]:
+        row = self.row
+        return {
+            "rule": row.rule,
+            "identity": list(row.identity),
+            "package": row.package,
+            "symbol": row.symbol,
+            "target": row.target,
+            "path": row.path,
+            "line": row.line,
+        }
+
 
 @dataclass(frozen=False, slots=True)
 class RemovalResult:
@@ -320,6 +334,8 @@ class RemovalResult:
         return bool(self.hits or self.missing_records)
 
 
+# The key of each kind of hit's section in compare's JSON.
+HIT_SECTIONS = {"comeback": "removal_comebacks", "record": "removal_records_in_use", "clean": "clean_package_hits"}
 HIT_TITLES = {
     "comeback": "a coupling the ledger records as removed comes back (fails)",
     "record": "a removal record this change adds names a coupling the code still has (fails)",
@@ -494,31 +510,56 @@ class RemovalCheck:
         return {self.translation.forward(key) for key in self.base_records | gone}
 
 
-def rows_by_target(rows: list[RemovalRow], owners_of: Callable[[str], tuple[str, ...]]) -> list[str]:
-    """The new rows nothing blocks, one line each, by target package, with the owners of the
-    target module: what the target's owners read."""
+def rows_by_target(
+    rows: list[RemovalRow], owners_of: Callable[[str], tuple[str, ...]]
+) -> list[tuple[str, dict[str, Any]]]:
+    """The new rows nothing blocks, one line each with its data, by target package, with the
+    owners of the target module: what the target's owners read."""
     out = []
     for row in sorted(rows, key=lambda row: (row.target, row.path, row.line)):
-        owners = ", ".join(owners_of(row.dst_module)) or "no owners"
-        out.append(f"{row.target} [{owners}]: {row.site()} uses {row.symbol} ({row.rule}, from {row.package})")
+        owners = owners_of(row.dst_module)
+        text = f"{row.target} [{', '.join(owners) or 'no owners'}]: {row.site()} uses {row.symbol} ({row.rule}, from {row.package})"
+        data = {
+            "target": row.target,
+            "owners": list(owners),
+            "rule": row.rule,
+            "package": row.package,
+            "symbol": row.symbol,
+            "source": row.source,
+            "path": row.path or None,
+            "line": row.line if row.path else None,
+        }
+        out.append((text, data))
     return out
 
 
-def render(result: RemovalResult, rerun: str, shown: int | None = None, more: str = "") -> list[str]:
-    """The sections of compare's report. With `shown`, each section shows its first rows and
-    names `more`, the command that shows them all."""
-    out: list[str] = []
+def hits_json(hits: list[RemovalHit]) -> list[dict[str, Any]]:
+    return [hit.to_json() for hit in hits]
+
+
+def removal_sections(result: RemovalResult, rerun: str) -> list[Section]:
+    """compare's sections of the removal hits, a section per kind with its fix, and of the
+    records the ledger must keep, with the command that writes them. Each section shows only
+    when it has a row."""
+    out = []
     for kind, title in HIT_TITLES.items():
-        rows = [hit.why for hit in result.hits if hit.kind == kind]
-        if not rows:
-            continue
-        out.append(f"{title} ({len(rows)})")
-        out.extend(f"  {row}" for row in rows[:shown])
-        if shown is not None and len(rows) > shown:
-            out.append(f"  and {len(rows) - shown} more: {more}")
-        out.append(f"  fix: {HIT_WAYS[kind][1]}")
-    if result.missing_records:
-        out.append(f"{MISSING_TITLE} ({len(result.missing_records)})")
-        out.extend(f"  {REMOVED_PREFIX}{rule} {package} {origin}" for rule, package, origin in result.missing_records)
-        out.append(f"  run `{rerun}`, then stage the ledger. The records only make the policy stricter.")
+        hits = [hit for hit in result.hits if hit.kind == kind]
+        rows = [hit.why for hit in hits]
+        tail = (f"fix: {HIT_WAYS[kind][1]}",)
+        out.append(
+            Section(HIT_SECTIONS[kind], title, rows, partial(hits_json, hits), fails=True, tail=tail, hide_empty=True)
+        )
+    missing = result.missing_records
+    out.append(
+        Section(
+            "missing_removal_records",
+            MISSING_TITLE,
+            [f"{REMOVED_PREFIX}{rule} {package} {origin}" for rule, package, origin in missing],
+            lambda: [{"rule": rule, "package": package, "origin": origin} for rule, package, origin in missing],
+            fails=True,
+            tail=(f"run `{rerun}`, then stage the ledger. The records only make the policy stricter.",),
+            cut=False,
+            hide_empty=True,
+        )
+    )
     return out

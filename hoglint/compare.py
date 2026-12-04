@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any
 
 from hoglint.config.schema import canonical
@@ -27,13 +28,11 @@ from hoglint.ledger.errors import EngineError
 from hoglint.ledger.file import LedgerFile, LineKey, render_key
 from hoglint.ledger.growth import AttributionCheck, GrowthItem, GrowthKey, GrowthResult, Renames, growth_key
 from hoglint.ledger.obligations import BLOCKING, Attribution, Labels, attribute, expose, rows
-from hoglint.ledger.removals import (
-    NEW_ROWS_TITLE,
-    RemovalResult,
-    render as render_removals,
-)
+from hoglint.ledger.removals import NEW_ROWS_TITLE, RemovalResult, removal_sections
 from hoglint.ledger.scan import Obligation, ScanSummary, Triple
 from hoglint.model import IncompleteCause, IncompleteKind, LimitSite
+from hoglint.output import FORMAT, VERDICTS, Section
+from hoglint.report import key_json
 
 EXCEPTION_ENTRY = "exception"
 FILE_ENTRY = "file"
@@ -113,10 +112,90 @@ def growth_row(item: GrowthItem) -> str:
     return f"{item.rule} {' '.join(item.key)}: {item.before} -> {item.after}"
 
 
+def growth_json(item: GrowthItem) -> dict[str, Any]:
+    return {"rule": item.rule, "key": list(item.key), "before": item.before, "after": item.after}
+
+
+def grown(key: str, title: str, items: list[GrowthItem], fails: bool = False, review: bool = False) -> Section:
+    return Section(key, title, [growth_row(g) for g in items], partial(growths_json, items), fails, review)
+
+
+def counted(key: str, title: str, lines: list[tuple[LineKey, int]]) -> Section:
+    """A section of ledger lines, each with its count."""
+    return Section(
+        key,
+        title,
+        [f"{render_key(line)}  {count}" for line, count in lines],
+        lambda: [{**key_json(line), "count": count} for line, count in lines],
+    )
+
+
+def growths_json(items: list[GrowthItem]) -> list[dict[str, Any]]:
+    return [growth_json(g) for g in items]
+
+
+def obligations_json(obligations: list[Obligation]) -> list[dict[str, Any]]:
+    return [{"rule": rule, "key": key, "reason": reason} for rule, key, reason in obligations]
+
+
 EXPORTS_TITLE = "old couplings an export this change adds makes findings, in files it does not touch (review)"
 POLICY_ALLOWED_TITLE = "code growth the change's own policy change allows (needs a person's review)"
 LIMITS_TITLE = "new or changed limit sites: the reading does not follow them (a person's review; never blocks)"
 UNWATCHED_TITLE = "files that stop being watched (advisory: a change to one no longer runs the full suite)"
+EXCEPTED_TITLE = "code growth a new exception allows (needs a person's review)"
+SHRINK_TITLE = "debt the new scanner, policy or environment no longer sees (review)"
+# The sections compare's short view prints when they have rows, in order; the review sections
+# print under one heading.
+SHORT_FAILING = (
+    "code_growth",
+    "removal_comebacks",
+    "removal_records_in_use",
+    "clean_package_hits",
+    "missing_removal_records",
+    "incomplete_introduced",
+    "incomplete_ambiguous",
+    "incomplete_exposed",
+)
+SHORT_REVIEW = (
+    "admitted_moves",
+    "admitted_exports",
+    "excepted_growth",
+    "policy_allowed_growth",
+    "policy_changes",
+    "shrink",
+    "new_limit_sites",
+)
+# The sections of the full view, in order: those before the growth check's note, then those after.
+ALL_BEFORE_GROWTH = (
+    "findings_resolved",
+    "findings_new",
+    "ledger_lines_added",
+    "ledger_lines_removed",
+    "zero_net_swaps",
+    "touched_debt",
+    "policy_changes",
+    "new_group_edges",
+    "new_limit_sites",
+    "unwatched_files",
+)
+ALL_AFTER_GROWTH = (
+    "code_growth",
+    "removal_comebacks",
+    "removal_records_in_use",
+    "clean_package_hits",
+    "missing_removal_records",
+    "new_crossings",
+    "admitted_moves",
+    "admitted_exports",
+    "excepted_growth",
+    "policy_allowed_growth",
+    "rule_growth",
+    "shrink",
+    "incomplete_introduced",
+    "incomplete_ambiguous",
+    "incomplete_exposed",
+    "incomplete_inherited",
+)
 # What compare says on top of its output and on stderr when the base has no hoglint and no base
 # failure blocks. Without a base scan the growth check is skipped.
 BASE_PREDATES = "note: the base commit predates hoglint, so it was not scanned."
@@ -142,19 +221,20 @@ class CompareReport:
     # What differs between the base scan and base code under the head's engine and policy, in the
     # words of `Envelope.causes`: the change that exposes old unknowns.
     exposed_causes: list[str] = field(default_factory=list)
-    # Files a group watches at the base and no longer at the head, under the head's policy: the
-    # test selection then skips more for them. Advisory (hoglint/watched.py `stopped_watching`).
-    unwatched: list[str] = field(default_factory=list)
+    # Files a group watches at the base and no longer at the head, under the head's policy, as
+    # (group, path, why it was watched): the test selection then skips more for them. Advisory
+    # (hoglint/watched.py `stopped_watching`).
+    unwatched: list[tuple[str, str, str]] = field(default_factory=list)
     # Sites where a written limit of the watched reading applies at the head and not at the base
     # (`new_limit_sites`): a person's review, never a failure.
-    new_limits: list[str] = field(default_factory=list)
+    new_limits: list[LimitSite] = field(default_factory=list)
     # What the removal records and clean packages say of the change (hoglint/ledger/removals.py),
     # and the command that writes the records it owes.
     removals: RemovalResult = field(default_factory=RemovalResult)
     removals_rerun: str = "hoglint check --write-ledger"
     # The new rows of a rule with removal records that nothing blocks, by target, with the
-    # target's owners (`rows_by_target`).
-    new_crossings: list[str] = field(default_factory=list)
+    # target's owners (`rows_by_target`): each as its row and its data.
+    new_crossings: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
 
     def incomplete(self, label: Attribution) -> list[Obligation]:
         return [obligation for attribution, obligation in rows(self.labels) if attribution is label]
@@ -163,7 +243,7 @@ class CompareReport:
         return " and ".join(self.exposed_causes) or "scanner or policy"
 
     def unknown_sections(self) -> list[tuple[Attribution, str]]:
-        """The blocking labels of the unknowns, each with its section title."""
+        """Each label of the unknowns, with its section title: the blocking ones, then the old ones."""
         return [
             (Attribution.INTRODUCED, "incomplete, introduced (blocks)"),
             (Attribution.AMBIGUOUS, "incomplete, ambiguous replacement (blocks)"),
@@ -171,7 +251,122 @@ class CompareReport:
                 Attribution.EXPOSED,
                 f"incomplete, exposed by the {self.exposing_change()} change in code the base already had (blocks)",
             ),
+            (Attribution.INHERITED, "incomplete, inherited (reported)"),
         ]
+
+    def sections(self) -> dict[str, Section]:
+        """Every section of the report, by key. The full view, the short view and the JSON all
+        read them from here."""
+        growth = self.growth
+        swaps = [
+            f"{s.key[0]} {' '.join(s.key[1])}: {render_key(s.removed)} -> {render_key(s.added)} ({s.count})"
+            for s in self.swaps
+        ]
+        policy = [f"{c.label:8} {c.change:8} {c.entry}  ({c.why})" for c in self.policy]
+        causes = "+".join(growth.shrink_causes)
+        sections = [
+            Section(
+                "findings_resolved",
+                "findings resolved",
+                [render_key(key) for key in self.resolved],
+                lambda: [key_json(key) for key in self.resolved],
+            ),
+            Section(
+                "findings_new",
+                "findings new",
+                [render_key(key) for key in self.new],
+                lambda: [key_json(k) for k in self.new],
+            ),
+            counted("ledger_lines_added", "ledger lines added", self.ledger_added),
+            counted("ledger_lines_removed", "ledger lines removed", self.ledger_removed),
+            Section(
+                "zero_net_swaps",
+                "zero-net swaps",
+                swaps,
+                lambda: [
+                    {
+                        "rule": s.key[0],
+                        "key": list(s.key[1]),
+                        "removed": key_json(s.removed),
+                        "added": key_json(s.added),
+                        "count": s.count,
+                    }
+                    for s in self.swaps
+                ],
+            ),
+            counted("touched_debt", "existing debt in touched modules (advisory)", self.touched_debt),
+            Section(
+                "policy_changes",
+                "policy entries changed",
+                policy,
+                lambda: [{"entry": c.entry, "change": c.change, "label": c.label, "why": c.why} for c in self.policy],
+                review=True,
+            ),
+            Section(
+                "new_group_edges",
+                "new group edges (pair, kind, context)",
+                [" ".join(t) for t in self.new_triples],
+                lambda: [{"source": t[0], "target": t[1], "kind": t[2], "context": t[3]} for t in self.new_triples],
+            ),
+            Section(
+                "new_limit_sites",
+                LIMITS_TITLE,
+                [site.row() for site in self.new_limits],
+                lambda: [site.to_json() for site in self.new_limits],
+                review=True,
+            ),
+            Section(
+                "unwatched_files",
+                UNWATCHED_TITLE,
+                [f"{group}: {path} (was: {why})" for group, path, why in self.unwatched],
+                lambda: [{"group": group, "path": path, "was": why} for group, path, why in self.unwatched],
+            ),
+            grown("code_growth", "code growth (fails)", growth.code_growth, fails=True),
+            *removal_sections(self.removals, self.removals_rerun),
+            Section(
+                "new_crossings",
+                NEW_ROWS_TITLE,
+                [row for row, _ in self.new_crossings],
+                lambda: [d for _, d in self.new_crossings],
+            ),
+            grown("admitted_moves", "admitted moves (review)", growth.admitted_moves, review=True),
+            grown("admitted_exports", EXPORTS_TITLE, growth.admitted_exports, review=True),
+            grown("excepted_growth", EXCEPTED_TITLE, growth.excepted, review=True),
+            grown("policy_allowed_growth", POLICY_ALLOWED_TITLE, growth.policy_allowed, review=True),
+            grown("rule_growth", "rule growth (passes)", growth.rule_growth),
+            Section(
+                "shrink",
+                SHRINK_TITLE,
+                [f"{growth_row(g)}  [{causes}]" for g in growth.shrink],
+                lambda: [{**growth_json(g), "causes": list(growth.shrink_causes)} for g in growth.shrink],
+                review=True,
+            ),
+        ]
+        for label, title in self.unknown_sections():
+            obligations = self.incomplete(label)
+            sections.append(
+                Section(
+                    f"incomplete_{label.value}",
+                    title,
+                    [f"{rule}: {reason}" for rule, _, reason in obligations],
+                    partial(obligations_json, obligations),
+                    fails=label in BLOCKING,
+                )
+            )
+        return {section.key: section for section in sections}
+
+    def counts(self) -> dict[str, int]:
+        """What the short view's last line counts."""
+        return {
+            "findings_new": len(self.new),
+            "findings_resolved": len(self.resolved),
+            "ledger_lines_added": len(self.ledger_added),
+            "ledger_lines_removed": len(self.ledger_removed),
+            "zero_net_swaps": len(self.swaps),
+            "rule_growth": len(self.growth.rule_growth),
+            "new_group_edges": len(self.new_triples),
+            "old_unknowns": len(self.incomplete(Attribution.INHERITED)),
+        }
 
     @property
     def blocking(self) -> bool:
@@ -217,53 +412,37 @@ class CompareReport:
         if self.growth.skipped:
             out.append(f"growth check skipped: {self.growth.skipped}")
 
-        def section(title: str, rows: list[str]) -> None:
-            if not rows:
-                return
-            out.append(f"{title} ({len(rows)})")
-            out.extend(f"  {row}" for row in rows[:SHOWN_ROWS])
-            if len(rows) > SHOWN_ROWS:
-                out.append(f"  and {len(rows) - SHOWN_ROWS} more: {rerun} --all")
+        sections = self.sections()
+        more = f"{rerun} --all"
 
-        section("code growth (fails)", [growth_row(g) for g in self.growth.code_growth])
-        out.extend(render_removals(self.removals, self.removals_rerun, SHOWN_ROWS, f"{rerun} --all"))
-        for label, title in self.unknown_sections():
-            section(title, [f"{rule}: {reason}" for rule, _, reason in self.incomplete(label)])
-        review = [
-            ("admitted moves (review)", [growth_row(g) for g in self.growth.admitted_moves]),
-            (EXPORTS_TITLE, [growth_row(g) for g in self.growth.admitted_exports]),
-            (
-                "code growth a new exception allows (needs a person's review)",
-                [growth_row(g) for g in self.growth.excepted],
-            ),
-            (POLICY_ALLOWED_TITLE, [growth_row(g) for g in self.growth.policy_allowed]),
-            ("policy entries changed", [f"{c.label:8} {c.change:8} {c.entry}  ({c.why})" for c in self.policy]),
-            (
-                "debt the new scanner, policy or environment no longer sees (review)",
-                [f"{growth_row(g)}  [{'+'.join(self.growth.shrink_causes)}]" for g in self.growth.shrink],
-            ),
-            (LIMITS_TITLE, self.new_limits),
-        ]
-        if any(rows for _, rows in review):
+        def section(key: str) -> None:
+            if sections[key].rows:
+                out.extend(sections[key].lines(SHOWN_ROWS, more))
+
+        for key in SHORT_FAILING:
+            section(key)
+        if any(sections[key].rows for key in SHORT_REVIEW):
             out.append("Needs a person's review (it passes here; the owners of the files hold the gate):")
-            for title, rows in review:
-                section(title, rows)
-        section(UNWATCHED_TITLE, self.unwatched)
-        section(NEW_ROWS_TITLE, self.new_crossings)
+            for key in SHORT_REVIEW:
+                section(key)
+        section("unwatched_files")
+        section("new_crossings")
+        counts = self.counts()
         out.append(
-            f"counts: findings new {len(self.new)}, resolved {len(self.resolved)}; ledger lines added "
-            f"{len(self.ledger_added)}, removed {len(self.ledger_removed)}; zero-net swaps {len(self.swaps)}; "
-            f"rule growth {len(self.growth.rule_growth)}; new group edges {len(self.new_triples)}; old unknowns "
-            f"{len(self.incomplete(Attribution.INHERITED))}. Show every section: {rerun} --all."
+            f"counts: findings new {counts['findings_new']}, resolved {counts['findings_resolved']}; ledger lines added "
+            f"{counts['ledger_lines_added']}, removed {counts['ledger_lines_removed']}; zero-net swaps "
+            f"{counts['zero_net_swaps']}; rule growth {counts['rule_growth']}; new group edges "
+            f"{counts['new_group_edges']}; old unknowns {counts['old_unknowns']}. Show every section: {rerun} --all."
         )
         return "\n".join(out) + "\n\n"
 
     def render_all(self) -> str:
         out: list[str] = [self.base_note] if self.base_note else []
+        sections = self.sections()
 
-        def section(title: str, rows: list[str]) -> None:
-            out.append(f"{title} ({len(rows)})")
-            out.extend(f"  {row}" for row in rows)
+        def section(key: str) -> None:
+            if sections[key].rows or not sections[key].hide_empty:
+                out.extend(sections[key].lines())
 
         if self.base_failure:
             out.append(f"base scan failed (blocks): {self.base_failure}")
@@ -271,50 +450,38 @@ class CompareReport:
             out.append(f"base summary: {self.base_source}")
         if self.reference:
             out.append(f"findings and new pairs are against {self.reference}")
-        section("findings resolved", [render_key(key) for key in self.resolved])
-        section("findings new", [render_key(key) for key in self.new])
-        section("ledger lines added", [f"{render_key(key)}  {count}" for key, count in self.ledger_added])
-        section("ledger lines removed", [f"{render_key(key)}  {count}" for key, count in self.ledger_removed])
-        section(
-            "zero-net swaps",
-            [
-                f"{s.key[0]} {' '.join(s.key[1])}: {render_key(s.removed)} -> {render_key(s.added)} ({s.count})"
-                for s in self.swaps
-            ],
-        )
-        section(
-            "existing debt in touched modules (advisory)",
-            [f"{render_key(key)}  {count}" for key, count in self.touched_debt],
-        )
-        section("policy entries changed", [f"{c.label:8} {c.change:8} {c.entry}  ({c.why})" for c in self.policy])
-        section("new group edges (pair, kind, context)", [" ".join(t) for t in self.new_triples])
-        section(LIMITS_TITLE, self.new_limits)
-        section(UNWATCHED_TITLE, self.unwatched)
+        for key in ALL_BEFORE_GROWTH:
+            section(key)
         if self.growth.skipped:
             out.append(f"growth check skipped: {self.growth.skipped}")
-        section("code growth (fails)", [growth_row(g) for g in self.growth.code_growth])
-        out.extend(render_removals(self.removals, self.removals_rerun))
-        section(NEW_ROWS_TITLE, self.new_crossings)
-        section("admitted moves (review)", [growth_row(g) for g in self.growth.admitted_moves])
-        section(EXPORTS_TITLE, [growth_row(g) for g in self.growth.admitted_exports])
-        section(
-            "code growth a new exception allows (needs a person's review)",
-            [growth_row(g) for g in self.growth.excepted],
-        )
-        section(POLICY_ALLOWED_TITLE, [growth_row(g) for g in self.growth.policy_allowed])
-        section("rule growth (passes)", [growth_row(g) for g in self.growth.rule_growth])
-        causes = "+".join(self.growth.shrink_causes)
-        section(
-            "debt the new scanner, policy or environment no longer sees (review)",
-            [f"{growth_row(g)}  [{causes}]" for g in self.growth.shrink],
-        )
-        for label, title in [*self.unknown_sections(), (Attribution.INHERITED, "incomplete, inherited (reported)")]:
-            section(title, [f"{rule}: {reason}" for rule, _, reason in self.incomplete(label)])
+        for key in ALL_AFTER_GROWTH:
+            section(key)
         return "\n".join(out) + "\n"
 
+    def to_json(self, code: int, check: dict[str, Any]) -> dict[str, Any]:
+        """The report as format 1 of the JSON contract, every section whole, with the head's
+        `check` report."""
+        return {
+            "format": FORMAT,
+            "command": "compare",
+            "exit_code": code,
+            "verdict": VERDICTS[code],
+            "headline": self.verdict(code),
+            "base": {
+                "reference": self.reference,
+                "failure": self.base_failure,
+                "source": self.base_source,
+                "note": self.base_note,
+                "growth_skipped": self.growth.skipped,
+            },
+            "sections": {key: section.to_json() for key, section in self.sections().items()},
+            "counts": self.counts(),
+            "check": check,
+        }
 
-def new_limit_sites(base: list[LimitSite], head: list[LimitSite]) -> list[str]:
-    """The head's limit sites the base does not have, as rows: a new site, or one whose operation
+
+def new_limit_sites(base: list[LimitSite], head: list[LimitSite]) -> list[LimitSite]:
+    """The head's limit sites the base does not have: a new site, or one whose operation
     changed. Sites match by limit, file, enclosing def and operation (`LimitSite.key`), counted, so
     a site that only moves to another line stays quiet and a second one of the same kind shows."""
     left = Counter(site.key() for site in base)
@@ -323,7 +490,7 @@ def new_limit_sites(base: list[LimitSite], head: list[LimitSite]) -> list[str]:
         if left[site.key()]:
             left[site.key()] -= 1
             continue
-        out.append(site.row())
+        out.append(site)
     return out
 
 

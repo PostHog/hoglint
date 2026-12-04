@@ -17,6 +17,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
+from typing import Any
 
 from hoglint.ledger.envelope import EngineError
 from hoglint.ledger.equality import LineDiff
@@ -386,23 +387,32 @@ class LineReport(CheckReport):
             out.append(ADVISORY.format(rule=finding.rule, place=place, message=message, program=self.program))
         return out
 
-    def debt_lines(self) -> list[str]:
-        """Accepted findings with a place on a changed line, one row each at its first such place,
-        cut at `DEBT_SHOWN`."""
-        rows = []
+    @cached_property
+    def debt(self) -> list[tuple[str, int, FindingRecord]]:
+        """Accepted findings with a place on a changed line, each at its first such place, by
+        place; one row per ledger line and place."""
+        rows: dict[tuple[str, int, str], FindingRecord] = {}
         on_line = self.staged.on_line
         for finding in self.summary.findings.placed(FindingStatus.ACCEPTED, on_line):
             places = sorted(place for place in self.places(finding) if place[1] > 0 and on_line(*place))
             if places:
                 path, line = places[0]
-                identity = render_key(finding.key).replace("\t", " ")
-                explain = f"See `{self.program} explain {finding.rule}`."
-                rows.append((path, line, f"  {place_of(path, line)}: {identity}. {explain}"))
-        if not rows:
+                rows.setdefault((path, line, render_key(finding.key)), finding)
+        return [(path, line, finding) for (path, line, _), finding in sorted(rows.items())]
+
+    def debt_lines(self) -> list[str]:
+        """The debt on changed lines, one row each, cut at `DEBT_SHOWN`."""
+        if not self.debt:
             return []
-        shown = [row for _, _, row in sorted(set(rows))]
+        shown = []
+        for path, line, finding in self.debt:
+            identity = render_key(finding.key).replace("\t", " ")
+            shown.append(f"  {place_of(path, line)}: {identity}. See `{self.program} explain {finding.rule}`.")
         more = [f"  and {len(shown) - DEBT_SHOWN} more"] if len(shown) > DEBT_SHOWN else []
-        return [DEBT.format(ledger=self.policy.ledger, program=self.program), *shown[:DEBT_SHOWN], *more]
+        return [self.debt_advice(), *shown[:DEBT_SHOWN], *more]
+
+    def debt_advice(self) -> str:
+        return DEBT.format(ledger=self.policy.ledger, program=self.program)
 
     def outside_line(self, findings: int, problems: int) -> list[str]:
         parts = [plural(findings, "finding")] if findings else []
@@ -411,22 +421,29 @@ class LineReport(CheckReport):
             return []
         return [OUTSIDE.format(counted=" and ".join(parts), program=self.program)]
 
+    def headline_line(self) -> str:
+        blocking, _ = self.findings
+        owned, _ = self.problems_split
+        if self.only_hoglint_failed() and not blocking:
+            return COULD_NOT_JUDGE
+        if blocking or owned:
+            return self.verdict(blocking, owned)
+        return CLEAN
+
     def render(self) -> str:
         """The verdict, what blocks in full, then what does not block: advisory rows, the debt on
         changed lines and the count of what CI judges."""
         blocking, outside = self.findings
         owned, others = self.problems_split
+        out = [self.headline_line()]
         if self.only_hoglint_failed() and not blocking:
-            out = [COULD_NOT_JUDGE, ""]
+            out.append("")
         elif blocking or owned:
-            out = [self.verdict(blocking, owned)]
             if blocking:
                 out.extend(self.by_rule(blocking))
             out.extend([self.guard(), ""])
-        else:
-            out = [CLEAN]
         for problem in owned:
-            out.extend([*problem.render(), ""])
+            out.extend([*self.problem_lines(problem), ""])
         explained: set[str] = set()
         for finding in blocking:
             out.extend([*self.finding_block(finding, full=finding.rule not in explained), ""])
@@ -438,3 +455,49 @@ class LineReport(CheckReport):
         if blocking or owned:
             out.append(PAGE)
         return "\n".join(out).strip("\n") + "\n"
+
+    # ── JSON ──
+
+    def blocks(self, finding: FindingRecord) -> bool:
+        return self.owns(finding)
+
+    def staged_of(self, finding: FindingRecord) -> bool | None:
+        return self.owns(finding)
+
+    @cached_property
+    def judged(self) -> bool:
+        """False when the run exits 3: all the commit owns is code a part of hoglint failed on,
+        so nothing it owns blocks."""
+        blocking, _ = self.findings
+        return bool(blocking) or not self.only_hoglint_failed()
+
+    @cached_property
+    def owned_unknowns(self) -> set[int]:
+        owned, _ = self.unknowns_split
+        return {id(item) for item, _ in owned}
+
+    def unknown_blocks(self, item: IncompleteRecord, cause: str) -> bool:
+        return self.judged and id(item) in self.owned_unknowns
+
+    def unknown_staged(self, item: IncompleteRecord) -> bool | None:
+        return self.owns_unknown(item)
+
+    def json_problems(self) -> list[tuple[Problem, bool]]:
+        owned, others = self.problems_split
+        return [*((problem, self.judged) for problem in owned), *((problem, False) for problem in others)]
+
+    def lines_json(self) -> dict[str, Any] | None:
+        """What the line scope adds: the count of what CI judges, and the debt on changed lines,
+        each row at its first changed place, none cut."""
+        _, outside = self.findings
+        _, others = self.problems_split
+        debt = []
+        for path, line, finding in self.debt:
+            row = self.finding_json(finding, FindingStatus.ACCEPTED.value, False)
+            debt.append({**row, "path": path, "line": line, "staged": True})
+        text = self.outside_line(len(outside), len(others))
+        return {
+            "outside": {"findings": len(outside), "problems": len(others), "text": text[0] if text else None},
+            "debt": debt,
+            "debt_advice": self.debt_advice(),
+        }
