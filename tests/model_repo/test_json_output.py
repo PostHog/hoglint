@@ -767,7 +767,12 @@ def test_an_index_with_merge_conflicts_prints_an_undecided_object(base: Path, tm
     write(repo, ONE_FINDING[0], "VALUE = 1\n")
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "this side")
-    subprocess.run(["git", "-C", str(repo), "merge", "-q", "other"], capture_output=True, check=False)
+    # The merge exits 1 on the conflict, so it runs without `git`'s check. It needs an identity
+    # of its own: a runner whose host name gives no email refuses to merge before it starts.
+    identity = ["-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(["git", "-C", str(repo), *identity, "merge", "-q", "other"], capture_output=True, check=False)
+    unmerged = subprocess.run(["git", "-C", str(repo), "ls-files", "-u"], capture_output=True, text=True, check=True)
+    assert unmerged.stdout, "the merge did not leave a conflict"
     with pytest.MonkeyPatch.context() as patch, stub_site():
         patch.setenv("XDG_CACHE_HOME", str(base.parent / "cache"))
         data = json.loads(run_main(repo, "check", "--index", "--json"))
