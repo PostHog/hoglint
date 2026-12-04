@@ -151,10 +151,9 @@ class DjangoPackConfig:
     take a callable in any argument. A table's `app_label` and `model_name` name the two arguments
     that name a model by its Django label (`hook_model_labels`). `receiver_decorators` are
     functions that register their decorated function as a signal receiver, like Django's own
-    `receiver`. `scan_roots` are
-    the module prefixes whose files the pack reads for models, uses, signals and installs; empty
-    means the top-level packages of the first-party INSTALLED_APPS, so first-party tooling that
-    is no Django code stays out.
+    `receiver`. `scan_roots` are the module prefixes whose files the pack reads for models, uses,
+    signals and installs; empty means the top-level packages of the first-party INSTALLED_APPS,
+    so first-party tooling that is no Django code stays out.
     """
 
     settings_modules: tuple[str, ...] = ()

@@ -163,7 +163,7 @@ def label_argument(args: list, kws: list, declared: tuple[str | int, ...]) -> ob
     """The value of the one argument `declared` names, by keyword or position. None when the call
     does not pass it, or passes it where Hoglint cannot see (behind a `*` or in a `**` argument)."""
     for keyword, value in kws:
-        if keyword is not None and keyword in declared:
+        if keyword in declared:
             return value
     for position, value in enumerate(args):
         if isinstance(value, dict) and value.get("o") == "Starred":
@@ -521,8 +521,7 @@ class InstallsProducer:
         """The models each of a declared hook's calls hands on, in any argument, and the model its
         label arguments name."""
         out: list[Edge] = []
-        for call in calls:
-            at_scope, _, line, column, flags, _, args, kws = call
+        for at_scope, _, line, column, flags, callee, args, kws in calls:
             site = scope.site(at_scope, line, column)
             contexts = scope.contexts(flags, at_scope)
             for value in [*args, *(value for _, value in kws)]:
@@ -531,7 +530,7 @@ class InstallsProducer:
                     out.append(
                         self.registered_edge(scope, hook, site, contexts, found.surface, origin, via=found.hit.via)
                     )
-            labelled = self.label_edge(scope, hook, site, contexts, call[5], args, kws)
+            labelled = self.label_edge(scope, hook, site, contexts, callee, args, kws)
             if labelled is not None:
                 out.append(labelled)
         return out
