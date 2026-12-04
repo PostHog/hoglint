@@ -86,6 +86,7 @@ from hoglint.ledger.removals import (
 )
 from hoglint.ledger.scan import Obligation, ProtocolError, ScanSummary, source_columns
 from hoglint.ledger.store import ExtractorStore, SummaryStore, cache_root
+from hoglint.lines import UNJUDGED_CONFIG, LineReport, StagedLines, caused_stale
 from hoglint.model import Finding, FindingStatus, Graph, IncompleteCause
 from hoglint.native.bridge import engine_errors
 from hoglint.native.labels import NativeLabeler
@@ -1156,23 +1157,58 @@ class Commands:
         view: View = HOOK_VIEW,
         drop_levels: bool = False,
         base: str = "",
+        lines: bool = False,
     ) -> int:
         """With `index`, the index is captured once as a git tree, and the run reads everything
         from that tree: code, policy, side inputs and the owners it prints. Without it, the run
         reads HEAD's tree when the working tree holds HEAD's inputs, else the working tree. The
         removal records and clean packages judge the run against HEAD, or against the merge base
-        with `base`."""
-        policy_root = self.repo
-        if index:
-            tree = self.snapshots.write_tree()
-            if not tree:
-                sys.stderr.write("the index holds merge conflicts, so there is no staged tree to check\n")
-                return 2
-            policy_root = self.snapshots.policy_of(tree)
-            config = load_config(policy_root, policy_root / CONFIG_FILE)
-        else:
+        with `base`. With `lines` (and `index`), only what the commit's staged lines own blocks
+        (lines.py); a config error in a file the commit does not stage exits 3."""
+        if not index:
             config = load_config(self.repo, self.repo / CONFIG_FILE)
             tree = self.worktree_tree(config)
+            return self.check_tree(
+                self.repo, config, tree, False, write_ledger, changed, record_growth, view, drop_levels, base
+            )
+        tree = self.snapshots.write_tree()
+        if not tree:
+            sys.stderr.write("the index holds merge conflicts, so there is no staged tree to check\n")
+            return 2
+        staged = StagedLines.read(self.repo, self.snapshots.tree_of("HEAD"), tree) if lines else None
+        try:
+            policy_root = self.snapshots.policy_of(tree)
+            config = load_config(policy_root, policy_root / CONFIG_FILE)
+            return self.check_tree(
+                policy_root, config, tree, True, write_ledger, changed, record_growth, view, drop_levels, base, staged
+            )
+        except ConfigError as error:
+            if staged is None or staged.stages(self.config_paths(tree)):
+                raise
+            sys.stderr.write("config error:\n" + "".join(f"  {problem}\n" for problem in error.problems))
+            sys.stderr.write(UNJUDGED_CONFIG + "\n")
+            return COULD_NOT_RUN
+
+    def config_paths(self, tree: str) -> list[str]:
+        """The config of `tree` and the repo files its `extends` chain names."""
+        _, root = self.snapshots.config_of(tree)
+        return [path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file()]
+
+    def check_tree(
+        self,
+        policy_root: Path,
+        config: Config,
+        tree: str,
+        index: bool,
+        write_ledger: bool,
+        changed: bool,
+        record_growth: bool,
+        view: View,
+        drop_levels: bool,
+        base: str,
+        staged: StagedLines | None = None,
+    ) -> int:
+        """`check` of `tree` under the policy at `policy_root`; `staged` gives the line scope."""
         files_root = self.runner.files_root(self.repo, tree, config)
         ledger = LedgerFile.read(policy_root / config.ledger.file)
         # Recorded growth needs no judgment of moves.
@@ -1188,7 +1224,17 @@ class Commands:
                 grown = self.ledger_growth(head, ledger, moved)
                 removals = self.check_removals(policy_root, baseline.config, stored, ledger, tree, index, base)
                 return self.report(
-                    stored, baseline.config, policy_root, files_root, None, attributed, grown, view, moved, removals
+                    stored,
+                    baseline.config,
+                    policy_root,
+                    files_root,
+                    None,
+                    attributed,
+                    grown,
+                    view,
+                    moved,
+                    removals,
+                    staged,
                 )
         run = self.runner.run(
             policy_root, self.repo, staged=index, rewrite_ledger=write_ledger, tree=tree, files_root=files_root
@@ -1221,7 +1267,9 @@ class Commands:
             self.summaries.put(summary.envelope, summary)
         attributed = self.baselines.attribute(baseline, summary)
         grown = [] if write_ledger else self.ledger_growth(head, ledger, moved)
-        return self.report(summary, run.config, policy_root, files_root, None, attributed, grown, view, moved, removals)
+        return self.report(
+            summary, run.config, policy_root, files_root, None, attributed, grown, view, moved, removals, staged
+        )
 
     def check_removals(
         self,
@@ -1270,15 +1318,33 @@ class Commands:
         view: View = HOOK_VIEW,
         moved: frozenset[LineKey] = frozenset(),
         removals: RemovalResult | None = None,
+        staged: StagedLines | None = None,
     ) -> int:
         """Prints the check report of a summary and returns its exit code. Owners are read from
-        `files_root`, the run's own files."""
+        `files_root`, the run's own files. `staged` gives the line scope: a stale ledger line then
+        needs HEAD's scan, to tell whether the commit caused it."""
         owners = ReadTimeOwners(PolicyFiles(config).anchored(policy_root, self.repo), summary.modules, files_root)
         today = self.runner.today or datetime.date.today()
         policy = Policy.of(config, CONFIG_FILE)
+        if staged is not None:
+            caused = self.caused_stale(policy_root, summary, staged)
+            scoped = LineReport(
+                summary, owners, today, policy, view, attributed, grown or [], moved, removals, staged, caused
+            )
+            sys.stdout.write(scoped.render())
+            return scoped.exit_code()
         report = CheckReport(summary, owners, today, policy, view, touched, attributed, grown, moved, removals)
         sys.stdout.write(report.render())
         return report.exit_code()
+
+    def caused_stale(self, policy_root: Path, summary: ScanSummary, staged: StagedLines) -> frozenset[LineKey]:
+        """The stale ledger lines the staged commit caused, judged against HEAD's scan, which is
+        read only when the run has a stale line."""
+        equality = summary.equality
+        stale = equality is not None and any(not is_level_line(diff.key) for diff in equality.stale)
+        if not stale or not self.snapshots.tree_of("HEAD"):
+            return frozenset()
+        return caused_stale(summary, self.baselines.head_scan(policy_root, frozenset(), staged=True), staged)
 
     def write_outputs(self, run: Run) -> None:
         for output in run.config.outputs.values():
@@ -1724,7 +1790,18 @@ def view_of(args: argparse.Namespace, rerun: str) -> View:
     """The rows a report prints; `rerun` is the command, which the output names for more rows."""
     if getattr(args, "index", False):
         rerun += " --index"
-    return View(rerun=rerun, all=args.all, rule=args.rule)
+    return View(rerun=rerun, all=args.all, rule=args.rule, program=program_name())
+
+
+def program_name() -> str:
+    """The command a reader runs for a hint: `hoglint` when it is on PATH, else the path this
+    process was started by, such as a virtual environment's script that a hook found."""
+    if shutil.which("hoglint") is not None:
+        return "hoglint"
+    started = Path(sys.argv[0])
+    if started.name == "hoglint" and started.is_file():
+        return str(started)
+    return "hoglint"
 
 
 def parser() -> argparse.ArgumentParser:
@@ -1750,6 +1827,12 @@ def parser() -> argparse.ArgumentParser:
         "--changed", action="store_true", help="advisory: only what the touched files show; always exits 0"
     )
     check.add_argument(
+        "--lines",
+        action="store_true",
+        help="with --index, the hook's line scope: only a row on a line the commit stages, or a problem the "
+        "commit causes, blocks; the rest is counted for CI",
+    )
+    check.add_argument(
         "--drop-levels",
         action="store_true",
         help="with --write-ledger, a person's switch: also drop the level line of a group that no longer "
@@ -1771,6 +1854,7 @@ def parser() -> argparse.ArgumentParser:
             view_of(args, "hoglint check"),
             drop_levels=args.drop_levels,
             base=args.base,
+            lines=args.lines,
         )
     )
     page = sub.add_parser("help", help="print a page: hook, what the pre-commit hook checks and what to do")
@@ -1909,7 +1993,10 @@ def show_engine_id() -> int:
 def main(argv: list[str] | None = None) -> int:
     """Exit 1 means violations, so a run that could not finish exits 3, never 1: an engine error, a
     crash, and a Rust panic, which PyO3 raises as a BaseException."""
-    args = parser().parse_args(argv)
+    commands = parser()
+    args = commands.parse_args(argv)
+    if args.command == "check" and args.lines and (not args.index or args.write_ledger or args.changed):
+        commands.error("--lines needs --index, and takes neither --write-ledger nor --changed")
     if args.command == "help":
         return show_page(args.topic)
     try:

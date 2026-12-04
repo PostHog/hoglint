@@ -1,0 +1,77 @@
+"""The staged diff the hook's line scope reads (`StagedLines`), from real git: the lines a commit
+adds or edits, the lines it removes, and the files it adds, deletes and renames, whatever the
+paths hold and whatever the user's git config says."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+from hoglint.lines import StagedLines
+
+
+def git(repo: Path, *args: str) -> str:
+    command = ["git", "-C", str(repo), "-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@t"]
+    return subprocess.run([*command, *args], check=True, capture_output=True, text=True).stdout
+
+
+def staged(repo: Path) -> StagedLines:
+    head = git(repo, "rev-parse", "--verify", "--quiet", "HEAD^{tree}").strip() if (repo / ".git").exists() else ""
+    return StagedLines.read(repo, head, git(repo, "write-tree").strip())
+
+
+def numbered(count: int, word: str = "line") -> str:
+    return "".join(f"{word} {number}\n" for number in range(1, count + 1))
+
+
+def test_lines_files_and_renames_of_a_commit(tmp_path: Path) -> None:
+    repo = tmp_path
+    git(repo, "init", "-q")
+    git(repo, "config", "diff.noprefix", "true")
+    git(repo, "config", "diff.mnemonicPrefix", "true")
+    (repo / "edited.py").write_text(numbered(10))
+    (repo / "gone.py").write_text(numbered(3))
+    (repo / "moved.py").write_text(numbered(20))
+    (repo / "moved and edited.py").write_text(numbered(20, "row"))
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    # Line 2 edited, line 5 removed, two lines added after line 8, one of which looks like a header.
+    lines = numbered(10).splitlines()
+    lines[1] = "line two"
+    del lines[4]
+    lines[7:7] = ["diff --git a/x b/x", "@@ -1 +1 @@"]
+    (repo / "edited.py").write_text("\n".join(lines) + "\n")
+    (repo / "gone.py").unlink()
+    (repo / "moved.py").rename(repo / "café\tmoved.py")
+    text = numbered(20, "row").replace("row 7\n", "row seven\n")
+    (repo / "moved and edited.py").unlink()
+    (repo / "dir with space").mkdir()
+    (repo / "dir with space" / "moved and edited.py").write_text(text)
+    (repo / "new.py").write_text("x = 1\n")
+    (repo / "empty.py").write_text("")
+    git(repo, "add", "-A")
+
+    found = staged(repo)
+
+    assert found.added["edited.py"] == {2, 8, 9}
+    assert found.removed["edited.py"] == {2, 5}
+    assert found.new_files == {"new.py", "empty.py"}
+    assert found.deleted_files == {"gone.py"}
+    assert found.renamed_from == {"moved.py", "moved and edited.py"}
+    assert found.added["dir with space/moved and edited.py"] == {7}
+    assert found.removed["moved and edited.py"] == {7}
+    assert "café\tmoved.py" in found.paths
+    assert not found.added.get("café\tmoved.py")
+    assert found.on_line("empty.py", 0)
+    assert found.on_line("edited.py", 9)
+    assert not found.on_line("edited.py", 3)
+    assert not found.on_line("café\tmoved.py", 1)
+
+
+def test_a_first_commit_adds_every_file(tmp_path: Path) -> None:
+    git(tmp_path, "init", "-q")
+    (tmp_path / "a.py").write_text(numbered(2))
+    git(tmp_path, "add", "-A")
+    found = StagedLines.read(tmp_path, "", git(tmp_path, "write-tree").strip())
+    assert found.new_files == {"a.py"}
+    assert found.on_line("a.py", 2)

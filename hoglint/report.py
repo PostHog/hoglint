@@ -167,11 +167,13 @@ class Problem:
 @dataclass(frozen=True, slots=True)
 class View:
     """Which rows a report prints: the hook's view, every row (`all`), or the rows of one `rule`.
-    `rerun` is the command that printed it, which the output names for more rows."""
+    `rerun` is the command that printed it, which the output names for more rows. `program` is
+    the command a reader runs for a hint, where the line scope names it (lines.py)."""
 
     rerun: str = "hoglint check"
     all: bool = False
     rule: str = ""
+    program: str = "hoglint"
 
 
 # The view of a report no command line asked for: the hook's, as `check` names itself.

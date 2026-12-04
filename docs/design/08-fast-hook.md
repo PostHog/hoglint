@@ -1,7 +1,7 @@
 # 8. The fast hook: the reuse plan, its stages, and three roads turned down
 
 > Design record by topic, compiled Nov 11, 2026, from the decision log and the research.
-> Current as of Nov 11, 2026. D69 (stage 1 not built) is the latest change.
+> Current as of Dec 4, 2026. D154 (the line scope, `check --index --lines`) is the latest change.
 
 ## Decided
 
@@ -42,6 +42,17 @@ It may check a subset (the staged files and everything related) if the lint qual
 - Size estimate: 13,200-20,700 lines for all eight stages, against 25,263 lines for the native port so far.
   Size was not set as a limit (owner, Nov 11); that is a statement about effort, not a choice of road.
 
+**The line scope: `check --index --lines`, not a hook command** (owner, Dec 4; D154).
+The owner picked shape 3b of the hook-shape review: no dedicated hook command and no JSON adapter; Hoglint gets a line scope on `check`, and PostHog's hook becomes an exit-code check that calls Hoglint directly.
+- The diff: `git diff-tree -r -M -z --raw -p -U0 --inter-hunk-context=0` of HEAD's tree against the tree the scan read (the index written once), so the scan and the diff read one snapshot. Paths come from the NUL-separated records, hunks from the patch in the same order. Plumbing reads no porcelain diff config.
+- What blocks: a new finding of a blocking rule, a removal hit or a blocking unknown with a place (any witness, or the shown site) on an added or edited line or in a new file; a finding with no place when its module's file is new; a stale ledger line the commit caused; ledger growth; the removal records the commit owes; header problems when the ledger is staged; exception problems when the exceptions file is staged; a config error in the config or its `extends` chain when the commit stages one of them.
+- A stale line is caused by the commit when HEAD's scan, under the run's policy, counts more of it than the run does, and no HEAD witness of it sits in a file the commit renames (a move asks for `--write-ledger`, and CI judges it). HEAD's scan is read only when the run has a stale line, mostly from the summary store.
+- What does not block: everything else (findings off the staged lines, moved findings, lost and new level lines, failed claims, stale lines the commit did not cause). One line counts them: "N findings outside your staged lines will fail CI; run `hoglint check --index` to see them".
+- Exit codes stay the hook's: 0 continue, 1 and 2 stop, 3 continue. A config error in a file the commit does not stage exits 3, and so does a commit whose only owned problem is code a part of Hoglint failed on (the extractor cause): Hoglint could not judge it, CI does.
+- Never blocking: one line per advisory row on a staged line, and the accepted debt on changed lines (one row per finding at its first changed place, at most 10, then "and N more"), with the words: fix it if the repair fits the change, no cleanup sweep, `hoglint ledger shrink` after a fix, never a ledger line or an exception to silence it. A finding with no line is left out of that list.
+- Every row in scope is printed; nothing is cut. The hints name the command that ran when `hoglint` is not on PATH.
+- A stored summary serves the line scope as it serves the hook: witnesses, lines and equality are in its findings section, so the output equals a live run's.
+
 ## Why
 
 - **N7 spike** (33 consecutive main-branch commits plus 3 hub commits, 48 trees): in 32 of 33 commits every changed edge, finding and label sat in a changed file.
@@ -54,6 +65,8 @@ It may check a subset (the staged files and everything related) if the lint qual
   A Hoglint finding also depends on who imports the changed file and on pack facts, so Hoglint needs importers and per-name interfaces on disk, read by key.
 - **A second opinion** from another model, given facts and numbers only, chose the same model: persistent, dependency-validated reuse of per-file producer outputs.
 
+- **The line scope** (Dec 4): Hoglint's "new" means "not in the ledger", not "new in this commit". A row on a line the commit did not touch can come from an earlier commit on the branch, or be reached through files the commit does not stage, and blocking it is a wrong block, which costs more than a miss. PostHog's hook filtered Hoglint's text by staged lines for this; that coupled two repos through Hoglint's wording. With the scope in Hoglint, the hook reads the exit code only. Sources: the blind hook-shape review and a second opinion (not published).
+
 ## The three roads turned down
 
 | Road | Why turned down | Evidence | Who, when |
@@ -61,6 +74,11 @@ It may check a subset (the staged files and everything related) if the lint qual
 | **Salsa** for reuse between processes | A fresh process loads the whole database: 0.41 s for a reduced model that computes from nothing in 0.27 s; no partial or lazy load; a panic on load out of the box; no schema check across versions | N9 spike on the real 28,794 files, salsa 0.28.5 with `persistence` (`docs/research/spike-n9.md`) | Architect, D59 and D61 |
 | **Prewarm by a git hook** | Helps one flow of five (stage, wait 6 s, commit: 4.6-6.8 s down to 0.8-1.2 s); nothing for `commit -a` or for staging and committing at once; unguarded it storms (up to 20 checks at once, 17-20 GB), because Hoglint's own `write-tree` fires the hook | N8 spike, measured under heavy load (`docs/research/spike-n8.md`) | Architect, D59: not pursued; at most an opt-in extra |
 | **A declared fast subset mode** (link and judge only the changed files, with rules that read nothing a pack produces) | Sees 11 of the 88 findings that 33 real commits introduced (12.5 %); 76 of the 88 come from `export-shape`, `public-surface` and `facade-signature` | N7 part 4 (`docs/research/spike-n7.md`) | Architect, Nov 10: a hook that stays silent on seven of eight new findings teaches people that it passes when CI will fail |
+
+Also turned down (the line scope, Dec 4):
+- **A dedicated hook command** (a "full hook mode") that also owns PostHog's rules about committing ledger lines or exceptions alone: it puts one repo's review process into a general tool. The owner dropped those rules.
+- **JSON output read by a PostHog adapter:** a second contract between two repos, and PostHog keeps the diff edge cases.
+- **Trust `check --index` alone:** it blocks findings on lines the commit does not touch and stale lines an earlier commit left, which are wrong blocks for the commit at hand.
 
 Also turned down:
 - **A long-lived process or daemon** for pre-commit.

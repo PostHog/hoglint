@@ -17,6 +17,25 @@ A new problem blocks.
 - New code that hoglint cannot judge (a new unknown).
 - Source files that hoglint cannot read.
 
+## The line scope: `hoglint check --index --lines`
+
+A hook can run `hoglint check --index --lines`, so that a commit stops only on what it owns.
+hoglint reads the staged diff against HEAD (no context lines, with renames found) from the same staged tree that it checks.
+
+- A new finding blocks when one of its places sits on a line that the commit adds or edits, or in a file that the commit adds. A finding with no line blocks when its module's file is new.
+- New code that hoglint cannot judge blocks on the same terms (exit 2).
+- A file that only moved owns none of its rows: debt in a renamed file does not block.
+- A stale ledger line blocks when the commit caused it: the commit fixed accepted debt and did not shrink the ledger. Run `hoglint ledger shrink`, then stage `hoglint.ledger`.
+- Ledger lines that the commit adds block. So do the removal records that the commit owes, and a problem in `hoglint.exceptions.toml` when the commit stages that file.
+- A config error blocks (exit 2) when the commit stages the config or a file that it extends. A config error in a file that the commit does not stage exits 3: hoglint did not judge the commit, the commit continues, and CI runs the full check.
+- Everything else does not block. One line counts it, because CI will fail on it. `hoglint check --index` shows it.
+- An advisory row on a staged line gets one line. It never blocks.
+- Ledger debt on a line that you changed is listed, at most 10 rows. It never blocks. Fix it if the repair fits the change, then run `hoglint ledger shrink` and stage `hoglint.ledger`. Do not turn the commit into a cleanup sweep. Never add ledger lines or exceptions to silence it.
+- Every row in scope is printed. Nothing is cut.
+- When `hoglint` is not on PATH, the hints name the command that ran, so that you can run them.
+
+The exit codes are the same as below. CI runs the full check without the line scope.
+
 ## Exit codes
 
 | Exit | Meaning | The commit |
@@ -24,7 +43,7 @@ A new problem blocks.
 | 0 | No new problem. | Continues. |
 | 1 | A new problem. The output names each problem and what to do. | Stops. |
 | 2 | hoglint cannot decide: new code that it cannot judge, a config error, or a file that it cannot read. | Stops. |
-| 3 | hoglint could not run. It prints one line. | Continues. CI runs the full check. |
+| 3 | hoglint could not run. It prints one line. With `--lines`, also: a config error in a file that the commit does not stage, or code on a staged line that a part of hoglint failed on. | Continues. CI runs the full check. |
 
 ## What to do
 
@@ -88,6 +107,7 @@ It does what the hook does, and also:
 ## More output
 
 - `hoglint check --index --all` prints every row: each finding, each advisory row and each old unknown.
+- `hoglint check --index --lines` prints what the commit's staged lines own, in full (see "The line scope").
 - `hoglint check --index --rule <rule>` prints the rows of one rule.
 - `hoglint explain <rule>` prints the purpose of a rule, its fixes and an example.
 - `hoglint compare --base <ref> --all` prints every section of the comparison.

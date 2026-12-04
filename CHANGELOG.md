@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+**`check --index --lines` scopes the hook to the commit's staged lines.** A hook can call
+`hoglint check --index --lines` and read its exit code, with no filter of its own. A new finding
+blocks only when one of its places sits on a line the commit adds or edits, or in a new file; debt
+in a file that only moved does not block. A stale ledger line blocks when the commit caused it (run
+`hoglint ledger shrink`, then stage the ledger). A config error blocks when the commit stages the
+config; one it does not stage exits 3, so the commit continues and CI judges it. Everything else is
+counted in one line for CI. Advisory rows on staged lines get one line each, and ledger debt on
+changed lines is listed (at most 10 rows) without blocking. The exit codes are unchanged; see
+`hoglint help hook`.
+
 ## 0.3.3
 
 **`compare` passes growth the change's own policy change allows, for review.** A change that adds
