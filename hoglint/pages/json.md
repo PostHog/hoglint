@@ -1,0 +1,132 @@
+# hoglint JSON output
+
+`hoglint check --json` and `hoglint compare --json` print one JSON object on stdout instead of the text report.
+CI and other programs read it; a person reads the text.
+
+- The object holds every row. The limits of the text view do not apply: nothing is cut, and `--all` changes nothing.
+- The exit code is the same as without `--json`.
+- `check --json` works with `--index` and with `--index --lines`. It takes none of `--rule`, `--write-ledger` and `--changed`.
+- Keys are sorted, and lists are in a fixed order, so the same run prints the same bytes.
+- A config error prints an object too: its `problems` hold one row of kind `config` per error, and the other lists are empty. stderr still says what went wrong.
+- When hoglint could not run at all (exit 3 with one line on stderr), there is no object on stdout. A reader must handle that.
+
+The object is built from the same rows and problems the text prints, so the two do not drift.
+
+## The format
+
+`format` is the version of this contract, now `1`.
+It is not the format of `hoglint watched`.
+A key that changes meaning or goes away moves the format; a new key does not.
+
+## `check --json`
+
+| Key | What it holds |
+|---|---|
+| `format` | `1`. |
+| `command` | `check`. |
+| `exit_code` | The exit code of the run. |
+| `verdict` | The exit code as a word: `pass` (0), `fail` (1), `undecided` (2) or `not-judged` (3, only with `--lines`). |
+| `headline` | The first line of the full text view. |
+| `findings` | Every new finding, moved finding and advisory row (see below). The ledger's accepted debt is counted in `counts`, not listed. |
+| `unknowns` | Every incomplete item of a rule that can block, with its cause. |
+| `advisory_unknowns` | The incomplete items of advisory rules. They never block. |
+| `attribution` | How the unknowns were attributed: `against` (the commit, such as `HEAD`) and `counts` per label. `null` with no baseline. |
+| `problems` | Every problem that is not a finding, in the order the text prints them (see below). |
+| `rules` | For each rule a row or problem names: `advisory` (the rule never blocks), `why`, `ways` and `explain` (the command that prints its page). A finding row names its rule, and the rule's words are here once. |
+| `levels` | Per level: `pass` and `fail`, the counts of groups. |
+| `counts` | `new` (findings that block), `advisory`, `moved`, `accepted` (findings in the ledger), `old_unknowns` and `advisory_unknowns`. |
+| `notes` | Exceptions past their review date: `text`, `exception` and `review_by`. They do not block. |
+| `lines` | With `--lines`, the line scope (see below); else `null`. |
+
+### A finding row
+
+| Key | What it holds |
+|---|---|
+| `rule` | The rule. |
+| `status` | `new`, `advisory` (a rule that never blocks), `moved` (a ledgered finding at a new place: run `hoglint check --write-ledger`) or `accepted` (in the ledger, only in `lines.debt`). The words are those of `hoglint query --json`. |
+| `blocking` | Whether the finding blocks. With `--lines`, a new finding blocks only when it is on a staged line. |
+| `staged` | With `--lines`, whether one of its places is on a line the commit adds or edits; else `null`. |
+| `identity` | The identity columns of its ledger line. |
+| `message` | What the finding says. |
+| `path`, `line` | Where the text shows it; `null` for a finding with no line. |
+| `module` | The module whose owners it takes; `null` for none. |
+| `owners` | The owners of that module. |
+| `subjects` | The modules it is about. |
+| `unknown` | Whether hoglint cannot tell part of the case. |
+| `witnesses` | The edges that make it: `kind`, `path`, `line`, `column`, `surface` and `targets`. |
+
+### An unknown
+
+`rule`, `key`, `kind` (such as `unresolved`), `cause` (`introduced`, `ambiguous`, `exposed`, `inherited`, `extractor`, or `advisory` in `advisory_unknowns`), `blocking`, `staged` (as for a finding), `reason`, `path` and `line` (`null` when it has no place), and `subjects`.
+
+### A problem
+
+| Key | What it holds |
+|---|---|
+| `kind` | What kind of problem, below. |
+| `title` | Its title, as the text prints it. |
+| `blocking` | Whether it blocks. With `--lines`, a problem the commit does not cause does not block. |
+| `rows` | Every row, as the text prints it. |
+| `items` | The rows as data, when a row has parts (a ledger line's `rule`, `identity` and counts, an unknown, a removal hit); else empty, or one item for the problem. |
+| `why` | Why it blocks. |
+| `ways` | The ways out: `safety` (`safe`, `care`, `person` or `note`) and `text`. |
+| `explain` | The command that explains its rule, or `null`. |
+| `notes` | Lines the text prints after the ways. |
+
+The kinds:
+
+- `config`: the config has an error.
+- `unknowns`: blocking unknowns of one rule, kind and cause; `items` are the unknowns.
+- `removal-comeback`, `removal-record`, `removal-clean`: a removed coupling comes back, a record this change adds names a coupling the code still has, a clean package takes its first row.
+- `removal-records-missing`: removal records the ledger must keep.
+- `ledger-header`: the ledger's schema or policy line.
+- `ledger-moved`: findings that moved, and the ledger records the old place.
+- `ledger-stale`: ledger lines of findings the code no longer has; `items` hold `recorded` and `scanned`.
+- `ledger-growth`: lines this change adds to the ledger; `items` hold `before` and `after`.
+- `level-lost`, `level-new`: a group no longer passes a level the ledger records; the ledger does not record a group that now passes.
+- `exception-stale`: an exception that matches no finding.
+- `exception-invalid`: an exception with a problem.
+- `claim-failed`: a group fails the level it claims; `rows` are its reasons.
+- `claim-unreadable`: hoglint cannot read the claims of a level.
+
+### `lines`
+
+With `check --index --lines`:
+
+- `outside`: what CI judges and the commit does not own: `findings` and `problems` (counts), and `text`, the line the text prints (`null` when both are 0).
+- `debt`: the ledger debt on changed lines, a finding row each, at its first changed place. None is cut.
+- `debt_advice`: what the text says above that debt.
+
+## `compare --json`
+
+| Key | What it holds |
+|---|---|
+| `format`, `command`, `exit_code`, `verdict`, `headline` | As for `check`; `command` is `compare`, and `headline` is compare's verdict line. |
+| `base` | `reference` (what findings and new pairs are against), `failure` (why the base scan failed, which blocks), `source` (where the base summary came from), `note` (the base predates hoglint) and `growth_skipped` (why the growth check was skipped). Empty when none. |
+| `sections` | Every section, by key, each with `title`, `fails` (its rows fail the change), `review` (a person reviews it), `rows` (as the text prints them) and `items` (the rows as data). A section with no row is there with empty lists. |
+| `counts` | `findings_new`, `findings_resolved`, `ledger_lines_added`, `ledger_lines_removed`, `zero_net_swaps`, `rule_growth`, `new_group_edges` and `old_unknowns`. |
+| `check` | The head's `check` report, as `check --json` prints it. |
+
+On a config error, `sections` and `counts` are empty, and `check` holds the problems.
+
+The sections:
+
+| Key | Rows |
+|---|---|
+| `findings_resolved`, `findings_new` | Findings against the base: `rule` and `identity`. |
+| `ledger_lines_added`, `ledger_lines_removed` | Ledger lines with their `count`. |
+| `zero_net_swaps` | An added and a removed line on one growth key. |
+| `touched_debt` | Ledger lines in the modules the change touches (advisory). |
+| `policy_changes` | `entry`, `change`, `label` (tighten, relax or neutral) and `why`. |
+| `new_group_edges` | New (`source`, `target`, `kind`, `context`) group edges. |
+| `new_limit_sites` | New or changed limit sites of the watched reading. |
+| `unwatched_files` | Files that stop being watched: `group`, `path`, `was`. |
+| `code_growth` | Growth from code, which fails: `rule`, `key`, `before`, `after`. |
+| `removal_comebacks`, `removal_records_in_use`, `clean_package_hits` | Removal hits, which fail. |
+| `missing_removal_records` | Removal records the ledger must keep, which fail. |
+| `new_crossings` | New rows of a rule with removal records, by target, with the target's owners. |
+| `admitted_moves`, `admitted_exports`, `excepted_growth`, `policy_allowed_growth` | Growth that passes for a person's review. |
+| `rule_growth` | Growth from a rule or policy change, which passes. |
+| `shrink` | Debt the new scanner, policy or environment no longer sees. |
+| `incomplete_introduced`, `incomplete_ambiguous`, `incomplete_exposed` | Unknowns that block. |
+| `incomplete_inherited` | Old unknowns, reported. |

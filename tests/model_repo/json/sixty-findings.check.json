@@ -1,0 +1,3127 @@
+{
+  "advisory_unknowns": [
+    {
+      "blocking": false,
+      "cause": "advisory",
+      "key": "products.catalog.backend.facade.handout|sandbox.shapes.SandboxView",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place 'sandbox.shapes.SandboxView' for coverage",
+      "rule": "reached-watched",
+      "staged": null,
+      "subjects": [
+        "products.catalog.backend.facade.handout"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "advisory",
+      "key": "products.catalog.backend.facade.handout|scripts.shapes.ExternalView",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place 'scripts.shapes.ExternalView' for coverage",
+      "rule": "reached-watched",
+      "staged": null,
+      "subjects": [
+        "products.catalog.backend.facade.handout"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "advisory",
+      "key": "products.legacy.backend.facade.aboveworkers|......gone",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place '......gone' for coverage",
+      "rule": "reached-watched",
+      "staged": null,
+      "subjects": [
+        "products.legacy.backend.facade.aboveworkers"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "advisory",
+      "key": "products.legacy.backend.facade.aboveworkers|......gone",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place '......gone' for coverage",
+      "rule": "reached-watched",
+      "staged": null,
+      "subjects": [
+        "products.legacy.backend.facade.aboveworkers"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "advisory",
+      "key": "products.legacy.backend.logic.widgets|scripts.helpers.slug",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place 'scripts.helpers.slug' for coverage",
+      "rule": "reached-watched",
+      "staged": null,
+      "subjects": [
+        "products.legacy.backend.logic.widgets"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "advisory",
+      "key": "posthog.settings.web|import|products.gatekeeper.backend.facade.trail",
+      "kind": "unresolved",
+      "line": 1,
+      "path": "posthog/request_log.py",
+      "reason": "import 'products.gatekeeper.backend.facade.trail' did not resolve",
+      "rule": "request-path",
+      "staged": null,
+      "subjects": [
+        "posthog.settings.web"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "advisory",
+      "key": "posthog.settings.web|dotted-path|products.gatekeeper.backend.throttles.GateThrottle",
+      "kind": "unknown-label",
+      "line": 27,
+      "path": "posthog/settings/web.py",
+      "reason": "cannot tell whether to follow dotted-path 'products.gatekeeper.backend.throttles.GateThrottle'",
+      "rule": "request-path",
+      "staged": null,
+      "subjects": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.throttles"
+      ]
+    }
+  ],
+  "attribution": {
+    "against": "HEAD",
+    "counts": {
+      "ambiguous": 0,
+      "inherited": 122,
+      "introduced": 0
+    }
+  },
+  "command": "check",
+  "counts": {
+    "accepted": 272,
+    "advisory": 25,
+    "advisory_unknowns": 7,
+    "moved": 0,
+    "new": 64,
+    "old_unknowns": 122
+  },
+  "exit_code": 1,
+  "findings": [
+    {
+      "blocking": true,
+      "identity": [
+        "products.catalog.backend.logic.pricing.price_for",
+        "posthog.api.bulk_report",
+        "import"
+      ],
+      "line": 1,
+      "message": "posthog.api.bulk_report names products.catalog.backend.logic.pricing.price_for, which is not exported to it",
+      "module": "posthog.api.bulk_report",
+      "owners": [],
+      "path": "posthog/api/bulk_report.py",
+      "rule": "core-internals",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "posthog.api.bulk_report",
+        "products.catalog.backend.logic.pricing"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 51,
+          "kind": "import",
+          "line": 1,
+          "path": "posthog/api/bulk_report.py",
+          "surface": "products.catalog.backend.logic.pricing.price_for",
+          "targets": [
+            "products.catalog.backend.logic.pricing.price_for"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.catalog.backend.logic.pricing.entry",
+        "posthog.api.bulk_report",
+        "import"
+      ],
+      "line": 2,
+      "message": "posthog.api.bulk_report names products.catalog.backend.logic.pricing.entry, which is not exported to it",
+      "module": "posthog.api.bulk_report",
+      "owners": [],
+      "path": "posthog/api/bulk_report.py",
+      "rule": "core-internals",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "posthog.api.bulk_report",
+        "products.catalog.backend.logic.pricing"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 51,
+          "kind": "import",
+          "line": 2,
+          "path": "posthog/api/bulk_report.py",
+          "surface": "products.catalog.backend.logic.pricing.entry",
+          "targets": [
+            "products.catalog.backend.logic.pricing.entry"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.catalog.backend.logic.pricing.entries",
+        "posthog.api.bulk_report",
+        "import"
+      ],
+      "line": 3,
+      "message": "posthog.api.bulk_report names products.catalog.backend.logic.pricing.entries, which is not exported to it",
+      "module": "posthog.api.bulk_report",
+      "owners": [],
+      "path": "posthog/api/bulk_report.py",
+      "rule": "core-internals",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "posthog.api.bulk_report",
+        "products.catalog.backend.logic.pricing"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 51,
+          "kind": "import",
+          "line": 3,
+          "path": "posthog/api/bulk_report.py",
+          "surface": "products.catalog.backend.logic.pricing.entries",
+          "targets": [
+            "products.catalog.backend.logic.pricing.entries"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.catalog.backend.logic.pricing.manager",
+        "posthog.api.bulk_report",
+        "import"
+      ],
+      "line": 4,
+      "message": "posthog.api.bulk_report names products.catalog.backend.logic.pricing.manager, which is not exported to it",
+      "module": "posthog.api.bulk_report",
+      "owners": [],
+      "path": "posthog/api/bulk_report.py",
+      "rule": "core-internals",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "posthog.api.bulk_report",
+        "products.catalog.backend.logic.pricing"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 51,
+          "kind": "import",
+          "line": 4,
+          "path": "posthog/api/bulk_report.py",
+          "surface": "products.catalog.backend.logic.pricing.manager",
+          "targets": [
+            "products.catalog.backend.logic.pricing.manager"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.catalog.backend.logic.pricing.owner",
+        "posthog.api.bulk_report",
+        "import"
+      ],
+      "line": 5,
+      "message": "posthog.api.bulk_report names products.catalog.backend.logic.pricing.owner, which is not exported to it",
+      "module": "posthog.api.bulk_report",
+      "owners": [],
+      "path": "posthog/api/bulk_report.py",
+      "rule": "core-internals",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "posthog.api.bulk_report",
+        "products.catalog.backend.logic.pricing"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 51,
+          "kind": "import",
+          "line": 5,
+          "path": "posthog/api/bulk_report.py",
+          "surface": "products.catalog.backend.logic.pricing.owner",
+          "targets": [
+            "products.catalog.backend.logic.pricing.owner"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.catalog.backend.logic.exporters.LocalTarget",
+        "posthog.api.bulk_report",
+        "import"
+      ],
+      "line": 7,
+      "message": "posthog.api.bulk_report names products.catalog.backend.logic.exporters.LocalTarget, which is not exported to it",
+      "module": "posthog.api.bulk_report",
+      "owners": [],
+      "path": "posthog/api/bulk_report.py",
+      "rule": "core-internals",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "posthog.api.bulk_report",
+        "products.catalog.backend.logic.exporters"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 53,
+          "kind": "import",
+          "line": 7,
+          "path": "posthog/api/bulk_report.py",
+          "surface": "products.catalog.backend.logic.exporters.LocalTarget",
+          "targets": [
+            "products.catalog.backend.logic.exporters.LocalTarget"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.legacy.backend.logic.widgets.widget_total",
+        "posthog.api.bulk_report",
+        "import"
+      ],
+      "line": 9,
+      "message": "posthog.api.bulk_report names products.legacy.backend.logic.widgets.widget_total, which is not exported to it",
+      "module": "posthog.api.bulk_report",
+      "owners": [],
+      "path": "posthog/api/bulk_report.py",
+      "rule": "core-internals",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "posthog.api.bulk_report",
+        "products.legacy.backend.logic.widgets"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 50,
+          "kind": "import",
+          "line": 9,
+          "path": "posthog/api/bulk_report.py",
+          "surface": "products.legacy.backend.logic.widgets.widget_total",
+          "targets": [
+            "products.legacy.backend.logic.widgets.widget_total"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.legacy.backend.logic.widgets.widget_count",
+        "posthog.api.bulk_report",
+        "import"
+      ],
+      "line": 10,
+      "message": "posthog.api.bulk_report names products.legacy.backend.logic.widgets.widget_count, which is not exported to it",
+      "module": "posthog.api.bulk_report",
+      "owners": [],
+      "path": "posthog/api/bulk_report.py",
+      "rule": "core-internals",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "posthog.api.bulk_report",
+        "products.legacy.backend.logic.widgets"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 50,
+          "kind": "import",
+          "line": 10,
+          "path": "posthog/api/bulk_report.py",
+          "surface": "products.legacy.backend.logic.widgets.widget_count",
+          "targets": [
+            "products.legacy.backend.logic.widgets.widget_count"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.legacy.backend.logic.widgets.restock_all",
+        "posthog.api.bulk_report",
+        "import"
+      ],
+      "line": 11,
+      "message": "posthog.api.bulk_report names products.legacy.backend.logic.widgets.restock_all, which is not exported to it",
+      "module": "posthog.api.bulk_report",
+      "owners": [],
+      "path": "posthog/api/bulk_report.py",
+      "rule": "core-internals",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "posthog.api.bulk_report",
+        "products.legacy.backend.logic.widgets"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 50,
+          "kind": "import",
+          "line": 11,
+          "path": "posthog/api/bulk_report.py",
+          "surface": "products.legacy.backend.logic.widgets.restock_all",
+          "targets": [
+            "products.legacy.backend.logic.widgets.restock_all"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.legacy.backend.logic.widgets.describe",
+        "posthog.api.bulk_report",
+        "import"
+      ],
+      "line": 12,
+      "message": "posthog.api.bulk_report names products.legacy.backend.logic.widgets.describe, which is not exported to it",
+      "module": "posthog.api.bulk_report",
+      "owners": [],
+      "path": "posthog/api/bulk_report.py",
+      "rule": "core-internals",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "posthog.api.bulk_report",
+        "products.legacy.backend.logic.widgets"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 50,
+          "kind": "import",
+          "line": 12,
+          "path": "posthog/api/bulk_report.py",
+          "surface": "products.legacy.backend.logic.widgets.describe",
+          "targets": [
+            "products.legacy.backend.logic.widgets.describe"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.legacy.backend.logic.widgets.is_missing",
+        "posthog.api.bulk_report",
+        "import"
+      ],
+      "line": 13,
+      "message": "posthog.api.bulk_report names products.legacy.backend.logic.widgets.is_missing, which is not exported to it",
+      "module": "posthog.api.bulk_report",
+      "owners": [],
+      "path": "posthog/api/bulk_report.py",
+      "rule": "core-internals",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "posthog.api.bulk_report",
+        "products.legacy.backend.logic.widgets"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 50,
+          "kind": "import",
+          "line": 13,
+          "path": "posthog/api/bulk_report.py",
+          "surface": "products.legacy.backend.logic.widgets.is_missing",
+          "targets": [
+            "products.legacy.backend.logic.widgets.is_missing"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.legacy.backend.logic.widgets.own_model",
+        "posthog.api.bulk_report",
+        "import"
+      ],
+      "line": 14,
+      "message": "posthog.api.bulk_report names products.legacy.backend.logic.widgets.own_model, which is not exported to it",
+      "module": "posthog.api.bulk_report",
+      "owners": [],
+      "path": "posthog/api/bulk_report.py",
+      "rule": "core-internals",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "posthog.api.bulk_report",
+        "products.legacy.backend.logic.widgets"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 50,
+          "kind": "import",
+          "line": 14,
+          "path": "posthog/api/bulk_report.py",
+          "surface": "products.legacy.backend.logic.widgets.own_model",
+          "targets": [
+            "products.legacy.backend.logic.widgets.own_model"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.legacy.backend.logic.widgets.other_model",
+        "posthog.api.bulk_report",
+        "import"
+      ],
+      "line": 15,
+      "message": "posthog.api.bulk_report names products.legacy.backend.logic.widgets.other_model, which is not exported to it",
+      "module": "posthog.api.bulk_report",
+      "owners": [],
+      "path": "posthog/api/bulk_report.py",
+      "rule": "core-internals",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "posthog.api.bulk_report",
+        "products.legacy.backend.logic.widgets"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 50,
+          "kind": "import",
+          "line": 15,
+          "path": "posthog/api/bulk_report.py",
+          "surface": "products.legacy.backend.logic.widgets.other_model",
+          "targets": [
+            "products.legacy.backend.logic.widgets.other_model"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.legacy.backend.logic.widgets.any_model",
+        "posthog.api.bulk_report",
+        "import"
+      ],
+      "line": 16,
+      "message": "posthog.api.bulk_report names products.legacy.backend.logic.widgets.any_model, which is not exported to it",
+      "module": "posthog.api.bulk_report",
+      "owners": [],
+      "path": "posthog/api/bulk_report.py",
+      "rule": "core-internals",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "posthog.api.bulk_report",
+        "products.legacy.backend.logic.widgets"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 50,
+          "kind": "import",
+          "line": 16,
+          "path": "posthog/api/bulk_report.py",
+          "surface": "products.legacy.backend.logic.widgets.any_model",
+          "targets": [
+            "products.legacy.backend.logic.widgets.any_model"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.legacy.backend.logic.widgets.load_plugin",
+        "posthog.api.bulk_report",
+        "import"
+      ],
+      "line": 17,
+      "message": "posthog.api.bulk_report names products.legacy.backend.logic.widgets.load_plugin, which is not exported to it",
+      "module": "posthog.api.bulk_report",
+      "owners": [],
+      "path": "posthog/api/bulk_report.py",
+      "rule": "core-internals",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "posthog.api.bulk_report",
+        "products.legacy.backend.logic.widgets"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 50,
+          "kind": "import",
+          "line": 17,
+          "path": "posthog/api/bulk_report.py",
+          "surface": "products.legacy.backend.logic.widgets.load_plugin",
+          "targets": [
+            "products.legacy.backend.logic.widgets.load_plugin"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.legacy.backend.logic.widgets.forward",
+        "posthog.api.bulk_report",
+        "import"
+      ],
+      "line": 18,
+      "message": "posthog.api.bulk_report names products.legacy.backend.logic.widgets.forward, which is not exported to it",
+      "module": "posthog.api.bulk_report",
+      "owners": [],
+      "path": "posthog/api/bulk_report.py",
+      "rule": "core-internals",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "posthog.api.bulk_report",
+        "products.legacy.backend.logic.widgets"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 50,
+          "kind": "import",
+          "line": 18,
+          "path": "posthog/api/bulk_report.py",
+          "surface": "products.legacy.backend.logic.widgets.forward",
+          "targets": [
+            "products.legacy.backend.logic.widgets.forward"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.legacy.backend.logic.widgets.as_item",
+        "posthog.api.bulk_report",
+        "import"
+      ],
+      "line": 19,
+      "message": "posthog.api.bulk_report names products.legacy.backend.logic.widgets.as_item, which is not exported to it",
+      "module": "posthog.api.bulk_report",
+      "owners": [],
+      "path": "posthog/api/bulk_report.py",
+      "rule": "core-internals",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "posthog.api.bulk_report",
+        "products.legacy.backend.logic.widgets"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 50,
+          "kind": "import",
+          "line": 19,
+          "path": "posthog/api/bulk_report.py",
+          "surface": "products.legacy.backend.logic.widgets.as_item",
+          "targets": [
+            "products.legacy.backend.logic.widgets.as_item"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.legacy.backend.logic.widgets.first_stock_id",
+        "posthog.api.bulk_report",
+        "import"
+      ],
+      "line": 20,
+      "message": "posthog.api.bulk_report names products.legacy.backend.logic.widgets.first_stock_id, which is not exported to it",
+      "module": "posthog.api.bulk_report",
+      "owners": [],
+      "path": "posthog/api/bulk_report.py",
+      "rule": "core-internals",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "posthog.api.bulk_report",
+        "products.legacy.backend.logic.widgets"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 50,
+          "kind": "import",
+          "line": 20,
+          "path": "posthog/api/bulk_report.py",
+          "surface": "products.legacy.backend.logic.widgets.first_stock_id",
+          "targets": [
+            "products.legacy.backend.logic.widgets.first_stock_id"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.legacy.backend.logic.widgets.stock_extension",
+        "posthog.api.bulk_report",
+        "import"
+      ],
+      "line": 21,
+      "message": "posthog.api.bulk_report names products.legacy.backend.logic.widgets.stock_extension, which is not exported to it",
+      "module": "posthog.api.bulk_report",
+      "owners": [],
+      "path": "posthog/api/bulk_report.py",
+      "rule": "core-internals",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "posthog.api.bulk_report",
+        "products.legacy.backend.logic.widgets"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 50,
+          "kind": "import",
+          "line": 21,
+          "path": "posthog/api/bulk_report.py",
+          "surface": "products.legacy.backend.logic.widgets.stock_extension",
+          "targets": [
+            "products.legacy.backend.logic.widgets.stock_extension"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.legacy.backend.logic.widgets.widget_slug",
+        "posthog.api.bulk_report",
+        "import"
+      ],
+      "line": 22,
+      "message": "posthog.api.bulk_report names products.legacy.backend.logic.widgets.widget_slug, which is not exported to it",
+      "module": "posthog.api.bulk_report",
+      "owners": [],
+      "path": "posthog/api/bulk_report.py",
+      "rule": "core-internals",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "posthog.api.bulk_report",
+        "products.legacy.backend.logic.widgets"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 50,
+          "kind": "import",
+          "line": 22,
+          "path": "posthog/api/bulk_report.py",
+          "surface": "products.legacy.backend.logic.widgets.widget_slug",
+          "targets": [
+            "products.legacy.backend.logic.widgets.widget_slug"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.legacy.backend.logic.widgets.widgets_with_stock",
+        "posthog.api.bulk_report",
+        "import"
+      ],
+      "line": 23,
+      "message": "posthog.api.bulk_report names products.legacy.backend.logic.widgets.widgets_with_stock, which is not exported to it",
+      "module": "posthog.api.bulk_report",
+      "owners": [],
+      "path": "posthog/api/bulk_report.py",
+      "rule": "core-internals",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "posthog.api.bulk_report",
+        "products.legacy.backend.logic.widgets"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 50,
+          "kind": "import",
+          "line": 23,
+          "path": "posthog/api/bulk_report.py",
+          "surface": "products.legacy.backend.logic.widgets.widgets_with_stock",
+          "targets": [
+            "products.legacy.backend.logic.widgets.widgets_with_stock"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.inventory.backend.logic.stock.get_item",
+        "posthog.api.bulk_report",
+        "import"
+      ],
+      "line": 24,
+      "message": "posthog.api.bulk_report names products.inventory.backend.logic.stock.get_item, which is not exported to it",
+      "module": "posthog.api.bulk_report",
+      "owners": [],
+      "path": "posthog/api/bulk_report.py",
+      "rule": "core-internals",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "posthog.api.bulk_report",
+        "products.inventory.backend.logic.stock"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 51,
+          "kind": "import",
+          "line": 24,
+          "path": "posthog/api/bulk_report.py",
+          "surface": "products.inventory.backend.logic.stock.get_item",
+          "targets": [
+            "products.inventory.backend.logic.stock.get_item"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.inventory.backend.logic.stock.items",
+        "posthog.api.bulk_report",
+        "import"
+      ],
+      "line": 25,
+      "message": "posthog.api.bulk_report names products.inventory.backend.logic.stock.items, which is not exported to it",
+      "module": "posthog.api.bulk_report",
+      "owners": [],
+      "path": "posthog/api/bulk_report.py",
+      "rule": "core-internals",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "posthog.api.bulk_report",
+        "products.inventory.backend.logic.stock"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 51,
+          "kind": "import",
+          "line": 25,
+          "path": "posthog/api/bulk_report.py",
+          "surface": "products.inventory.backend.logic.stock.items",
+          "targets": [
+            "products.inventory.backend.logic.stock.items"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.inventory.backend.logic.stock.move_stock",
+        "posthog.api.bulk_report",
+        "import"
+      ],
+      "line": 26,
+      "message": "posthog.api.bulk_report names products.inventory.backend.logic.stock.move_stock, which is not exported to it",
+      "module": "posthog.api.bulk_report",
+      "owners": [],
+      "path": "posthog/api/bulk_report.py",
+      "rule": "core-internals",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "posthog.api.bulk_report",
+        "products.inventory.backend.logic.stock"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 51,
+          "kind": "import",
+          "line": 26,
+          "path": "posthog/api/bulk_report.py",
+          "surface": "products.inventory.backend.logic.stock.move_stock",
+          "targets": [
+            "products.inventory.backend.logic.stock.move_stock"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.inventory.backend.logic.stock.log_restock",
+        "posthog.api.bulk_report",
+        "import"
+      ],
+      "line": 27,
+      "message": "posthog.api.bulk_report names products.inventory.backend.logic.stock.log_restock, which is not exported to it",
+      "module": "posthog.api.bulk_report",
+      "owners": [],
+      "path": "posthog/api/bulk_report.py",
+      "rule": "core-internals",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "posthog.api.bulk_report",
+        "products.inventory.backend.logic.stock"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 51,
+          "kind": "import",
+          "line": 27,
+          "path": "posthog/api/bulk_report.py",
+          "surface": "products.inventory.backend.logic.stock.log_restock",
+          "targets": [
+            "products.inventory.backend.logic.stock.log_restock"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.inventory.backend.logic.stock.on_stock_saved",
+        "posthog.api.bulk_report",
+        "import"
+      ],
+      "line": 28,
+      "message": "posthog.api.bulk_report names products.inventory.backend.logic.stock.on_stock_saved, which is not exported to it",
+      "module": "posthog.api.bulk_report",
+      "owners": [],
+      "path": "posthog/api/bulk_report.py",
+      "rule": "core-internals",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "posthog.api.bulk_report",
+        "products.inventory.backend.logic.stock"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 51,
+          "kind": "import",
+          "line": 28,
+          "path": "posthog/api/bulk_report.py",
+          "surface": "products.inventory.backend.logic.stock.on_stock_saved",
+          "targets": [
+            "products.inventory.backend.logic.stock.on_stock_saved"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.shelf.backend.logic.labels.label_for",
+        "posthog.api.bulk_report",
+        "import"
+      ],
+      "line": 29,
+      "message": "posthog.api.bulk_report names products.shelf.backend.logic.labels.label_for, which is not exported to it",
+      "module": "posthog.api.bulk_report",
+      "owners": [],
+      "path": "posthog/api/bulk_report.py",
+      "rule": "core-internals",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "posthog.api.bulk_report",
+        "products.shelf.backend.logic.labels"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 48,
+          "kind": "import",
+          "line": 29,
+          "path": "posthog/api/bulk_report.py",
+          "surface": "products.shelf.backend.logic.labels.label_for",
+          "targets": [
+            "products.shelf.backend.logic.labels.label_for"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.catalog.backend.logic.exporters.CatalogExport",
+        "posthog.api.bulk_report",
+        "import"
+      ],
+      "line": 6,
+      "message": "posthog.api.bulk_report names products.catalog.backend.logic.exporters.CatalogExport through products.catalog.backend.logic.exporters.CatalogExport; products.catalog.backend.facade.exporters.CatalogExport hands it out to it",
+      "module": "posthog.api.bulk_report",
+      "owners": [],
+      "path": "posthog/api/bulk_report.py",
+      "rule": "facade-bypass",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "posthog.api.bulk_report",
+        "products.catalog.backend.logic.exporters"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 53,
+          "kind": "import",
+          "line": 6,
+          "path": "posthog/api/bulk_report.py",
+          "surface": "products.catalog.backend.logic.exporters.CatalogExport",
+          "targets": [
+            "products.catalog.backend.logic.exporters.CatalogExport"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.catalog.backend.logic.exporters.CatalogFlush",
+        "posthog.api.bulk_report",
+        "import"
+      ],
+      "line": 8,
+      "message": "posthog.api.bulk_report names products.catalog.backend.logic.exporters.CatalogFlush through products.catalog.backend.logic.exporters.CatalogFlush; products.catalog.backend.facade.exporters.CatalogFlush hands it out to it",
+      "module": "posthog.api.bulk_report",
+      "owners": [],
+      "path": "posthog/api/bulk_report.py",
+      "rule": "facade-bypass",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "posthog.api.bulk_report",
+        "products.catalog.backend.logic.exporters"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 53,
+          "kind": "import",
+          "line": 8,
+          "path": "posthog/api/bulk_report.py",
+          "surface": "products.catalog.backend.logic.exporters.CatalogFlush",
+          "targets": [
+            "products.catalog.backend.logic.exporters.CatalogFlush"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.catalog.backend.logic.exporters.CatalogExport",
+        "products.reports.backend.presentation.bulk",
+        "import"
+      ],
+      "line": 6,
+      "message": "products.reports.backend.presentation.bulk names products.catalog.backend.logic.exporters.CatalogExport through products.catalog.backend.logic.exporters.CatalogExport; products.catalog.backend.facade.exporters.CatalogExport hands it out to it",
+      "module": "products.reports.backend.presentation.bulk",
+      "owners": [],
+      "path": "products/reports/backend/presentation/bulk.py",
+      "rule": "facade-bypass",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.reports.backend.presentation.bulk",
+        "products.catalog.backend.logic.exporters"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 53,
+          "kind": "import",
+          "line": 6,
+          "path": "products/reports/backend/presentation/bulk.py",
+          "surface": "products.catalog.backend.logic.exporters.CatalogExport",
+          "targets": [
+            "products.catalog.backend.logic.exporters.CatalogExport"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.catalog.backend.logic.exporters.CatalogFlush",
+        "products.reports.backend.presentation.bulk",
+        "import"
+      ],
+      "line": 8,
+      "message": "products.reports.backend.presentation.bulk names products.catalog.backend.logic.exporters.CatalogFlush through products.catalog.backend.logic.exporters.CatalogFlush; products.catalog.backend.facade.exporters.CatalogFlush hands it out to it",
+      "module": "products.reports.backend.presentation.bulk",
+      "owners": [],
+      "path": "products/reports/backend/presentation/bulk.py",
+      "rule": "facade-bypass",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.reports.backend.presentation.bulk",
+        "products.catalog.backend.logic.exporters"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 53,
+          "kind": "import",
+          "line": 8,
+          "path": "products/reports/backend/presentation/bulk.py",
+          "surface": "products.catalog.backend.logic.exporters.CatalogFlush",
+          "targets": [
+            "products.catalog.backend.logic.exporters.CatalogFlush"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.inventory.backend.facade.api",
+        "raw_item",
+        "return",
+        "products.inventory.backend.models.StockItem"
+      ],
+      "line": 30,
+      "message": "products.inventory.backend.facade.api.raw_item returns products.inventory.backend.models.StockItem",
+      "module": "products.inventory.backend.facade.api",
+      "owners": [],
+      "path": "products/inventory/backend/facade/api.py",
+      "rule": "facade-signature",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.inventory.backend.facade.api",
+        "products.inventory.backend.models"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 0,
+          "kind": "exposes",
+          "line": 30,
+          "path": "products/inventory/backend/facade/api.py",
+          "surface": "products.inventory.backend.models.StockItem",
+          "targets": [
+            "products.inventory.backend.models.StockItem"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.inventory.backend.facade.api",
+        "raw_items",
+        "param:items",
+        "products.inventory.backend.models.StockItem"
+      ],
+      "line": 34,
+      "message": "products.inventory.backend.facade.api.raw_items takes products.inventory.backend.models.StockItem in the parameter items",
+      "module": "products.inventory.backend.facade.api",
+      "owners": [],
+      "path": "products/inventory/backend/facade/api.py",
+      "rule": "facade-signature",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.inventory.backend.facade.api",
+        "products.inventory.backend.models"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 0,
+          "kind": "exposes",
+          "line": 34,
+          "path": "products/inventory/backend/facade/api.py",
+          "surface": "products.inventory.backend.models.StockItem",
+          "targets": [
+            "products.inventory.backend.models.StockItem"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.inventory.backend.facade.api",
+        "raw_items",
+        "return",
+        "products.inventory.backend.models.StockItem"
+      ],
+      "line": 34,
+      "message": "products.inventory.backend.facade.api.raw_items returns products.inventory.backend.models.StockItem",
+      "module": "products.inventory.backend.facade.api",
+      "owners": [],
+      "path": "products/inventory/backend/facade/api.py",
+      "rule": "facade-signature",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.inventory.backend.facade.api",
+        "products.inventory.backend.models"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 0,
+          "kind": "exposes",
+          "line": 34,
+          "path": "products/inventory/backend/facade/api.py",
+          "surface": "products.inventory.backend.models.StockItem",
+          "targets": [
+            "products.inventory.backend.models.StockItem"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.inventory.backend.facade.api",
+        "loose",
+        "param:payload",
+        "?"
+      ],
+      "line": 38,
+      "message": "products.inventory.backend.facade.api names the type '' in a signature, which hoglint cannot find",
+      "module": "products.inventory.backend.facade.api",
+      "owners": [],
+      "path": "products/inventory/backend/facade/api.py",
+      "rule": "facade-signature",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.inventory.backend.facade.api"
+      ],
+      "unknown": true,
+      "witnesses": [
+        {
+          "column": 0,
+          "kind": "exposes",
+          "line": 38,
+          "path": "products/inventory/backend/facade/api.py",
+          "surface": "",
+          "targets": []
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.inventory.backend.facade.api",
+        "loose",
+        "return",
+        "builtins.dict"
+      ],
+      "line": 38,
+      "message": "products.inventory.backend.facade.api.loose: return has no usable type (builtins.dict)",
+      "module": "products.inventory.backend.facade.api",
+      "owners": [],
+      "path": "products/inventory/backend/facade/api.py",
+      "rule": "facade-signature",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.inventory.backend.facade.api",
+        "builtins.dict"
+      ],
+      "unknown": true,
+      "witnesses": [
+        {
+          "column": 0,
+          "kind": "exposes",
+          "line": 38,
+          "path": "products/inventory/backend/facade/api.py",
+          "surface": "builtins.dict",
+          "targets": [
+            "builtins.dict"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/access_control/backend/facade/{contracts.py,contracts}"
+      ],
+      "line": null,
+      "message": "products/access_control lacks backend/facade/{contracts.py,contracts}",
+      "module": "products.access_control",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "products.access_control"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/batch_exports/backend/facade/api.py"
+      ],
+      "line": null,
+      "message": "products/batch_exports lacks backend/facade/api.py",
+      "module": "products.batch_exports",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "products.batch_exports"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/batch_exports/backend/facade/{contracts.py,contracts}"
+      ],
+      "line": null,
+      "message": "products/batch_exports lacks backend/facade/{contracts.py,contracts}",
+      "module": "products.batch_exports",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "products.batch_exports"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/gatekeeper/backend/facade/{contracts.py,contracts}"
+      ],
+      "line": null,
+      "message": "products/gatekeeper lacks backend/facade/{contracts.py,contracts}",
+      "module": "products.gatekeeper",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "products.gatekeeper"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/kiosk/backend/facade/api.py"
+      ],
+      "line": null,
+      "message": "products/kiosk lacks backend/facade/api.py",
+      "module": "products.kiosk",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "products.kiosk"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/kiosk/backend/facade/{contracts.py,contracts}"
+      ],
+      "line": null,
+      "message": "products/kiosk lacks backend/facade/{contracts.py,contracts}",
+      "module": "products.kiosk",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "products.kiosk"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/notifications/backend/facade/{contracts.py,contracts}"
+      ],
+      "line": null,
+      "message": "products/notifications lacks backend/facade/{contracts.py,contracts}",
+      "module": "products.notifications",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "products.notifications"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/racks/backend/facade/api.py"
+      ],
+      "line": null,
+      "message": "products/racks/backend/facade/api.py defines no function",
+      "module": "products.racks",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "products.racks"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/reports/backend/facade/{contracts.py,contracts}"
+      ],
+      "line": null,
+      "message": "products/reports lacks backend/facade/{contracts.py,contracts}",
+      "module": "products.reports",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "products.reports"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/visual_review/backend/facade/api.py"
+      ],
+      "line": null,
+      "message": "products/visual_review lacks backend/facade/api.py",
+      "module": "products.visual_review",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "products.visual_review"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/visual_review/backend/facade/{contracts.py,contracts}"
+      ],
+      "line": null,
+      "message": "products/visual_review lacks backend/facade/{contracts.py,contracts}",
+      "module": "products.visual_review",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "products.visual_review"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/warehouse_sources/backend/facade/api.py"
+      ],
+      "line": null,
+      "message": "products/warehouse_sources lacks backend/facade/api.py",
+      "module": "products.warehouse_sources",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "products.warehouse_sources"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/warehouse_sources/backend/facade/{contracts.py,contracts}"
+      ],
+      "line": null,
+      "message": "products/warehouse_sources lacks backend/facade/{contracts.py,contracts}",
+      "module": "products.warehouse_sources",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "products.warehouse_sources"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [],
+      "line": 1,
+      "message": "products.reports.backend.health_checks reaches posthog.dags.backfill.backfill_partition: products.reports.backend.health_checks -> posthog.dags.backfill.backfill_partition",
+      "module": "products.reports.backend.health_checks",
+      "owners": [],
+      "path": "products/reports/backend/health_checks.py",
+      "rule": "health-checks-no-dags",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "products.reports.backend.health_checks",
+        "posthog.dags.backfill"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 34,
+          "kind": "import",
+          "line": 1,
+          "path": "products/reports/backend/health_checks.py",
+          "surface": "posthog.dags.backfill.backfill_partition",
+          "targets": [
+            "posthog.dags.backfill.backfill_partition"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.catalog.backend.models.CatalogEntry",
+        "products.reports.backend.logic.bulk_models",
+        "instance-many(filter)"
+      ],
+      "line": 5,
+      "message": "products.reports.backend.logic.bulk_models uses products.catalog.backend.models.CatalogEntry in the shape instance-many(filter), which the rule does not allow",
+      "module": "products.reports.backend.logic.bulk_models",
+      "owners": [],
+      "path": "products/reports/backend/logic/bulk_models.py",
+      "rule": "model-crossings",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.reports.backend.logic.bulk_models",
+        "products.catalog.backend.models"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 11,
+          "kind": "reference",
+          "line": 5,
+          "path": "products/reports/backend/logic/bulk_models.py",
+          "surface": "products.catalog.backend.facade.models.CatalogEntry",
+          "targets": [
+            "products.catalog.backend.models.CatalogEntry"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.catalog.backend.models.CatalogEntry",
+        "products.reports.backend.logic.bulk_models",
+        "instance-single"
+      ],
+      "line": 9,
+      "message": "products.reports.backend.logic.bulk_models uses products.catalog.backend.models.CatalogEntry in the shape instance-single, which the rule does not allow",
+      "module": "products.reports.backend.logic.bulk_models",
+      "owners": [],
+      "path": "products/reports/backend/logic/bulk_models.py",
+      "rule": "model-crossings",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.reports.backend.logic.bulk_models",
+        "products.catalog.backend.models"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 11,
+          "kind": "reference",
+          "line": 9,
+          "path": "products/reports/backend/logic/bulk_models.py",
+          "surface": "products.catalog.backend.facade.models.CatalogEntry",
+          "targets": [
+            "products.catalog.backend.models.CatalogEntry"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.catalog.backend.models.CatalogEntry",
+        "products.reports.backend.logic.bulk_models",
+        "write(update)"
+      ],
+      "line": 13,
+      "message": "products.reports.backend.logic.bulk_models uses products.catalog.backend.models.CatalogEntry in the shape write(update), which the rule does not allow",
+      "module": "products.reports.backend.logic.bulk_models",
+      "owners": [],
+      "path": "products/reports/backend/logic/bulk_models.py",
+      "rule": "model-crossings",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.reports.backend.logic.bulk_models",
+        "products.catalog.backend.models"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 4,
+          "kind": "reference",
+          "line": 13,
+          "path": "products/reports/backend/logic/bulk_models.py",
+          "surface": "products.catalog.backend.facade.models.CatalogEntry",
+          "targets": [
+            "products.catalog.backend.models.CatalogEntry"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "legacy",
+        "catalog"
+      ],
+      "line": 5,
+      "message": "the dependency legacy -> catalog closes a cycle (8 edges); way back: catalog -> reports via products/catalog/backend/facade/api.py:12, reports -> legacy via products/reports/backend/presentation/bulk.py:9",
+      "module": "products.legacy.backend.api.widgets",
+      "owners": [],
+      "path": "products/legacy/backend/api/widgets.py",
+      "rule": "no-new-package-cycles",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.legacy.backend.api.widgets",
+        "products.catalog.backend.presentation.views"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 56,
+          "kind": "import",
+          "line": 5,
+          "path": "products/legacy/backend/api/widgets.py",
+          "surface": "products.catalog.backend.presentation.views.EntryViewSet",
+          "targets": [
+            "products.catalog.backend.presentation.views.EntryViewSet"
+          ]
+        },
+        {
+          "column": 44,
+          "kind": "import",
+          "line": 3,
+          "path": "products/legacy/backend/facade/contracts.py",
+          "surface": "products.catalog.backend.events.ENTRY_CREATED",
+          "targets": [
+            "products.catalog.backend.events.ENTRY_CREATED"
+          ]
+        },
+        {
+          "column": 56,
+          "kind": "import",
+          "line": 3,
+          "path": "products/legacy/backend/presentation/views.py",
+          "surface": "products.catalog.backend.presentation.views.EntryExportView",
+          "targets": [
+            "products.catalog.backend.presentation.views.EntryExportView"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "reports",
+        "legacy"
+      ],
+      "line": 9,
+      "message": "the dependency reports -> legacy closes a cycle (2 edges); way back: legacy -> catalog via products/legacy/backend/api/widgets.py:5, catalog -> reports via products/catalog/backend/facade/api.py:12",
+      "module": "products.reports.backend.presentation.bulk",
+      "owners": [],
+      "path": "products/reports/backend/presentation/bulk.py",
+      "rule": "no-new-package-cycles",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.reports.backend.presentation.bulk",
+        "products.legacy.backend.logic.widgets"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 50,
+          "kind": "import",
+          "line": 9,
+          "path": "products/reports/backend/presentation/bulk.py",
+          "surface": "products.legacy.backend.logic.widgets.widget_total",
+          "targets": [
+            "products.legacy.backend.logic.widgets.widget_total"
+          ]
+        },
+        {
+          "column": 50,
+          "kind": "import",
+          "line": 10,
+          "path": "products/reports/backend/presentation/bulk.py",
+          "surface": "products.legacy.backend.logic.widgets.widget_count",
+          "targets": [
+            "products.legacy.backend.logic.widgets.widget_count"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.reports.backend.presentation.bulk",
+        "products.catalog.backend.logic.pricing"
+      ],
+      "line": 1,
+      "message": "products.reports.backend.presentation.bulk imports products.catalog.backend.logic.pricing.price_for",
+      "module": "products.reports.backend.presentation.bulk",
+      "owners": [],
+      "path": "products/reports/backend/presentation/bulk.py",
+      "rule": "presentation-uses-facade",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.reports.backend.presentation.bulk",
+        "products.catalog.backend.logic.pricing"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 51,
+          "kind": "import",
+          "line": 1,
+          "path": "products/reports/backend/presentation/bulk.py",
+          "surface": "products.catalog.backend.logic.pricing.price_for",
+          "targets": [
+            "products.catalog.backend.logic.pricing.price_for"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.reports.backend.presentation.bulk",
+        "products.catalog.backend.logic.pricing"
+      ],
+      "line": 2,
+      "message": "products.reports.backend.presentation.bulk imports products.catalog.backend.logic.pricing.entry",
+      "module": "products.reports.backend.presentation.bulk",
+      "owners": [],
+      "path": "products/reports/backend/presentation/bulk.py",
+      "rule": "presentation-uses-facade",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.reports.backend.presentation.bulk",
+        "products.catalog.backend.logic.pricing"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 51,
+          "kind": "import",
+          "line": 2,
+          "path": "products/reports/backend/presentation/bulk.py",
+          "surface": "products.catalog.backend.logic.pricing.entry",
+          "targets": [
+            "products.catalog.backend.logic.pricing.entry"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.reports.backend.presentation.bulk",
+        "products.catalog.backend.logic.pricing"
+      ],
+      "line": 3,
+      "message": "products.reports.backend.presentation.bulk imports products.catalog.backend.logic.pricing.entries",
+      "module": "products.reports.backend.presentation.bulk",
+      "owners": [],
+      "path": "products/reports/backend/presentation/bulk.py",
+      "rule": "presentation-uses-facade",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.reports.backend.presentation.bulk",
+        "products.catalog.backend.logic.pricing"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 51,
+          "kind": "import",
+          "line": 3,
+          "path": "products/reports/backend/presentation/bulk.py",
+          "surface": "products.catalog.backend.logic.pricing.entries",
+          "targets": [
+            "products.catalog.backend.logic.pricing.entries"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.reports.backend.presentation.bulk",
+        "products.catalog.backend.logic.pricing"
+      ],
+      "line": 4,
+      "message": "products.reports.backend.presentation.bulk imports products.catalog.backend.logic.pricing.manager",
+      "module": "products.reports.backend.presentation.bulk",
+      "owners": [],
+      "path": "products/reports/backend/presentation/bulk.py",
+      "rule": "presentation-uses-facade",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.reports.backend.presentation.bulk",
+        "products.catalog.backend.logic.pricing"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 51,
+          "kind": "import",
+          "line": 4,
+          "path": "products/reports/backend/presentation/bulk.py",
+          "surface": "products.catalog.backend.logic.pricing.manager",
+          "targets": [
+            "products.catalog.backend.logic.pricing.manager"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.reports.backend.presentation.bulk",
+        "products.catalog.backend.logic.pricing"
+      ],
+      "line": 5,
+      "message": "products.reports.backend.presentation.bulk imports products.catalog.backend.logic.pricing.owner",
+      "module": "products.reports.backend.presentation.bulk",
+      "owners": [],
+      "path": "products/reports/backend/presentation/bulk.py",
+      "rule": "presentation-uses-facade",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.reports.backend.presentation.bulk",
+        "products.catalog.backend.logic.pricing"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 51,
+          "kind": "import",
+          "line": 5,
+          "path": "products/reports/backend/presentation/bulk.py",
+          "surface": "products.catalog.backend.logic.pricing.owner",
+          "targets": [
+            "products.catalog.backend.logic.pricing.owner"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.reports.backend.presentation.bulk",
+        "products.catalog.backend.logic.exporters"
+      ],
+      "line": 6,
+      "message": "products.reports.backend.presentation.bulk imports products.catalog.backend.logic.exporters.CatalogExport",
+      "module": "products.reports.backend.presentation.bulk",
+      "owners": [],
+      "path": "products/reports/backend/presentation/bulk.py",
+      "rule": "presentation-uses-facade",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.reports.backend.presentation.bulk",
+        "products.catalog.backend.logic.exporters"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 53,
+          "kind": "import",
+          "line": 6,
+          "path": "products/reports/backend/presentation/bulk.py",
+          "surface": "products.catalog.backend.logic.exporters.CatalogExport",
+          "targets": [
+            "products.catalog.backend.logic.exporters.CatalogExport"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.reports.backend.presentation.bulk",
+        "products.catalog.backend.logic.exporters"
+      ],
+      "line": 7,
+      "message": "products.reports.backend.presentation.bulk imports products.catalog.backend.logic.exporters.LocalTarget",
+      "module": "products.reports.backend.presentation.bulk",
+      "owners": [],
+      "path": "products/reports/backend/presentation/bulk.py",
+      "rule": "presentation-uses-facade",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.reports.backend.presentation.bulk",
+        "products.catalog.backend.logic.exporters"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 53,
+          "kind": "import",
+          "line": 7,
+          "path": "products/reports/backend/presentation/bulk.py",
+          "surface": "products.catalog.backend.logic.exporters.LocalTarget",
+          "targets": [
+            "products.catalog.backend.logic.exporters.LocalTarget"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.reports.backend.presentation.bulk",
+        "products.catalog.backend.logic.exporters"
+      ],
+      "line": 8,
+      "message": "products.reports.backend.presentation.bulk imports products.catalog.backend.logic.exporters.CatalogFlush",
+      "module": "products.reports.backend.presentation.bulk",
+      "owners": [],
+      "path": "products/reports/backend/presentation/bulk.py",
+      "rule": "presentation-uses-facade",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.reports.backend.presentation.bulk",
+        "products.catalog.backend.logic.exporters"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 53,
+          "kind": "import",
+          "line": 8,
+          "path": "products/reports/backend/presentation/bulk.py",
+          "surface": "products.catalog.backend.logic.exporters.CatalogFlush",
+          "targets": [
+            "products.catalog.backend.logic.exporters.CatalogFlush"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.reports.backend.presentation.bulk",
+        "products.legacy.backend.logic.widgets"
+      ],
+      "line": 9,
+      "message": "products.reports.backend.presentation.bulk imports products.legacy.backend.logic.widgets.widget_total",
+      "module": "products.reports.backend.presentation.bulk",
+      "owners": [],
+      "path": "products/reports/backend/presentation/bulk.py",
+      "rule": "presentation-uses-facade",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.reports.backend.presentation.bulk",
+        "products.legacy.backend.logic.widgets"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 50,
+          "kind": "import",
+          "line": 9,
+          "path": "products/reports/backend/presentation/bulk.py",
+          "surface": "products.legacy.backend.logic.widgets.widget_total",
+          "targets": [
+            "products.legacy.backend.logic.widgets.widget_total"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.reports.backend.presentation.bulk",
+        "products.legacy.backend.logic.widgets"
+      ],
+      "line": 10,
+      "message": "products.reports.backend.presentation.bulk imports products.legacy.backend.logic.widgets.widget_count",
+      "module": "products.reports.backend.presentation.bulk",
+      "owners": [],
+      "path": "products/reports/backend/presentation/bulk.py",
+      "rule": "presentation-uses-facade",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.reports.backend.presentation.bulk",
+        "products.legacy.backend.logic.widgets"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 50,
+          "kind": "import",
+          "line": 10,
+          "path": "products/reports/backend/presentation/bulk.py",
+          "surface": "products.legacy.backend.logic.widgets.widget_count",
+          "targets": [
+            "products.legacy.backend.logic.widgets.widget_count"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.reports.backend.presentation.bulk",
+        "products.reports.backend.logic.build"
+      ],
+      "line": 11,
+      "message": "products.reports.backend.presentation.bulk imports products.reports.backend.logic.build.build",
+      "module": "products.reports.backend.presentation.bulk",
+      "owners": [],
+      "path": "products/reports/backend/presentation/bulk.py",
+      "rule": "presentation-uses-facade",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.reports.backend.presentation.bulk",
+        "products.reports.backend.logic.build"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 49,
+          "kind": "import",
+          "line": 11,
+          "path": "products/reports/backend/presentation/bulk.py",
+          "surface": "products.reports.backend.logic.build.build",
+          "targets": [
+            "products.reports.backend.logic.build.build"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.reports.backend.presentation.bulk",
+        "products.reports.backend.models"
+      ],
+      "line": 12,
+      "message": "products.reports.backend.presentation.bulk imports products.reports.backend.models.ReportRun",
+      "module": "products.reports.backend.presentation.bulk",
+      "owners": [],
+      "path": "products/reports/backend/presentation/bulk.py",
+      "rule": "presentation-uses-facade",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.reports.backend.presentation.bulk",
+        "products.reports.backend.models"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 44,
+          "kind": "import",
+          "line": 12,
+          "path": "products/reports/backend/presentation/bulk.py",
+          "surface": "products.reports.backend.models.ReportRun",
+          "targets": [
+            "products.reports.backend.models.ReportRun"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.reports.backend.logic.fixtures_in_prod",
+        "products.catalog.backend.tests.factories"
+      ],
+      "line": 1,
+      "message": "products.reports.backend.logic.fixtures_in_prod imports products.catalog.backend.tests.factories",
+      "module": "products.reports.backend.logic.fixtures_in_prod",
+      "owners": [],
+      "path": "products/reports/backend/logic/fixtures_in_prod.py",
+      "rule": "prod-imports-test",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.reports.backend.logic.fixtures_in_prod",
+        "products.catalog.backend.tests.factories"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 43,
+          "kind": "import",
+          "line": 1,
+          "path": "products/reports/backend/logic/fixtures_in_prod.py",
+          "surface": "products.catalog.backend.tests.factories",
+          "targets": [
+            "products.catalog.backend.tests.factories"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.reports.backend.logic.fixtures_in_prod",
+        "products.reports.backend.tests.test_widget_query"
+      ],
+      "line": 2,
+      "message": "products.reports.backend.logic.fixtures_in_prod imports products.reports.backend.tests.test_widget_query",
+      "module": "products.reports.backend.logic.fixtures_in_prod",
+      "owners": [],
+      "path": "products/reports/backend/logic/fixtures_in_prod.py",
+      "rule": "prod-imports-test",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.reports.backend.logic.fixtures_in_prod",
+        "products.reports.backend.tests.test_widget_query"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 43,
+          "kind": "import",
+          "line": 2,
+          "path": "products/reports/backend/logic/fixtures_in_prod.py",
+          "surface": "products.reports.backend.tests.test_widget_query",
+          "targets": [
+            "products.reports.backend.tests.test_widget_query"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.catalog.backend.tests.factories",
+        "products.reports.backend.logic.fixtures_in_prod",
+        "import"
+      ],
+      "line": 1,
+      "message": "products.reports.backend.logic.fixtures_in_prod names products.catalog.backend.tests.factories, which is not exported to it",
+      "module": "products.reports.backend.logic.fixtures_in_prod",
+      "owners": [],
+      "path": "products/reports/backend/logic/fixtures_in_prod.py",
+      "rule": "public-surface",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.reports.backend.logic.fixtures_in_prod",
+        "products.catalog.backend.tests.factories"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 43,
+          "kind": "import",
+          "line": 1,
+          "path": "products/reports/backend/logic/fixtures_in_prod.py",
+          "surface": "products.catalog.backend.tests.factories",
+          "targets": [
+            "products.catalog.backend.tests.factories"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.catalog.backend.logic.pricing.price_for",
+        "products.reports.backend.presentation.bulk",
+        "import"
+      ],
+      "line": 1,
+      "message": "products.reports.backend.presentation.bulk names products.catalog.backend.logic.pricing.price_for, which is not exported to it",
+      "module": "products.reports.backend.presentation.bulk",
+      "owners": [],
+      "path": "products/reports/backend/presentation/bulk.py",
+      "rule": "public-surface",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.reports.backend.presentation.bulk",
+        "products.catalog.backend.logic.pricing"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 51,
+          "kind": "import",
+          "line": 1,
+          "path": "products/reports/backend/presentation/bulk.py",
+          "surface": "products.catalog.backend.logic.pricing.price_for",
+          "targets": [
+            "products.catalog.backend.logic.pricing.price_for"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.catalog.backend.logic.pricing.entry",
+        "products.reports.backend.presentation.bulk",
+        "import"
+      ],
+      "line": 2,
+      "message": "products.reports.backend.presentation.bulk names products.catalog.backend.logic.pricing.entry, which is not exported to it",
+      "module": "products.reports.backend.presentation.bulk",
+      "owners": [],
+      "path": "products/reports/backend/presentation/bulk.py",
+      "rule": "public-surface",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.reports.backend.presentation.bulk",
+        "products.catalog.backend.logic.pricing"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 51,
+          "kind": "import",
+          "line": 2,
+          "path": "products/reports/backend/presentation/bulk.py",
+          "surface": "products.catalog.backend.logic.pricing.entry",
+          "targets": [
+            "products.catalog.backend.logic.pricing.entry"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.catalog.backend.logic.pricing.entries",
+        "products.reports.backend.presentation.bulk",
+        "import"
+      ],
+      "line": 3,
+      "message": "products.reports.backend.presentation.bulk names products.catalog.backend.logic.pricing.entries, which is not exported to it",
+      "module": "products.reports.backend.presentation.bulk",
+      "owners": [],
+      "path": "products/reports/backend/presentation/bulk.py",
+      "rule": "public-surface",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.reports.backend.presentation.bulk",
+        "products.catalog.backend.logic.pricing"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 51,
+          "kind": "import",
+          "line": 3,
+          "path": "products/reports/backend/presentation/bulk.py",
+          "surface": "products.catalog.backend.logic.pricing.entries",
+          "targets": [
+            "products.catalog.backend.logic.pricing.entries"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.catalog.backend.logic.pricing.manager",
+        "products.reports.backend.presentation.bulk",
+        "import"
+      ],
+      "line": 4,
+      "message": "products.reports.backend.presentation.bulk names products.catalog.backend.logic.pricing.manager, which is not exported to it",
+      "module": "products.reports.backend.presentation.bulk",
+      "owners": [],
+      "path": "products/reports/backend/presentation/bulk.py",
+      "rule": "public-surface",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.reports.backend.presentation.bulk",
+        "products.catalog.backend.logic.pricing"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 51,
+          "kind": "import",
+          "line": 4,
+          "path": "products/reports/backend/presentation/bulk.py",
+          "surface": "products.catalog.backend.logic.pricing.manager",
+          "targets": [
+            "products.catalog.backend.logic.pricing.manager"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.catalog.backend.logic.pricing.owner",
+        "products.reports.backend.presentation.bulk",
+        "import"
+      ],
+      "line": 5,
+      "message": "products.reports.backend.presentation.bulk names products.catalog.backend.logic.pricing.owner, which is not exported to it",
+      "module": "products.reports.backend.presentation.bulk",
+      "owners": [],
+      "path": "products/reports/backend/presentation/bulk.py",
+      "rule": "public-surface",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.reports.backend.presentation.bulk",
+        "products.catalog.backend.logic.pricing"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 51,
+          "kind": "import",
+          "line": 5,
+          "path": "products/reports/backend/presentation/bulk.py",
+          "surface": "products.catalog.backend.logic.pricing.owner",
+          "targets": [
+            "products.catalog.backend.logic.pricing.owner"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.catalog.backend.logic.exporters.LocalTarget",
+        "products.reports.backend.presentation.bulk",
+        "import"
+      ],
+      "line": 7,
+      "message": "products.reports.backend.presentation.bulk names products.catalog.backend.logic.exporters.LocalTarget, which is not exported to it",
+      "module": "products.reports.backend.presentation.bulk",
+      "owners": [],
+      "path": "products/reports/backend/presentation/bulk.py",
+      "rule": "public-surface",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.reports.backend.presentation.bulk",
+        "products.catalog.backend.logic.exporters"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 53,
+          "kind": "import",
+          "line": 7,
+          "path": "products/reports/backend/presentation/bulk.py",
+          "surface": "products.catalog.backend.logic.exporters.LocalTarget",
+          "targets": [
+            "products.catalog.backend.logic.exporters.LocalTarget"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.legacy.backend.logic.widgets.widget_total",
+        "products.reports.backend.presentation.bulk",
+        "import"
+      ],
+      "line": 9,
+      "message": "products.reports.backend.presentation.bulk names products.legacy.backend.logic.widgets.widget_total, which is not exported to it",
+      "module": "products.reports.backend.presentation.bulk",
+      "owners": [],
+      "path": "products/reports/backend/presentation/bulk.py",
+      "rule": "public-surface",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.reports.backend.presentation.bulk",
+        "products.legacy.backend.logic.widgets"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 50,
+          "kind": "import",
+          "line": 9,
+          "path": "products/reports/backend/presentation/bulk.py",
+          "surface": "products.legacy.backend.logic.widgets.widget_total",
+          "targets": [
+            "products.legacy.backend.logic.widgets.widget_total"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": true,
+      "identity": [
+        "products.legacy.backend.logic.widgets.widget_count",
+        "products.reports.backend.presentation.bulk",
+        "import"
+      ],
+      "line": 10,
+      "message": "products.reports.backend.presentation.bulk names products.legacy.backend.logic.widgets.widget_count, which is not exported to it",
+      "module": "products.reports.backend.presentation.bulk",
+      "owners": [],
+      "path": "products/reports/backend/presentation/bulk.py",
+      "rule": "public-surface",
+      "staged": null,
+      "status": "new",
+      "subjects": [
+        "products.reports.backend.presentation.bulk",
+        "products.legacy.backend.logic.widgets"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 50,
+          "kind": "import",
+          "line": 10,
+          "path": "products/reports/backend/presentation/bulk.py",
+          "surface": "products.legacy.backend.logic.widgets.widget_count",
+          "targets": [
+            "products.legacy.backend.logic.widgets.widget_count"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "ee.settings",
+        "products.gatekeeper.backend.admin_gate"
+      ],
+      "line": 4,
+      "message": "ee.settings reaches products.gatekeeper.backend.admin_gate.AdminGateMiddleware: ee.settings -> products.gatekeeper.backend.admin_gate.AdminGateMiddleware",
+      "module": "ee.settings",
+      "owners": [],
+      "path": "ee/settings.py",
+      "rule": "request-path",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "ee.settings",
+        "products.gatekeeper.backend.admin_gate"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 21,
+          "kind": "dotted-path",
+          "line": 4,
+          "path": "ee/settings.py",
+          "surface": "products.gatekeeper.backend.admin_gate.AdminGateMiddleware",
+          "targets": [
+            "products.gatekeeper.backend.admin_gate.AdminGateMiddleware"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "posthog.api.routing",
+        "products.gatekeeper.backend.facade.api"
+      ],
+      "line": 1,
+      "message": "posthog.api.routing reaches products.gatekeeper.backend.facade.api: posthog.api.routing -> posthog.auth.authenticate -> products.gatekeeper.backend.facade.api",
+      "module": "posthog.api.routing",
+      "owners": [],
+      "path": "posthog/api/routing.py",
+      "rule": "request-path",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "posthog.api.routing",
+        "products.gatekeeper.backend.facade.api"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 25,
+          "kind": "import",
+          "line": 1,
+          "path": "posthog/api/routing.py",
+          "surface": "posthog.auth.authenticate",
+          "targets": [
+            "posthog.auth.authenticate"
+          ]
+        },
+        {
+          "column": 47,
+          "kind": "import",
+          "line": 1,
+          "path": "posthog/auth.py",
+          "surface": "products.gatekeeper.backend.facade.api",
+          "targets": [
+            "products.gatekeeper.backend.facade.api"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "posthog.api.routing",
+        "products.gatekeeper.backend.logic.decisions"
+      ],
+      "line": 1,
+      "message": "posthog.api.routing reaches products.gatekeeper.backend.logic.decisions: posthog.api.routing -> posthog.auth.authenticate -> products.gatekeeper.backend.facade.api -> products.gatekeeper.backend.logic.decisions",
+      "module": "posthog.api.routing",
+      "owners": [],
+      "path": "posthog/api/routing.py",
+      "rule": "request-path",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "posthog.api.routing",
+        "products.gatekeeper.backend.logic.decisions"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 25,
+          "kind": "import",
+          "line": 1,
+          "path": "posthog/api/routing.py",
+          "surface": "posthog.auth.authenticate",
+          "targets": [
+            "posthog.auth.authenticate"
+          ]
+        },
+        {
+          "column": 47,
+          "kind": "import",
+          "line": 1,
+          "path": "posthog/auth.py",
+          "surface": "products.gatekeeper.backend.facade.api",
+          "targets": [
+            "products.gatekeeper.backend.facade.api"
+          ]
+        },
+        {
+          "column": 46,
+          "kind": "import",
+          "line": 1,
+          "path": "products/gatekeeper/backend/facade/api.py",
+          "surface": "products.gatekeeper.backend.logic.decisions",
+          "targets": [
+            "products.gatekeeper.backend.logic.decisions"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "posthog.settings.loaders",
+        "products.legacy.backend.logic.labeler"
+      ],
+      "line": 2,
+      "message": "posthog.settings.loaders reaches products.legacy.backend.logic.labeler.widget_label: posthog.settings.loaders -> products.legacy.backend.logic.labeler.widget_label",
+      "module": "posthog.settings.loaders",
+      "owners": [],
+      "path": "posthog/settings/loaders.py",
+      "rule": "request-path",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "posthog.settings.loaders",
+        "products.legacy.backend.logic.labeler"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 16,
+          "kind": "dotted-path",
+          "line": 2,
+          "path": "posthog/settings/loaders.py",
+          "surface": "products.legacy.backend.logic.labeler.widget_label",
+          "targets": [
+            "products.legacy.backend.logic.labeler.widget_label"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.debug_gate"
+      ],
+      "line": 18,
+      "message": "posthog.settings.web reaches products.gatekeeper.backend.debug_gate.DebugGateMiddleware: posthog.settings.web -> products.gatekeeper.backend.debug_gate.DebugGateMiddleware",
+      "module": "posthog.settings.web",
+      "owners": [],
+      "path": "posthog/settings/web.py",
+      "rule": "request-path",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.debug_gate"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 16,
+          "kind": "dotted-path",
+          "line": 18,
+          "path": "posthog/settings/web.py",
+          "surface": "products.gatekeeper.backend.debug_gate.DebugGateMiddleware",
+          "targets": [
+            "products.gatekeeper.backend.debug_gate.DebugGateMiddleware"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.facade.lazy_gate"
+      ],
+      "line": 22,
+      "message": "posthog.settings.web reaches products.gatekeeper.backend.facade.lazy_gate: posthog.settings.web -> products.gatekeeper.backend.middleware.GateSessionMiddleware -> products.gatekeeper.backend.facade.lazy_gate",
+      "module": "posthog.settings.web",
+      "owners": [],
+      "path": "posthog/settings/web.py",
+      "rule": "request-path",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.facade.lazy_gate"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 4,
+          "kind": "dotted-path",
+          "line": 22,
+          "path": "posthog/settings/web.py",
+          "surface": "products.gatekeeper.backend.middleware.GateSessionMiddleware",
+          "targets": [
+            "products.gatekeeper.backend.middleware.GateSessionMiddleware"
+          ]
+        },
+        {
+          "column": 47,
+          "kind": "import",
+          "line": 1,
+          "path": "products/gatekeeper/backend/middleware.py",
+          "surface": "products.gatekeeper.backend.facade.lazy_gate",
+          "targets": [
+            "products.gatekeeper.backend.facade.lazy_gate"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.logic.session"
+      ],
+      "line": 22,
+      "message": "posthog.settings.web reaches products.gatekeeper.backend.logic.session.touch_session: posthog.settings.web -> products.gatekeeper.backend.middleware.GateSessionMiddleware -> products.gatekeeper.backend.logic.session.touch_session",
+      "module": "posthog.settings.web",
+      "owners": [],
+      "path": "posthog/settings/web.py",
+      "rule": "request-path",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.logic.session"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 4,
+          "kind": "dotted-path",
+          "line": 22,
+          "path": "posthog/settings/web.py",
+          "surface": "products.gatekeeper.backend.middleware.GateSessionMiddleware",
+          "targets": [
+            "products.gatekeeper.backend.middleware.GateSessionMiddleware"
+          ]
+        },
+        {
+          "column": 54,
+          "kind": "import",
+          "line": 2,
+          "path": "products/gatekeeper/backend/middleware.py",
+          "surface": "products.gatekeeper.backend.logic.session.touch_session",
+          "targets": [
+            "products.gatekeeper.backend.logic.session.touch_session"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.middleware"
+      ],
+      "line": 22,
+      "message": "posthog.settings.web reaches products.gatekeeper.backend.middleware.GateSessionMiddleware: posthog.settings.web -> products.gatekeeper.backend.middleware.GateSessionMiddleware",
+      "module": "posthog.settings.web",
+      "owners": [],
+      "path": "posthog/settings/web.py",
+      "rule": "request-path",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.middleware"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 4,
+          "kind": "dotted-path",
+          "line": 22,
+          "path": "posthog/settings/web.py",
+          "surface": "products.gatekeeper.backend.middleware.GateSessionMiddleware",
+          "targets": [
+            "products.gatekeeper.backend.middleware.GateSessionMiddleware"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.session_gate"
+      ],
+      "line": 32,
+      "message": "posthog.settings.web reaches products.gatekeeper.backend.session_gate.SessionGateBackend: posthog.settings.web -> products.gatekeeper.backend.session_gate.SessionGateBackend",
+      "module": "posthog.settings.web",
+      "owners": [],
+      "path": "posthog/settings/web.py",
+      "rule": "request-path",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.session_gate"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 18,
+          "kind": "dotted-path",
+          "line": 32,
+          "path": "posthog/settings/web.py",
+          "surface": "products.gatekeeper.backend.session_gate.SessionGateBackend",
+          "targets": [
+            "products.gatekeeper.backend.session_gate.SessionGateBackend"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.token_check"
+      ],
+      "line": 38,
+      "message": "posthog.settings.web reaches products.gatekeeper.backend.token_check.TokenCheck: posthog.settings.web -> products.gatekeeper.backend.token_check.TokenCheck",
+      "module": "posthog.settings.web",
+      "owners": [],
+      "path": "posthog/settings/web.py",
+      "rule": "request-path",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.token_check"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 12,
+          "kind": "dotted-path",
+          "line": 38,
+          "path": "posthog/settings/web.py",
+          "surface": "products.gatekeeper.backend.token_check.TokenCheck",
+          "targets": [
+            "products.gatekeeper.backend.token_check.TokenCheck"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.validator"
+      ],
+      "line": 44,
+      "message": "posthog.settings.web reaches products.gatekeeper.backend.validator.GateValidator: posthog.settings.web -> products.gatekeeper.backend.validator.GateValidator",
+      "module": "posthog.settings.web",
+      "owners": [],
+      "path": "posthog/settings/web.py",
+      "rule": "request-path",
+      "staged": null,
+      "status": "advisory",
+      "subjects": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.validator"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 45,
+          "kind": "dotted-path",
+          "line": 44,
+          "path": "posthog/settings/web.py",
+          "surface": "products.gatekeeper.backend.validator.GateValidator",
+          "targets": [
+            "products.gatekeeper.backend.validator.GateValidator"
+          ]
+        }
+      ]
+    }
+  ],
+  "format": 1,
+  "headline": "hoglint: this commit is blocked: 64 new findings.",
+  "levels": {
+    "isolated": {
+      "fail": 12,
+      "pass": 2
+    }
+  },
+  "lines": null,
+  "notes": [],
+  "problems": [],
+  "rules": {
+    "core-internals": {
+      "advisory": false,
+      "explain": "hoglint explain core-internals",
+      "ways": [
+        {
+          "safety": "care",
+          "text": "Add a function to the product's facade in this change that does what this code needs, in contract types, and call it. For a query or a write on a model, exporting the model is no fix."
+        },
+        {
+          "safety": "person",
+          "text": "If the facade must export a new name and the change cannot add it, stop and tell the person."
+        },
+        {
+          "safety": "care",
+          "text": "For a patch target in a test: patch the name in the module of your own package that looks it up, or test through the product's facade instead of patching its internals."
+        }
+      ],
+      "why": "Core code that uses a product's internals depends on code the owners of the product can change at any time. A core module that re-exports the object hides the coupling but does not remove it."
+    },
+    "facade-bypass": {
+      "advisory": false,
+      "explain": "hoglint explain facade-bypass",
+      "ways": [
+        {
+          "safety": "safe",
+          "text": "Import the name from the export the finding names: it hands out the same object to this module."
+        },
+        {
+          "safety": "care",
+          "text": "For a patch target in a test: patch the name in the module of your own package that looks it up, or test through the product's facade instead of patching its internals."
+        }
+      ],
+      "why": "The export already hands out this object. A second way in couples the code to a module the owners of the package may change, and it is the one fix that needs nobody else."
+    },
+    "facade-signature": {
+      "advisory": false,
+      "explain": "hoglint explain facade-signature",
+      "ways": [
+        {
+          "safety": "care",
+          "text": "If the callee reads a few values, pass the values or a contract type (a frozen dataclass in contracts.py)."
+        },
+        {
+          "safety": "care",
+          "text": "If the callee loads or changes the record and does I/O anyway, pass the id."
+        },
+        {
+          "safety": "note",
+          "text": "Do not type the value as Any or object. hoglint reads Any and object as unknown, and the rule reports them."
+        },
+        {
+          "safety": "person",
+          "text": "If the caller holds the model on a hot path and the model belongs to the identity root, stop and tell the person. Only a person can add a model to the list of core models."
+        }
+      ],
+      "why": "A public facade function must not take or return a model, manager, queryset or command. Other products then depend on the database layer of this product."
+    },
+    "has-facade": {
+      "advisory": true,
+      "explain": "hoglint explain has-facade",
+      "ways": [
+        {
+          "safety": "care",
+          "text": "Add backend/facade/contracts.py and backend/facade/api.py to the product."
+        }
+      ],
+      "why": "The Isolated level needs a facade: a contracts module and an api module that defines a function."
+    },
+    "health-checks-no-dags": {
+      "advisory": true,
+      "explain": "hoglint explain health-checks-no-dags",
+      "ways": [
+        {
+          "safety": "care",
+          "text": "Remove the import, or move it into the function that needs it."
+        }
+      ],
+      "why": "Health checks run in processes without Dagster. An import of posthog.dags fails there."
+    },
+    "model-crossings": {
+      "advisory": false,
+      "explain": "hoglint explain model-crossings",
+      "ways": [
+        {
+          "safety": "care",
+          "text": "If the code reads a few values, call a facade function that returns them as values or as a contract type."
+        },
+        {
+          "safety": "care",
+          "text": "If the code changes the record, call a facade function that makes the change. Pass the id."
+        },
+        {
+          "safety": "person",
+          "text": "If no facade function fits, stop and tell the person. The owners of the product decide what its facade offers."
+        }
+      ],
+      "why": "Outside its product, a model may appear only as a type, a cast, value rows, a signal sender or in the team-extension registry. A query or a write from outside the product depends on the tables of that product."
+    },
+    "no-new-package-cycles": {
+      "advisory": false,
+      "explain": "hoglint explain no-new-package-cycles",
+      "ways": [
+        {
+          "safety": "care",
+          "text": "Remove the new dependency. Use a hook that the other product exports, or move the shared code to the product that owns it."
+        },
+        {
+          "safety": "person",
+          "text": "If the dependency is correct, stop and tell the person."
+        }
+      ],
+      "why": "Products must not form a cycle. A cycle makes the products one unit for tests and for change."
+    },
+    "presentation-uses-facade": {
+      "advisory": false,
+      "explain": "hoglint explain presentation-uses-facade",
+      "ways": [
+        {
+          "safety": "safe",
+          "text": "If the facade exports the name, import it from the facade."
+        },
+        {
+          "safety": "care",
+          "text": "Add a facade function that returns what the view needs. Call it from the view."
+        },
+        {
+          "safety": "person",
+          "text": "If the facade belongs to another team, stop and tell the person. The owners of that product decide what its facade exports."
+        }
+      ],
+      "why": "Views and serializers use product code only through a facade, the presentation of their own product, or an adapter that another product exports."
+    },
+    "prod-imports-test": {
+      "advisory": false,
+      "explain": "hoglint explain prod-imports-test",
+      "ways": [
+        {
+          "safety": "care",
+          "text": "Move the shared code out of the test tree. Import it from its new place in the test and in the production code."
+        },
+        {
+          "safety": "person",
+          "text": "If the module is dev tooling that never ships, stop and tell the person. The preset marks dev tooling as test code."
+        }
+      ],
+      "why": "Test code does not ship. A production import of test code fails in production, or loads test code there."
+    },
+    "public-surface": {
+      "advisory": false,
+      "explain": "hoglint explain public-surface",
+      "ways": [
+        {
+          "safety": "safe",
+          "text": "If the facade of the product exports the same object, import it from the facade."
+        },
+        {
+          "safety": "care",
+          "text": "If the code belongs to the product, move it into the product."
+        },
+        {
+          "safety": "person",
+          "text": "If the facade must export a new name, stop and tell the person. The owners of the product decide what its facade exports."
+        },
+        {
+          "safety": "care",
+          "text": "For a patch target in a test: patch the name in the module of your own package that looks it up, or test through the product's facade instead of patching its internals."
+        }
+      ],
+      "why": "Code outside a product must use the product only through its facade. A name from inside the product makes a coupling that the owners of the product cannot see."
+    },
+    "request-path": {
+      "advisory": true,
+      "explain": "hoglint explain request-path",
+      "ways": [
+        {
+          "safety": "safe",
+          "text": "No action is needed here. If wiring-watched reports the file, add the file to the contract-check inputs."
+        }
+      ],
+      "why": "A product file that the request pipeline of core imports is a watched file, and wiring-watched checks it. This rule makes a list and never blocks."
+    }
+  },
+  "unknowns": [
+    "the inherited unknowns of clean.check.json"
+  ],
+  "verdict": "fail"
+}

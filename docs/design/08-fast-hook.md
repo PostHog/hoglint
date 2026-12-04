@@ -1,7 +1,7 @@
 # 8. The fast hook: the reuse plan, its stages, and three roads turned down
 
 > Design record by topic, compiled Nov 11, 2026, from the decision log and the research.
-> Current as of Dec 4, 2026. D155 (the line scope, `check --index --lines`) is the latest change.
+> Current as of Dec 4, 2026. D156 (JSON output for CI, `check --json` and `compare --json`) is the latest change.
 
 ## Decided
 
@@ -53,6 +53,14 @@ The owner picked shape 3b of the hook-shape review: no dedicated hook command an
 - Every row in scope is printed; nothing is cut. The hints name the command that ran when `hoglint` is not on PATH.
 - A stored summary serves the line scope as it serves the hook: witnesses, lines and equality are in its findings section, so the output equals a live run's.
 
+**JSON output for CI: `check --json` and `compare --json`** (owner, Dec 4; D156).
+The hook reads the exit code (D155); CI still needs every row of `compare` and of the head's check to write annotations and a summary, and PostHog's CI step parsed the text by its headings and wording.
+- One JSON object on stdout instead of the text, with the same exit code; `check --index` and `check --index --lines` take it too.
+- Every row, none cut: the text view's limits do not apply. `--rule`, `--write-ledger` and `--changed` are refused with it.
+- A versioned contract, `"format": 1`, apart from `watched`'s format 2, described in `hoglint help json`. Keys are sorted and rows are in a fixed order, so the same run prints the same bytes.
+- Built from the report objects the text renders from: a problem holds its rows, ways and data once, and compare's sections are one list that the short view, the full view and the JSON read. A test holds every top-level line of each text view to its JSON counterpart, or to a stated reason it has none.
+- A config error prints an object with one problem per error. A run that could not start (exit 3 with one line on stderr) prints none.
+
 ## Why
 
 - **N7 spike** (33 consecutive main-branch commits plus 3 hub commits, 48 trees): in 32 of 33 commits every changed edge, finding and label sat in a changed file.
@@ -77,7 +85,7 @@ The owner picked shape 3b of the hook-shape review: no dedicated hook command an
 
 Also turned down (the line scope, Dec 4):
 - **A dedicated hook command** (a "full hook mode") that also owns PostHog's rules about committing ledger lines or exceptions alone: it puts one repo's review process into a general tool. The owner dropped those rules.
-- **JSON output read by a PostHog adapter:** a second contract between two repos, and PostHog keeps the diff edge cases.
+- **JSON output read by a PostHog adapter for the hook:** a second contract between two repos, and PostHog keeps the diff edge cases. CI's JSON (D156) is a different reader: it renders Hoglint's verdict and never overrides it.
 - **Trust `check --index` alone:** it blocks findings on lines the commit does not touch and stale lines an earlier commit left, which are wrong blocks for the commit at hand.
 
 Also turned down:

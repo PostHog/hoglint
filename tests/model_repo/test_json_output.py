@@ -1,0 +1,580 @@
+"""`check --json` and `compare --json` on the model repository: the contract CI reads.
+
+Each scenario's JSON is held to a stored golden file: a clean commit, one new finding, a stale
+ledger line, a config error, a large change and a moved module under `compare`, and the hook's
+line scope with one finding and with debt on changed lines. The schema test holds the contract's
+keys, written here and not read from the code, so a change to a key fails until the contract and
+its page change with it. The drift test reads each text view next to its JSON: every section the
+text prints has a counterpart in the JSON, or a reason it has none. Rewrite the golden files with
+`HOGLINT_REFRESH_GENERATED=1` and read the diff."""
+
+from __future__ import annotations
+
+import io
+import os
+import re
+import json
+import shutil
+import contextlib
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from hoglint.cli import Commands, main
+from hoglint.ledger.listing import WorktreeStatus
+from hoglint.ledger.records import StoredFindings
+from hoglint.output import dumps
+from hoglint.report import View
+from native.require import native_module
+
+from model_repo.harness import copy_tree, stub_site
+from model_repo.test_hook_lines import CATALOG_API, CATALOG_DEBT_LINES, touch_lines
+from model_repo.test_hook_output import (
+    DAY,
+    FAILING_CLAIMS,
+    SUMMARY_KEY,
+    git,
+    move_across_products,
+    one_finding,
+    sixty,
+    stale_ledger_line,
+    write,
+    write_ledger,
+)
+
+GOLDEN = Path(__file__).parent / "json"
+PAGE = Path(__file__).parents[2] / "hoglint" / "pages" / "json.md"
+
+# The contract, format 1. A key added, removed or renamed here is a change of the contract.
+FORMAT = 1
+CHECK_KEYS = {
+    "format",
+    "command",
+    "exit_code",
+    "verdict",
+    "headline",
+    "findings",
+    "unknowns",
+    "advisory_unknowns",
+    "attribution",
+    "problems",
+    "rules",
+    "levels",
+    "counts",
+    "notes",
+    "lines",
+}
+COMPARE_KEYS = {"format", "command", "exit_code", "verdict", "headline", "base", "sections", "counts", "check"}
+FINDING_KEYS = {
+    "rule",
+    "status",
+    "blocking",
+    "staged",
+    "identity",
+    "message",
+    "path",
+    "line",
+    "module",
+    "owners",
+    "subjects",
+    "unknown",
+    "witnesses",
+}
+WITNESS_KEYS = {"kind", "path", "line", "column", "surface", "targets"}
+UNKNOWN_KEYS = {"rule", "key", "kind", "cause", "blocking", "staged", "reason", "path", "line", "subjects"}
+PROBLEM_KEYS = {"kind", "title", "blocking", "rows", "items", "why", "ways", "explain", "notes"}
+WAY_KEYS = {"safety", "text"}
+RULE_KEYS = {"advisory", "why", "ways", "explain"}
+NOTE_KEYS = {"text", "exception", "review_by"}
+LINES_KEYS = {"outside", "debt", "debt_advice"}
+OUTSIDE_KEYS = {"findings", "problems", "text"}
+CHECK_COUNTS = {"new", "advisory", "moved", "accepted", "old_unknowns", "advisory_unknowns"}
+BASE_KEYS = {"reference", "failure", "source", "note", "growth_skipped"}
+SECTION_KEYS = {"title", "fails", "review", "rows", "items"}
+COMPARE_COUNTS = {
+    "findings_new",
+    "findings_resolved",
+    "ledger_lines_added",
+    "ledger_lines_removed",
+    "zero_net_swaps",
+    "rule_growth",
+    "new_group_edges",
+    "old_unknowns",
+}
+SECTIONS = {
+    "findings_resolved",
+    "findings_new",
+    "ledger_lines_added",
+    "ledger_lines_removed",
+    "zero_net_swaps",
+    "touched_debt",
+    "policy_changes",
+    "new_group_edges",
+    "new_limit_sites",
+    "unwatched_files",
+    "code_growth",
+    "removal_comebacks",
+    "removal_records_in_use",
+    "clean_package_hits",
+    "missing_removal_records",
+    "new_crossings",
+    "admitted_moves",
+    "admitted_exports",
+    "excepted_growth",
+    "policy_allowed_growth",
+    "rule_growth",
+    "shrink",
+    "incomplete_introduced",
+    "incomplete_ambiguous",
+    "incomplete_exposed",
+    "incomplete_inherited",
+}
+STATUSES = {"new", "advisory", "moved", "accepted"}
+VERDICTS = {0: "pass", 1: "fail", 2: "undecided", 3: "not-judged"}
+SAFETIES = {"safe", "care", "person", "note"}
+PROBLEM_KINDS = {
+    "config",
+    "unknowns",
+    "removal-comeback",
+    "removal-record",
+    "removal-clean",
+    "removal-records-missing",
+    "ledger-header",
+    "ledger-moved",
+    "ledger-stale",
+    "ledger-growth",
+    "level-lost",
+    "level-new",
+    "exception-stale",
+    "exception-invalid",
+    "claim-failed",
+    "claim-unreadable",
+}
+
+# The lines a text view prints at the line start that the JSON does not mirror, by why not.
+UNMIRRORED = {
+    "New findings by rule:": "a count of `findings` by rule",
+    "Fix each finding, or stop and tell the person.": "advice to whoever runs the hook; a renderer writes its own",
+    "What the hook checks and what to do": "a pointer to `hoglint help hook`",
+    "Needs a person's review": "a heading over the sections whose `review` is true",
+}
+
+
+def run_json(repo: Path, work: Path, action: Callable[[Commands], int]) -> str:
+    """One command in this process, as the CLI runs it with `--json`: its stdout, with the
+    summary keys that move with the engine's sources masked."""
+    WorktreeStatus.taken.pop(repo.resolve(), None)
+    work.mkdir(parents=True, exist_ok=True)
+    commands = Commands(repo, work, today=DAY)
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out), commands.stores.as_current():
+            action(commands)
+    finally:
+        commands.snapshots.close()
+    return SUMMARY_KEY.sub("hoglint-summary-<key>", out.getvalue())
+
+
+def run_main(repo: Path, *args: str) -> str:
+    """The command line in this process: its stdout, for a run that `Commands` would let raise."""
+    WorktreeStatus.taken.pop(repo.resolve(), None)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+        main(["--repo", str(repo), *args])
+    return out.getvalue()
+
+
+def check_view(json_out: bool, rerun: str = "hoglint check --index") -> View:
+    return View(rerun, all=True, json=json_out)
+
+
+def hook(json_out: bool) -> Callable[[Commands], int]:
+    return lambda c: c.check(index=True, write_ledger=False, changed=False, view=check_view(json_out))
+
+
+def hook_lines(json_out: bool) -> Callable[[Commands], int]:
+    view = View("hoglint check --index", json=json_out)
+    return lambda c: c.check(index=True, write_ledger=False, changed=False, view=view, lines=True)
+
+
+def compare(json_out: bool, all_rows: bool = True) -> Callable[[Commands], int]:
+    return lambda c: c.compare("base", View("hoglint compare", all=all_rows, json=json_out))
+
+
+def debt_on_changed_lines(repo: Path) -> None:
+    touch_lines(repo, CATALOG_API, CATALOG_DEBT_LINES)
+
+
+def config_error(repo: Path) -> None:
+    config = repo / "hoglint.toml"
+    config.write_text(config.read_text() + "\n[no_such_section]\nkey = 1\n")
+
+
+def clean(repo: Path) -> None:
+    write(repo, "products/inventory/backend/logic/totals.py", "def total(items: list[int]) -> int:\n    return 0\n")
+
+
+# name: (change, the views it runs, committed before compare)
+SCENARIOS: dict[str, tuple[Callable[[Path], None], tuple[str, ...]]] = {
+    "clean": (clean, ("check",)),
+    "one-finding": (one_finding, ("check", "lines")),
+    "stale-ledger-line": (stale_ledger_line, ("check",)),
+    "config-error": (config_error, ("check",)),
+    "debt-on-changed-lines": (debt_on_changed_lines, ("lines",)),
+    "sixty-findings": (sixty, ("check", "compare")),
+    "move-across-products": (move_across_products, ("compare",)),
+}
+
+
+@pytest.fixture(scope="module")
+def base(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
+    native_module()
+    root = tmp_path_factory.mktemp("json-output")
+    repo = root / "base"
+    with pytest.MonkeyPatch.context() as patch, stub_site():
+        patch.setenv("XDG_CACHE_HOME", str(root / "cache"))
+        copy_tree(repo)
+        for product in FAILING_CLAIMS:
+            (repo / "products" / product / "turbo.json").unlink()
+        write(repo, "hoglint.exceptions.toml", "schema = 1\n")
+        run_json(repo, root / "work", lambda c: c.check(False, True, False, True))
+        git(repo, "add", "-A")
+        git(repo, "commit", "-qm", "base")
+        git(repo, "branch", "base")
+        yield repo
+
+
+@pytest.fixture(scope="module")
+def outputs(base: Path) -> dict[str, tuple[str, str]]:
+    """Each scenario's views: name.view -> (the JSON, the text of the same view)."""
+    found: dict[str, tuple[str, str]] = {}
+    with pytest.MonkeyPatch.context() as patch, stub_site():
+        patch.setenv("XDG_CACHE_HOME", str(base.parent / "cache"))
+        for name, (change, views) in SCENARIOS.items():
+            repo = base.parent / name
+            shutil.copytree(base, repo, symlinks=True)
+            change(repo)
+            git(repo, "add", "-A")
+            work = base.parent / f"work-{name}"
+            if name == "config-error":
+                found[f"{name}.check"] = (run_main(repo, "check", "--index", "--json"), "")
+            elif "check" in views:
+                found[f"{name}.check"] = (run_json(repo, work, hook(True)), run_json(repo, work, hook(False)))
+            if "lines" in views:
+                found[f"{name}.lines"] = (
+                    run_json(repo, work, hook_lines(True)),
+                    run_json(repo, work, hook_lines(False)),
+                )
+            if "compare" in views:
+                if name == "move-across-products":
+                    run_json(repo, work, write_ledger)
+                    git(repo, "add", "-A")
+                git(repo, "commit", "-qm", name)
+                data = run_json(repo, work, compare(True))
+                found[f"{name}.compare"] = (data, run_json(repo, work, compare(False)))
+                found[f"{name}.compare-short"] = (data, run_json(repo, work, compare(False, all_rows=False)))
+    return found
+
+
+# The model repository's old unknowns are the same in every scenario: the golden file of the clean
+# commit holds them, and the others hold this in their place.
+OLD_UNKNOWNS = "the inherited unknowns of clean.check.json"
+
+
+def old_unknowns(check: dict[str, Any]) -> list[tuple[str, str, str]]:
+    """(rule, key, reason) of each inherited unknown, sorted."""
+    return sorted((i["rule"], i["key"], i["reason"]) for i in check["unknowns"] if i["cause"] == "inherited")
+
+
+def golden_form(name: str, text: str, held: list[tuple[str, str, str]]) -> str:
+    """The JSON as its golden file holds it: the clean commit's in full; in the others, the
+    inherited unknowns, once they equal the clean commit's, are left out."""
+    if name == "clean.check":
+        return text
+    data = json.loads(text)
+    check = data["check"] if data["command"] == "compare" else data
+    if check["unknowns"]:
+        assert old_unknowns(check) == held, name
+        check["unknowns"] = [OLD_UNKNOWNS, *(item for item in check["unknowns"] if item["cause"] != "inherited")]
+    if data["command"] == "compare":
+        inherited = data["sections"]["incomplete_inherited"]
+        assert sorted((i["rule"], i["key"], i["reason"]) for i in inherited["items"]) == held, name
+        inherited["rows"] = inherited["items"] = [OLD_UNKNOWNS]
+    return dumps(data)
+
+
+def test_check_and_compare_print_their_golden_json(outputs: dict[str, tuple[str, str]]) -> None:
+    held = old_unknowns(json.loads(outputs["clean.check"][0]))
+    golden = {name: golden_form(name, data, held) for name, (data, _) in outputs.items() if not name.endswith("-short")}
+    if os.environ.get("HOGLINT_REFRESH_GENERATED"):
+        GOLDEN.mkdir(exist_ok=True)
+        for name, data in golden.items():
+            (GOLDEN / f"{name}.json").write_text(data)
+    moved = [name for name, data in golden.items() if (GOLDEN / f"{name}.json").read_text() != data]
+    assert moved == []
+
+
+# ── the schema ──
+
+
+def check_finding(row: dict[str, Any]) -> None:
+    assert set(row) == FINDING_KEYS, row
+    assert row["status"] in STATUSES, row
+    assert isinstance(row["blocking"], bool), row
+    assert row["staged"] in (None, True, False), row
+    assert all(set(witness) == WITNESS_KEYS for witness in row["witnesses"]), row
+
+
+def check_ways(ways: list[dict[str, Any]]) -> None:
+    assert all(set(way) == WAY_KEYS and way["safety"] in SAFETIES for way in ways), ways
+
+
+def check_check(data: dict[str, Any]) -> None:
+    assert set(data) == CHECK_KEYS, sorted(data)
+    assert data["format"] == FORMAT
+    assert data["command"] == "check"
+    assert data["verdict"] == VERDICTS[data["exit_code"]]
+    for row in data["findings"]:
+        check_finding(row)
+    for item in [*data["unknowns"], *data["advisory_unknowns"]]:
+        assert set(item) == UNKNOWN_KEYS, item
+    for problem in data["problems"]:
+        assert set(problem) == PROBLEM_KEYS, problem
+        assert problem["kind"] in PROBLEM_KINDS, problem
+        check_ways(problem["ways"])
+    for rule in data["rules"].values():
+        assert set(rule) == RULE_KEYS, rule
+        check_ways(rule["ways"])
+    used = {row["rule"] for row in data["findings"]}
+    assert used <= set(data["rules"]), used - set(data["rules"])
+    assert set(data["counts"]) == CHECK_COUNTS
+    assert all(set(note) == NOTE_KEYS for note in data["notes"])
+    if data["attribution"] is not None:
+        assert set(data["attribution"]) == {"against", "counts"}
+    lines = data["lines"]
+    if lines is not None:
+        assert set(lines) == LINES_KEYS
+        assert set(lines["outside"]) == OUTSIDE_KEYS
+        for row in lines["debt"]:
+            check_finding(row)
+            assert row["status"] == "accepted"
+
+
+def test_every_output_holds_the_keys_of_format_1(outputs: dict[str, tuple[str, str]]) -> None:
+    for name, (text, _) in outputs.items():
+        data = json.loads(text)
+        if name.endswith("-short"):
+            continue
+        if data["command"] == "check":
+            check_check(data)
+            continue
+        assert set(data) == COMPARE_KEYS, (name, sorted(data))
+        assert data["format"] == FORMAT
+        assert data["verdict"] == VERDICTS[data["exit_code"]]
+        assert set(data["base"]) == BASE_KEYS
+        assert set(data["sections"]) == SECTIONS, set(data["sections"]) ^ SECTIONS
+        assert all(set(section) == SECTION_KEYS for section in data["sections"].values())
+        assert set(data["counts"]) == COMPARE_COUNTS
+        check_check(data["check"])
+
+
+def test_the_page_names_every_key_of_the_contract() -> None:
+    page = PAGE.read_text()
+    keys = CHECK_KEYS | COMPARE_KEYS | FINDING_KEYS | WITNESS_KEYS | UNKNOWN_KEYS | PROBLEM_KEYS | WAY_KEYS | RULE_KEYS
+    keys |= NOTE_KEYS | LINES_KEYS | OUTSIDE_KEYS | CHECK_COUNTS | BASE_KEYS | SECTION_KEYS | COMPARE_COUNTS
+    keys |= SECTIONS | STATUSES | set(VERDICTS.values()) | SAFETIES | PROBLEM_KINDS
+    missing = sorted(key for key in keys if f"`{key}`" not in page)
+    assert missing == []
+
+
+def test_each_scenario_shows_what_it_was_written_for(outputs: dict[str, tuple[str, str]]) -> None:
+    clean = json.loads(outputs["clean.check"][0])
+    assert (clean["exit_code"], clean["problems"]) == (0, [])
+    one = json.loads(outputs["one-finding.check"][0])
+    blocking = [row for row in one["findings"] if row["blocking"]]
+    assert [(row["rule"], row["path"], row["line"]) for row in blocking] == [
+        ("core-internals", "posthog/api/price_badge.py", 1)
+    ]
+    assert one["rules"]["core-internals"]["explain"] == "hoglint explain core-internals"
+    stale = json.loads(outputs["stale-ledger-line.check"][0])
+    assert [problem["kind"] for problem in stale["problems"]] == ["ledger-stale"]
+    assert [item["recorded"] for item in stale["problems"][0]["items"]] == [1, 1]
+    config = json.loads(outputs["config-error.check"][0])
+    assert (config["exit_code"], [problem["kind"] for problem in config["problems"]]) == (2, ["config"])
+    lines = json.loads(outputs["one-finding.lines"][0])
+    assert [row["rule"] for row in lines["findings"] if row["blocking"]] == ["core-internals"]
+    debt = json.loads(outputs["debt-on-changed-lines.lines"][0])
+    assert debt["exit_code"] == 0
+    assert len(debt["lines"]["debt"]) > 10  # the text view cuts at 10; the JSON never cuts
+    sixty_compare = json.loads(outputs["sixty-findings.compare"][0])
+    assert len(sixty_compare["sections"]["code_growth"]["items"]) == 55
+    assert sixty_compare["sections"]["new_group_edges"]["items"]
+    moved = json.loads(outputs["move-across-products.compare"][0])
+    assert moved["sections"]["admitted_moves"]["items"]
+
+
+# ── drift between the text and the JSON ──
+
+
+def top_lines(text: str) -> list[str]:
+    return [line for line in text.splitlines() if line and not line.startswith((" ", "exit "))]
+
+
+def unmirrored(line: str) -> bool:
+    return any(line.startswith(prefix) for prefix in UNMIRRORED)
+
+
+COUNTED = re.compile(r"^(?P<title>.+) \((?P<count>\d+)\)$")
+
+
+def check_lines_match(data: dict[str, Any], text: str, full: bool) -> list[str]:
+    """The top-level lines of a check's text that the JSON does not account for. With `full`,
+    the text is the full view (`--all`); else the line scope's view."""
+    titles = {problem["title"] for problem in data["problems"]}
+    headlines = {f"{row['rule']}: {row['message']}" for row in data["findings"]}
+    notes = {note["text"] for note in data["notes"]}
+    rows = data["findings"]
+    counted = {
+        "new findings": sum(1 for row in rows if row["status"] == "new"),
+        "advisory rows": sum(1 for row in rows if row["status"] == "advisory"),
+        "unknowns": len(data["unknowns"]),
+        "advisory unknowns": len(data["advisory_unknowns"]),
+    }
+    advisory = {
+        (row["rule"], row["message"]) for row in rows if row["status"] == "advisory" and row["staged"] is not False
+    }
+    lines = data["lines"] or {}
+    outside = (lines.get("outside") or {}).get("text")
+    missing = []
+    for line in top_lines(text):
+        if line == data["headline"] or line in titles or line in notes or unmirrored(line):
+            continue
+        if not full and (line in headlines or line in (outside, lines.get("debt_advice"))):
+            continue
+        if not full and line.startswith("hoglint (advisory, does not block) "):
+            rule = line.split(" ")[5]
+            if any(rule == r and f": {message}. " in line for r, message in advisory):
+                continue
+        counts = COUNTED.match(line)
+        if counts and counted.get(counts["title"]) == int(counts["count"]):
+            continue
+        attribution = data["attribution"]
+        if attribution and line.startswith(f"unknowns attributed against {attribution['against']}"):
+            tally = line.split(": ", 1)[1]
+            if all(f"{count} {label}" in tally for label, count in attribution["counts"].items()):
+                continue
+        level = re.match(r"^level (\S+): (\d+) pass, (\d+) fail$", line)
+        if level and data["levels"].get(level[1]) == {"pass": int(level[2]), "fail": int(level[3])}:
+            continue
+        if line == f"{data['counts']['accepted']} findings accepted by the ledger":
+            continue
+        missing.append(line)
+    if full:
+        missing += [f"finding {h}" for h in headlines if f"  {h}" not in text and not h.endswith("None")]
+    return missing
+
+
+def compare_lines_match(data: dict[str, Any], text: str, full: bool) -> list[str]:
+    """The top-level lines of compare's text that its JSON does not account for. In the full
+    view, the head check's lines that follow are matched against its `check`; the short view's
+    head check is the hook's view, which the full view covers."""
+    sections = {section["title"]: len(section["rows"]) for section in data["sections"].values()}
+    base = data["base"]
+    known = {
+        data["headline"],
+        base["note"],
+        f"base scan failed (blocks): {base['failure']}",
+        f"findings and new pairs are against {base['reference']}",
+        f"growth check skipped: {base['growth_skipped']}",
+    }
+    counts = data["counts"]
+    missing = []
+    lines = top_lines(text)
+    head = next((at for at, line in enumerate(lines) if line.startswith("hoglint: ")), len(lines))
+    for line in lines[:head]:
+        if line in known or unmirrored(line):
+            continue
+        # Where the base scan came from differs between two runs: the first fills the store.
+        if line.startswith("base summary: ") and base["source"]:
+            continue
+        if line.startswith("counts: ") and f"findings new {counts['findings_new']}," in line:
+            continue
+        titled = COUNTED.match(line)
+        if titled and sections.get(titled["title"]) == int(titled["count"]):
+            continue
+        missing.append(line)
+    if not full:
+        return missing
+    check_text = text[text.index(f"\n{lines[head]}\n") :] if head < len(lines) else ""
+    return missing + check_lines_match(data["check"], check_text, full=True)
+
+
+def test_every_text_section_has_a_json_counterpart(outputs: dict[str, tuple[str, str]]) -> None:
+    missing = {}
+    for name, (data_text, text) in outputs.items():
+        data = json.loads(data_text)
+        if ".compare" in name:
+            missing[name] = compare_lines_match(data, text, full=name.endswith(".compare"))
+        elif name.endswith(".lines"):
+            missing[name] = check_lines_match(data, text, full=False)
+        elif data["problems"] and data["problems"][0]["kind"] == "config":
+            continue  # a config error prints on stderr, which this run does not read
+        else:
+            missing[name] = check_lines_match(data, text, full=True)
+    unmatched = {name: lines for name, lines in missing.items() if lines}
+    assert unmatched == {}, json.dumps(unmatched, indent=1)[:6000]
+
+
+# ── determinism ──
+
+
+def test_the_json_does_not_depend_on_the_order_of_the_summary_rows(
+    base: Path, outputs: dict[str, tuple[str, str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with_status = StoredFindings.with_status
+    monkeypatch.setattr(StoredFindings, "with_status", lambda self, status: with_status(self, status)[::-1])
+    with stub_site():
+        monkeypatch.setenv("XDG_CACHE_HOME", str(base.parent / "cache"))
+        repo = base.parent / "one-finding"
+        reversed_rows = run_json(repo, base.parent / "work-reversed", hook(True))
+    assert reversed_rows == outputs["one-finding.check"][0]
+
+
+def test_a_live_run_and_a_stored_summary_print_the_same_json(base: Path, tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    shutil.copytree(base, repo, symlinks=True)
+    one_finding(repo)
+    git(repo, "add", "-A")
+    with pytest.MonkeyPatch.context() as patch, stub_site():
+        patch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+        live = run_json(repo, tmp_path / "work", hook(True))
+        stored = run_json(repo, tmp_path / "work", hook(True))
+    assert live == stored
+    assert json.loads(live)["exit_code"] == 1
+
+
+# ── the command line ──
+
+
+def test_the_cli_prints_json_and_keeps_its_exit_code(base: Path, tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    shutil.copytree(base, repo, symlinks=True)
+    one_finding(repo)
+    git(repo, "add", "-A")
+    WorktreeStatus.taken.pop(repo.resolve(), None)
+    out = io.StringIO()
+    with pytest.MonkeyPatch.context() as patch, stub_site(), contextlib.redirect_stdout(out):
+        patch.setenv("XDG_CACHE_HOME", str(base.parent / "cache"))
+        code = main(["--repo", str(repo), "check", "--index", "--lines", "--json"])
+    data = json.loads(out.getvalue())
+    assert (code, data["exit_code"], data["format"]) == (1, 1, FORMAT)
+
+
+@pytest.mark.parametrize("flags", [["--rule", "core-internals"], ["--write-ledger"], ["--changed"]])
+def test_json_refuses_a_flag_that_would_cut_or_change_it(flags: list[str], capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        main(["check", "--json", *flags])
+    assert stopped.value.code == 2
+    assert "--json" in capsys.readouterr().err

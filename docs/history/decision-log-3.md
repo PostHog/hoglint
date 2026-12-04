@@ -809,3 +809,16 @@ Ten findings on how core derives the slots of a contract surface. None shows on 
 - Mine (build agent): a config error counts as staged when the commit stages the config or a repo file of its `extends` chain. A label conflict that code causes is a config error the commit does not stage, so it exits 3.
 - Considered and rejected: a dedicated hook command, JSON for a PostHog adapter, `check --index` with no scope (see `docs/design/08-fast-hook.md`).
 - Measured on the model repository (wall clock, same-minute pairs, a warm store): PostHog's hook today (`check --index --all` piped to its filter) against `check --index --lines`: 0.58-0.61 s against 0.49-0.53 s for a new staged tree; 0.45-0.46 s against 0.37 s for a tree the store holds. Not measured at real size.
+
+## JSON output for CI (Dec 4)
+
+**D156 (the owner, Dec 4; built by a build agent for the architect). `check --json` and `compare --json` print the report as one versioned JSON object, so PostHog's CI step renders it without parsing the text.**
+- What prompted it: PostHog's CI step read `compare --all` and `check --all` by section headings and message wording to write GitHub annotations and a step summary. A wording change in Hoglint broke a second repo. The owner approved JSON for CI after the hook moved to the exit code (D155).
+- Decided: `--json` on `check` (with `--index` and `--index --lines` too) and on `compare`. One object on stdout, every row, none cut; the exit code does not change. `"format": 1`, separate from `watched`'s format 2. `hoglint help json` is the contract's page.
+- Mine (build agent): a rule's why, ways and `explain` hint sit once under `rules`, keyed by rule, over a copy in every finding row, because a real-size advisory list repeats a few rules' words hundreds of times.
+- Mine (build agent): a moved finding gets the status `moved`, over `new`, because it asks for `--write-ledger` and blocks as a problem, not as a finding. The other status words are `query --json`'s.
+- Mine (build agent): `--json` refuses `--rule`, `--write-ledger` and `--changed`, over a filtered or advisory object, because the contract promises every row and the verdict of a judging run.
+- Mine (build agent): the attribution names the commit (`HEAD`, `the base`) without where its scan came from, over the text's provenance, so a live run and a stored summary print the same bytes.
+- Drift: a problem holds its kind, rows, data, cause and ways once, and the text prints from them; compare's sections are one keyed list that its short view, its full view and the JSON read. A test holds each top-level line of the text views to its JSON counterpart, or to a reason in `UNMIRRORED`.
+- Considered and rejected: JSON for the hook (D155 keeps the exit code); a text parser in PostHog (the thing this replaces).
+

@@ -10,11 +10,12 @@ so what a reader must see comes first and the whole stays under `CAP` characters
 
 from __future__ import annotations
 
+import json
 import datetime
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from hoglint.config.model import Config, RuleSpec
 from hoglint.labels import Labeler
@@ -25,6 +26,7 @@ from hoglint.ledger.records import FindingRecord, IncompleteRecord, touches
 from hoglint.ledger.removals import HIT_TITLES, HIT_WAYS, MISSING_TITLE, RemovalHit, RemovalResult
 from hoglint.ledger.scan import ScanSummary
 from hoglint.model import FindingStatus, Graph, IncompleteCause, IncompleteKind
+from hoglint.output import FORMAT, VERDICTS, dumps, ways_json
 from hoglint.plugins import REGISTRY
 from hoglint.rules.page import SAFETY_LABELS, way_lines
 from hoglint.selectors import State
@@ -77,6 +79,8 @@ RECORD_REMOVALS = (
     "run `{program} check --write-ledger`, then stage {ledger}. It adds the removal records and never drops one. "
     "On a branch whose commits already removed the use, add `--base <the branch's base>`."
 )
+CLAIM_NOTE = "No ledger line or exception accepts a failed claim."
+NO_NEW_PROBLEMS = "hoglint: no new problems."
 WRITE_MOVES = (
     "run `{program} check --write-ledger`, then stage {ledger}. It records the new places and removes stale lines. "
     "It refuses new debt."
@@ -134,12 +138,23 @@ def plural(count: int, word: str) -> str:
     return f"{count} {word}" + ("" if count == 1 else "s")
 
 
+def key_json(key: LineKey) -> dict[str, Any]:
+    rule, identity = key
+    return {"rule": rule, "identity": list(identity)}
+
+
+def diff_json(diff: LineDiff) -> dict[str, Any]:
+    return {**key_json(diff.key), "recorded": diff.recorded, "scanned": diff.scanned}
+
+
 @dataclass(frozen=True, slots=True)
 class Attributed:
-    """Incomplete items labelled against a baseline summary; `against` names the baseline."""
+    """Incomplete items labelled against a baseline summary; `against` names the baseline, and
+    `ref` the commit alone, without where its scan came from (empty: `against` is no more)."""
 
     labels: Labels
     against: str
+    ref: str = ""
 
     @property
     def blocking(self) -> bool:
@@ -160,13 +175,21 @@ class Attributed:
 
 @dataclass(frozen=True, slots=True)
 class Problem:
-    """Something other than a finding that blocks: a title that stands alone, and the lines under it."""
+    """Something other than a finding that blocks: a title that stands alone, and what prints
+    under it. `kind` names it in the JSON. `rows` are every row, which the hook's view cuts at
+    `shown` (None: never cut); `items` are the same rows as data, when a row has parts. Then the
+    cause (`why`), the ways out as (safety, text), the rule `explain` pages (`see`), and plain
+    lines (`notes`)."""
 
+    kind: str
     title: str
-    lines: tuple[str, ...]
-
-    def render(self) -> list[str]:
-        return [self.title, *(f"  {line}" for line in self.lines)]
+    rows: tuple[str, ...] = ()
+    items: tuple[dict[str, Any], ...] = ()
+    why: str = ""
+    ways: tuple[tuple[str, str], ...] = ()
+    see: str = ""
+    notes: tuple[str, ...] = ()
+    shown: int | None = ROWS_SHOWN
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,13 +197,15 @@ class View:
     """Which rows a report prints: the hook's view, every row (`all`), or the rows of one `rule`.
     `rerun` is the command that printed it, which the output names for more rows. `program` is
     the command a reader runs for a hint. `staged` is the line scope of `check --index --lines`
-    (lines.py), read once the staged tree is written."""
+    (lines.py), read once the staged tree is written. `json`: one JSON object of every row
+    instead of the text (output.py)."""
 
     rerun: str = "hoglint check"
     all: bool = False
     rule: str = ""
     program: str = "hoglint"
     staged: StagedLines | None = None
+    json: bool = False
 
 
 # The view of a report no command line asked for: the hook's, as `check` names itself.
@@ -289,10 +314,13 @@ class CheckReport:
         """Each incomplete item with its cause."""
         return list(zip(self.summary.incomplete, self.causes(), strict=True))
 
-    def blocking_unknowns(self) -> list[tuple[IncompleteRecord, str]]:
-        blocking = set(BLOCKING_LABELS)
+    def blocking_causes(self) -> frozenset[str]:
         if self.attributed is None:
-            blocking = {cause.value for cause in BLOCKING_CAUSES}
+            return frozenset(cause.value for cause in BLOCKING_CAUSES)
+        return BLOCKING_LABELS
+
+    def blocking_unknowns(self) -> list[tuple[IncompleteRecord, str]]:
+        blocking = self.blocking_causes()
         return [(item, cause) for item, cause in self.unknowns() if cause in blocking]
 
     # ── exit code ──
@@ -362,6 +390,17 @@ class CheckReport:
             return rows
         return [*rows[:shown], f"and {len(rows) - shown} more: {self.rerun} --all"]
 
+    def problem_lines(self, problem: Problem) -> list[str]:
+        """A problem as the text prints it: its title, then its rows, cause, ways out, `explain`
+        hint and notes, indented."""
+        rows = list(problem.rows) if problem.shown is None else self.cut(list(problem.rows), problem.shown)
+        lines = [*rows, *([f"why: {problem.why}"] if problem.why else [])]
+        lines.extend(f"{SAFETY_LABELS[safety]}: {text}" for safety, text in problem.ways)
+        if problem.see:
+            lines.append(f"see: {self.program} explain {problem.see}")
+        lines.extend(problem.notes)
+        return [problem.title, *(f"  {line}" for line in lines)]
+
     def unknown_problems(self, unknowns: list[tuple[IncompleteRecord, str]] | None = None) -> list[Problem]:
         """One problem per rule, kind and cause of the blocking unknowns (or of `unknowns`), a row
         per place: the ways out are the same for each place of a kind."""
@@ -372,15 +411,17 @@ class CheckReport:
         for (rule, kind, cause), items in groups.items():
             title, ways = KIND_WORDS[kind]
             subject = "this place" if len(items) == 1 else f"each of these {len(items)} places"
-            rows = [f"at {item.place() or item.key}: {item.reason}" for item in items]
-            lines = [
-                *self.cut(rows, ROWS_SHOWN),
-                f"why: {CAUSE_WHY[cause]}",
-                *(f"{SAFETY_LABELS[safety]}: {text}" for safety, text in ways),
-            ]
-            if rule in self.policy.rules:
-                lines.append(f"see: {self.program} explain {rule}")
-            out.append(Problem(f"{rule}: {subject} {title}.", tuple(lines)))
+            out.append(
+                Problem(
+                    "unknowns",
+                    f"{rule}: {subject} {title}.",
+                    rows=tuple(f"at {item.place() or item.key}: {item.reason}" for item in items),
+                    items=tuple(self.unknown_json(item, cause) for item in items),
+                    why=CAUSE_WHY[cause],
+                    ways=tuple(ways),
+                    see=rule if rule in self.policy.rules else "",
+                )
+            )
         return out
 
     def ledger_problems(self) -> list[Problem]:
@@ -398,18 +439,25 @@ class CheckReport:
         if not moved:
             return []
         ledger = self.policy.ledger
-        rows = self.cut([f"moved  {render_key(finding.key)}" for finding in moved], ROWS_SHOWN)
-        why = "why: a ledger line names the place of a finding. A move to a new place adds no debt."
-        fix = f"{SAFETY_LABELS['safe']}: {WRITE_MOVES.format(ledger=ledger, program=self.program)}"
-        title = f"{plural(len(moved), 'finding')} moved, and {ledger} records the old place."
-        return [Problem(title, (*rows, why, fix))]
+        return [
+            Problem(
+                "ledger-moved",
+                f"{plural(len(moved), 'finding')} moved, and {ledger} records the old place.",
+                rows=tuple(f"moved  {render_key(finding.key)}" for finding in moved),
+                items=tuple(key_json(finding.key) for finding in moved),
+                why="a ledger line names the place of a finding. A move to a new place adds no debt.",
+                ways=(("safe", WRITE_MOVES.format(ledger=ledger, program=self.program)),),
+            )
+        ]
 
     def header_problems(self) -> list[Problem]:
         equality = self.summary.equality
         if equality is None:
             return []
         return [
-            Problem(f"{self.policy.ledger}: {header}.", ("needs a person: stop and tell the person.",))
+            Problem(
+                "ledger-header", f"{self.policy.ledger}: {header}.", ways=(("person", "stop and tell the person."),)
+            )
             for header in equality.header
         ]
 
@@ -418,11 +466,16 @@ class CheckReport:
         if not findings:
             return []
         ledger = self.policy.ledger
-        rows = self.cut([f"stale  {render_key(d.key)}  {d.recorded} -> {d.scanned}" for d in findings], ROWS_SHOWN)
-        why = "why: the ledger must equal the scan, so a fixed finding leaves the ledger."
-        fix = f"{SAFETY_LABELS['safe']}: {SHRINK.format(ledger=ledger, program=self.program)}"
-        title = f"{ledger} records {plural(len(findings), 'finding')} that the code no longer has."
-        return [Problem(title, (*rows, why, fix))]
+        return [
+            Problem(
+                "ledger-stale",
+                f"{ledger} records {plural(len(findings), 'finding')} that the code no longer has.",
+                rows=tuple(f"stale  {render_key(d.key)}  {d.recorded} -> {d.scanned}" for d in findings),
+                items=tuple(diff_json(d) for d in findings),
+                why="the ledger must equal the scan, so a fixed finding leaves the ledger.",
+                ways=(("safe", SHRINK.format(ledger=ledger, program=self.program)),),
+            )
+        ]
 
     def lost_level_problems(self) -> list[Problem]:
         equality = self.summary.equality
@@ -430,16 +483,18 @@ class CheckReport:
         if not lost:
             return []
         ledger = self.policy.ledger
-        rows = self.cut([f"stale  {render_key(d.key)}  {d.recorded} -> {d.scanned}" for d in lost], ROWS_SHOWN)
-        why = (
-            "why: a level line records a group that passes a level. "
-            "The code no longer passes it, so the group loses the level."
-        )
-        person = f"{SAFETY_LABELS['person']}: {LOSE_LEVEL.format(ledger=ledger, program=self.program)}"
         verb = "passes" if len(lost) == 1 else "pass"
         return [
             Problem(
-                f"{ledger} records {plural(len(lost), 'group')} that no longer {verb} a level.", (*rows, why, person)
+                "level-lost",
+                f"{ledger} records {plural(len(lost), 'group')} that no longer {verb} a level.",
+                rows=tuple(f"stale  {render_key(d.key)}  {d.recorded} -> {d.scanned}" for d in lost),
+                items=tuple(diff_json(d) for d in lost),
+                why=(
+                    "a level line records a group that passes a level. "
+                    "The code no longer passes it, so the group loses the level."
+                ),
+                ways=(("person", LOSE_LEVEL.format(ledger=ledger, program=self.program)),),
             )
         ]
 
@@ -449,70 +504,101 @@ class CheckReport:
         if not levels:
             return []
         ledger = self.policy.ledger
-        rows = [f"new  {render_key(d.key)}".replace("\t", " ") for d in levels]
         fix = (
-            f"{SAFETY_LABELS['safe']}: run `{self.program} check --write-ledger`, then stage {ledger}. "
+            f"run `{self.program} check --write-ledger`, then stage {ledger}. "
             "A level line records a group that passes a level, and it is no debt."
         )
         return [
-            Problem(f"{ledger} does not record {plural(len(levels), 'group')} that now pass a level.", (*rows, fix))
+            Problem(
+                "level-new",
+                f"{ledger} does not record {plural(len(levels), 'group')} that now pass a level.",
+                rows=tuple(f"new  {render_key(d.key)}".replace("\t", " ") for d in levels),
+                items=tuple(diff_json(d) for d in levels),
+                ways=(("safe", fix),),
+                shown=None,
+            )
         ]
 
     def growth_problems(self) -> list[Problem]:
         if not self.grown:
             return []
-        rows = self.cut([change_row(change) for change in self.grown], ROWS_SHOWN)
-        fix = f"{SAFETY_LABELS['person']}: new debt needs a person. Remove the lines and fix the findings, or stop and tell the person."
-        title = f"This change adds {plural(len(self.grown), 'line')} to {self.policy.ledger}, with no policy change."
-        return [Problem(title, (*rows, fix))]
+        fix = "new debt needs a person. Remove the lines and fix the findings, or stop and tell the person."
+        return [
+            Problem(
+                "ledger-growth",
+                f"This change adds {plural(len(self.grown), 'line')} to {self.policy.ledger}, with no policy change.",
+                rows=tuple(change_row(change) for change in self.grown),
+                items=tuple({**key_json(key), "before": before, "after": after} for key, before, after in self.grown),
+                ways=(("person", fix),),
+            )
+        ]
 
     def exception_problems(self) -> list[Problem]:
         exceptions = self.policy.exceptions
         summary = self.summary
         out = [
             Problem(
+                "exception-stale",
                 f"{exceptions}: {label} matches no finding.",
-                (f"{SAFETY_LABELS['safe']}: remove the exception. The finding that it allowed is gone.",),
+                items=({"exception": label},),
+                ways=(("safe", "remove the exception. The finding that it allowed is gone."),),
             )
             for label in summary.exceptions.stale
         ]
-        person = (
-            f"{SAFETY_LABELS['person']}: a person writes and reviews exceptions. "
-            "Do not write or complete one to make this check pass."
+        person = "a person writes and reviews exceptions. Do not write or complete one to make this check pass."
+        out.extend(
+            Problem("exception-invalid", f"{problem}.", ways=(("person", person),))
+            for problem in summary.exceptions.problems
         )
-        out.extend(Problem(f"{problem}.", (person,)) for problem in summary.exceptions.problems)
         return out
 
-    def claim_ways(self, name: str, where: str) -> list[str]:
+    def claim_ways(self, name: str, where: str) -> tuple[tuple[str, str], ...]:
         """Dropping the claim needs a person: it takes the product out of isolation, which its owners
         decide. A claim that narrows an input list a person keeps can also watch the file a reason
         names; a claim read from a key has no list, since hoglint derives the watched files."""
         rows = f"`{self.rerun} --rule <rule>` lists the rows of a rule."
         if name not in self.policy.claims_in_lists:
-            return [
-                f"{SAFETY_LABELS['care']}: Fix each reason in the code. {rows}",
-                f"{SAFETY_LABELS['person']}: To remove the claim in {where}, stop and tell the person. The group "
-                "then claims no level, its full test suite runs on every change, and the product is no longer isolated.",
-                "No ledger line or exception accepts a failed claim.",
-            ]
-        return [
-            f"{SAFETY_LABELS['safe']}: If a reason names a file that is not watched, add the file to the "
-            f"watched inputs in {where}. This can only run more tests, never fewer.",
-            f"{SAFETY_LABELS['care']}: Fix each other reason in the code. {rows}",
-            f"{SAFETY_LABELS['person']}: To drop the narrowing in {where}, stop and tell the person. The group then "
-            "claims no level, its full test suite runs on every change, and the product is no longer isolated.",
-            "No ledger line or exception accepts a failed claim.",
-        ]
+            return (
+                ("care", f"Fix each reason in the code. {rows}"),
+                (
+                    "person",
+                    f"To remove the claim in {where}, stop and tell the person. The group then claims no level, "
+                    "its full test suite runs on every change, and the product is no longer isolated.",
+                ),
+            )
+        return (
+            (
+                "safe",
+                f"If a reason names a file that is not watched, add the file to the watched inputs in {where}. "
+                "This can only run more tests, never fewer.",
+            ),
+            ("care", f"Fix each other reason in the code. {rows}"),
+            (
+                "person",
+                f"To drop the narrowing in {where}, stop and tell the person. The group then claims no level, "
+                "its full test suite runs on every change, and the product is no longer isolated.",
+            ),
+        )
 
-    def claim_problems(self) -> list[Problem]:
-        """In the full view, one problem per failed claim with each reason; in the hook's view, one
-        problem for all of them, a row per group with its reasons counted by rule."""
+    def claim_problems(self, detailed: bool | None = None) -> list[Problem]:
+        """With `detailed` (the full view's default), one problem per failed claim with each
+        reason; else one problem for all of them, a row per group with its reasons counted by
+        rule."""
         failed = self.summary.failed_claims()
         out = []
-        if self.show_all:
+        if self.show_all if detailed is None else detailed:
             for name, group, where, reasons in failed:
-                title = f"{group} claims the level {name} in {where}, and fails it ({plural(len(reasons), 'reason')})."
-                out.append(Problem(title, (*reasons, *self.claim_ways(name, where))))
+                out.append(
+                    Problem(
+                        "claim-failed",
+                        f"{group} claims the level {name} in {where}, and fails it ({plural(len(reasons), 'reason')}).",
+                        rows=tuple(reasons),
+                        items=({"level": name, "group": group, "file": where},),
+                        ways=self.claim_ways(name, where),
+                        notes=(CLAIM_NOTE,),
+                        shown=None,
+                    )
+                )
         elif failed:
             rows = []
             for name, group, where, reasons in failed:
@@ -520,12 +606,26 @@ class CheckReport:
                 by_rule = ", ".join(f"{count} x {rule}" for rule, count in counts.most_common())
                 rows.append(f"{group} claims {name} in {where}: {by_rule}")
             verb = "claims a level and fails it" if len(failed) == 1 else "claim a level and fail it"
-            title = f"{plural(len(failed), 'group')} {verb}."
             where = failed[0][2] if len(failed) == 1 else "the file that the row of the group names"
-            out.append(Problem(title, (*self.cut(rows, GROUPS_SHOWN), *self.claim_ways(failed[0][0], where))))
+            out.append(
+                Problem(
+                    "claim-failed",
+                    f"{plural(len(failed), 'group')} {verb}.",
+                    rows=tuple(rows),
+                    ways=self.claim_ways(failed[0][0], where),
+                    notes=(CLAIM_NOTE,),
+                    shown=GROUPS_SHOWN,
+                )
+            )
         for name, error in sorted(self.summary.claim_errors.items()):
-            person = f"{SAFETY_LABELS['person']}: stop and tell the person."
-            out.append(Problem(f"hoglint cannot read the claims of the level {name}: {error}.", (person,)))
+            out.append(
+                Problem(
+                    "claim-unreadable",
+                    f"hoglint cannot read the claims of the level {name}: {error}.",
+                    items=({"level": name},),
+                    ways=(("person", "stop and tell the person."),),
+                )
+            )
         return out
 
     def removal_problems(self) -> list[Problem]:
@@ -538,36 +638,58 @@ class CheckReport:
     def hit_problems(self, hits: list[RemovalHit]) -> list[Problem]:
         out = []
         for kind, title in HIT_TITLES.items():
-            rows = [hit.why for hit in hits if hit.kind == kind]
-            if rows:
-                safety, way = HIT_WAYS[kind]
-                out.append(Problem(f"{title}:", (*self.cut(rows, ROWS_SHOWN), f"{SAFETY_LABELS[safety]}: {way}")))
+            kept = [hit for hit in hits if hit.kind == kind]
+            if kept:
+                out.append(
+                    Problem(
+                        f"removal-{kind}",
+                        f"{title}:",
+                        rows=tuple(hit.why for hit in kept),
+                        items=tuple(hit.to_json() for hit in kept),
+                        ways=(HIT_WAYS[kind],),
+                    )
+                )
         return out
 
     def missing_record_problems(self) -> list[Problem]:
         if self.removals is None or not self.removals.missing_records:
             return []
-        rows = [f"{rule} {package} {origin}" for rule, package, origin in self.removals.missing_records]
-        fix = f"{SAFETY_LABELS['safe']}: {RECORD_REMOVALS.format(ledger=self.policy.ledger, program=self.program)}"
-        return [Problem(f"{MISSING_TITLE}:", (*self.cut(rows, ROWS_SHOWN), fix))]
+        missing = self.removals.missing_records
+        return [
+            Problem(
+                "removal-records-missing",
+                f"{MISSING_TITLE}:",
+                rows=tuple(f"{rule} {package} {origin}" for rule, package, origin in missing),
+                items=tuple({"rule": rule, "package": package, "origin": origin} for rule, package, origin in missing),
+                ways=(("safe", RECORD_REMOVALS.format(ledger=self.policy.ledger, program=self.program)),),
+            )
+        ]
 
-    def problems(self) -> list[Problem]:
+    def problems(self, detailed: bool | None = None) -> list[Problem]:
+        """Every problem, in the order the text prints them; `detailed` as `claim_problems` takes it."""
         return [
             *self.unknown_problems(),
             *self.removal_problems(),
             *self.ledger_problems(),
             *self.exception_problems(),
-            *self.claim_problems(),
+            *self.claim_problems(detailed),
+        ]
+
+    def expired(self) -> list[tuple[str, str, str]]:
+        """(note, exception, review date) of each exception past its review date."""
+        exceptions = self.policy.exceptions
+        return [
+            (
+                f"note: {exceptions}: {label} is past its review date {review_by}. A person reviews it; this does not block.",
+                label,
+                review_by,
+            )
+            for review_by, label in self.summary.exceptions.expired(self.today)
         ]
 
     def notes(self) -> list[str]:
         """What a reader should know and what blocks nothing: exceptions past their review date."""
-        exceptions = self.policy.exceptions
-        notes = [
-            f"note: {exceptions}: {label} is past its review date {review_by}. A person reviews it; this does not block."
-            for review_by, label in self.summary.exceptions.expired(self.today)
-        ]
-        return self.cut(notes, NOTES_SHOWN)
+        return self.cut([note for note, _, _ in self.expired()], NOTES_SHOWN)
 
     # ── views ──
 
@@ -585,6 +707,18 @@ class CheckReport:
         parts = [plural(len(violations), "new finding")] if violations else []
         parts += [plural(len(problems), "other problem")] if problems else []
         return f"hoglint: this commit is blocked: {', '.join(parts)}."
+
+    def headline_line(self) -> str:
+        """The verdict the full view and the JSON lead with."""
+        violations, problems = self.violations(), self.problems(detailed=True)
+        return self.verdict(violations, problems) if violations or problems else NO_NEW_PROBLEMS
+
+    def tally(self) -> dict[str, int]:
+        """The unknowns per attribution label, each label every baseline can give also at zero."""
+        counts = Counter(self.causes())
+        return {
+            label.value: counts[label.value] for label in Attribution if counts[label.value] or label in TALLIED_AT_ZERO
+        }
 
     def by_rule(self, violations: list[FindingRecord]) -> list[str]:
         out = ["New findings by rule:"]
@@ -624,7 +758,7 @@ class CheckReport:
         size = len("\n".join(out))
         printed = 0
         for problem in problems:
-            block = problem.render()
+            block = self.problem_lines(problem)
             if printed and size + len("\n".join(block)) > PROBLEMS_BUDGET:
                 break
             out.extend([*block, ""])
@@ -672,12 +806,12 @@ class CheckReport:
         advisory rows, the unknowns, the problems and the counts."""
         violations = [f for f in self.violations() if not self.rule or f.rule == self.rule]
         problems = self.problems()
-        out = [self.verdict(violations, problems) if violations or problems else "hoglint: no new problems."]
+        out = [self.verdict(violations, problems) if violations or problems else NO_NEW_PROBLEMS]
         if violations:
             out.extend(self.by_rule(violations))
             out.append(self.guard())
         for problem in problems:
-            out.extend(problem.render())
+            out.extend(self.problem_lines(problem))
         out.append(f"new findings ({len(violations)})")
         seen: set[str] = set()
         for finding in violations:
@@ -703,12 +837,7 @@ class CheckReport:
             out.append(f"advisory unknowns ({len(advisory_unknowns)})")
             out.extend(self.unknown_line(item, "advisory") for item in advisory_unknowns)
         if self.attributed is not None:
-            counts = Counter(self.causes())
-            tally = ", ".join(
-                f"{counts[label.value]} {label.value}"
-                for label in Attribution
-                if counts[label.value] or label in TALLIED_AT_ZERO
-            )
+            tally = ", ".join(f"{count} {label}" for label, count in self.tally().items())
             out.append(f"unknowns attributed against {self.attributed.against}: {tally}")
         summary = self.summary
         for name, passing in summary.levels.items():
@@ -718,3 +847,156 @@ class CheckReport:
         if violations or problems:
             out.append(PAGE)
         return "\n".join(out) + "\n"
+
+    # ── JSON ──
+
+    def blocks(self, finding: FindingRecord) -> bool:
+        """Whether a new finding blocks; every one does outside the line scope."""
+        return True
+
+    def staged_of(self, finding: FindingRecord) -> bool | None:
+        """Whether a row sits on a staged line; None outside the line scope."""
+        return None
+
+    def unknown_blocks(self, item: IncompleteRecord, cause: str) -> bool:
+        return cause in self.blocking_causes()
+
+    def unknown_staged(self, item: IncompleteRecord) -> bool | None:
+        return None
+
+    def finding_json(self, finding: FindingRecord, status: str, blocking: bool) -> dict[str, Any]:
+        """A finding row: the words `hoglint query --json` uses for its status, where it is
+        shown and every witness. Its rule's why, ways and hint are under `rules`."""
+        shown = finding.shown
+        path = shown.path if shown is not None and shown.path else None
+        return {
+            "rule": finding.rule,
+            "status": status,
+            "blocking": blocking,
+            "staged": self.staged_of(finding),
+            "identity": list(finding.identity),
+            "message": shown.message if shown is not None else None,
+            "path": path,
+            "line": shown.line if shown is not None and path else None,
+            "module": finding.owner or None,
+            "owners": list(self.owners.of_module(finding.owner)),
+            "subjects": list(finding.subjects),
+            "unknown": finding.unknown,
+            "witnesses": [
+                {
+                    "kind": witness.kind,
+                    "path": witness.path,
+                    "line": witness.line,
+                    "column": witness.column,
+                    "surface": witness.surface,
+                    "targets": list(witness.targets),
+                }
+                for witness in finding.witnesses
+            ],
+        }
+
+    def unknown_json(self, item: IncompleteRecord, cause: str, blocking: bool | None = None) -> dict[str, Any]:
+        return {
+            "rule": item.rule,
+            "key": item.key,
+            "kind": item.kind.value,
+            "cause": cause,
+            "blocking": self.unknown_blocks(item, cause) if blocking is None else blocking,
+            "staged": self.unknown_staged(item),
+            "reason": item.reason,
+            "path": item.path or None,
+            "line": item.line or None,
+            "subjects": list(item.subjects),
+        }
+
+    def problem_json(self, problem: Problem, blocking: bool) -> dict[str, Any]:
+        return {
+            "kind": problem.kind,
+            "title": problem.title,
+            "blocking": blocking,
+            "rows": [row.replace("\t", " ") for row in problem.rows],
+            "items": list(problem.items),
+            "why": problem.why,
+            "ways": ways_json(problem.ways),
+            "explain": f"{self.program} explain {problem.see}" if problem.see else None,
+            "notes": list(problem.notes),
+        }
+
+    def finding_rows(self) -> list[dict[str, Any]]:
+        """Every new finding, moved finding and advisory row."""
+        rows = [self.finding_json(f, "new", self.blocks(f)) for f in self.violations()]
+        rows += [self.finding_json(f, "moved", False) for f in self.moved_findings()]
+        rows += [self.finding_json(f, "advisory", False) for f in self.advisory()]
+        return rows
+
+    def problem_rows(self) -> list[dict[str, Any]]:
+        return [self.problem_json(problem, True) for problem in self.problems(detailed=True)]
+
+    def lines_json(self) -> dict[str, Any] | None:
+        """The line scope's own part; None outside it."""
+        return None
+
+    def rule_json(self, name: str) -> dict[str, Any]:
+        spec = self.policy.rules.get(name)
+        return {
+            "advisory": name in self.summary.advisory,
+            "why": spec.why if spec is not None else "",
+            "ways": ways_json([(way.safety, way.text) for way in spec.ways]) if spec is not None else [],
+            "explain": f"{self.program} explain {name}" if spec is not None else None,
+        }
+
+    def to_json(self) -> dict[str, Any]:
+        """The report as format 1 of the JSON contract: every row, sorted, none cut."""
+        code = self.exit_code()
+        findings = sorted(self.finding_rows(), key=row_order)
+        unknowns = sorted((self.unknown_json(item, cause) for item, cause in self.unknowns()), key=row_order)
+        advisory_unknowns = sorted(
+            (self.unknown_json(item, "advisory", False) for item in self.summary.advisory_incomplete), key=row_order
+        )
+        problems = self.problem_rows()
+        lines = self.lines_json()
+        used = {row["rule"] for row in findings} | {row["rule"] for row in (lines or {}).get("debt", [])}
+        used |= {problem.see for problem in self.problems(detailed=True) if problem.see}
+        summary = self.summary
+        advisory, old_unknowns, accepted = self.counts()
+        return {
+            "format": FORMAT,
+            "command": "check",
+            "exit_code": code,
+            "verdict": VERDICTS[code],
+            "headline": self.headline_line(),
+            "findings": findings,
+            "unknowns": unknowns,
+            "advisory_unknowns": advisory_unknowns,
+            "attribution": (
+                {"against": self.attributed.ref or self.attributed.against, "counts": self.tally()}
+                if self.attributed is not None
+                else None
+            ),
+            "problems": problems,
+            "rules": {name: self.rule_json(name) for name in sorted(used)},
+            "levels": {
+                name: {"pass": len(passing), "fail": len(summary.level_failures.get(name, {}))}
+                for name, passing in summary.levels.items()
+            },
+            "counts": {
+                "new": len(self.violations()),
+                "advisory": advisory,
+                "moved": len(self.moved_findings()),
+                "accepted": accepted,
+                "old_unknowns": old_unknowns,
+                "advisory_unknowns": len(summary.advisory_incomplete),
+            },
+            "notes": [
+                {"text": note, "exception": label, "review_by": review_by} for note, label, review_by in self.expired()
+            ],
+            "lines": lines,
+        }
+
+    def render_json(self) -> str:
+        return dumps(self.to_json())
+
+
+def row_order(row: dict[str, Any]) -> tuple[Any, ...]:
+    """The order of finding and unknown rows in the JSON: by rule and place, then by the whole row."""
+    return row["rule"], row["path"] or "", row["line"] or 0, json.dumps(row, sort_keys=True)

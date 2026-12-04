@@ -1,0 +1,1719 @@
+{
+  "advisory_unknowns": [
+    {
+      "blocking": false,
+      "cause": "advisory",
+      "key": "products.catalog.backend.facade.handout|sandbox.shapes.SandboxView",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place 'sandbox.shapes.SandboxView' for coverage",
+      "rule": "reached-watched",
+      "staged": false,
+      "subjects": [
+        "products.catalog.backend.facade.handout"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "advisory",
+      "key": "products.catalog.backend.facade.handout|scripts.shapes.ExternalView",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place 'scripts.shapes.ExternalView' for coverage",
+      "rule": "reached-watched",
+      "staged": false,
+      "subjects": [
+        "products.catalog.backend.facade.handout"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "advisory",
+      "key": "products.legacy.backend.facade.aboveworkers|......gone",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place '......gone' for coverage",
+      "rule": "reached-watched",
+      "staged": false,
+      "subjects": [
+        "products.legacy.backend.facade.aboveworkers"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "advisory",
+      "key": "products.legacy.backend.facade.aboveworkers|......gone",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place '......gone' for coverage",
+      "rule": "reached-watched",
+      "staged": false,
+      "subjects": [
+        "products.legacy.backend.facade.aboveworkers"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "advisory",
+      "key": "products.legacy.backend.logic.widgets|scripts.helpers.slug",
+      "kind": "not-modelled",
+      "line": null,
+      "path": null,
+      "reason": "cannot place 'scripts.helpers.slug' for coverage",
+      "rule": "reached-watched",
+      "staged": false,
+      "subjects": [
+        "products.legacy.backend.logic.widgets"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "advisory",
+      "key": "posthog.settings.web|import|products.gatekeeper.backend.facade.trail",
+      "kind": "unresolved",
+      "line": 1,
+      "path": "posthog/request_log.py",
+      "reason": "import 'products.gatekeeper.backend.facade.trail' did not resolve",
+      "rule": "request-path",
+      "staged": false,
+      "subjects": [
+        "posthog.settings.web"
+      ]
+    },
+    {
+      "blocking": false,
+      "cause": "advisory",
+      "key": "posthog.settings.web|dotted-path|products.gatekeeper.backend.throttles.GateThrottle",
+      "kind": "unknown-label",
+      "line": 27,
+      "path": "posthog/settings/web.py",
+      "reason": "cannot tell whether to follow dotted-path 'products.gatekeeper.backend.throttles.GateThrottle'",
+      "rule": "request-path",
+      "staged": false,
+      "subjects": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.throttles"
+      ]
+    }
+  ],
+  "attribution": {
+    "against": "HEAD",
+    "counts": {
+      "ambiguous": 0,
+      "inherited": 122,
+      "introduced": 0
+    }
+  },
+  "command": "check",
+  "counts": {
+    "accepted": 272,
+    "advisory": 25,
+    "advisory_unknowns": 7,
+    "moved": 0,
+    "new": 0,
+    "old_unknowns": 122
+  },
+  "exit_code": 0,
+  "findings": [
+    {
+      "blocking": false,
+      "identity": [
+        "products/access_control/backend/facade/{contracts.py,contracts}"
+      ],
+      "line": null,
+      "message": "products/access_control lacks backend/facade/{contracts.py,contracts}",
+      "module": "products.access_control",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": false,
+      "status": "advisory",
+      "subjects": [
+        "products.access_control"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/batch_exports/backend/facade/api.py"
+      ],
+      "line": null,
+      "message": "products/batch_exports lacks backend/facade/api.py",
+      "module": "products.batch_exports",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": false,
+      "status": "advisory",
+      "subjects": [
+        "products.batch_exports"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/batch_exports/backend/facade/{contracts.py,contracts}"
+      ],
+      "line": null,
+      "message": "products/batch_exports lacks backend/facade/{contracts.py,contracts}",
+      "module": "products.batch_exports",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": false,
+      "status": "advisory",
+      "subjects": [
+        "products.batch_exports"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/gatekeeper/backend/facade/{contracts.py,contracts}"
+      ],
+      "line": null,
+      "message": "products/gatekeeper lacks backend/facade/{contracts.py,contracts}",
+      "module": "products.gatekeeper",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": false,
+      "status": "advisory",
+      "subjects": [
+        "products.gatekeeper"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/kiosk/backend/facade/api.py"
+      ],
+      "line": null,
+      "message": "products/kiosk lacks backend/facade/api.py",
+      "module": "products.kiosk",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": false,
+      "status": "advisory",
+      "subjects": [
+        "products.kiosk"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/kiosk/backend/facade/{contracts.py,contracts}"
+      ],
+      "line": null,
+      "message": "products/kiosk lacks backend/facade/{contracts.py,contracts}",
+      "module": "products.kiosk",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": false,
+      "status": "advisory",
+      "subjects": [
+        "products.kiosk"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/notifications/backend/facade/{contracts.py,contracts}"
+      ],
+      "line": null,
+      "message": "products/notifications lacks backend/facade/{contracts.py,contracts}",
+      "module": "products.notifications",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": false,
+      "status": "advisory",
+      "subjects": [
+        "products.notifications"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/racks/backend/facade/api.py"
+      ],
+      "line": null,
+      "message": "products/racks/backend/facade/api.py defines no function",
+      "module": "products.racks",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": false,
+      "status": "advisory",
+      "subjects": [
+        "products.racks"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/reports/backend/facade/{contracts.py,contracts}"
+      ],
+      "line": null,
+      "message": "products/reports lacks backend/facade/{contracts.py,contracts}",
+      "module": "products.reports",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": false,
+      "status": "advisory",
+      "subjects": [
+        "products.reports"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/visual_review/backend/facade/api.py"
+      ],
+      "line": null,
+      "message": "products/visual_review lacks backend/facade/api.py",
+      "module": "products.visual_review",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": false,
+      "status": "advisory",
+      "subjects": [
+        "products.visual_review"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/visual_review/backend/facade/{contracts.py,contracts}"
+      ],
+      "line": null,
+      "message": "products/visual_review lacks backend/facade/{contracts.py,contracts}",
+      "module": "products.visual_review",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": false,
+      "status": "advisory",
+      "subjects": [
+        "products.visual_review"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/warehouse_sources/backend/facade/api.py"
+      ],
+      "line": null,
+      "message": "products/warehouse_sources lacks backend/facade/api.py",
+      "module": "products.warehouse_sources",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": false,
+      "status": "advisory",
+      "subjects": [
+        "products.warehouse_sources"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "products/warehouse_sources/backend/facade/{contracts.py,contracts}"
+      ],
+      "line": null,
+      "message": "products/warehouse_sources lacks backend/facade/{contracts.py,contracts}",
+      "module": "products.warehouse_sources",
+      "owners": [],
+      "path": null,
+      "rule": "has-facade",
+      "staged": false,
+      "status": "advisory",
+      "subjects": [
+        "products.warehouse_sources"
+      ],
+      "unknown": false,
+      "witnesses": []
+    },
+    {
+      "blocking": false,
+      "identity": [],
+      "line": 1,
+      "message": "products.reports.backend.health_checks reaches posthog.dags.backfill.backfill_partition: products.reports.backend.health_checks -> posthog.dags.backfill.backfill_partition",
+      "module": "products.reports.backend.health_checks",
+      "owners": [],
+      "path": "products/reports/backend/health_checks.py",
+      "rule": "health-checks-no-dags",
+      "staged": false,
+      "status": "advisory",
+      "subjects": [
+        "products.reports.backend.health_checks",
+        "posthog.dags.backfill"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 34,
+          "kind": "import",
+          "line": 1,
+          "path": "products/reports/backend/health_checks.py",
+          "surface": "posthog.dags.backfill.backfill_partition",
+          "targets": [
+            "posthog.dags.backfill.backfill_partition"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "ee.settings",
+        "products.gatekeeper.backend.admin_gate"
+      ],
+      "line": 4,
+      "message": "ee.settings reaches products.gatekeeper.backend.admin_gate.AdminGateMiddleware: ee.settings -> products.gatekeeper.backend.admin_gate.AdminGateMiddleware",
+      "module": "ee.settings",
+      "owners": [],
+      "path": "ee/settings.py",
+      "rule": "request-path",
+      "staged": false,
+      "status": "advisory",
+      "subjects": [
+        "ee.settings",
+        "products.gatekeeper.backend.admin_gate"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 21,
+          "kind": "dotted-path",
+          "line": 4,
+          "path": "ee/settings.py",
+          "surface": "products.gatekeeper.backend.admin_gate.AdminGateMiddleware",
+          "targets": [
+            "products.gatekeeper.backend.admin_gate.AdminGateMiddleware"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "posthog.api.routing",
+        "products.gatekeeper.backend.facade.api"
+      ],
+      "line": 1,
+      "message": "posthog.api.routing reaches products.gatekeeper.backend.facade.api: posthog.api.routing -> posthog.auth.authenticate -> products.gatekeeper.backend.facade.api",
+      "module": "posthog.api.routing",
+      "owners": [],
+      "path": "posthog/api/routing.py",
+      "rule": "request-path",
+      "staged": false,
+      "status": "advisory",
+      "subjects": [
+        "posthog.api.routing",
+        "products.gatekeeper.backend.facade.api"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 25,
+          "kind": "import",
+          "line": 1,
+          "path": "posthog/api/routing.py",
+          "surface": "posthog.auth.authenticate",
+          "targets": [
+            "posthog.auth.authenticate"
+          ]
+        },
+        {
+          "column": 47,
+          "kind": "import",
+          "line": 1,
+          "path": "posthog/auth.py",
+          "surface": "products.gatekeeper.backend.facade.api",
+          "targets": [
+            "products.gatekeeper.backend.facade.api"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "posthog.api.routing",
+        "products.gatekeeper.backend.logic.decisions"
+      ],
+      "line": 1,
+      "message": "posthog.api.routing reaches products.gatekeeper.backend.logic.decisions: posthog.api.routing -> posthog.auth.authenticate -> products.gatekeeper.backend.facade.api -> products.gatekeeper.backend.logic.decisions",
+      "module": "posthog.api.routing",
+      "owners": [],
+      "path": "posthog/api/routing.py",
+      "rule": "request-path",
+      "staged": false,
+      "status": "advisory",
+      "subjects": [
+        "posthog.api.routing",
+        "products.gatekeeper.backend.logic.decisions"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 25,
+          "kind": "import",
+          "line": 1,
+          "path": "posthog/api/routing.py",
+          "surface": "posthog.auth.authenticate",
+          "targets": [
+            "posthog.auth.authenticate"
+          ]
+        },
+        {
+          "column": 47,
+          "kind": "import",
+          "line": 1,
+          "path": "posthog/auth.py",
+          "surface": "products.gatekeeper.backend.facade.api",
+          "targets": [
+            "products.gatekeeper.backend.facade.api"
+          ]
+        },
+        {
+          "column": 46,
+          "kind": "import",
+          "line": 1,
+          "path": "products/gatekeeper/backend/facade/api.py",
+          "surface": "products.gatekeeper.backend.logic.decisions",
+          "targets": [
+            "products.gatekeeper.backend.logic.decisions"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "posthog.settings.loaders",
+        "products.legacy.backend.logic.labeler"
+      ],
+      "line": 2,
+      "message": "posthog.settings.loaders reaches products.legacy.backend.logic.labeler.widget_label: posthog.settings.loaders -> products.legacy.backend.logic.labeler.widget_label",
+      "module": "posthog.settings.loaders",
+      "owners": [],
+      "path": "posthog/settings/loaders.py",
+      "rule": "request-path",
+      "staged": false,
+      "status": "advisory",
+      "subjects": [
+        "posthog.settings.loaders",
+        "products.legacy.backend.logic.labeler"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 16,
+          "kind": "dotted-path",
+          "line": 2,
+          "path": "posthog/settings/loaders.py",
+          "surface": "products.legacy.backend.logic.labeler.widget_label",
+          "targets": [
+            "products.legacy.backend.logic.labeler.widget_label"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.debug_gate"
+      ],
+      "line": 18,
+      "message": "posthog.settings.web reaches products.gatekeeper.backend.debug_gate.DebugGateMiddleware: posthog.settings.web -> products.gatekeeper.backend.debug_gate.DebugGateMiddleware",
+      "module": "posthog.settings.web",
+      "owners": [],
+      "path": "posthog/settings/web.py",
+      "rule": "request-path",
+      "staged": false,
+      "status": "advisory",
+      "subjects": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.debug_gate"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 16,
+          "kind": "dotted-path",
+          "line": 18,
+          "path": "posthog/settings/web.py",
+          "surface": "products.gatekeeper.backend.debug_gate.DebugGateMiddleware",
+          "targets": [
+            "products.gatekeeper.backend.debug_gate.DebugGateMiddleware"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.facade.lazy_gate"
+      ],
+      "line": 22,
+      "message": "posthog.settings.web reaches products.gatekeeper.backend.facade.lazy_gate: posthog.settings.web -> products.gatekeeper.backend.middleware.GateSessionMiddleware -> products.gatekeeper.backend.facade.lazy_gate",
+      "module": "posthog.settings.web",
+      "owners": [],
+      "path": "posthog/settings/web.py",
+      "rule": "request-path",
+      "staged": false,
+      "status": "advisory",
+      "subjects": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.facade.lazy_gate"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 4,
+          "kind": "dotted-path",
+          "line": 22,
+          "path": "posthog/settings/web.py",
+          "surface": "products.gatekeeper.backend.middleware.GateSessionMiddleware",
+          "targets": [
+            "products.gatekeeper.backend.middleware.GateSessionMiddleware"
+          ]
+        },
+        {
+          "column": 47,
+          "kind": "import",
+          "line": 1,
+          "path": "products/gatekeeper/backend/middleware.py",
+          "surface": "products.gatekeeper.backend.facade.lazy_gate",
+          "targets": [
+            "products.gatekeeper.backend.facade.lazy_gate"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.logic.session"
+      ],
+      "line": 22,
+      "message": "posthog.settings.web reaches products.gatekeeper.backend.logic.session.touch_session: posthog.settings.web -> products.gatekeeper.backend.middleware.GateSessionMiddleware -> products.gatekeeper.backend.logic.session.touch_session",
+      "module": "posthog.settings.web",
+      "owners": [],
+      "path": "posthog/settings/web.py",
+      "rule": "request-path",
+      "staged": false,
+      "status": "advisory",
+      "subjects": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.logic.session"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 4,
+          "kind": "dotted-path",
+          "line": 22,
+          "path": "posthog/settings/web.py",
+          "surface": "products.gatekeeper.backend.middleware.GateSessionMiddleware",
+          "targets": [
+            "products.gatekeeper.backend.middleware.GateSessionMiddleware"
+          ]
+        },
+        {
+          "column": 54,
+          "kind": "import",
+          "line": 2,
+          "path": "products/gatekeeper/backend/middleware.py",
+          "surface": "products.gatekeeper.backend.logic.session.touch_session",
+          "targets": [
+            "products.gatekeeper.backend.logic.session.touch_session"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.middleware"
+      ],
+      "line": 22,
+      "message": "posthog.settings.web reaches products.gatekeeper.backend.middleware.GateSessionMiddleware: posthog.settings.web -> products.gatekeeper.backend.middleware.GateSessionMiddleware",
+      "module": "posthog.settings.web",
+      "owners": [],
+      "path": "posthog/settings/web.py",
+      "rule": "request-path",
+      "staged": false,
+      "status": "advisory",
+      "subjects": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.middleware"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 4,
+          "kind": "dotted-path",
+          "line": 22,
+          "path": "posthog/settings/web.py",
+          "surface": "products.gatekeeper.backend.middleware.GateSessionMiddleware",
+          "targets": [
+            "products.gatekeeper.backend.middleware.GateSessionMiddleware"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.session_gate"
+      ],
+      "line": 32,
+      "message": "posthog.settings.web reaches products.gatekeeper.backend.session_gate.SessionGateBackend: posthog.settings.web -> products.gatekeeper.backend.session_gate.SessionGateBackend",
+      "module": "posthog.settings.web",
+      "owners": [],
+      "path": "posthog/settings/web.py",
+      "rule": "request-path",
+      "staged": false,
+      "status": "advisory",
+      "subjects": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.session_gate"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 18,
+          "kind": "dotted-path",
+          "line": 32,
+          "path": "posthog/settings/web.py",
+          "surface": "products.gatekeeper.backend.session_gate.SessionGateBackend",
+          "targets": [
+            "products.gatekeeper.backend.session_gate.SessionGateBackend"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.token_check"
+      ],
+      "line": 38,
+      "message": "posthog.settings.web reaches products.gatekeeper.backend.token_check.TokenCheck: posthog.settings.web -> products.gatekeeper.backend.token_check.TokenCheck",
+      "module": "posthog.settings.web",
+      "owners": [],
+      "path": "posthog/settings/web.py",
+      "rule": "request-path",
+      "staged": false,
+      "status": "advisory",
+      "subjects": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.token_check"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 12,
+          "kind": "dotted-path",
+          "line": 38,
+          "path": "posthog/settings/web.py",
+          "surface": "products.gatekeeper.backend.token_check.TokenCheck",
+          "targets": [
+            "products.gatekeeper.backend.token_check.TokenCheck"
+          ]
+        }
+      ]
+    },
+    {
+      "blocking": false,
+      "identity": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.validator"
+      ],
+      "line": 44,
+      "message": "posthog.settings.web reaches products.gatekeeper.backend.validator.GateValidator: posthog.settings.web -> products.gatekeeper.backend.validator.GateValidator",
+      "module": "posthog.settings.web",
+      "owners": [],
+      "path": "posthog/settings/web.py",
+      "rule": "request-path",
+      "staged": false,
+      "status": "advisory",
+      "subjects": [
+        "posthog.settings.web",
+        "products.gatekeeper.backend.validator"
+      ],
+      "unknown": false,
+      "witnesses": [
+        {
+          "column": 45,
+          "kind": "dotted-path",
+          "line": 44,
+          "path": "posthog/settings/web.py",
+          "surface": "products.gatekeeper.backend.validator.GateValidator",
+          "targets": [
+            "products.gatekeeper.backend.validator.GateValidator"
+          ]
+        }
+      ]
+    }
+  ],
+  "format": 1,
+  "headline": "hoglint: no new problems on your staged lines.",
+  "levels": {
+    "isolated": {
+      "fail": 12,
+      "pass": 2
+    }
+  },
+  "lines": {
+    "debt": [
+      {
+        "blocking": false,
+        "identity": [
+          "posthog.models.ghost.Ghost",
+          "products.catalog.backend.facade.api",
+          "import"
+        ],
+        "line": 7,
+        "message": null,
+        "module": "products.catalog.backend.facade.api",
+        "owners": [],
+        "path": "products/catalog/backend/facade/api.py",
+        "rule": "facade-bypass",
+        "staged": true,
+        "status": "accepted",
+        "subjects": [
+          "products.catalog.backend.facade.api"
+        ],
+        "unknown": true,
+        "witnesses": [
+          {
+            "column": 33,
+            "kind": "import",
+            "line": 7,
+            "path": "products/catalog/backend/facade/api.py",
+            "surface": "posthog.models.ghost.Ghost",
+            "targets": []
+          }
+        ]
+      },
+      {
+        "blocking": false,
+        "identity": [
+          "products.catalog.backend.facade.api",
+          "?"
+        ],
+        "line": 7,
+        "message": null,
+        "module": "products.catalog.backend.facade.api",
+        "owners": [],
+        "path": "products/catalog/backend/facade/api.py",
+        "rule": "facade-no-drf",
+        "staged": true,
+        "status": "accepted",
+        "subjects": [
+          "products.catalog.backend.facade.api"
+        ],
+        "unknown": true,
+        "witnesses": [
+          {
+            "column": 33,
+            "kind": "import",
+            "line": 7,
+            "path": "products/catalog/backend/facade/api.py",
+            "surface": "posthog.models.ghost.Ghost",
+            "targets": []
+          }
+        ]
+      },
+      {
+        "blocking": false,
+        "identity": [
+          "products.catalog.backend.facade.api",
+          "?"
+        ],
+        "line": 7,
+        "message": null,
+        "module": "products.catalog.backend.facade.api",
+        "owners": [],
+        "path": "products/catalog/backend/facade/api.py",
+        "rule": "prod-imports-test",
+        "staged": true,
+        "status": "accepted",
+        "subjects": [
+          "products.catalog.backend.facade.api"
+        ],
+        "unknown": true,
+        "witnesses": [
+          {
+            "column": 33,
+            "kind": "import",
+            "line": 7,
+            "path": "products/catalog/backend/facade/api.py",
+            "surface": "posthog.models.ghost.Ghost",
+            "targets": []
+          }
+        ]
+      },
+      {
+        "blocking": false,
+        "identity": [
+          "catalog",
+          "reports"
+        ],
+        "line": 12,
+        "message": null,
+        "module": "products.catalog.backend.facade.api",
+        "owners": [],
+        "path": "products/catalog/backend/facade/api.py",
+        "rule": "no-new-package-cycles",
+        "staged": true,
+        "status": "accepted",
+        "subjects": [
+          "products.catalog.backend.facade.api",
+          "products.reports.backend.facade.api"
+        ],
+        "unknown": false,
+        "witnesses": [
+          {
+            "column": 48,
+            "kind": "import",
+            "line": 12,
+            "path": "products/catalog/backend/facade/api.py",
+            "surface": "products.reports.backend.facade.api.report_count",
+            "targets": [
+              "products.reports.backend.facade.api.report_count"
+            ]
+          }
+        ]
+      },
+      {
+        "blocking": false,
+        "identity": [
+          "products.catalog.backend.api.serializers.EntrySerializer",
+          "products.catalog.backend.facade.api",
+          "export-shape(class)"
+        ],
+        "line": 14,
+        "message": null,
+        "module": "products.catalog.backend.facade.api",
+        "owners": [],
+        "path": "products/catalog/backend/facade/api.py",
+        "rule": "export-shape",
+        "staged": true,
+        "status": "accepted",
+        "subjects": [
+          "products.catalog.backend.facade.api",
+          "products.catalog.backend.api.serializers"
+        ],
+        "unknown": false,
+        "witnesses": [
+          {
+            "column": 0,
+            "kind": "import",
+            "line": 14,
+            "path": "products/catalog/backend/facade/api.py",
+            "surface": "products.catalog.backend.api.serializers.EntrySerializer",
+            "targets": [
+              "products.catalog.backend.api.serializers.EntrySerializer"
+            ]
+          }
+        ]
+      },
+      {
+        "blocking": false,
+        "identity": [
+          "products.catalog.backend.facade.api",
+          "products.catalog.backend.api.serializers"
+        ],
+        "line": 14,
+        "message": null,
+        "module": "products.catalog.backend.facade.api",
+        "owners": [],
+        "path": "products/catalog/backend/facade/api.py",
+        "rule": "facade-no-drf",
+        "staged": true,
+        "status": "accepted",
+        "subjects": [
+          "products.catalog.backend.facade.api",
+          "products.catalog.backend.api.serializers"
+        ],
+        "unknown": false,
+        "witnesses": [
+          {
+            "column": 0,
+            "kind": "import",
+            "line": 14,
+            "path": "products/catalog/backend/facade/api.py",
+            "surface": "products.catalog.backend.api.serializers.EntrySerializer",
+            "targets": [
+              "products.catalog.backend.api.serializers.EntrySerializer"
+            ]
+          }
+        ]
+      },
+      {
+        "blocking": false,
+        "identity": [
+          "products.catalog.backend.facade.api",
+          "get_entry",
+          "return",
+          "products.catalog.backend.models.CatalogEntry"
+        ],
+        "line": 44,
+        "message": null,
+        "module": "products.catalog.backend.facade.api",
+        "owners": [],
+        "path": "products/catalog/backend/facade/api.py",
+        "rule": "facade-signature",
+        "staged": true,
+        "status": "accepted",
+        "subjects": [
+          "products.catalog.backend.facade.api",
+          "products.catalog.backend.models"
+        ],
+        "unknown": false,
+        "witnesses": [
+          {
+            "column": 0,
+            "kind": "exposes",
+            "line": 44,
+            "path": "products/catalog/backend/facade/api.py",
+            "surface": "products.catalog.backend.models.CatalogEntry",
+            "targets": [
+              "products.catalog.backend.models.CatalogEntry"
+            ]
+          }
+        ]
+      },
+      {
+        "blocking": false,
+        "identity": [
+          "products.catalog.backend.facade.api",
+          "entries_for",
+          "return",
+          "django.db.models.query.QuerySet"
+        ],
+        "line": 48,
+        "message": null,
+        "module": "products.catalog.backend.facade.api",
+        "owners": [],
+        "path": "products/catalog/backend/facade/api.py",
+        "rule": "facade-signature",
+        "staged": true,
+        "status": "accepted",
+        "subjects": [
+          "products.catalog.backend.facade.api",
+          "django.db.models.query"
+        ],
+        "unknown": false,
+        "witnesses": [
+          {
+            "column": 0,
+            "kind": "exposes",
+            "line": 48,
+            "path": "products/catalog/backend/facade/api.py",
+            "surface": "django.db.models.QuerySet",
+            "targets": [
+              "django.db.models.query.QuerySet"
+            ]
+          }
+        ]
+      },
+      {
+        "blocking": false,
+        "identity": [
+          "products.catalog.backend.facade.api",
+          "entries_for",
+          "return",
+          "products.catalog.backend.models.CatalogEntry"
+        ],
+        "line": 48,
+        "message": null,
+        "module": "products.catalog.backend.facade.api",
+        "owners": [],
+        "path": "products/catalog/backend/facade/api.py",
+        "rule": "facade-signature",
+        "staged": true,
+        "status": "accepted",
+        "subjects": [
+          "products.catalog.backend.facade.api",
+          "products.catalog.backend.models"
+        ],
+        "unknown": false,
+        "witnesses": [
+          {
+            "column": 0,
+            "kind": "exposes",
+            "line": 48,
+            "path": "products/catalog/backend/facade/api.py",
+            "surface": "products.catalog.backend.models.CatalogEntry",
+            "targets": [
+              "products.catalog.backend.models.CatalogEntry"
+            ]
+          }
+        ]
+      },
+      {
+        "blocking": false,
+        "identity": [
+          "products.catalog.backend.facade.api",
+          "entry_manager",
+          "return",
+          "products.catalog.backend.models.EntryManager"
+        ],
+        "line": 52,
+        "message": null,
+        "module": "products.catalog.backend.facade.api",
+        "owners": [],
+        "path": "products/catalog/backend/facade/api.py",
+        "rule": "facade-signature",
+        "staged": true,
+        "status": "accepted",
+        "subjects": [
+          "products.catalog.backend.facade.api",
+          "products.catalog.backend.models"
+        ],
+        "unknown": false,
+        "witnesses": [
+          {
+            "column": 0,
+            "kind": "exposes",
+            "line": 52,
+            "path": "products/catalog/backend/facade/api.py",
+            "surface": "products.catalog.backend.models.EntryManager",
+            "targets": [
+              "products.catalog.backend.models.EntryManager"
+            ]
+          }
+        ]
+      },
+      {
+        "blocking": false,
+        "identity": [
+          "products.catalog.backend.facade.api",
+          "for_integration",
+          "param:integration",
+          "posthog.models.integration.Integration"
+        ],
+        "line": 76,
+        "message": null,
+        "module": "products.catalog.backend.facade.api",
+        "owners": [],
+        "path": "products/catalog/backend/facade/api.py",
+        "rule": "facade-signature",
+        "staged": true,
+        "status": "accepted",
+        "subjects": [
+          "products.catalog.backend.facade.api",
+          "posthog.models.integration"
+        ],
+        "unknown": false,
+        "witnesses": [
+          {
+            "column": 0,
+            "kind": "exposes",
+            "line": 76,
+            "path": "products/catalog/backend/facade/api.py",
+            "surface": "posthog.models.Integration",
+            "targets": [
+              "posthog.models.integration.Integration"
+            ]
+          }
+        ]
+      },
+      {
+        "blocking": false,
+        "identity": [
+          "products.catalog.backend.facade.api",
+          "integration_of",
+          "return",
+          "posthog.models.integration.Integration"
+        ],
+        "line": 100,
+        "message": null,
+        "module": "products.catalog.backend.facade.api",
+        "owners": [],
+        "path": "products/catalog/backend/facade/api.py",
+        "rule": "facade-signature",
+        "staged": true,
+        "status": "accepted",
+        "subjects": [
+          "products.catalog.backend.facade.api",
+          "posthog.models.integration"
+        ],
+        "unknown": false,
+        "witnesses": [
+          {
+            "column": 0,
+            "kind": "exposes",
+            "line": 100,
+            "path": "products/catalog/backend/facade/api.py",
+            "surface": "posthog.models.Integration",
+            "targets": [
+              "posthog.models.integration.Integration"
+            ]
+          }
+        ]
+      },
+      {
+        "blocking": false,
+        "identity": [
+          "products.catalog.backend.facade.api",
+          "take_object",
+          "param:value",
+          "builtins.object"
+        ],
+        "line": 104,
+        "message": null,
+        "module": "products.catalog.backend.facade.api",
+        "owners": [],
+        "path": "products/catalog/backend/facade/api.py",
+        "rule": "facade-signature",
+        "staged": true,
+        "status": "accepted",
+        "subjects": [
+          "products.catalog.backend.facade.api",
+          "builtins.object"
+        ],
+        "unknown": true,
+        "witnesses": [
+          {
+            "column": 0,
+            "kind": "exposes",
+            "line": 104,
+            "path": "products/catalog/backend/facade/api.py",
+            "surface": "builtins.object",
+            "targets": [
+              "builtins.object"
+            ]
+          }
+        ]
+      },
+      {
+        "blocking": false,
+        "identity": [
+          "products.catalog.backend.facade.api",
+          "take_any",
+          "param:value",
+          "typing.Any"
+        ],
+        "line": 108,
+        "message": null,
+        "module": "products.catalog.backend.facade.api",
+        "owners": [],
+        "path": "products/catalog/backend/facade/api.py",
+        "rule": "facade-signature",
+        "staged": true,
+        "status": "accepted",
+        "subjects": [
+          "products.catalog.backend.facade.api",
+          "typing.Any"
+        ],
+        "unknown": true,
+        "witnesses": [
+          {
+            "column": 0,
+            "kind": "exposes",
+            "line": 108,
+            "path": "products/catalog/backend/facade/api.py",
+            "surface": "typing.Any",
+            "targets": [
+              "typing.Any"
+            ]
+          }
+        ]
+      },
+      {
+        "blocking": false,
+        "identity": [
+          "products.catalog.backend.facade.api",
+          "take_bare_dict",
+          "param:value",
+          "builtins.dict"
+        ],
+        "line": 112,
+        "message": null,
+        "module": "products.catalog.backend.facade.api",
+        "owners": [],
+        "path": "products/catalog/backend/facade/api.py",
+        "rule": "facade-signature",
+        "staged": true,
+        "status": "accepted",
+        "subjects": [
+          "products.catalog.backend.facade.api",
+          "builtins.dict"
+        ],
+        "unknown": true,
+        "witnesses": [
+          {
+            "column": 0,
+            "kind": "exposes",
+            "line": 112,
+            "path": "products/catalog/backend/facade/api.py",
+            "surface": "builtins.dict",
+            "targets": [
+              "builtins.dict"
+            ]
+          }
+        ]
+      },
+      {
+        "blocking": false,
+        "identity": [
+          "products.catalog.backend.facade.api",
+          "give_payload",
+          "return",
+          "typing.Any"
+        ],
+        "line": 124,
+        "message": null,
+        "module": "products.catalog.backend.facade.api",
+        "owners": [],
+        "path": "products/catalog/backend/facade/api.py",
+        "rule": "facade-signature",
+        "staged": true,
+        "status": "accepted",
+        "subjects": [
+          "products.catalog.backend.facade.api",
+          "typing.Any"
+        ],
+        "unknown": true,
+        "witnesses": [
+          {
+            "column": 0,
+            "kind": "exposes",
+            "line": 124,
+            "path": "products/catalog/backend/facade/api.py",
+            "surface": "typing.Any",
+            "targets": [
+              "typing.Any"
+            ]
+          }
+        ]
+      },
+      {
+        "blocking": false,
+        "identity": [
+          "products.catalog.backend.facade.api",
+          "give_object_payload",
+          "return",
+          "builtins.object"
+        ],
+        "line": 132,
+        "message": null,
+        "module": "products.catalog.backend.facade.api",
+        "owners": [],
+        "path": "products/catalog/backend/facade/api.py",
+        "rule": "facade-signature",
+        "staged": true,
+        "status": "accepted",
+        "subjects": [
+          "products.catalog.backend.facade.api",
+          "builtins.object"
+        ],
+        "unknown": true,
+        "witnesses": [
+          {
+            "column": 0,
+            "kind": "exposes",
+            "line": 132,
+            "path": "products/catalog/backend/facade/api.py",
+            "surface": "builtins.object",
+            "targets": [
+              "builtins.object"
+            ]
+          }
+        ]
+      },
+      {
+        "blocking": false,
+        "identity": [
+          "products.catalog.backend.facade.api",
+          "take_unannotated",
+          "param:value",
+          "?"
+        ],
+        "line": 136,
+        "message": null,
+        "module": "products.catalog.backend.facade.api",
+        "owners": [],
+        "path": "products/catalog/backend/facade/api.py",
+        "rule": "facade-signature",
+        "staged": true,
+        "status": "accepted",
+        "subjects": [
+          "products.catalog.backend.facade.api"
+        ],
+        "unknown": true,
+        "witnesses": [
+          {
+            "column": 0,
+            "kind": "exposes",
+            "line": 136,
+            "path": "products/catalog/backend/facade/api.py",
+            "surface": "",
+            "targets": []
+          }
+        ]
+      },
+      {
+        "blocking": false,
+        "identity": [
+          "products.catalog.backend.facade.api",
+          "take_union",
+          "param:value",
+          "typing.Any"
+        ],
+        "line": 140,
+        "message": null,
+        "module": "products.catalog.backend.facade.api",
+        "owners": [],
+        "path": "products/catalog/backend/facade/api.py",
+        "rule": "facade-signature",
+        "staged": true,
+        "status": "accepted",
+        "subjects": [
+          "products.catalog.backend.facade.api",
+          "typing.Any"
+        ],
+        "unknown": true,
+        "witnesses": [
+          {
+            "column": 0,
+            "kind": "exposes",
+            "line": 140,
+            "path": "products/catalog/backend/facade/api.py",
+            "surface": "typing.Any",
+            "targets": [
+              "typing.Any"
+            ]
+          }
+        ]
+      },
+      {
+        "blocking": false,
+        "identity": [
+          "products.catalog.backend.facade.api",
+          "give_list_any",
+          "return",
+          "typing.Any"
+        ],
+        "line": 156,
+        "message": null,
+        "module": "products.catalog.backend.facade.api",
+        "owners": [],
+        "path": "products/catalog/backend/facade/api.py",
+        "rule": "facade-signature",
+        "staged": true,
+        "status": "accepted",
+        "subjects": [
+          "products.catalog.backend.facade.api",
+          "typing.Any"
+        ],
+        "unknown": true,
+        "witnesses": [
+          {
+            "column": 0,
+            "kind": "exposes",
+            "line": 156,
+            "path": "products/catalog/backend/facade/api.py",
+            "surface": "typing.Any",
+            "targets": [
+              "typing.Any"
+            ]
+          }
+        ]
+      },
+      {
+        "blocking": false,
+        "identity": [
+          "products.catalog.backend.facade.api",
+          "for_ghost",
+          "param:ghost",
+          "posthog.models.ghost.Ghost"
+        ],
+        "line": 160,
+        "message": null,
+        "module": "products.catalog.backend.facade.api",
+        "owners": [],
+        "path": "products/catalog/backend/facade/api.py",
+        "rule": "facade-signature",
+        "staged": true,
+        "status": "accepted",
+        "subjects": [
+          "products.catalog.backend.facade.api"
+        ],
+        "unknown": true,
+        "witnesses": [
+          {
+            "column": 0,
+            "kind": "exposes",
+            "line": 160,
+            "path": "products/catalog/backend/facade/api.py",
+            "surface": "posthog.models.ghost.Ghost",
+            "targets": []
+          }
+        ]
+      },
+      {
+        "blocking": false,
+        "identity": [
+          "products.catalog.backend.facade.api",
+          "run_import",
+          "param:command",
+          "products.catalog.backend.management.commands.import_entries.Command"
+        ],
+        "line": 164,
+        "message": null,
+        "module": "products.catalog.backend.facade.api",
+        "owners": [],
+        "path": "products/catalog/backend/facade/api.py",
+        "rule": "facade-signature",
+        "staged": true,
+        "status": "accepted",
+        "subjects": [
+          "products.catalog.backend.facade.api",
+          "products.catalog.backend.management.commands.import_entries"
+        ],
+        "unknown": false,
+        "witnesses": [
+          {
+            "column": 0,
+            "kind": "exposes",
+            "line": 164,
+            "path": "products/catalog/backend/facade/api.py",
+            "surface": "products.catalog.backend.management.commands.import_entries.Command",
+            "targets": [
+              "products.catalog.backend.management.commands.import_entries.Command"
+            ]
+          }
+        ]
+      },
+      {
+        "blocking": false,
+        "identity": [
+          "products.catalog.backend.facade.api",
+          "import_command",
+          "return",
+          "products.catalog.backend.management.commands.import_entries.Command"
+        ],
+        "line": 168,
+        "message": null,
+        "module": "products.catalog.backend.facade.api",
+        "owners": [],
+        "path": "products/catalog/backend/facade/api.py",
+        "rule": "facade-signature",
+        "staged": true,
+        "status": "accepted",
+        "subjects": [
+          "products.catalog.backend.facade.api",
+          "products.catalog.backend.management.commands.import_entries"
+        ],
+        "unknown": false,
+        "witnesses": [
+          {
+            "column": 0,
+            "kind": "exposes",
+            "line": 168,
+            "path": "products/catalog/backend/facade/api.py",
+            "surface": "products.catalog.backend.management.commands.import_entries.Command",
+            "targets": [
+              "products.catalog.backend.management.commands.import_entries.Command"
+            ]
+          }
+        ]
+      }
+    ],
+    "debt_advice": "Existing ledger debt on a line you changed. It does not block. Fix it if the repair fits this change; do not turn this commit into a cleanup sweep. After a fix run `hoglint ledger shrink` and stage hoglint.ledger. Never add ledger lines or exceptions to silence this.",
+    "outside": {
+      "findings": 0,
+      "problems": 0,
+      "text": null
+    }
+  },
+  "notes": [],
+  "problems": [],
+  "rules": {
+    "export-shape": {
+      "advisory": false,
+      "explain": "hoglint explain export-shape",
+      "ways": [
+        {
+          "safety": "care",
+          "text": "Define a frozen dataclass in the contracts module of the facade. Convert the object to that dataclass in the facade."
+        },
+        {
+          "safety": "care",
+          "text": "If hoglint cannot tell the type, give the name a type annotation that hoglint can read. Do not use Any or object."
+        },
+        {
+          "safety": "person",
+          "text": "If the object is a core model of the identity root that callers hold on a hot path, stop and tell the person. Only a person can add a model to the list of core models."
+        }
+      ],
+      "why": "A facade exports only contract types: frozen dataclasses, enums and the allowed core types. A model, manager, queryset, command or other class in a facade gives other products the internals of this product."
+    },
+    "facade-bypass": {
+      "advisory": false,
+      "explain": "hoglint explain facade-bypass",
+      "ways": [
+        {
+          "safety": "safe",
+          "text": "Import the name from the export the finding names: it hands out the same object to this module."
+        },
+        {
+          "safety": "care",
+          "text": "For a patch target in a test: patch the name in the module of your own package that looks it up, or test through the product's facade instead of patching its internals."
+        }
+      ],
+      "why": "The export already hands out this object. A second way in couples the code to a module the owners of the package may change, and it is the one fix that needs nobody else."
+    },
+    "facade-no-drf": {
+      "advisory": false,
+      "explain": "hoglint explain facade-no-drf",
+      "ways": [
+        {
+          "safety": "care",
+          "text": "Move the code that needs DRF or django.http to the presentation package."
+        },
+        {
+          "safety": "care",
+          "text": "If the facade needs the data of a serializer, define a contract type for that data."
+        }
+      ],
+      "why": "Other products import the facade. A facade that imports a web framework or views gives them that framework too."
+    },
+    "facade-signature": {
+      "advisory": false,
+      "explain": "hoglint explain facade-signature",
+      "ways": [
+        {
+          "safety": "care",
+          "text": "If the callee reads a few values, pass the values or a contract type (a frozen dataclass in contracts.py)."
+        },
+        {
+          "safety": "care",
+          "text": "If the callee loads or changes the record and does I/O anyway, pass the id."
+        },
+        {
+          "safety": "note",
+          "text": "Do not type the value as Any or object. hoglint reads Any and object as unknown, and the rule reports them."
+        },
+        {
+          "safety": "person",
+          "text": "If the caller holds the model on a hot path and the model belongs to the identity root, stop and tell the person. Only a person can add a model to the list of core models."
+        }
+      ],
+      "why": "A public facade function must not take or return a model, manager, queryset or command. Other products then depend on the database layer of this product."
+    },
+    "has-facade": {
+      "advisory": true,
+      "explain": "hoglint explain has-facade",
+      "ways": [
+        {
+          "safety": "care",
+          "text": "Add backend/facade/contracts.py and backend/facade/api.py to the product."
+        }
+      ],
+      "why": "The Isolated level needs a facade: a contracts module and an api module that defines a function."
+    },
+    "health-checks-no-dags": {
+      "advisory": true,
+      "explain": "hoglint explain health-checks-no-dags",
+      "ways": [
+        {
+          "safety": "care",
+          "text": "Remove the import, or move it into the function that needs it."
+        }
+      ],
+      "why": "Health checks run in processes without Dagster. An import of posthog.dags fails there."
+    },
+    "no-new-package-cycles": {
+      "advisory": false,
+      "explain": "hoglint explain no-new-package-cycles",
+      "ways": [
+        {
+          "safety": "care",
+          "text": "Remove the new dependency. Use a hook that the other product exports, or move the shared code to the product that owns it."
+        },
+        {
+          "safety": "person",
+          "text": "If the dependency is correct, stop and tell the person."
+        }
+      ],
+      "why": "Products must not form a cycle. A cycle makes the products one unit for tests and for change."
+    },
+    "prod-imports-test": {
+      "advisory": false,
+      "explain": "hoglint explain prod-imports-test",
+      "ways": [
+        {
+          "safety": "care",
+          "text": "Move the shared code out of the test tree. Import it from its new place in the test and in the production code."
+        },
+        {
+          "safety": "person",
+          "text": "If the module is dev tooling that never ships, stop and tell the person. The preset marks dev tooling as test code."
+        }
+      ],
+      "why": "Test code does not ship. A production import of test code fails in production, or loads test code there."
+    },
+    "request-path": {
+      "advisory": true,
+      "explain": "hoglint explain request-path",
+      "ways": [
+        {
+          "safety": "safe",
+          "text": "No action is needed here. If wiring-watched reports the file, add the file to the contract-check inputs."
+        }
+      ],
+      "why": "A product file that the request pipeline of core imports is a watched file, and wiring-watched checks it. This rule makes a list and never blocks."
+    }
+  },
+  "unknowns": [
+    "the inherited unknowns of clean.check.json"
+  ],
+  "verdict": "pass"
+}
