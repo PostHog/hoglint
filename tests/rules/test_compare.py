@@ -626,6 +626,12 @@ def test_compare_tells_a_base_without_engine_from_a_base_engine_that_fails(
     compared = hoglint(repo, "compare", "--base", "base", package_root=head_engine, env=env)
     assert compared.returncode == code, compared.stdout + compared.stderr
     assert says in compared.stdout
+    as_json = hoglint(repo, "compare", "--base", "base", "--json", package_root=head_engine, env=env)
+    data = json.loads(as_json.stdout)
+    assert (as_json.returncode, data["exit_code"]) == (code, code), as_json.stderr
+    assert data["headline"] == compared.stdout.splitlines()[0]
+    assert bool(data["base"]["failure"]) == (base_engine != "absent")
+    assert data["base"]["note"] == (reason if base_engine == "absent" else "")
     if base_engine == "pinned":
         assert reason in compared.stdout
         assert "the base scan failed" in compared.stdout.splitlines()[0]

@@ -18,15 +18,21 @@ import shutil
 import contextlib
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from hoglint.cli import Commands, main
+from hoglint.compare import BASE_PREDATES, CompareReport
+from hoglint.ledger.growth import GrowthResult
 from hoglint.ledger.listing import WorktreeStatus
-from hoglint.ledger.records import StoredFindings
+from hoglint.ledger.records import IncompleteRecord, StoredFindings
+from hoglint.ledger.removals import RemovalHit, RemovalResult, RemovalRow
+from hoglint.ledger.scan import ScanSummary
+from hoglint.lines import LineReport, StagedLines
+from hoglint.model import IncompleteCause, IncompleteKind
 from hoglint.output import dumps
-from hoglint.report import View
+from hoglint.report import CheckReport, Policy, ReadTimeOwners, View
 from native.require import native_module
 
 from model_repo.harness import copy_tree, stub_site
@@ -613,3 +619,133 @@ def test_json_refuses_a_flag_that_would_cut_or_change_it(flags: list[str], capsy
         main(["check", "--json", *flags])
     assert stopped.value.code == 2
     assert "--json" in capsys.readouterr().err
+
+
+# ── cases the model repository's scenarios do not reach: report objects made by hand ──
+
+
+class NoOwners:
+    def of_module(self, owner: str) -> tuple[str, ...]:
+        return ()
+
+
+# The reports read owners only to print them; these rows have none.
+OWNERS = cast(ReadTimeOwners, NoOwners())
+POLICY = Policy({}, "hoglint.ledger", "hoglint.exceptions.toml", "hoglint.toml")
+
+
+def extractor_unknown(path: str, line: int) -> IncompleteRecord:
+    return IncompleteRecord(
+        "model-crossings",
+        "core.api",
+        "a part of hoglint failed here",
+        IncompleteCause.EXTRACTOR,
+        ("core.api",),
+        "m",
+        IncompleteKind.NOT_MODELLED,
+        path,
+        line,
+    )
+
+
+def test_at_exit_3_of_the_line_scope_nothing_blocks() -> None:
+    # The only thing the commit owns is code a part of hoglint failed on: the commit continues.
+    summary = ScanSummary(incomplete=[extractor_unknown("core/api.py", 3)])
+    staged = StagedLines(added={"core/api.py": {3}}, paths={"core/api.py"})
+    report = LineReport(
+        summary,
+        OWNERS,
+        DAY,
+        POLICY,
+        View(),
+        None,
+        [],
+        frozenset(),
+        None,
+        staged,
+        frozenset(),
+    )
+    data = report.to_json()
+    assert (data["exit_code"], data["verdict"]) == (3, "not-judged")
+    assert [(p["kind"], p["blocking"]) for p in data["problems"]] == [("unknowns", False)]
+    assert [(u["cause"], u["staged"], u["blocking"]) for u in data["unknowns"]] == [("extractor", True, False)]
+    assert data["headline"] == report.render().splitlines()[0]
+
+
+def test_at_exit_3_an_unstaged_config_error_prints_a_problem_that_does_not_block(base: Path, tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    shutil.copytree(base, repo, symlinks=True)
+    config_error(repo)
+    git(repo, "commit", "-qam", "a broken config")
+    clean(repo)
+    git(repo, "add", "-A")
+    with pytest.MonkeyPatch.context() as patch, stub_site():
+        patch.setenv("XDG_CACHE_HOME", str(base.parent / "cache"))
+        data = json.loads(run_main(repo, "check", "--index", "--lines", "--json"))
+    assert (data["exit_code"], data["verdict"]) == (3, "not-judged")
+    assert [(p["kind"], p["blocking"]) for p in data["problems"]] == [("config", False)]
+    check_check(data)
+
+
+def removal_result() -> RemovalResult:
+    row = RemovalRow(
+        "public-surface",
+        ("billing.models.Invoice", "core.api"),
+        "core.api",
+        "core",
+        ("billing.models.Invoice",),
+        "billing.models.Invoice",
+        "billing",
+        "billing.models",
+        False,
+        "core/api.py",
+        4,
+    )
+    return RemovalResult(
+        hits=[
+            RemovalHit("comeback", row, "core/api.py:4 uses billing.models.Invoice again"),
+            RemovalHit("clean", row, "core takes its first row at core/api.py:4"),
+        ],
+        missing_records=[("public-surface", "core", "billing.models.Invoice")],
+    )
+
+
+def test_removal_hits_are_problems_of_check_and_sections_of_compare() -> None:
+    check = CheckReport(ScanSummary(), OWNERS, DAY, POLICY, View(all=True), removals=removal_result())
+    data = check.to_json()
+    assert data["exit_code"] == 1
+    kinds = [(p["kind"], p["blocking"], len(p["items"])) for p in data["problems"]]
+    assert kinds == [("removal-comeback", True, 1), ("removal-clean", True, 1), ("removal-records-missing", True, 1)]
+    assert data["problems"][0]["items"][0]["path"] == "core/api.py"
+    assert data["problems"][2]["items"] == [
+        {"rule": "public-surface", "package": "core", "origin": "billing.models.Invoice"}
+    ]
+    text = check.render()
+    assert all(f"  {row}" in text.splitlines() for p in data["problems"] for row in p["rows"])
+
+    compare = CompareReport(removals=removal_result(), removals_rerun="hoglint check --write-ledger --base base")
+    sections = compare.to_json(1, data)["sections"]
+    full = compare.render_all().splitlines()
+    for key in ("removal_comebacks", "clean_package_hits", "missing_removal_records"):
+        section = sections[key]
+        assert section["fails"], key
+        assert section["items"], key
+        assert f"{section['title']} ({len(section['rows'])})" in full
+        assert all(f"  {row}" in full for row in section["rows"])
+    assert sections["removal_records_in_use"]["rows"] == []
+
+
+@pytest.mark.parametrize(
+    ("failure", "note", "code", "verdict"),
+    [("the base engine failed", "", 2, "undecided"), ("", BASE_PREDATES, 0, "pass")],
+    ids=["base-failed", "base-predates"],
+)
+def test_the_base_of_compare_says_why_it_was_not_scanned(failure: str, note: str, code: int, verdict: str) -> None:
+    skipped = "the base engine could not run, so growth is unknown" if failure else "the base commit predates hoglint"
+    report = CompareReport(base_failure=failure, base_note=note, growth=GrowthResult(skipped=skipped))
+    assert report.exit_code(False) == code
+    data = report.to_json(code, CheckReport(ScanSummary(), OWNERS, DAY, POLICY, View()).to_json())
+    assert (data["verdict"], data["base"]["failure"], data["base"]["note"]) == (verdict, failure, note)
+    assert data["base"]["growth_skipped"] == skipped
+    assert data["headline"] == report.render(code, "hoglint compare --base base").splitlines()[0]
+    assert ("the base scan failed" in data["headline"]) == bool(failure)
