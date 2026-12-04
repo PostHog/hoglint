@@ -797,3 +797,15 @@ Ten findings on how core derives the slots of a contract surface. None shows on 
 - A decorator of such a hook reads its label the same way; a bare decorator passes no label, so its edge is unresolved (blind review fix).
 - Its surface is where the model is defined, so a model re-exported from `models/__init__.py` has another surface than the class form of the same registration. Named, not changed: the label names no import path, and core reaches the class through the app registry.
 - Model repository case `IN07`.
+
+## The hook's line scope (Dec 4)
+
+**D155 (the owner, Dec 4; built by a build agent for the architect). `check --index --lines` scopes the hook to the commit's staged lines; there is no hook command.**
+- The owner's pick: shape 3b of the blind hook-shape review. Hoglint gets a line scope on `check`; PostHog's hook calls Hoglint and reads its exit code. The rules about committing ledger lines or exceptions alone are dropped.
+- Decided by the owner: a finding of a blocking rule blocks only when one of its places (any witness) sits on a staged added or edited line, or in a new file; the rest is counted in one line for CI. A stale ledger line the commit causes blocks, with `hoglint ledger shrink`. A config error the commit stages blocks (exit 2); one it does not stage exits 3. Advisory rows on staged lines get one line each. Accepted debt on changed lines is listed, capped and never blocks. Every row in scope prints. Exit codes stay 0, 1, 2 and 3.
+- Mine (build agent): "caused" is a drop in the count against HEAD's scan under the run's policy, over a witness on a removed line, because a facade export that clears old findings also leaves stale lines the commit caused; lines whose HEAD witnesses sit in a renamed file stay counted, because a move needs `--write-ledger`, not `ledger shrink`.
+- Mine (build agent): ledger growth, the removal records the commit owes, and exception problems when the exceptions file is staged block, over counting them, because the commit stages the lines or removes the couplings that make them. Moved findings, lost or new level lines and failed claims count only.
+- Mine (build agent): an owned unknown whose cause is the extractor exits 3, over 2, because the fault is in Hoglint (`CAUSE_WHY`); the hook lets such a commit continue, as PostHog's filter did.
+- Mine (build agent): a config error counts as staged when the commit stages the config or a repo file of its `extends` chain. A label conflict that code causes is a config error the commit does not stage, so it exits 3.
+- Considered and rejected: a dedicated hook command, JSON for a PostHog adapter, `check --index` with no scope (see `docs/design/08-fast-hook.md`).
+- Measured on the model repository (wall clock, same-minute pairs, a warm store): PostHog's hook today (`check --index --all` piped to its filter) against `check --index --lines`: 0.58-0.61 s against 0.49-0.53 s for a new staged tree; 0.45-0.46 s against 0.37 s for a tree the store holds. Not measured at real size.

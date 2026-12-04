@@ -98,7 +98,7 @@ def test_an_inline_baseline_frees_its_graph_before_the_staged_run(
     batch_mode()
     try:
         tree = commands.snapshots.write_tree()
-        baseline = commands.baselines.prepare(commands.snapshots.policy_of(tree), tree, staged=True)
+        baseline = commands.baselines.prepare(commands.snapshots.policy_of(tree)[0], tree, staged=True)
         assert baseline.against.endswith("computed and stored)")
         assert graphs[0]() is None
     finally:

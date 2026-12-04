@@ -657,7 +657,7 @@ def test_a_staged_check_reads_only_the_tree_it_captured_from_the_index(
     policy_of = Snapshots.policy_of
     captured = []
 
-    def stage_a_third_after_the_capture(self: Snapshots, tree: str) -> Path:
+    def stage_a_third_after_the_capture(self: Snapshots, tree: str) -> tuple[Path, list[str]]:
         captured.append(tree)
         (repo / "core/loader.py").write_text(
             SECOND_LOADER.replace("return", "importlib.import_module(name)\n    return")
