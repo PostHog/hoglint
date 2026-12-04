@@ -71,7 +71,19 @@ class StagedLines:
         """The diff of `head_tree` (the empty tree when HEAD has none) against `tree`. Plumbing
         reads no porcelain diff config, and `-z` keeps every path as git stores it."""
         base = head_tree or git_bytes(repo, "hash-object", "-t", "tree", "--stdin").decode().strip()
-        flags = ["-r", "-M", "-z", "--raw", "-p", "-U0", "--inter-hunk-context=0", "--no-color", "--no-ext-diff"]
+        # `--text`: a `binary` or `-diff` attribute would hide the hunks of a source file.
+        flags = [
+            "-r",
+            "-M",
+            "-z",
+            "--raw",
+            "-p",
+            "--text",
+            "-U0",
+            "--inter-hunk-context=0",
+            "--no-color",
+            "--no-ext-diff",
+        ]
         return StagedLines.parse(git_bytes(repo, "diff-tree", *flags, base, tree))
 
     @staticmethod
@@ -98,6 +110,9 @@ class StagedLines:
                 staged.renamed_from.add(old)
             staged.paths.update((old, new))
             files.append((old, new))
+            if status == "T":
+                # git prints a type change (a file to a symlink, say) as a delete and an add.
+                files.append((old, new))
         staged.read_hunks(b"\0".join(fields[at:]).lstrip(b"\0"), files)
         return staged
 

@@ -75,3 +75,22 @@ def test_a_first_commit_adds_every_file(tmp_path: Path) -> None:
     found = StagedLines.read(tmp_path, "", git(tmp_path, "write-tree").strip())
     assert found.new_files == {"a.py"}
     assert found.on_line("a.py", 2)
+
+
+def test_a_type_change_and_a_no_diff_attribute_keep_the_lines(tmp_path: Path) -> None:
+    repo = tmp_path
+    git(repo, "init", "-q")
+    (repo / ".gitattributes").write_text("*.py -diff\n")
+    (repo / "linked.py").write_text(numbered(2))
+    (repo / "code.py").write_text(numbered(3))
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "base")
+    (repo / "linked.py").unlink()
+    (repo / "linked.py").symlink_to("code.py")
+    (repo / "code.py").write_text(numbered(3).replace("line 2", "line two"))
+    git(repo, "add", "-A")
+
+    found = staged(repo)
+
+    assert found.added["code.py"] == {2}
+    assert "linked.py" in found.paths

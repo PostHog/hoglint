@@ -1183,14 +1183,17 @@ class Commands:
                 policy_root, config, tree, True, write_ledger, changed, record_growth, view, drop_levels, base, staged
             )
         except ConfigError as error:
-            if staged is None or staged.stages(self.config_paths(tree)):
+            head = self.snapshots.tree_of("HEAD")
+            config_paths = [*self.config_paths(tree), *(self.config_paths(head) if head else [])]
+            if staged is None or staged.stages(config_paths):
                 raise
             sys.stderr.write("config error:\n" + "".join(f"  {problem}\n" for problem in error.problems))
             sys.stderr.write(UNJUDGED_CONFIG + "\n")
             return COULD_NOT_RUN
 
     def config_paths(self, tree: str) -> list[str]:
-        """The config of `tree` and the repo files its `extends` chain names."""
+        """The config of `tree` and the repo files its `extends` chain names. A config error is the
+        commit's when it stages one of them, in its own tree or in HEAD's (a deleted preset)."""
         _, root = self.snapshots.config_of(tree)
         return [path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file()]
 
@@ -1995,8 +1998,12 @@ def main(argv: list[str] | None = None) -> int:
     crash, and a Rust panic, which PyO3 raises as a BaseException."""
     commands = parser()
     args = commands.parse_args(argv)
-    if args.command == "check" and args.lines and (not args.index or args.write_ledger or args.changed):
-        commands.error("--lines needs --index, and takes neither --write-ledger nor --changed")
+    if (
+        args.command == "check"
+        and args.lines
+        and (not args.index or args.write_ledger or args.changed or args.all or args.rule)
+    ):
+        commands.error("--lines needs --index, and takes none of --write-ledger, --changed, --all and --rule")
     if args.command == "help":
         return show_page(args.topic)
     try:

@@ -262,6 +262,12 @@ def test_a_config_error_the_commit_stages_blocks(repo: Path) -> None:
     assert "bogus" in text
 
 
+def test_a_commit_that_deletes_the_preset_blocks(repo: Path) -> None:
+    git(repo, "rm", "-q", "tools/hoglint/presets/posthog.toml")
+    code, text = hook(repo)
+    assert code == 2, text
+
+
 def test_a_config_error_the_commit_does_not_stage_lets_it_continue(repo: Path) -> None:
     edit(repo, "hoglint.toml", "[discovery]", "[bogus]\n\n[discovery]")
     commit(repo, "a broken config")
@@ -326,7 +332,7 @@ def test_hints_name_the_command_that_ran_when_hoglint_is_not_on_path(
     assert f"  see: {venv} explain core-internals" in text
 
 
-@pytest.mark.parametrize("flags", [("--write-ledger",), ("--changed",)])
+@pytest.mark.parametrize("flags", [("--write-ledger",), ("--changed",), ("--all",), ("--rule", "x")])
 def test_lines_takes_no_other_mode(repo: Path, flags: tuple[str, ...]) -> None:
     with pytest.raises(SystemExit) as raised:
         hook(repo, *flags)
