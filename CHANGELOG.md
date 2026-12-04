@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.4
 
 **`check --json` and `compare --json` print the report as one JSON object.** CI can read
 Hoglint's verdict, findings, unknowns, problems and compare's sections without parsing the text.
