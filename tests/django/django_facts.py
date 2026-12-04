@@ -8,7 +8,7 @@ from pathlib import Path
 from core.support import SITE, Repo, assign_row, class_def, func_def, import_row
 from hoglint.core.config import CoreConfig
 from hoglint.model import Graph
-from hoglint.packs.django.config import DatabaseRouting, DjangoPackConfig
+from hoglint.packs.django.config import DatabaseRouting, DjangoPackConfig, ModelLabelArgs
 from hoglint.packs.django.pack import DjangoPack
 
 FIRST_PARTY = ("shop", "billing", "proj")
@@ -77,10 +77,18 @@ class FactRepo(Repo):
         super().__init__(DJANGO, APPS, *groups)
 
     def graph(
-        self, hooks: tuple[str, ...] = (), routing: DatabaseRouting | None = None, scan_roots: tuple[str, ...] = ()
+        self,
+        hooks: tuple[str, ...] = (),
+        routing: DatabaseRouting | None = None,
+        scan_roots: tuple[str, ...] = (),
+        hook_model_labels: dict[str, ModelLabelArgs] | None = None,
     ) -> Graph:
         config = DjangoPackConfig(
-            settings_modules=("proj.settings",), routing=routing, hooks=hooks, scan_roots=scan_roots
+            settings_modules=("proj.settings",),
+            routing=routing,
+            hooks=hooks,
+            hook_model_labels=hook_model_labels or {},
+            scan_roots=scan_roots,
         )
         # The settings modules are path modules, as the pack's `path_modules` hook names them in a run.
         linked = self.link(CoreConfig(first_party=FIRST_PARTY, path_modules=config.settings_modules))

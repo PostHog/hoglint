@@ -28,6 +28,15 @@ export reads as one. The hook needs no key for it: a model is no callable, and a
 a model class makes the model's package a dependency of the hook's. Any other class is no model
 and makes no such edge.
 
+A hook can also name a model by its Django label: a hook table's `app_label` and `model_name` name
+the two arguments, by keyword and position, that the hook reads as `apps.get_model(app_label,
+model_name)`. When both are string literals, the call (or decorator) registers the model the label names, as
+`get-model` resolves a label: the same `registered` edge, with the model's qualified name as its
+surface (core reaches the class through the app registry, not through an export) and the label in
+a `label` attr. When Hoglint cannot read the label (an argument that is no literal, or that the
+call does not pass by its keyword or position, also behind a `*` or in a `**` argument, or a label
+that names no model), the edge is unresolved, so the call is incomplete and never clean.
+
 A hook the config names through a module-level instance (`registry.console.register`) is a
 method of the instance's class: a call that resolves to that member of that class, such as one
 through an attribute the class types, is a call of the hook. One that resolves to the member of
@@ -49,11 +58,13 @@ from typing import Any
 
 from hoglint.core.harness import FileItems, each_item, failure_edge
 from hoglint.core.memo import ItemOutput, Output, PerFileRead
+from hoglint.core.records import str_literal
 from hoglint.core.sites import FileScope, Lookup
 from hoglint.core.symbols import Hit
 from hoglint.model import LANGUAGE_PYTHON, NO_LITERAL, UNKNOWN_ATTRS, Context, Edge, EntityId, Resolution, Site
 from hoglint.native.queries import Words, entities_named
-from hoglint.packs.django.models import MODEL_BASE
+from hoglint.packs.django.config import ModelLabelArgs
+from hoglint.packs.django.models import MODEL_BASE, ModelRegistry
 from hoglint.packs.django.signals import CONNECT, SignalValues, handing_hook
 from hoglint.plugins import PackReader, Refinement
 
@@ -148,6 +159,20 @@ def decorator_callees(d: dict) -> set[str]:
     return {dec["call"] for dec in d.get("dec", ()) if isinstance(dec, dict) and isinstance(dec.get("call"), str)}
 
 
+def label_argument(args: list, kws: list, declared: tuple[str | int, ...]) -> object | None:
+    """The value of the one argument `declared` names, by keyword or position. None when the call
+    does not pass it, or passes it where Hoglint cannot see (behind a `*` or in a `**` argument)."""
+    for keyword, value in kws:
+        if keyword is not None and keyword in declared:
+            return value
+    for position, value in enumerate(args):
+        if isinstance(value, dict) and value.get("o") == "Starred":
+            return None
+        if position in declared:
+            return value
+    return None
+
+
 def connect_helpers(reader: PackReader, signals: SignalValues, files: list[FileScope]) -> tuple[str, ...]:
     """Module-level functions that hand one of their parameters on to `<signal>.connect(...)`,
     sorted. A method is left out, and so is a function named `connect`: every `.connect` call
@@ -163,11 +188,18 @@ def connect_helpers(reader: PackReader, signals: SignalValues, files: list[FileS
 
 class InstallsProducer:
     def __init__(
-        self, reader: PackReader, hooks: tuple[str, ...], callables: Mapping[str, tuple[str | int, ...]] | None = None
+        self,
+        reader: PackReader,
+        hooks: tuple[str, ...],
+        callables: Mapping[str, tuple[str | int, ...]] | None = None,
+        model_labels: Mapping[str, ModelLabelArgs] | None = None,
+        registry: ModelRegistry | None = None,
     ) -> None:
         self.reader = reader
         self.declared = frozenset(hooks)
         self.callables = dict(callables or {})
+        self.model_labels = dict(model_labels or {})
+        self.registry = registry
         self.set_hooks(hooks)
 
     def set_hooks(self, hooks: tuple[str, ...]) -> None:
@@ -432,36 +464,76 @@ class InstallsProducer:
         return [model] if model is not None else []
 
     def registered_edge(
-        self, scope: FileScope, hook: EntityId, site: Site, contexts: frozenset[Context], model: tuple[Lookup, EntityId]
+        self,
+        scope: FileScope,
+        hook: EntityId,
+        site: Site,
+        contexts: frozenset[Context],
+        surface: str,
+        model: EntityId | None,
+        via: tuple[EntityId, ...] = (),
+        attrs: tuple[tuple[str, str], ...] = (),
     ) -> Edge:
-        """A model registered into a hook, as the hook's module naming it (D100)."""
-        found, origin = model
-        assert found.hit is not None
+        """A model registered into a hook, as the hook's module naming it (D100). Unresolved when
+        the model cannot be told (`model` is None)."""
+        resolution = Resolution.UNRESOLVED if model is None else self.reader.first_party.resolution(model.module)
         return Edge(
             REFERENCE,
             Site(site.path, hook.module, hook.symbol, site.line, site.column),
-            found.surface,
-            (origin,),
-            self.reader.first_party.resolution(origin.module),
+            surface,
+            () if model is None else (model,),
+            resolution,
             contexts,
             INSTALLS_PRODUCER,
-            via=found.hit.via,
+            via=via,
             shape=REGISTERED,
-            attrs=(("hook", str(hook)), ("caller", scope.module)),
+            attrs=(("hook", str(hook)), ("caller", scope.module), *attrs),
         )
 
+    def label_edge(
+        self,
+        scope: FileScope,
+        hook: EntityId,
+        site: Site,
+        contexts: frozenset[Context],
+        callee: str,
+        args: list,
+        kws: list,
+    ) -> Edge | None:
+        """The model a call or a decorator names by its label, in the arguments the hook's table
+        declares, read as `get-model` reads a literal label. Unresolved when the label is no pair of
+        literals or names no model. None for a hook with no label arguments."""
+        declared = self.model_labels.get(str(hook))
+        if declared is None:
+            return None
+        assert self.registry is not None
+        app_label = str_literal(label_argument(args, kws, declared.app_label))
+        model_name = str_literal(label_argument(args, kws, declared.model_name))
+        if app_label is None or model_name is None:
+            return self.registered_edge(scope, hook, site, contexts, callee, None, attrs=(NO_LITERAL,))
+        label = f"{app_label}.{model_name}"
+        model = self.registry.resolve_label(label, app_label, None)
+        # The rules read a surface as a dotted path: the model's own, as the registry hands it out.
+        surface = label if model is None else str(model)
+        return self.registered_edge(scope, hook, site, contexts, surface, model, attrs=(("label", label),))
+
     def registered_edges(self, scope: FileScope, hook: EntityId, calls: list[list]) -> list[Edge]:
-        """The models each of a declared hook's calls hands on, in any argument."""
+        """The models each of a declared hook's calls hands on, in any argument, and the model its
+        label arguments name."""
         out: list[Edge] = []
-        for at_scope, _, line, column, flags, _, args, kws in calls:
+        for call in calls:
+            at_scope, _, line, column, flags, _, args, kws = call
             site = scope.site(at_scope, line, column)
             contexts = scope.contexts(flags, at_scope)
-            values = [*args, *(value for _, value in kws)]
-            out.extend(
-                self.registered_edge(scope, hook, site, contexts, model)
-                for value in values
-                for model in self.argument_models(scope, value, at_scope, line)
-            )
+            for value in [*args, *(value for _, value in kws)]:
+                for found, origin in self.argument_models(scope, value, at_scope, line):
+                    assert found.hit is not None
+                    out.append(
+                        self.registered_edge(scope, hook, site, contexts, found.surface, origin, via=found.hit.via)
+                    )
+            labelled = self.label_edge(scope, hook, site, contexts, call[5], args, kws)
+            if labelled is not None:
+                out.append(labelled)
         return out
 
     def call_edges(
@@ -515,11 +587,21 @@ class InstallsProducer:
                 qualname = scope.qualnames[idx]
                 site = Site(scope.path, scope.module, qualname, d["l"], d["c"])
                 callback = f"{scope.module}.{qualname}"
-                edge = self.edge(site, scope.contexts(d.get("f", 0), d["s"]), callee, found, "decorator", callback)
-                if edge is not None:
-                    out.append(edge)
-                    if self.declared_call(found)[0]:
-                        handed.local.add(qualname)
+                contexts = scope.contexts(d.get("f", 0), d["s"])
+                edge = self.edge(site, contexts, callee, found, "decorator", callback)
+                if edge is None:
+                    continue
+                out.append(edge)
+                if not self.declared_call(found)[0]:
+                    continue
+                handed.local.add(qualname)
+                hook = self.target(found)[1]
+                if hook is not None:
+                    # A bare decorator passes only the def, so its label is missing: unresolved.
+                    args, kws = (dec.get("args", []), dec.get("kw", [])) if isinstance(dec, dict) else ([], [])
+                    labelled = self.label_edge(scope, hook, site, contexts, callee, args, kws)
+                    if labelled is not None:
+                        out.append(labelled)
         return out
 
     @staticmethod

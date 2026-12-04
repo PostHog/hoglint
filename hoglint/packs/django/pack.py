@@ -208,7 +208,9 @@ class DjangoRun:
 
     def installs_items(self) -> InstallsItems:
         signals = SignalValues(self.reader, self.config.signal_bases)
-        producer = InstallsProducer(self.reader, self.config.hooks, self.config.hook_callables)
+        producer = InstallsProducer(
+            self.reader, self.config.hooks, self.config.hook_callables, self.config.hook_model_labels, self.registry
+        )
         return InstallsItems(producer, signals, self.files)
 
     def load_edges(self) -> list[Edge]:
@@ -295,10 +297,12 @@ class DjangoRun:
                     SIGNALS_PRODUCER, frozenset({"signal"}), after=(MODELS_PRODUCER,), items=self.signal_items
                 ),
                 # It refines the import edges that run when a handed callable runs (`hook_callback`).
+                # A hook that names a model by label reads the model registry, so only then does the
+                # step wait for the models, and fail with them.
                 ProducerStep(
                     INSTALLS_PRODUCER,
                     frozenset({"installs", "import"}),
-                    after=(APPS_PRODUCER,),
+                    after=(APPS_PRODUCER, MODELS_PRODUCER) if self.config.hook_model_labels else (APPS_PRODUCER,),
                     items=self.installs_items,
                 ),
                 ProducerStep(LOADS_PRODUCER, frozenset({"loads"}), self.load_edges, (APPS_PRODUCER,)),
