@@ -2938,6 +2938,18 @@
   "notes": [],
   "problems": [],
   "rules": {
+    "config:stale-name": {
+      "advisory": false,
+      "explain": null,
+      "ways": [],
+      "why": ""
+    },
+    "config:undeclared-registry": {
+      "advisory": false,
+      "explain": null,
+      "ways": [],
+      "why": ""
+    },
     "core-internals": {
       "advisory": false,
       "explain": "hoglint explain core-internals",
@@ -2957,6 +2969,21 @@
       ],
       "why": "Core code that uses a product's internals depends on code the owners of the product can change at any time. A core module that re-exports the object hides the coupling but does not remove it."
     },
+    "dynamic-imports": {
+      "advisory": false,
+      "explain": "hoglint explain dynamic-imports",
+      "ways": [
+        {
+          "safety": "safe",
+          "text": "If the set of modules is fixed, import each module by its name."
+        },
+        {
+          "safety": "person",
+          "text": "If core loads modules by a pattern, stop and tell the person. A registry loader in the root config declares the pattern."
+        }
+      ],
+      "why": "Rules that read the import graph cannot judge a computed import. hoglint does not follow this channel."
+    },
     "facade-bypass": {
       "advisory": false,
       "explain": "hoglint explain facade-bypass",
@@ -2971,6 +2998,21 @@
         }
       ],
       "why": "The export already hands out this object. A second way in couples the code to a module the owners of the package may change, and it is the one fix that needs nobody else."
+    },
+    "facade-logic": {
+      "advisory": false,
+      "explain": "hoglint explain facade-logic",
+      "ways": [
+        {
+          "safety": "care",
+          "text": "Move the body into the internals of the product, for example backend/logic/. Re-export the name in the capability module."
+        },
+        {
+          "safety": "person",
+          "text": "If the function must stay in the facade, stop and tell the person."
+        }
+      ],
+      "why": "Core runs the code of a capability module. The code must live in the internals of the product, where core runs it, not in the facade."
     },
     "facade-signature": {
       "advisory": false,
@@ -2995,6 +3037,21 @@
       ],
       "why": "A public facade function must not take or return a model, manager, queryset or command. Other products then depend on the database layer of this product."
     },
+    "get-model": {
+      "advisory": false,
+      "explain": "hoglint explain get-model",
+      "ways": [
+        {
+          "safety": "care",
+          "text": "Use a facade function of the product that owns the model."
+        },
+        {
+          "safety": "person",
+          "text": "If the code must load the model by its label, stop and tell the person."
+        }
+      ],
+      "why": "A model label in a string hides a dependency on the model of another product. The rule counts each one, so a new one shows in review."
+    },
     "has-facade": {
       "advisory": true,
       "explain": "hoglint explain has-facade",
@@ -3016,6 +3073,43 @@
         }
       ],
       "why": "Health checks run in processes without Dagster. An import of posthog.dags fails there."
+    },
+    "installs": {
+      "advisory": false,
+      "explain": "hoglint explain installs",
+      "ways": [
+        {
+          "safety": "safe",
+          "text": "Call the hook through its module-level name: import the function and call it."
+        }
+      ],
+      "why": "A callback that crosses a package must go through a hook that hoglint can find. Then wiring-watched can check that the module of the callback is watched."
+    },
+    "leaves-stay-leaves": {
+      "advisory": false,
+      "explain": "hoglint explain leaves-stay-leaves",
+      "ways": [
+        {
+          "safety": "care",
+          "text": "Remove the import. Pass the value in as an argument, or move the code that needs the app out of the leaf package."
+        }
+      ],
+      "why": "A leaf package (packages/*) ships alone. It must install and import without the app."
+    },
+    "migration-database": {
+      "advisory": false,
+      "explain": "hoglint explain migration-database",
+      "ways": [
+        {
+          "safety": "care",
+          "text": "Remove the dependency, or move the migration to the app whose database it uses."
+        },
+        {
+          "safety": "person",
+          "text": "If the dependency is correct, stop and tell the person. The Django migration test decides."
+        }
+      ],
+      "why": "A migration must depend only on migrations that run on the same databases. Otherwise the setup of a database fails."
     },
     "model-crossings": {
       "advisory": false,
@@ -3051,6 +3145,17 @@
       ],
       "why": "Products must not form a cycle. A cycle makes the products one unit for tests and for change."
     },
+    "orm-independent": {
+      "advisory": false,
+      "explain": "hoglint explain orm-independent",
+      "ways": [
+        {
+          "safety": "care",
+          "text": "Pass the values that the function needs, such as an id or a few fields, not the model."
+        }
+      ],
+      "why": "Framework-level core packages use Django but not its models. Then they work for any app."
+    },
     "presentation-uses-facade": {
       "advisory": false,
       "explain": "hoglint explain presentation-uses-facade",
@@ -3085,6 +3190,21 @@
       ],
       "why": "Test code does not ship. A production import of test code fails in production, or loads test code there."
     },
+    "product-code-at-home": {
+      "advisory": false,
+      "explain": "hoglint explain product-code-at-home",
+      "ways": [
+        {
+          "safety": "care",
+          "text": "Move the file to products/<product>/backend/. Update its imports."
+        },
+        {
+          "safety": "person",
+          "text": "If the file is core code, stop and tell the person. The preset sets which files belong to a product."
+        }
+      ],
+      "why": "Product code lives under products/<product>/. Then the product owns its files and its tests."
+    },
     "public-surface": {
       "advisory": false,
       "explain": "hoglint explain public-surface",
@@ -3108,6 +3228,36 @@
       ],
       "why": "Code outside a product must use the product only through its facade. A name from inside the product makes a coupling that the owners of the product cannot see."
     },
+    "reached-watched": {
+      "advisory": true,
+      "explain": "hoglint explain reached-watched",
+      "ways": [
+        {
+          "safety": "safe",
+          "text": "Add the file to the inputs of backend:contract-check in the turbo.json of the product. This can only run more tests, never fewer."
+        },
+        {
+          "safety": "care",
+          "text": "Make the outside code use the facade. Then the file needs no watch."
+        }
+      ],
+      "why": "Code outside the product reaches this file past the facade. When the file changes, the tests of that code must run."
+    },
+    "receiver-direction": {
+      "advisory": false,
+      "explain": "hoglint explain receiver-direction",
+      "ways": [
+        {
+          "safety": "care",
+          "text": "Register a callback through a hook that the other product exports."
+        },
+        {
+          "safety": "person",
+          "text": "If the other product has no hook, stop and tell the person. Its owners decide whether to add one."
+        }
+      ],
+      "why": "A product must not listen to the signals of another product. The sender cannot see its listeners, so a change there can break this product with no failed test."
+    },
     "request-path": {
       "advisory": true,
       "explain": "hoglint explain request-path",
@@ -3118,6 +3268,17 @@
         }
       ],
       "why": "A product file that the request pipeline of core imports is a watched file, and wiring-watched checks it. This rule makes a list and never blocks."
+    },
+    "wiring-watched": {
+      "advisory": false,
+      "explain": "hoglint explain wiring-watched",
+      "ways": [
+        {
+          "safety": "safe",
+          "text": "Add the file to the inputs of backend:contract-check in the turbo.json of the product. This can only run more tests, never fewer."
+        }
+      ],
+      "why": "Core or another package runs this file without an import that turbo can see. When the file changes, the full test suite must run."
     }
   },
   "unknowns": [

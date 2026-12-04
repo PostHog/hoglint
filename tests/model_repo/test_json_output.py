@@ -35,8 +35,12 @@ from model_repo.test_hook_output import (
     DAY,
     FAILING_CLAIMS,
     SUMMARY_KEY,
+    blocking_incomplete,
+    claim_fails,
+    exception_no_reason,
     git,
     move_across_products,
+    move_in_product,
     one_finding,
     sixty,
     stale_ledger_line,
@@ -221,6 +225,10 @@ SCENARIOS: dict[str, tuple[Callable[[Path], None], tuple[str, ...]]] = {
     "clean": (clean, ("check",)),
     "one-finding": (one_finding, ("check", "lines")),
     "stale-ledger-line": (stale_ledger_line, ("check",)),
+    "claim-fails": (claim_fails, ("check",)),
+    "blocking-incomplete": (blocking_incomplete, ("check",)),
+    "exception-no-reason": (exception_no_reason, ("check",)),
+    "move-in-product": (move_in_product, ("check",)),
     "config-error": (config_error, ("check",)),
     "debt-on-changed-lines": (debt_on_changed_lines, ("lines",)),
     "sixty-findings": (sixty, ("check", "compare")),
@@ -413,6 +421,25 @@ def test_each_scenario_shows_what_it_was_written_for(outputs: dict[str, tuple[st
     assert sixty_compare["sections"]["new_group_edges"]["items"]
     moved = json.loads(outputs["move-across-products.compare"][0])
     assert moved["sections"]["admitted_moves"]["items"]
+    kinds = {
+        name: [
+            (problem["kind"], problem["blocking"]) for problem in json.loads(outputs[f"{name}.check"][0])["problems"]
+        ]
+        for name in ("claim-fails", "blocking-incomplete", "exception-no-reason", "move-in-product")
+    }
+    assert kinds == {
+        "claim-fails": [("claim-failed", True)],
+        "blocking-incomplete": [("unknowns", True)],
+        "exception-no-reason": [("exception-invalid", True)],
+        "move-in-product": [("ledger-moved", True), ("ledger-stale", True)],
+    }
+    introduced = json.loads(outputs["blocking-incomplete.check"][0])
+    assert introduced["exit_code"] == 2
+    assert {(i["cause"], i["blocking"]) for i in introduced["unknowns"] if i["cause"] != "inherited"} == {
+        ("introduced", True)
+    }
+    in_product = json.loads(outputs["move-in-product.check"][0])
+    assert {row["status"] for row in in_product["findings"] if row["status"] != "advisory"} == {"moved"}
 
 
 # ── drift between the text and the JSON ──
@@ -433,7 +460,8 @@ def check_lines_match(data: dict[str, Any], text: str, full: bool) -> list[str]:
     """The top-level lines of a check's text that the JSON does not account for. With `full`,
     the text is the full view (`--all`); else the line scope's view."""
     titles = {problem["title"] for problem in data["problems"]}
-    headlines = {f"{row['rule']}: {row['message']}" for row in data["findings"]}
+    # A moved finding prints as a row of its `ledger-moved` problem, not as a headline.
+    headlines = {f"{row['rule']}: {row['message']}" for row in data["findings"] if row["status"] != "moved"}
     notes = {note["text"] for note in data["notes"]}
     rows = data["findings"]
     counted = {
@@ -473,6 +501,9 @@ def check_lines_match(data: dict[str, Any], text: str, full: bool) -> list[str]:
         missing.append(line)
     if full:
         missing += [f"finding {h}" for h in headlines if f"  {h}" not in text and not h.endswith("None")]
+        text_lines = set(text.splitlines())
+        for problem in data["problems"]:
+            missing += [f"problem row {row}" for row in problem["rows"] if f"  {row}" not in text_lines]
     return missing
 
 
@@ -505,6 +536,10 @@ def compare_lines_match(data: dict[str, Any], text: str, full: bool) -> list[str
         if titled and sections.get(titled["title"]) == int(titled["count"]):
             continue
         missing.append(line)
+    if full:
+        text_lines = set(text.splitlines())
+        for section in data["sections"].values():
+            missing += [f"section row {row}" for row in section["rows"] if f"  {row}" not in text_lines]
     if not full:
         return missing
     check_text = text[text.index(f"\n{lines[head]}\n") :] if head < len(lines) else ""

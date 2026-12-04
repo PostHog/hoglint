@@ -1995,7 +1995,7 @@ def command(args: argparse.Namespace) -> int:
                 return args.handler(commands, args)
         except (ConfigError, RepoRootError) as error:
             sys.stderr.write("config error:\n" + "".join(f"  {problem}\n" for problem in error.problems))
-            if getattr(args, "json", False):
+            if args.command in ("check", "compare") and args.json:
                 sys.stdout.write(dumps(config_error_json(args.command, error.problems, 2, CONFIG_ERROR)))
             return 2
         finally:

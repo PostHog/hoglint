@@ -542,7 +542,9 @@ def removal_sections(result: RemovalResult, rerun: str) -> list[Section]:
         rows = [hit.why for hit in hits]
         tail = (f"fix: {HIT_WAYS[kind][1]}",)
         out.append(
-            Section(HIT_SECTIONS[kind], title, rows, [h.to_json() for h in hits], True, tail=tail, hide_empty=True)
+            Section(
+                HIT_SECTIONS[kind], title, rows, [h.to_json() for h in hits], fails=True, tail=tail, hide_empty=True
+            )
         )
     missing = result.missing_records
     out.append(
@@ -551,7 +553,7 @@ def removal_sections(result: RemovalResult, rerun: str) -> list[Section]:
             MISSING_TITLE,
             [f"{REMOVED_PREFIX}{rule} {package} {origin}" for rule, package, origin in missing],
             [{"rule": rule, "package": package, "origin": origin} for rule, package, origin in missing],
-            True,
+            fails=True,
             tail=(f"run `{rerun}`, then stage the ledger. The records only make the policy stricter.",),
             cut=False,
             hide_empty=True,

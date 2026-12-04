@@ -147,6 +147,20 @@ def diff_json(diff: LineDiff) -> dict[str, Any]:
     return {**key_json(diff.key), "recorded": diff.recorded, "scanned": diff.scanned}
 
 
+def unknown_data(item: IncompleteRecord, cause: str) -> dict[str, Any]:
+    """An unknown as data, without what the report decides of it (whether it blocks)."""
+    return {
+        "rule": item.rule,
+        "key": item.key,
+        "kind": item.kind.value,
+        "cause": cause,
+        "reason": item.reason,
+        "path": item.path or None,
+        "line": item.line or None,
+        "subjects": list(item.subjects),
+    }
+
+
 @dataclass(frozen=True, slots=True)
 class Attributed:
     """Incomplete items labelled against a baseline summary; `against` names the baseline, and
@@ -416,7 +430,7 @@ class CheckReport:
                     "unknowns",
                     f"{rule}: {subject} {title}.",
                     rows=tuple(f"at {item.place() or item.key}: {item.reason}" for item in items),
-                    items=tuple(self.unknown_json(item, cause) for item in items),
+                    items=tuple(unknown_data(item, cause) for item in items),
                     why=CAUSE_WHY[cause],
                     ways=tuple(ways),
                     see=rule if rule in self.policy.rules else "",
@@ -586,7 +600,9 @@ class CheckReport:
         rule."""
         failed = self.summary.failed_claims()
         out = []
-        if self.show_all if detailed is None else detailed:
+        if detailed is None:
+            detailed = self.show_all
+        if detailed:
             for name, group, where, reasons in failed:
                 out.append(
                     Problem(
@@ -897,16 +913,9 @@ class CheckReport:
 
     def unknown_json(self, item: IncompleteRecord, cause: str, blocking: bool | None = None) -> dict[str, Any]:
         return {
-            "rule": item.rule,
-            "key": item.key,
-            "kind": item.kind.value,
-            "cause": cause,
+            **unknown_data(item, cause),
             "blocking": self.unknown_blocks(item, cause) if blocking is None else blocking,
             "staged": self.unknown_staged(item),
-            "reason": item.reason,
-            "path": item.path or None,
-            "line": item.line or None,
-            "subjects": list(item.subjects),
         }
 
     def problem_json(self, problem: Problem, blocking: bool) -> dict[str, Any]:
@@ -929,8 +938,9 @@ class CheckReport:
         rows += [self.finding_json(f, "advisory", False) for f in self.advisory()]
         return rows
 
-    def problem_rows(self) -> list[dict[str, Any]]:
-        return [self.problem_json(problem, True) for problem in self.problems(detailed=True)]
+    def json_problems(self) -> list[tuple[Problem, bool]]:
+        """Every problem, each with whether it blocks."""
+        return [(problem, True) for problem in self.problems(detailed=True)]
 
     def lines_json(self) -> dict[str, Any] | None:
         """The line scope's own part; None outside it."""
@@ -953,10 +963,10 @@ class CheckReport:
         advisory_unknowns = sorted(
             (self.unknown_json(item, "advisory", False) for item in self.summary.advisory_incomplete), key=row_order
         )
-        problems = self.problem_rows()
+        problems = self.json_problems()
         lines = self.lines_json()
-        used = {row["rule"] for row in findings} | {row["rule"] for row in (lines or {}).get("debt", [])}
-        used |= {problem.see for problem in self.problems(detailed=True) if problem.see}
+        rows = [*findings, *unknowns, *advisory_unknowns, *(lines or {}).get("debt", [])]
+        used = {row["rule"] for row in rows} | {problem.see for problem, _ in problems if problem.see}
         summary = self.summary
         advisory, old_unknowns, accepted = self.counts()
         return {
@@ -973,7 +983,7 @@ class CheckReport:
                 if self.attributed is not None
                 else None
             ),
-            "problems": problems,
+            "problems": [self.problem_json(problem, blocking) for problem, blocking in problems],
             "rules": {name: self.rule_json(name) for name in sorted(used)},
             "levels": {
                 name: {"pass": len(passing), "fail": len(summary.level_failures.get(name, {}))}

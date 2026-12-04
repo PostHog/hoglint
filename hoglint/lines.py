@@ -464,19 +464,27 @@ class LineReport(CheckReport):
     def staged_of(self, finding: FindingRecord) -> bool | None:
         return self.owns(finding)
 
-    def unknown_blocks(self, item: IncompleteRecord, cause: str) -> bool:
+    @cached_property
+    def judged(self) -> bool:
+        """False when the run exits 3: all the commit owns is code a part of hoglint failed on,
+        so nothing it owns blocks."""
+        blocking, _ = self.findings
+        return bool(blocking) or not self.only_hoglint_failed()
+
+    @cached_property
+    def owned_unknowns(self) -> set[int]:
         owned, _ = self.unknowns_split
-        return any(item is mine for mine, _ in owned)
+        return {id(item) for item, _ in owned}
+
+    def unknown_blocks(self, item: IncompleteRecord, cause: str) -> bool:
+        return self.judged and id(item) in self.owned_unknowns
 
     def unknown_staged(self, item: IncompleteRecord) -> bool | None:
         return self.owns_unknown(item)
 
-    def problem_rows(self) -> list[dict[str, Any]]:
+    def json_problems(self) -> list[tuple[Problem, bool]]:
         owned, others = self.problems_split
-        return [
-            *(self.problem_json(problem, True) for problem in owned),
-            *(self.problem_json(problem, False) for problem in others),
-        ]
+        return [*((problem, self.judged) for problem in owned), *((problem, False) for problem in others)]
 
     def lines_json(self) -> dict[str, Any] | None:
         """What the line scope adds: the count of what CI judges, and the debt on changed lines,

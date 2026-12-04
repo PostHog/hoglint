@@ -26,7 +26,7 @@ A key that changes meaning or goes away moves the format; a new key does not.
 | `command` | `check`. |
 | `exit_code` | The exit code of the run. |
 | `verdict` | The exit code as a word: `pass` (0), `fail` (1), `undecided` (2) or `not-judged` (3, only with `--lines`). |
-| `headline` | The first line of the full text view. |
+| `headline` | The first line of the full text view; with `--lines`, the first line of the line scope's view. |
 | `findings` | Every new finding, moved finding and advisory row (see below). The ledger's accepted debt is counted in `counts`, not listed. |
 | `unknowns` | Every incomplete item of a rule that can block, with its cause. |
 | `advisory_unknowns` | The incomplete items of advisory rules. They never block. |
@@ -34,7 +34,7 @@ A key that changes meaning or goes away moves the format; a new key does not.
 | `problems` | Every problem that is not a finding, in the order the text prints them (see below). |
 | `rules` | For each rule a row or problem names: `advisory` (the rule never blocks), `why`, `ways` and `explain` (the command that prints its page). A finding row names its rule, and the rule's words are here once. |
 | `levels` | Per level: `pass` and `fail`, the counts of groups. |
-| `counts` | `new` (findings that block), `advisory`, `moved`, `accepted` (findings in the ledger), `old_unknowns` and `advisory_unknowns`. |
+| `counts` | `new` (new findings of rules that can block; with `--lines` some of them sit outside the staged lines and do not block), `advisory`, `moved`, `accepted` (findings in the ledger), `old_unknowns` and `advisory_unknowns`. |
 | `notes` | Exceptions past their review date: `text`, `exception` and `review_by`. They do not block. |
 | `lines` | With `--lines`, the line scope (see below); else `null`. |
 
@@ -44,7 +44,7 @@ A key that changes meaning or goes away moves the format; a new key does not.
 |---|---|
 | `rule` | The rule. |
 | `status` | `new`, `advisory` (a rule that never blocks), `moved` (a ledgered finding at a new place: run `hoglint check --write-ledger`) or `accepted` (in the ledger, only in `lines.debt`). The words are those of `hoglint query --json`. |
-| `blocking` | Whether the finding blocks. With `--lines`, a new finding blocks only when it is on a staged line. |
+| `blocking` | Whether the finding blocks. With `--lines`, a new finding blocks only when it is on a staged line. When `exit_code` is 3, nothing blocks. |
 | `staged` | With `--lines`, whether one of its places is on a line the commit adds or edits; else `null`. |
 | `identity` | The identity columns of its ledger line. |
 | `message` | What the finding says. |
@@ -66,7 +66,7 @@ A key that changes meaning or goes away moves the format; a new key does not.
 | `kind` | What kind of problem, below. |
 | `title` | Its title, as the text prints it. |
 | `blocking` | Whether it blocks. With `--lines`, a problem the commit does not cause does not block. |
-| `rows` | Every row, as the text prints it. |
+| `rows` | Every row, as the text prints it, with each tab of a ledger line as a space. |
 | `items` | The rows as data, when a row has parts (a ledger line's `rule`, `identity` and counts, an unknown, a removal hit); else empty, or one item for the problem. |
 | `why` | Why it blocks. |
 | `ways` | The ways out: `safety` (`safe`, `care`, `person` or `note`) and `text`. |
@@ -76,7 +76,7 @@ A key that changes meaning or goes away moves the format; a new key does not.
 The kinds:
 
 - `config`: the config has an error.
-- `unknowns`: blocking unknowns of one rule, kind and cause; `items` are the unknowns.
+- `unknowns`: blocking unknowns of one rule, kind and cause; `items` are the unknowns, without `blocking` and `staged` (the problem's own `blocking` says it).
 - `removal-comeback`, `removal-record`, `removal-clean`: a removed coupling comes back, a record this change adds names a coupling the code still has, a clean package takes its first row.
 - `removal-records-missing`: removal records the ledger must keep.
 - `ledger-header`: the ledger's schema or policy line.
@@ -103,7 +103,7 @@ With `check --index --lines`:
 |---|---|
 | `format`, `command`, `exit_code`, `verdict`, `headline` | As for `check`; `command` is `compare`, and `headline` is compare's verdict line. |
 | `base` | `reference` (what findings and new pairs are against), `failure` (why the base scan failed, which blocks), `source` (where the base summary came from), `note` (the base predates hoglint) and `growth_skipped` (why the growth check was skipped). Empty when none. |
-| `sections` | Every section, by key, each with `title`, `fails` (its rows fail the change), `review` (a person reviews it), `rows` (as the text prints them) and `items` (the rows as data). A section with no row is there with empty lists. |
+| `sections` | Every section, by key, each with `title`, `fails` (its rows fail the change), `review` (a person reviews it), `rows` (as the full text view prints them; a ledger line keeps its tabs) and `items` (the rows as data). A section with no row is there with empty lists. |
 | `counts` | `findings_new`, `findings_resolved`, `ledger_lines_added`, `ledger_lines_removed`, `zero_net_swaps`, `rule_growth`, `new_group_edges` and `old_unknowns`. |
 | `check` | The head's `check` report, as `check --json` prints it. |
 
