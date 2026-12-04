@@ -145,6 +145,16 @@ text = "posthog.models.resource_transfer.registered_models names products.legacy
 
 [[finding]]
 rule = "public-surface"
+identity = ["products.legacy.backend.models.Widget", "posthog.api.file_system.deletion", "reference"]
+text = "posthog.api.file_system.deletion names products.legacy.backend.models.Widget, which is not exported to it"
+
+[[finding]]
+rule = "public-surface"
+identity = ["register_file_system_type", "posthog.api.file_system.deletion", "reference"]
+text = "posthog.api.file_system.deletion uses 'register_file_system_type', which hoglint cannot find"
+
+[[finding]]
+rule = "public-surface"
 identity = ["products.inventory.backend.logic.stock.log_restock", "products.legacy.backend.tests.test_widgets", "dotted-path"]
 text = "products.legacy.backend.tests.test_widgets names products.inventory.backend.logic.stock.log_restock, which is not exported to it"
 
@@ -1105,6 +1115,11 @@ text = "products.reports.backend.logic.relay_use imports products.reports.backen
 
 [[finding]]
 rule = "unjudged-imports"
+identity = ["posthog.api.file_system.deletion", "?"]
+text = "posthog.api.file_system.deletion uses 'register_file_system_type', which hoglint cannot find"
+
+[[finding]]
+rule = "unjudged-imports"
 identity = ["posthog.api.shelf_settings", "?"]
 text = "posthog.api.shelf_settings names 'settings.SHELF_RENDERERS' in a string, which hoglint cannot find"
 
@@ -1152,6 +1167,11 @@ text = "products.legacy.backend.webhook_consumers imports products.legacy.backen
 rule = "model-crossings"
 identity = ["products.catalog.backend.models.CatalogEntry", "products.reports.backend.logic.build", "instance-many(filter)"]
 text = "products.reports.backend.logic.build uses products.catalog.backend.models.CatalogEntry in the shape instance-many(filter), which the rule does not allow"
+
+[[finding]]
+rule = "model-crossings"
+identity = ["register_file_system_type", "posthog.api.file_system.deletion", "unresolved-reference"]
+text = "posthog.api.file_system.deletion uses 'register_file_system_type', which hoglint cannot find"
 
 [[finding]]
 rule = "get-model"
@@ -2299,6 +2319,12 @@ text = "cannot place 'products.inventory.backend.models.StockItem' for coverage"
 
 [[incomplete]]
 rule = "reached-watched"
+identity = ["posthog.api.file_system.deletion|register_file_system_type"]
+kind = "not-modelled"
+text = "cannot place 'register_file_system_type' for coverage"
+
+[[incomplete]]
+rule = "reached-watched"
 identity = ["posthog.api.shelf_settings|settings.SHELF_RENDERERS"]
 kind = "not-modelled"
 text = "cannot place 'settings.SHELF_RENDERERS' for coverage"
@@ -2308,6 +2334,12 @@ rule = "reached-watched"
 identity = ["posthog.request_log|products.gatekeeper.backend.facade.trail"]
 kind = "not-modelled"
 text = "cannot place 'products.gatekeeper.backend.facade.trail' for coverage"
+
+[[incomplete]]
+rule = "reached-watched"
+identity = ["posthog.api.file_system.deletion|register_file_system_type"]
+kind = "not-modelled"
+text = "cannot place 'register_file_system_type' for coverage"
 
 [[incomplete]]
 rule = "config:stale-name"

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+**A hook can name a model by its label.** A `[django] hooks` table takes `app_label` and
+`model_name`, the arguments that name a model by Django app label and model name, by keyword and
+position as `callables` does (`app_label = ["app_label", 1], model_name = ["model_name", 2]`). A
+call with two string literals there registers that model into the hook's module, as a model class
+argument does since 0.3.0, so the crossing rules judge it. A call whose label Hoglint cannot read
+is an unresolved edge, so the call is incomplete. Hooks without the keys are unchanged.
+
 ## 0.3.3
 
 **`compare` passes growth the change's own policy change allows, for review.** A change that adds

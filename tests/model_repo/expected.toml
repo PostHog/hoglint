@@ -1531,6 +1531,12 @@ identity = ["products.reports.backend.migrations.0002_extend|migration-parent|de
 # model-crossings
 
 [[row]]
+case = "IN07"
+rule = "model-crossings"
+verdict = "unknown"
+identity = ["register_file_system_type", "posthog.api.file_system.deletion", "unresolved-reference"]
+
+[[row]]
 case = "PS08"
 rule = "model-crossings"
 verdict = "finding"
@@ -1912,6 +1918,18 @@ identity = ["scripts.shapes"]
 # public-surface
 
 [[row]]
+case = "IN07"
+rule = "public-surface"
+verdict = "finding"
+identity = ["products.legacy.backend.models.Widget", "posthog.api.file_system.deletion", "reference"]
+
+[[row]]
+case = "IN07"
+rule = "public-surface"
+verdict = "unknown"
+identity = ["register_file_system_type", "posthog.api.file_system.deletion", "reference"]
+
+[[row]]
 case = "DO01"
 rule = "public-surface"
 verdict = "finding"
@@ -2140,6 +2158,13 @@ verdict = "incomplete"
 identity = ["scripts.shapes|import|products.inventory.backend.models.StockItem"]
 
 # reached-watched
+
+[[row]]
+case = "IN07"
+rule = "reached-watched"
+verdict = "incomplete"
+identity = ["posthog.api.file_system.deletion|register_file_system_type"]
+count = 2
 
 [[row]]
 case = "CE01"
@@ -2597,6 +2622,12 @@ verdict = "finding"
 identity = ["products.legacy.backend.management.commands.sync_widgets", "products.legacy.backend.tasks.cleanup"]
 
 # unjudged-imports
+
+[[row]]
+case = "IN07"
+rule = "unjudged-imports"
+verdict = "unknown"
+identity = ["posthog.api.file_system.deletion", "?"]
 
 [[row]]
 case = "HZ06"
