@@ -24,13 +24,15 @@ type WitnessRow<'py> = (
     Vec<String>,
 );
 
-/// Where a call kind's rows hold the callee (`CALLEE_FIELD` in hoglint/native/queries.py).
+/// Where each call kind's JSON rows hold the callee; Python reads it as `CALLEE_FIELDS`.
+pub(crate) const CALLEE_FIELDS: [(&str, usize); 2] = [("calls", 5), ("callees", 2)];
+
 fn callee_position(kind: &str) -> PyResult<usize> {
-    match kind {
-        "calls" => Ok(5),
-        "callees" => Ok(2),
-        other => Err(PyValueError::new_err(format!("{other} is not a call kind"))),
-    }
+    CALLEE_FIELDS
+        .iter()
+        .find(|(name, _)| *name == kind)
+        .map(|&(_, at)| at)
+        .ok_or_else(|| PyValueError::new_err(format!("{kind} is not a call kind")))
 }
 
 #[pymethods]

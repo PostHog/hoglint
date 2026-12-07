@@ -10,6 +10,7 @@
 - A stored body or record frame that fails its checksum, or does not decode, is a miss, and the file is extracted again.
 - A run summary is reused only on an exact key: the input set digest, engine id, policy hash and framework digest.
 - A working-tree run never writes the summary store; a staged run reads every input from the index.
+- A run where a producer, a provider or a reader failed is never stored, and such a stored summary is a miss (D163).
 - The pack memo reuses a pack item's output when every read the item made answers the same again.
 - The prune bounds the cache root at 1 GB for stale data and never removes what a run read since yesterday.
 - Only `facts/` may be copied to another machine; `extractors/` and `engines/` hold executables and are never copied.
@@ -73,6 +74,11 @@ A PR's `compare` then restores the merge base's summary, and runs the full base 
 
 **A missing baseline is computed inline; there is no background job** (architect, D39).
 The target is Ruff-like speed from the tool itself, not a job that hides a second run (owner, Nov 10).
+
+**A run with an extractor failure is never stored** (driver, D163).
+`SummaryStore.put` refuses a summary with any item of extractor cause, and `get` reads one, written by an older engine, as a miss, so `Baselines.prepare`, `head_scan` and every other reader skip it.
+A producer can fail for a reason outside the key (memory, a full disk, a bug in a wrapper), and the key cannot tell: a stored HEAD summary of such a run turned the next healthy check's inherited unknowns into introduced ones (exit 2).
+`RunMemo` already refused such summaries on read; the baselines did not.
 
 ## What may be copied to another machine
 

@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from hoglint.config.model import Config, CoverSpec, RuleSpec
+from hoglint.constants import context_bits
 from hoglint.index import GraphIndex
 from hoglint.labels import Labeler
 from hoglint.ledger.errors import EngineError
@@ -34,7 +35,6 @@ from hoglint.model import (
     Owners,
     Shown,
     Site,
-    context_bits,
 )
 
 if TYPE_CHECKING:

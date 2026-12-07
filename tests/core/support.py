@@ -56,7 +56,7 @@ class Linked:
             self.link = native.link_jsonl(str(facts), json.dumps(link_config(config, analyzed, external)), 1)
         self.graph = NativeGraph(self.link, {})
         self.build = NativeBuild(config, self.link, external, self.graph.core.maker)
-        self.graph.modules = self.build.index.repo_modules()
+        self.graph.modules = self.build.index.repo_modules
 
     def reader(self, memo: PackMemo | None = None) -> BuildReader:
         if memo is not None:

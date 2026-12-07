@@ -1,5 +1,7 @@
-//! Path globs, module names for paths, and the module index (hoglint/core/config.py `PathGlobs`,
-//! hoglint/core/modules.py).
+//! Path globs for the test and migration contexts (discovery's `excludes` match in Python,
+//! hoglint/core/config.py `PathGlobs`), module names for paths, and the module index.
+//! Names and the index have no Python copy: Python reads them through the binding
+//! (`Link.module_index`, `module_exists`, `module_is_package`, `module_names`).
 
 use super::facts::FactSet;
 use super::intern::{Interner, Sid};
@@ -170,7 +172,8 @@ impl ModuleNamer {
 /// `.py` over `.pyi`; a directory with modules but no `__init__` is a namespace package.
 pub struct ModuleIndex {
     pub path_of: FxHashMap<Sid, u32>,
-    /// Modules with a file, in the order the Python index inserts them.
+    /// Modules with a file, in the order they were indexed: repo before site-packages, `.py`
+    /// before `.pyi`, then by path. Python's `TracedModuleIndex.path_of` keeps this order.
     pub modules: Vec<Sid>,
     pub module_of_file: Vec<Option<(Sid, bool)>>,
     pub package: FxHashMap<Sid, bool>,

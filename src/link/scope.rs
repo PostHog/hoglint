@@ -11,7 +11,7 @@ use super::resolve::{
 use super::trace::{Kind, Memo};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-/// Edge contexts as bits; names in `CONTEXT_NAMES` order.
+/// Edge contexts as bits; names in `CONTEXT_NAMES` order, which Python reads through the binding.
 pub mod ctx {
     pub const PROD: u8 = 1;
     pub const TEST: u8 = 2;

@@ -13,14 +13,15 @@ from typing import Any
 
 import orjson
 
+from hoglint.constants import context_sets
 from hoglint.core.config import CoreConfig
 from hoglint.core.memo import NULL_TRACER, FileKeysMap, Traced, TracedMap, TracedQuery, Tracer
-from hoglint.core.modules import FirstParty, ModuleIndex, ModuleNamer
+from hoglint.core.modules import FirstParty
 from hoglint.core.records import RecordBodies
 from hoglint.core.sites import MODULE_SCOPE, FileScope, Lookup
 from hoglint.core.symbols import Hit, ModuleTable, Tables, module_assigns
 from hoglint.model import Context, EntityId, Site
-from hoglint.native.graph import CONTEXT_SETS, EdgeMaker
+from hoglint.native.graph import EdgeMaker
 
 Hits = tuple[str, list[tuple[str, str]]]
 
@@ -151,27 +152,25 @@ def table_form(table: ModuleTable | None) -> object:
     return (table.path, table.is_package, table.names, table.star_imports, table.lazy)
 
 
-class TracedModuleIndex(ModuleIndex):
-    """The module index, each answer a read: of the listing, by module or path."""
+class TracedModuleIndex:
+    """The link's module index (src/link/paths.rs), each answer a read: of the listing, by module
+    or path. Repo files win over site-packages and `.py` over `.pyi`; a directory with modules
+    but no `__init__` is a namespace package: it exists and has no path."""
 
-    def __init__(self, paths: list[str], namer: ModuleNamer, first_party: tuple[str, ...]) -> None:
-        super().__init__(paths, namer, first_party)
+    def __init__(self, link: Any) -> None:
+        modules, named, stubs, heads = link.module_index()
         tracer = NULL_TRACER
-        path_of = TracedMap(tracer, "module-path", self.path_of)
-        module_of = TracedMap(tracer, "path-module", self.module_of)
-        self.path_of, self.module_of = path_of, module_of
-        self.exists_read = TracedQuery(tracer, "module-exists", self.has_module, plain=True)
-        self.package_read = TracedQuery(tracer, "module-package", self.has_package, plain=True)
-        self.external_read = TracedQuery(tracer, "module-external", super().is_external, plain=True)
-        self.reads: list[Traced] = [path_of, module_of, self.exists_read, self.package_read, self.external_read]
-
-    def has_module(self, module: str) -> bool:
-        return dict.__contains__(self.path_of, module) or module in self.dirs
-
-    def has_package(self, module: str) -> bool:
-        return self.package.get(module, module in self.dirs)
+        self.path_of: TracedMap[str, str] = TracedMap(tracer, "module-path", {m: path for m, path, _, _ in modules})
+        self.module_of: TracedMap[str, str] = TracedMap(tracer, "path-module", dict(named))
+        self.stub_of: dict[str, str] = dict(stubs)
+        self.repo_heads = frozenset(heads)
+        self.repo_modules = {module: path for module, path, _, site in modules if not site}
+        self.exists_read = TracedQuery(tracer, "module-exists", link.module_exists, plain=True)
+        self.package_read = TracedQuery(tracer, "module-package", link.module_is_package, plain=True)
+        self.reads: list[Traced] = [self.path_of, self.module_of, self.exists_read, self.package_read]
 
     def exists(self, module: str) -> bool:
+        """A module or a namespace package of this name."""
         return self.exists_read(module)
 
     def is_file_module(self, module: str) -> bool:
@@ -180,15 +179,12 @@ class TracedModuleIndex(ModuleIndex):
     def is_package(self, module: str) -> bool:
         return self.package_read(module)
 
-    def is_external(self, module: str) -> bool:
-        return self.external_read(module)
-
 
 class NativeTables(Tables):
     """Module tables from the link: the link built them for resolution already. `values` comes
     from the record, because the link keeps no assigned values."""
 
-    def __init__(self, link: Any, store: NativeStore, index: ModuleIndex) -> None:
+    def __init__(self, link: Any, store: NativeStore, index: TracedModuleIndex) -> None:
         super().__init__(store, index)
         self.link = link
         self.table_read = TracedQuery(NULL_TRACER, "table", super().get, table_form, plain=True)
@@ -226,7 +222,7 @@ class NativeFileScope(FileScope):
         self.module = module
         self.is_package = is_package
         self.record = record  # type: ignore[assignment]
-        self.base_contexts = CONTEXT_SETS[bits]
+        self.base_contexts = context_sets()[bits]
         self.context_sets: dict[tuple[int, bool], frozenset[Context]] = {}
 
     def touch(self) -> None:
@@ -432,8 +428,7 @@ class NativeBuild:
         paths: list[str] = link.paths()
         self.paths = paths
         self.store = NativeStore(link, paths)
-        self.namer = ModuleNamer(config.source_roots, self.external)
-        self.index = TracedModuleIndex(paths, self.namer, config.first_party)
+        self.index = TracedModuleIndex(link)
         self.first_party = FirstParty(config.first_party or self.index.repo_heads)
         self.tables = NativeTables(link, self.store, self.index)
         entities = Entities(maker)

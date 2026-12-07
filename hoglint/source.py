@@ -92,7 +92,7 @@ def run_packs(
                 pack.produce(own, reader, sink, directory)
             except Exception as error:  # noqa: BLE001 - a failed pack makes its rules incomplete, never clean
                 reason = f"{type(error).__name__}: {error}"
-                sink.fail(pack.name, ProducerFailure(reason, frozenset(pack.edge_kinds)))
+                sink.fail(pack.name, ProducerFailure(reason, frozenset(pack.edge_kinds | pack.refined_kinds)))
 
 
 class GraphSource:

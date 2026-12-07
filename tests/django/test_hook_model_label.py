@@ -11,9 +11,12 @@ import pytest
 from core.support import func_def, import_row
 from django_facts import FactRepo
 from hoglint.config import ConfigError, load_config
-from hoglint.core.symbols import FUNC
+from hoglint.constants import statement_flags
 from hoglint.model import Edge, Resolution
 from hoglint.packs.django.config import DjangoPackConfig, ModelLabelArgs, hook_problems
+
+# The extractor's statement flags, from the built engine: a missing one fails collection here.
+FUNC = statement_flags()["FUNC"]
 
 REGISTER_TYPE = "billing.registry.register_type"
 REGISTER_MODEL = "billing.registry.register_model"

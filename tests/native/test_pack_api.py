@@ -29,6 +29,7 @@ class Refiner:
     name = SECTION
     allowed_keys = frozenset({"steps"})
     edge_kinds = frozenset({"reference"})
+    refined_kinds: frozenset[str] = frozenset()
 
     def produce(self, section: Mapping[str, Any], reader: PackReader, sink: PackSink, root: Path) -> None:
         steps = [self.step(reader, entry) for entry in section.get("steps", [])]
