@@ -105,6 +105,8 @@ It is slower than the next checks, and it says so in one line:
 ## Where the full check runs
 
 CI runs `hoglint compare --base <merge base>` as a required check.
+PostHog also runs `hoglint compare --base <merge base> --head <pushed commit>` before a push.
+With `--head`, hoglint judges the code and the policy of that commit, not your working tree: files that you did not commit do not change the result.
 It does what the hook does, and also:
 
 - It blocks new debt that the code adds against the merge base.

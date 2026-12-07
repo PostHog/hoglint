@@ -285,15 +285,26 @@ class Snapshots:
             return ExceptionsFile()
         return ExceptionsFile.from_text(text, config, posixpath.basename(path))
 
-    def merge_base(self, ref: str) -> str:
+    def merge_base(self, ref: str, head: str = "HEAD") -> str:
         """Asked once per run."""
-        return self.calls.get(("merge-base", ref), lambda: self.read_merge_base(ref))
+        return self.calls.get(("merge-base", ref, head), lambda: self.read_merge_base(ref, head))
 
-    def read_merge_base(self, ref: str) -> str:
+    def read_merge_base(self, ref: str, head: str) -> str:
         try:
-            return git(self.repo, "merge-base", ref, "HEAD").strip()
+            return git(self.repo, "merge-base", ref, head).strip()
         except subprocess.CalledProcessError:
             return git(self.repo, "rev-parse", ref).strip()
+
+    def commit_of(self, rev: str) -> str:
+        """The commit `rev` names; EngineError when it names none."""
+        try:
+            return git(self.repo, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}").strip()
+        except subprocess.CalledProcessError as error:
+            raise EngineError(f"--head {rev}: not a commit in this repository") from error
+
+    def paths_between(self, ref: str, commit: str) -> list[str]:
+        """Paths `commit` changes against `ref`."""
+        return records(git(self.repo, "diff", "-z", "--name-only", ref, commit))
 
     def changed_paths(self, ref: str | None, tree: str = "") -> list[str]:
         """Paths `tree` changes against HEAD, else the working tree against `ref` or HEAD."""
@@ -1804,16 +1815,24 @@ class Commands:
 
     # ── compare ──
 
-    def compare(self, ref: str, view: View = HOOK_VIEW, current_engine: bool = False) -> int:
+    def compare(self, ref: str, view: View = HOOK_VIEW, current_engine: bool = False, head_rev: str = "") -> int:
         """`current_engine`: the base runs under this engine, not the one it pins
-        (`--base-engine current`)."""
+        (`--base-engine current`). `head_rev`: the head is that commit's tree, code and policy, as
+        `check --index` reads the index's tree; else the working tree, or HEAD's tree when the
+        working tree holds HEAD's inputs."""
         self.base_engines.current = current_engine
-        base_sha = self.snapshots.merge_base(ref)
+        head_commit = self.snapshots.commit_of(head_rev) if head_rev else ""
+        base_sha = self.snapshots.merge_base(ref, head_commit or "HEAD")
         base_tree = self.snapshots.tree_of(base_sha)
         base_root = self.snapshots.commit(base_sha)
-        head_tree = self.worktree_tree(load_config(self.repo, self.repo / CONFIG_FILE))
-        head = self.runner.run(self.repo, tree=head_tree)
-        renames = self.module_renames(base_sha, head.config)
+        if head_commit:
+            head_tree = self.snapshots.tree_of(head_commit)
+            policy_root, _ = self.snapshots.policy_of(head_tree)
+        else:
+            policy_root = self.repo
+            head_tree = self.worktree_tree(load_config(self.repo, self.repo / CONFIG_FILE))
+        head = self.runner.run(policy_root, self.repo, tree=head_tree)
+        renames = self.module_renames(base_sha, head.config, head_commit)
         head_key = self.engine.envelope(head, head_tree)
         scans = Scans(head=summary_of(head, head_key, renames.modules()))
         self.summaries.put(scans.head.envelope, scans.head)
@@ -1841,10 +1860,13 @@ class Commands:
         if not same_engine or not same_policy:
             # Head engine and policy on base code: the reference when no base scan exists, the
             # evidence that labels each policy change, and what tells exposed unknowns apart.
-            base_graph, base_head = self.runner.evaluate(head.config, base_root, self.repo)
+            base_graph, base_head = self.runner.evaluate(head.config, base_root, policy_root)
             envelope = Envelope("", self.engine.id, scans.head.envelope.policy, scans.head.envelope.framework)
-            scans.base_head = ScanSummary.from_run(base_head, base_graph, envelope, roots=(self.repo, base_root))
-        touched_paths = set(self.snapshots.changed_paths(base_sha))
+            scans.base_head = ScanSummary.from_run(base_head, base_graph, envelope, roots=(policy_root, base_root))
+        if head_commit:
+            touched_paths = set(self.snapshots.paths_between(base_sha, head_commit))
+        else:
+            touched_paths = set(self.snapshots.changed_paths(base_sha))
         touched = {module for module, path in head.graph.modules.items() if path in touched_paths}
         base_files = PolicyFiles(base_config).digests(base_root) if base_config is not None else {}
         # The base's own ledger file: a change that moves the ledger must not leave its records behind.
@@ -1855,13 +1877,15 @@ class Commands:
             base_ledger,
             head.ledger,
             RawPolicy(base_config.expanded if base_config is not None else {}, base_exceptions.raw, base_files),
-            RawPolicy(head.config.expanded, head.exceptions.raw, PolicyFiles(head.config).digests(self.repo)),
+            RawPolicy(head.config.expanded, head.exceptions.raw, PolicyFiles(head.config).digests(policy_root)),
             touched,
             renames,
             frozenset(touched_paths),
         ).report()
-        report.unwatched = self.unwatched(head, head_tree, base_root, base_tree, base_head)
-        owners = ReadTimeOwners(head.config, scans.head.modules, head.files_root or head.root)
+        report.unwatched = self.unwatched(head, head_tree, base_root, base_tree, base_head, policy_root)
+        owners = ReadTimeOwners(
+            PolicyFiles(head.config).anchored(policy_root, self.repo), scans.head.modules, head.files_root or head.root
+        )
         reference = scans.base_head if scans.base_head is not None else scans.base
         if scans.head.removals is not None and scans.head.removals.rules and reference is not None:
             # Base code and head code under the head's engine and policy: base_head, or the base
@@ -1880,7 +1904,8 @@ class Commands:
         today = self.runner.today or datetime.date.today()
         policy = Policy.of(head.config, CONFIG_FILE)
         attributed = Attributed(report.labels, "the base")
-        head_view = dataclasses.replace(view, rerun=f"hoglint compare --base {ref}")
+        rerun = f"hoglint compare --base {ref}" + (f" --head {head_rev}" if head_rev else "")
+        head_view = dataclasses.replace(view, rerun=rerun)
         code = report.exit_code(head.result.failed(), bool(head.result.blocking_incomplete()))
         if report.base_note:
             sys.stderr.write(f"{report.base_note}\n")
@@ -1893,7 +1918,13 @@ class Commands:
         return code
 
     def unwatched(
-        self, head: Run, head_tree: str, base_root: Path, base_tree: str, base_head: RunResult | None
+        self,
+        head: Run,
+        head_tree: str,
+        base_root: Path,
+        base_tree: str,
+        base_head: RunResult | None,
+        policy_root: Path,
     ) -> list[tuple[str, str, str]]:
         """The files that stop being watched from the base to the head, both read under the head's
         policy, so the rows come from code changes: what `hoglint watched` derives at each side.
@@ -1902,7 +1933,7 @@ class Commands:
         if level is None:
             return []
         if base_head is None:
-            _, base_head = self.runner.evaluate(head.config, base_root, self.repo)
+            _, base_head = self.runner.evaluate(head.config, base_root, policy_root)
         head_tracked = GraphSource.listing_of(self.repo, head_tree).paths
         base_tracked = GraphSource.listing_of(self.repo, base_tree).paths
         before = WatchedSets(head.config, base_head, level, base_tracked).build()
@@ -2206,10 +2237,17 @@ def parser() -> argparse.ArgumentParser:
         help="pinned (the default): scan the base with the engine the base commit pins. current: scan it with this "
         f"engine, so both sides run one engine; for a replay over old commits. {BASE_ENGINE_ENV} sets the default",
     )
+    compare.add_argument(
+        "--head",
+        default="",
+        metavar="REV",
+        help="judge this commit's tree, its code and its policy, not the working tree; for a pre-push step, "
+        "where unstaged and untracked files must not change the verdict",
+    )
     add_view_arguments(compare)
     compare.set_defaults(
         handler=lambda commands, args: commands.compare(
-            args.base, view_of(args, "hoglint compare"), args.base_engine == BASE_ENGINE_CURRENT
+            args.base, view_of(args, "hoglint compare"), args.base_engine == BASE_ENGINE_CURRENT, args.head
         )
     )
     dependents = sub.add_parser(

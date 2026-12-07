@@ -9,6 +9,7 @@
 - A new finding blocks only when its place is on a staged added or edited line, or in a new file.
 - Also blocking: a stale ledger line the commit causes, ledger growth, and a staged ledger that drops a line for debt the staged code still has.
 - Removal records and clean packages are not judged in the line scope: `compare` judges them, and PostHog runs it before a push and in CI (D173).
+- `compare --head <rev>` judges that commit's tree, code and policy, as `--index` judges the index's tree; files not in the commit do not change the verdict (D175).
 - A staged exception that allows a finding does not block; the hook prints a notice, and the exception's owners review it in CI.
 - Everything else is counted in one line for CI, and accepted debt on a changed line is listed but never blocks.
 - Exit 0 and 3 let the commit through, 1 and 2 stop it; an unstaged config error or an extractor fault exits 3.
@@ -88,6 +89,12 @@ The owner picked shape 3b of the hook-shape review: no dedicated hook command an
 - Mine (D174): the comebacks and clean-package hits leave with the owed records, over keeping them in the line scope, because both read HEAD's removal rows too, so keeping them keeps HEAD's run after a pull. `public-surface`, PostHog's one rule with `removals`, has no ledger, so its rows never blocked a commit on their own.
 - Why: the removal check was the only reader of HEAD on a store miss that the commit's own lines do not decide (D167). After a pull it doubled the hook on PostHog: 43.9 s CPU with it and 24.0 s with a scratch switch that skipped it, with the same text and exit in every pair (timing job, Dec 7). A record is owed by the change as a whole, so the push, which judges the change, is its natural place.
 - What it costs: a commit that removes a coupling of `public-surface` and leaves the ledger alone now passes the hook; the pre-push step and CI block it with the fix (`hoglint check --write-ledger --base <ref>`).
+
+**`compare --head <rev>`: the pre-push step judges the pushed commit** (the driver's brief, Dec 7; D175).
+- The pre-push step runs `compare --base <merge base> --head <pushed commit>` (D173). Without `--head`, `compare` judged the working tree: an unstaged import blocked a clean commit in the timing job (case d), and an unstaged fix could pass a commit that still has the violation.
+- Decided: with `--head`, the head is the commit's tree. Its code is read by blob id and its policy (config, `extends` chain, ledger, exceptions, data files) is written alone into a scratch directory, as `check --index` does for the index. The merge base is taken against that commit, and the touched paths and renames are the commit's against the base. Without `--head`, `compare` is unchanged: CI checks out the head.
+- Mine: the policy comes from the commit too, over the working tree's, because a pushed ledger or exception is what CI will judge; a policy read from the working tree would make the verdict depend on uncommitted files again.
+- The rerun hints name `--head`. `check --write-ledger`, the fix for owed removal records, still writes the working tree's ledger: run it with the pushed commit checked out.
 
 **Known limits of the line scope** (named, not fixed):
 - `git commit --amend`: the hook compares with HEAD, which is the commit being replaced. A finding a `--no-verify` commit added survives an amend with only the count of what CI judges. CI catches it.

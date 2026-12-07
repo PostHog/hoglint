@@ -415,6 +415,38 @@ def test_cli_check_write_ledger_and_compare_on_a_real_repo(tmp_path: Path) -> No
 
 
 @needs_extractor
+def test_compare_head_judges_the_commit_not_the_working_tree(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    write_files(repo, FILES)
+    git_in(repo, "init", "-q")
+    assert hoglint(repo, "check", "--write-ledger", "--record-growth").returncode == 0
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "base")
+    git_in(repo, "branch", "base")
+    git_in(repo, "checkout", "-qb", "work")
+    (repo / "products/billing/logic.py").write_text("def charge():\n    return 2\n")
+    git_in(repo, "commit", "-qam", "clean")
+    # The timing job's case d: an unstaged import and an untracked file blocked a clean commit.
+    (repo / "core/api.py").write_text("from products.billing.logic import charge\n")
+    (repo / "core/extra.py").write_text("from products.billing.logic import charge\n")
+    assert hoglint(repo, "compare", "--base", "base").returncode == 1
+    pushed = hoglint(repo, "compare", "--base", "base", "--head", "work")
+    assert pushed.returncode == 0, pushed.stdout + pushed.stderr
+    assert "hoglint compare: the change passes." in pushed.stdout
+    # A committed violation blocks, though the working tree no longer has it.
+    git_in(repo, "add", "core/api.py")
+    git_in(repo, "commit", "-qm", "violation")
+    (repo / "core/api.py").write_text("from products.billing.facade import charge\n")
+    blocked = hoglint(repo, "compare", "--base", "base", "--head", "work")
+    assert blocked.returncode == 1, blocked.stdout + blocked.stderr
+    assert "code growth (fails)" in blocked.stdout
+    assert "hoglint compare --base base --head work" in blocked.stdout
+    missing = hoglint(repo, "compare", "--base", "base", "--head", "nowhere")
+    assert missing.returncode == 3, missing.stdout + missing.stderr
+    assert "--head nowhere: not a commit" in missing.stderr
+
+
+@needs_extractor
 def test_the_ledger_shrinks_freely_and_grows_only_with_a_person(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     # Growth per product (D67), so a use that leaves alerts does not pay for a new one in core.

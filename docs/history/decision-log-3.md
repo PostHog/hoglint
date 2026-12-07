@@ -886,3 +886,9 @@ From the timing job of Dec 7 on a pre-commit and pre-push split for PostHog. The
 **D174 (the build agent, Dec 7). The line scope drops the removal hits with the owed records.**
 - Mine: comebacks and clean-package hits on a staged line leave the line scope too, over keeping them, because they read HEAD's removal rows as the owed records do; keeping them keeps HEAD's run after a pull. `compare` judges all three.
 - What it costs: a comeback of a `public-surface` coupling on a staged line now passes the hook and blocks at the push. `public-surface` has no ledger, so its rows never blocked a commit on their own.
+
+**D175 (the build agent, Dec 7). `compare --head <rev>` judges the commit's tree, code and policy.**
+- What prompted it: the pre-push step of D173 must judge the pushed commit. `compare` judged the working tree, so an unstaged import blocked a clean commit (timing job, case d).
+- Decided (driver): `--head <rev>` judges that commit's tree, the way `--index` judges the index's tree; without it `compare` is unchanged.
+- Mine: the policy is the commit's too (written alone into a scratch directory, as for `--index`), over the working tree's, so no uncommitted file changes the verdict. The merge base is taken against the commit, and the touched paths and renames are the commit's against the base, over HEAD's and the working tree's.
+- Tested: the case d shape passes with `--head` and fails without it; a committed violation blocks with `--head` while the working tree hides it.
