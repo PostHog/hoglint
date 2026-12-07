@@ -154,7 +154,7 @@ use index::EdgeIndex;
 use intern::{Interner, Sid};
 use paths::{ModuleIndex, ModuleNamer, PathGlobs};
 use produce::{
-    EdgeStore, INHERIT, KIND_NAMES, LimitSite, NO_FILE, PackRow, Producers, Producing,
+    EdgeStore, FileTouches, INHERIT, KIND_NAMES, LimitSite, NO_FILE, PackRow, Producers, Producing,
     RegistryCall, Sequences, Symbols,
 };
 use resolve::Core;
@@ -455,8 +455,10 @@ impl Link {
             .map(|(i, s)| (s.file, i as u32))
             .collect();
         let started = timings.mark("index_scopes", started);
+        let facts = core.facts.clone();
         let mut producers = Producers {
             core: &mut core,
+            facts: &facts,
             scopes: &mut scopes,
             settings: &settings,
             first_party: &first_party,
@@ -470,6 +472,7 @@ impl Link {
             hand_outs: FxHashMap::default(),
             dataclass_bases: FxHashMap::default(),
             sequences: FxHashMap::default(),
+            file_touches: FileTouches::default(),
             read_classes: FxHashSet::default(),
             declared: FxHashMap::default(),
             registrable: FxHashMap::default(),
