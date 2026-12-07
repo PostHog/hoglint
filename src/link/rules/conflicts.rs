@@ -1,7 +1,7 @@
-//! Labels set two ways (`Labeler.conflicts`, D44): the evaluator finds them, Python words them
-//! with their sources and raises the config error.
+//! Labels set two ways (D44): the evaluator finds them and gives their parts and sources
+//! (`sources.rs`); Python words them and raises the config error.
 //!
-//! Some are found before any rule runs, as `Labeler.find_conflicts` finds them. The rest are met
+//! Some are found before any rule runs. The rest are met
 //! only where a rule reads them: a symbol label outside the graph's symbols, and a module's
 //! provider labels.
 
@@ -16,16 +16,16 @@ use rustc_hash::{FxHashMap, FxHashSet};
 /// A label set two ways, by the entity Python words it for.
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub enum Conflict {
-    /// A graph module's field that two sources set apart (`Labeler.label_module`).
+    /// A graph module's field that two sources set apart.
     Module(u32, usize),
-    /// Leaf zones that all claim a graph module's path (`Labeler.zone_candidate`).
+    /// Leaf zones that all claim a graph module's path.
     Zones(u32),
-    /// A name two kinds hold (`Labeler.find_kind_conflicts`).
+    /// A name two kinds hold.
     Kind(String),
-    /// A symbol's field that symbol assignments set apart (`Labeler.label_symbol`).
+    /// A symbol's field that symbol assignments set apart.
     Symbol(String, usize),
     /// A graph module whose provider labels disagree with another source
-    /// (`Labeler.label_provided`).
+    ///.
     Provided(u32),
 }
 
@@ -41,7 +41,7 @@ pub fn conflict_key(value: &SetValue) -> (u8, &str) {
 }
 
 impl Rules {
-    /// Every conflict `Labeler.find_conflicts` finds on this graph, whatever the rules read:
+    /// Every conflict found before any rule runs, whatever the rules read:
     /// module labels, kinds, and symbol assignments where two rivals reach a symbol's path.
     pub fn conflicts(&self, link: &Link) -> Vec<Conflict> {
         let mut out: Vec<Conflict> = self
@@ -86,8 +86,8 @@ impl Rules {
         met.insert(conflict);
     }
 
-    /// A read of a module field's value on graph module `at`: the provider labels it reads, as
-    /// `Labeler.field_value` reads them, may be set two ways.
+    /// A read of a module field's value on graph module `at`: the provider labels it reads may be
+    /// set two ways.
     pub fn read_module_field(&self, field: usize, at: u32) {
         if !self.tainted.is_empty() && self.tainted.contains(&(field, at)) {
             self.meet(Conflict::Provided(at));
@@ -95,7 +95,7 @@ impl Rules {
     }
 
     /// The non-set fields two symbol assignments set to different values
-    /// (`Labeler.rival_symbol_assigns`).
+    ///.
     pub fn contested_fields(&self) -> Vec<usize> {
         let assigns = &self.labels.assigns;
         let mut keys: FxHashMap<usize, Vec<(u8, &str)>> = FxHashMap::default();
@@ -121,7 +121,7 @@ impl Rules {
         out
     }
 
-    /// `Labeler.find_symbol_assignment_conflicts`: only symbols whose path two rival assignments
+    /// Symbol assignments set two ways: only symbols whose path two rival assignments
     /// reach are labelled.
     fn symbol_conflicts(&self, link: &Link) -> Vec<Conflict> {
         let contested = self.contested_fields();
@@ -186,7 +186,7 @@ impl Rules {
 }
 
 /// Whether candidates of one field disagree once the overriding ones win
-/// (`Labeler.resolve_candidates`).
+///.
 pub fn set_apart(candidates: &[(&SetValue, bool)]) -> bool {
     let overriding: Vec<&SetValue> = candidates
         .iter()

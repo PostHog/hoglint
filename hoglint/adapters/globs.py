@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from hoglint.globs import glob_match
+from hoglint.globs import glob_matches
 from hoglint.plugins import REGISTRY
 
 
@@ -30,7 +30,7 @@ class GlobsAdapter:
         return globs(options, "paths"), globs(options, "narrowed")
 
     def covered(self, handle: tuple[tuple[str, ...], tuple[str, ...]], path: str) -> tuple[bool, str]:
-        return any(glob_match(glob, path) is not None for glob in handle[0]), "inputs.paths"
+        return any(glob_matches(glob, path) for glob in handle[0]), "inputs.paths"
 
     def narrowed(self, handle: tuple[tuple[str, ...], tuple[str, ...]], directory: str) -> str | None:
         inside = any(directory == top or directory.startswith(f"{top}/") for top in handle[1])

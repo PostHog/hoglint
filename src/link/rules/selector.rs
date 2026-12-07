@@ -38,9 +38,9 @@ pub enum EndField {
     /// The registry whose declared loader is the endpoint's symbol: the function or method the
     /// edge sits in. None anywhere else, the registry's own files too.
     RegistryLoader,
-    /// The zones of what the endpoint's module hands out (`Labeler.handout_zones`).
+    /// The zones of what the endpoint's module hands out.
     HandoutZones,
-    /// Whether an export's `within` holds the endpoint's module (`Labeler.door`).
+    /// Whether an export's `within` holds the endpoint's module.
     Door,
     /// Whether discovery excludes the endpoint's module: a repo file the link reads names from
     /// and never analyzes, so no edge starts there.
@@ -56,7 +56,7 @@ pub enum EndField {
     Undeclared(Option<Sid>),
 }
 
-/// What an entity selector (a field's domain) reads by its last name (`Labeler.resolver`).
+/// What an entity selector (a field's domain) reads by its last name.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum EntityField {
     Module,

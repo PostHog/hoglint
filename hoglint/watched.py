@@ -24,19 +24,17 @@ less than a complete answer.
 
 from __future__ import annotations
 
-import re
 import json
 import bisect
 import posixpath
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from hoglint.closure import ImportClosure, SnapshotPaths
 from hoglint.config.model import Config, CoverSpec, LevelSpec
 from hoglint.core.discovery import Discovery
 from hoglint.globs import Braces, compile_glob
-from hoglint.labels import Labeler
 from hoglint.ledger.envelope import ConfigInputs
 from hoglint.ledger.listing import Listing
 from hoglint.rules.base import RuleRun
@@ -44,6 +42,9 @@ from hoglint.rules.engine import UNREADABLE, RunResult
 from hoglint.rules.entities import CoveragePrimitive
 from hoglint.rules.levels import NOT_JUDGED, LevelEvaluator, LevelResult
 from hoglint.selectors import Truth
+
+if TYPE_CHECKING:
+    from hoglint.native.labels import NativeLabeler
 
 FORMAT = 2
 # Reasons beyond this many are cut to a count.
@@ -93,7 +94,7 @@ class WatchedSets:
         self.result = result
         self.level = level
         self.tracked = sorted(tracked)
-        self.labeler: Labeler = result.labeler
+        self.labeler: NativeLabeler = result.labeler
         self.modules = self.labeler.graph.modules
         self.path_to_module = {path: module for module, path in self.modules.items()}
         self.module_paths = sorted(self.path_to_module)
@@ -150,7 +151,7 @@ class WatchedSets:
             return [init]
         inside = self.inside(location)
         direct = [path for path in inside if "/" not in path[len(location) :]]
-        kept = [path for path in direct if self.keeps(cover, self.path_to_module[path])]
+        kept = [path for path, keeps in zip(direct, self.keeps(cover, direct), strict=True) if keeps]
         return kept or inside or [init]
 
     def inside(self, directory: str) -> list[str]:
@@ -159,11 +160,12 @@ class WatchedSets:
         end = bisect.bisect_left(self.module_paths, directory + "\U0010ffff")
         return self.module_paths[start:end]
 
-    def keeps(self, cover: CoverSpec, module: str) -> bool:
+    def keeps(self, cover: CoverSpec, paths: list[str]) -> list[bool]:
+        """Whether the cover keeps (or cannot tell it keeps) the module of each path."""
         if cover.selector is None:
-            return True
-        resolve = self.labeler.entity_resolver(module, None)
-        return cover.selector.evaluate(resolve) is not Truth.FALSE
+            return [True] * len(paths)
+        entities = [(self.path_to_module[path], None, None) for path in paths]
+        return [truth is not Truth.FALSE for truth in self.labeler.entity_truths(cover.selector, entities)]
 
     def add_required(self) -> None:
         for rule_id, run in self.coverage_runs():
@@ -180,12 +182,12 @@ class WatchedSets:
                     self.add(file, module, why)
 
     def zone_roots(self) -> dict[str, str]:
-        """root directory -> group, for each directory the zones' `within` patterns match that
-        holds a module: the group of its first module."""
-        patterns = [compile_glob(pattern, Braces.CAPTURE) for pattern in self.config.zones.within]
+        """root directory -> group, for each directory the zones' `within` patterns name that
+        holds a module (the evaluator's `layout_roots`): the group of its first module."""
+        named = {root for within in self.config.zones.within for root in self.labeler.layout_roots(within)}
         roots: dict[str, str] = {}
         for path in sorted(self.path_to_module):
-            root = self.root_of(path, patterns, roots)
+            root = self.root_of(path, named)
             if root is None or root in roots:
                 continue
             group = self.evaluator.group_of(self.path_to_module[path])
@@ -194,11 +196,11 @@ class WatchedSets:
         return roots
 
     @staticmethod
-    def root_of(path: str, patterns: list[re.Pattern[str]], known: dict[str, str]) -> str | None:
-        """The nearest directory above `path` that is a known root or that a pattern matches."""
+    def root_of(path: str, named: set[str]) -> str | None:
+        """The nearest directory above `path` that is a zone root."""
         directory = posixpath.dirname(path)
         while directory:
-            if directory in known or any(pattern.match(directory) for pattern in patterns):
+            if directory in named:
                 return directory
             directory = posixpath.dirname(directory)
         return None

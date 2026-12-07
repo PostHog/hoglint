@@ -10,11 +10,11 @@ import datetime
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from hoglint.config.loader import ConfigError
 from hoglint.config.model import Config, RuleSpec
 from hoglint.index import GraphIndex, index_of
-from hoglint.labels import CandidateCache, Labeler
 from hoglint.ledger.equality import EqualityResult, check_equality
 from hoglint.ledger.errors import EngineError
 from hoglint.ledger.file import LedgerFile, LineKey, level_line
@@ -36,6 +36,9 @@ from hoglint.rules.exceptions import ExceptionReport, ExceptionsFile, apply_exce
 from hoglint.rules.exports import ExportPrimitive
 from hoglint.rules.graphs import CyclePrimitive, ReachPrimitive
 from hoglint.rules.levels import LevelEvaluator, LevelResult
+
+if TYPE_CHECKING:
+    from hoglint.native.labels import NativeLabeler
 
 # Every source the run could not read is an incomplete item of this rule, keyed on its path: the
 # result holds none of the file's facts. The `unparsed` edge with a read error stands for the file.
@@ -75,7 +78,7 @@ class StaleNames:
     """The names the config writes out in full, checked against the tree: the config loads before
     the tree is read, so only a run can tell that one names nothing."""
 
-    def __init__(self, config: Config, labeler: Labeler) -> None:
+    def __init__(self, config: Config, labeler: NativeLabeler) -> None:
         self.config = config
         self.paths = labeler.path_to_module
         self.graph = labeler.graph
@@ -151,7 +154,7 @@ class RegistryCalls:
     or that the link cannot read (`registry_calls` of the native link). The link records them while
     it still has the fact rows; one item per call site, loader and name."""
 
-    def __init__(self, labeler: Labeler) -> None:
+    def __init__(self, labeler: NativeLabeler) -> None:
         self.graph = labeler.graph
 
     def items(self) -> list[IncompleteItem]:
@@ -215,7 +218,7 @@ def primitive_of(spec: RuleSpec) -> type[RuleType]:
 @dataclass(frozen=False, slots=True)
 class RunResult:
     config: Config
-    labeler: Labeler
+    labeler: NativeLabeler
     runs: dict[str, RuleRun] = field(default_factory=dict)
     levels: dict[str, LevelResult] = field(default_factory=dict)
     exceptions: ExceptionReport = field(default_factory=ExceptionReport)
@@ -307,14 +310,13 @@ class Engine:
         repo_root: Path | None = None,
         today: datetime.date | None = None,
         index: GraphIndex | None = None,
-        candidates: CandidateCache | None = None,
     ) -> None:
         self.config = config
         self.graph = graph
         self.repo_root = repo_root
         self.today = today or datetime.date.today()
         index = index or index_of(graph)
-        self.labeler = labeler_class(index)(config, graph, repo_root, index, candidates)
+        self.labeler = labeler_class(index)(config, graph, repo_root, index)
 
     def failed_producers(self, spec: RuleSpec) -> list[str]:
         """A producer named in `requires` (any version), or one that would have made an edge kind the
@@ -359,9 +361,9 @@ class Engine:
         ]
 
     def raise_conflicts(self, ctx: RuleContext) -> None:
-        """Stops the run with every label set two ways that it met so far: what the labeler met,
-        and what the rule context met outside it, worded by the labeler (D44). A conflict is met
-        only where something reads the label, so this runs after each rule and after the levels."""
+        """Stops the run with every label set two ways that it met so far, as the evaluator
+        words them (D44, D168). A conflict is met only where something reads the label, so this
+        runs after each rule and after the levels."""
         ctx.met_conflicts()
         if self.labeler.conflicts:
             raise ConfigError(sorted(set(self.labeler.conflicts)))

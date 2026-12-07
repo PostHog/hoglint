@@ -121,9 +121,9 @@ class CouplingScan:
     def evaluator(self) -> Any:
         """The run's native evaluator, which judges which edges a rule sees and their columns."""
         labeler = self.result.labeler
-        if not isinstance(labeler, NativeLabeler) or labeler.evaluator is None:
+        if not isinstance(labeler, NativeLabeler) or labeler.context is None:
             raise EngineError("the couplings scan needs a run of the native evaluator")
-        return labeler.evaluator
+        return labeler.answers()
 
     @staticmethod
     def couplings(rule: str, edge: Edge, values: Iterable[tuple[str, ...]]) -> list[Coupling]:

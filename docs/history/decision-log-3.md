@@ -824,10 +824,10 @@ Ten findings on how core derives the slots of a contract surface. None shows on 
 
 ## The Python twin of labels and entity selectors (Dec 7)
 
-**D157 (the architect, Dec 7). The Python twin of labels and entity selectors stays.**
+**D157 (the architect, Dec 7). The Python twin of labels and entity selectors stays.** Replaced by D168 (the owner, Dec 7).
 - Rule judgment and edge values are written once, in Rust. Module and symbol labels, entity-selector evaluation and the label glob dialect have a Python twin, which serves wording, `explain`'s sources, owners at report time and entity selection. The twin tests hold the two sides equal, and a change to these is written on both sides.
 - What prompted it: principle 5 said "a rule, label or selector change is written once, in Rust", while the Python labeler (`hoglint/labels.py`) and entity-selector evaluation (`hoglint/selectors.py` `evaluate`) still run beside their Rust twins.
-- Why: since the rule-half batch (Nov 13), 2 of 13 logic changes on the Rust side needed the Python twin (69ad047, `door`; 1c15415, `instance_write`). Finishing the retirement would cost an estimated 400 to 800 Rust lines and 2 to 4 builder days, and it would delete the labeler twin test, the only differential check on label values that is not stored output.
+- Why: since the rule-half batch (Nov 13), 2 of 13 logic changes on the Rust side needed the Python twin (69ad047, `door`; 1c15415, `instance_write`). Finishing the retirement would cost an estimated 400 to 800 Rust lines, and it would delete the labeler twin test, the only differential check on label values that is not stored output.
 - Reopen when twin edits become frequent, or when owners at report time get a native path that needs no link.
 - Considered and rejected: finish the retirement now, for the reasons above.
 - The record is in principle 5 of `AGENTS.md` and in `docs/design/05-engine.md`.
@@ -892,6 +892,19 @@ From a blind test of 36 cases of the PostHog hook (`check --index --lines`) on a
 - Decided: with `--lines`, a config error that no staged config file explains blocks (exit 2) when HEAD's tree under the same policy does not give it; the problems HEAD gives too keep exit 3.
 - Mine (builder): HEAD's answer is the baseline the check stored before its own run (`head_findings`), so the error path costs a lookup, and a run of HEAD's tree only when nothing is stored. The block lists only the problems HEAD lacks, under its own headline and ways ("the staged code gives the config an error that HEAD does not have"; change the code, or tell the person that the config must change).
 - Mine (builder, review fix): a run that fails is never stored, so when HEAD's tree has the error too, the baseline's run of HEAD failed and the error path ran HEAD a second time, with the first graph still held by the first error's traceback. `Baselines.evaluate` now keeps the problems of a config error per policy root and tree and raises them again, outside its handler, so HEAD runs once and its graph is not chained.
+
+## Labels written once (Dec 7)
+
+**D168 (the owner, Dec 7; built by a build agent). Labels, label globs and entity selectors are written once, in Rust. Replaces D157.**
+- What prompted it: principle 5 said "a rule, label or selector change is written once, in Rust", while the Python labeler, entity-selector evaluation and the label glob dialect ran beside their Rust twins, and every label change was written on both sides.
+- Decided: every label, label-glob and entity-selector answer comes from Rust. Deleted: the Python labeler (`hoglint/labels.py` keeps the provider runner, `label_text` and `render`), the evaluation part of `hoglint/selectors.py`, the label dialect of `hoglint/globs.py`, and the twin tests. Python keeps config parsing, validation, rendering, wording, `ProviderRunner` and the layout of `explain`'s table.
+- Callers moved: conflict messages and `explain`'s sources (Rust gives each candidate's parts and source; Python words them, the same text as before); owners at report time through a link-free labeler of paths (`PathLabels`), so D12 holds; entity truths and identities for layout, coverage, levels (set groups included) and the watched covers; provider values settled in Rust, which drops the conflict cross-check in `native/rules.py`.
+- Mine (build agent): `explain` and conflict sources are computed when asked from each candidate's origin, over a stored source per cell, because memory then scales with fields times modules.
+- Mine (build agent): the `repr` of a text value stays in Python; Rust tags each part by kind, so the words stay exact.
+- Mine (build agent): every provider field is sent once any is read, over the fields a rule reads, so the conflict check spans every provider field as before.
+- Mine (build agent): owners read one module at a time, memoized, over a batch, because a batch runs providers for findings never printed.
+- Mine (build agent): entity reads use plain evaluation, over the staged one, to keep the short-circuit of the Python evaluation they replace.
+- Verified with zero delta at real size against the base and the model repository's stored tables and `explained.txt`; hand-written label tests replace the twin tests.
 
 ## The Django shapes written once (Dec 7)
 

@@ -10,7 +10,7 @@ Some words have two meanings; the entry names both.
 - **Fact, record** (`src/facts.rs`, `hoglint/facts.py`).
   A fact is one row that the extractor writes about a file: an import, a def, an assignment, a use of a name.
   A record holds all the facts of one file.
-  The code calls this layer L1; L3 is the labels (`hoglint/labels.py`).
+  The code calls this layer L1; L3 is the labels (`src/link/rules/labels.rs`).
 - **Link** (`src/link/`).
   The Rust graph over the facts of a whole tree: module names, name resolution, class ancestry and the core edges.
   The Python side holds it as one opaque handle (`binding/src/link.rs`).
@@ -78,7 +78,7 @@ Some words have two meanings; the entry names both.
 - **Field** (`[fields]`, keys `type`, `values`, `on`, `required_on`).
   A typed attribute that labels give each module, or each symbol with `on = "symbol"`.
   Types: `string`, `enum`, `bool`, `set`, `zone` and others.
-- **Label** (`hoglint/labels.py`, `src/link/rules/labels.rs`).
+- **Label** (`src/link/rules/labels.rs`; Python words them in `hoglint/native/labels.py`).
   The value of a field on one module or symbol, with the source that set it, so `hoglint explain` can name the config line.
 - **Assignment** (`[[assign]]`, keys `match`, `set`, `override`, `except`, `only`, `except_paths`, `symbols`).
   Sets field values on the files that a glob matches, or on the symbols it names.

@@ -10,7 +10,6 @@ from core.support import FileFacts, Linked
 from hoglint.config import Config, load_config
 from hoglint.config.loader import PACKS_DIR
 from hoglint.core.config import CoreConfig
-from hoglint.labels import NamespaceDirectories
 from hoglint.model import LANGUAGE_PYTHON, Context, Edge, EntityId, Graph, Resolution, Site
 from hoglint.native.graph import NativeGraph
 
@@ -94,7 +93,7 @@ class GraphBuilder:
         if dotted in self.graph.modules:
             return EntityId(LANGUAGE_PYTHON, dotted)
         # A directory without `__init__.py` that holds modules: the module is the directory.
-        if dotted in NamespaceDirectories(self.graph.modules).paths:
+        if any(module.startswith(f"{dotted}.") for module in self.graph.modules):
             return EntityId(LANGUAGE_PYTHON, dotted)
         head = dotted
         while "." in head:

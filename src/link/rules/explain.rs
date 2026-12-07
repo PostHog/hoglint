@@ -208,7 +208,7 @@ impl Rules {
         })
     }
 
-    /// The zones module `module` hands out names from (`Labeler.handout_zones`), for `explain`.
+    /// The zones module `module` hands out names from, for `explain`.
     pub fn handout_zones<'a>(&'a self, link: &'a Link, module: &str) -> Value<'a> {
         let cx = Cx { link, rules: self };
         cx.handout_zones(link.core.it.get(module))

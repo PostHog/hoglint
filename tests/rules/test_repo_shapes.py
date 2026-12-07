@@ -99,7 +99,7 @@ def test_saleor_one_package_from_two_trees_and_a_cross_layer(tmp_path: Path) -> 
     )
     result = run_shape(tmp_path, "saleor", graph)
     labeler = result.labeler
-    assert labeler.field_value("saleor.graphql.order.types", None, "package")[0].data == "order"
+    assert labeler.field_value("saleor.graphql.order.types", "package").data == "order"
     assert found(result, "domain-not-graphql") == [("saleor.order.utils", "saleor.graphql.order.types")]
     assert found(result, "dev-only") == [("saleor.checkout.views", "saleor.core.development.fake")]
     assert found(result, "top-level-imports") == [("saleor.checkout.views", "saleor.order.utils")]
@@ -180,9 +180,7 @@ def test_sentry_silo_from_decorators_and_owners_from_codeowners(tmp_path: Path) 
     mystery = [f for f in result.runs["silo-relations"].findings if f.identity[0] == "sentry.models.project.Mystery"]
     assert mystery
     assert mystery[0].unknown
-    assert result.labeler.field_value("sentry.users.models.user", None, "owners")[0].data == frozenset(
-        {"@getsentry/accounts"}
-    )
+    assert result.labeler.owners.of_module("sentry.users.models.user") == ("@getsentry/accounts",)
 
 
 def test_posthog_preset_seals_relations_between_packages_but_not_onto_a_third_party_app(tmp_path: Path) -> None:

@@ -18,10 +18,12 @@ pub mod export;
 pub mod glob;
 pub mod labels;
 pub mod offers;
+pub mod path_labels;
 pub mod plan;
 pub mod reach;
 pub mod selector;
 pub mod signature;
+pub mod sources;
 pub mod staged;
 pub mod symbols;
 pub mod use_shape;
@@ -83,7 +85,7 @@ fn longest_module(
 
 /// The longest dotted prefix of a first-party name that is a graph module or a directory without
 /// `__init__.py` (`directories`: their ids, a directory two graph modules place apart included),
-/// with the graph module's place (`Labeler.name_owner`).
+/// with the graph module's place.
 fn name_owner(
     it: &Interner,
     module_at: &FxHashMap<Sid, u32>,
@@ -350,8 +352,11 @@ pub enum RuleKind {
     Cycle(Cycle),
     /// The whole check of an export rule.
     Export(ExportRule),
-    /// The paths a coverage rule needs covered.
-    Coverage(Vec<Cover>),
+    /// The paths a coverage rule needs covered, and the identity of its findings.
+    Coverage {
+        covers: Vec<Cover>,
+        identity: Vec<Ref>,
+    },
     /// A layout rule's or an entity inventory's entities.
     Entities(EntityRule),
 }
@@ -424,7 +429,7 @@ impl RuleKind {
             RuleKind::Reach(_) => "reach",
             RuleKind::Cycle(_) => "cycle",
             RuleKind::Export(_) => "export",
-            RuleKind::Coverage(_) => "coverage",
+            RuleKind::Coverage { .. } => "coverage",
             RuleKind::Entities(_) => "entities",
         }
     }
@@ -466,7 +471,7 @@ pub struct Rules {
     /// endpoints' labels.
     pub endpoint_keys: FxHashSet<Sid>,
     pub labels: Labels,
-    /// `values[field][module]`: `Labeler.field_value` of each module field on each module.
+    /// `values[field][module]`: the value of each module field on each module.
     pub values: Vec<Vec<Cell>>,
     pub exports: Vec<Export>,
     /// Each export's name and `[shapes]` policy, by place.
@@ -498,7 +503,7 @@ pub struct Rules {
     export_inputs: OnceLock<ExportInputs>,
     /// Every export's offers by origin, gathered for the first rule that asks for offers.
     offers: OnceLock<Offers>,
-    /// What each export module hands out by import (`Labeler.handout_zones`).
+    /// What each export module hands out by import.
     pub handed: FxHashMap<Sid, Handed>,
     /// The ids of the directories without `__init__.py` an endpoint can name, clashes included.
     pub directory_ids: FxHashSet<Sid>,
@@ -835,7 +840,7 @@ impl Rules {
             .collect()
     }
 
-    /// What each export module hands out, read once (`Labeler.handout_zones`): the modules its
+    /// What each export module hands out, read once: the modules its
     /// run-time imports of handed names and its `rebind` edges come from. A type-only or test import hands
     /// nothing out, and a third-party name has no zone.
     fn handed(
@@ -923,7 +928,7 @@ impl Rules {
     }
 
     /// The longest dotted prefix of a handed name that is a graph module or a namespace
-    /// directory (`Labeler.handed_owner`), with the graph module's place. None when there is
+    /// directory, with the graph module's place. None when there is
     /// none, or when a directory two graph modules place apart comes first.
     fn handed_owner(
         it: &Interner,
@@ -1047,13 +1052,18 @@ impl Rules {
                     slot_rules,
                 ))
             }
-            ModePlan::Coverage(found) => RuleKind::Coverage(
-                found
+            ModePlan::Coverage(found) => RuleKind::Coverage {
+                covers: found
                     .covers
                     .iter()
                     .map(|cover| Cover::new(cover, edge, entity, fields))
                     .collect::<Result<Vec<_>, String>>()?,
-            ),
+                identity: found
+                    .identity
+                    .iter()
+                    .map(|path| entity.reference(path))
+                    .collect(),
+            },
             ModePlan::Entities(found) => RuleKind::Entities(EntityRule::new(found, entity)?),
         };
         Ok(Rule {
@@ -1336,7 +1346,7 @@ impl Rules {
         Ok(Walk::new(cx, export, inputs).run())
     }
 
-    /// Every name kind `name` holds (`Labeler.kind_members`), sorted.
+    /// Every name kind `name` holds, sorted.
     pub fn kind_members(&self, name: &str) -> Result<Vec<String>, String> {
         let kind = self
             .kind_names
@@ -1363,7 +1373,7 @@ impl Rules {
         mut inputs: CoverInputs,
     ) -> Result<Required, String> {
         let (id, covers) = self.rule_as(index, "coverage", |kind| match kind {
-            RuleKind::Coverage(found) => Some(found),
+            RuleKind::Coverage { covers, .. } => Some(covers),
             _ => None,
         })?;
         if inputs.len() != covers.len() {
@@ -1473,7 +1483,7 @@ impl Rule {
             RuleKind::Cycle(rule) => rule.edges.staged.parts.iter().collect(),
             RuleKind::Entities(rule) => rule.nodes(),
             RuleKind::Export(rule) => rule.nodes(),
-            RuleKind::Coverage(_) => Vec::new(),
+            RuleKind::Coverage { .. } => Vec::new(),
         }
     }
 
@@ -1505,10 +1515,11 @@ impl Rule {
         match &self.kind {
             RuleKind::Judge(_) | RuleKind::Reach(_) => {}
             RuleKind::Cycle(rule) => out.extend([rule.group.0, rule.group.1]),
-            RuleKind::Coverage(covers) => {
+            RuleKind::Coverage { covers, identity } => {
                 for cover in covers {
                     cover.refs(&mut out);
                 }
+                out.extend(identity);
             }
             RuleKind::Entities(rule) => rule.refs(&mut out),
             RuleKind::Export(rule) => rule.refs(&mut out),

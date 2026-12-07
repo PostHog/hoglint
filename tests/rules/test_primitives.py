@@ -568,6 +568,32 @@ def test_coverage_selects_each_edge_by_its_own_contexts(tmp_path: Path) -> None:
     assert [item.key for item in result.runs["wiring-watched"].incomplete] == ["core.views|products.billing.lost"]
 
 
+COVER_BY_OWNERS = """
+[fields.owners]
+type = "set"
+
+[providers.codeowners]
+use = "codeowners"
+file = "CODEOWNERS"
+sets = ["owners"]
+
+[rules.wiring-watched]
+primitive = "coverage"
+covers = ["edge.kind == 'dotted-path' and edge.context == 'test': dst"]
+inputs = { adapter = "turbo", task = "contract-check" }
+identity = ["owners", "subject"]
+growth_key = ["subject"]
+"""
+
+
+def test_coverage_reads_a_provided_field_its_identity_alone_names(tmp_path: Path) -> None:
+    turbo_package(tmp_path, "products/billing", {"tasks": {"contract-check": {"inputs": ["facade/**"]}}})
+    (tmp_path / "CODEOWNERS").write_text("/products/billing/ @team-billing\n")
+    graph = base_graph().edge("dotted-path", "core.api", "products.billing.logic", contexts=(Context.TEST,)).graph
+    result = run(tmp_path, COVER_BY_OWNERS, graph)
+    assert identities(result, "wiring-watched") == [("@team-billing", "products/billing/logic.py")]
+
+
 COVER_A_REACH = """
 [rules.request-path]
 primitive = "reach"

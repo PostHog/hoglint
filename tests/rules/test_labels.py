@@ -6,8 +6,10 @@ import pytest
 
 from hoglint.adapters.codeowners import CodeownersFile
 from hoglint.config import ConfigError
-from hoglint.labels import CandidateCache, Labeler, render
-from hoglint.model import Resolution
+from hoglint.config.model import Config
+from hoglint.labels import ProviderRunner, render
+from hoglint.model import Graph, Resolution
+from hoglint.native.labels import ModuleOwners, NativeLabeler
 from hoglint.rules.engine import Engine
 
 from rules.support import GraphBuilder, config_from, native_graph, shape_config
@@ -72,8 +74,16 @@ CODEOWNERS = """
 """
 
 
+def labels_of(config: Config, graph: Graph, root: Path) -> NativeLabeler:
+    """The labels of a hand-built graph, read from the native evaluator once it has labelled
+    every module."""
+    engine = Engine(config, native_graph(graph), root)
+    engine.rule_context().find_conflicts()
+    return engine.labeler
+
+
 @pytest.fixture
-def labeler(tmp_path: Path) -> Labeler:
+def labeler(tmp_path: Path) -> NativeLabeler:
     config = config_from(tmp_path, CONFIG, {"CODEOWNERS": CODEOWNERS})
     graph = (
         GraphBuilder()
@@ -107,7 +117,7 @@ def labeler(tmp_path: Path) -> Labeler:
         )
         .graph
     )
-    return Labeler(config, graph, tmp_path)
+    return labels_of(config, graph, tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -126,29 +136,58 @@ def labeler(tmp_path: Path) -> Labeler:
         # outside the field's domain a missing value is a known none
         ("tools.script", "package", "none"),
         ("posthog.models.team", "stage", "none"),
-        ("products.billing.backend.apps", "owners", "@team-billing"),
-        ("posthog.egress.client", "owners", "@team-fallback"),
     ],
 )
-def test_module_labels(labeler: Labeler, module: str, field: str, expected: str) -> None:
-    value, _ = labeler.field_value(module, None, field)
-    assert render(value) == expected
+def test_module_labels(labeler: NativeLabeler, module: str, field: str, expected: str) -> None:
+    assert render(labeler.field_value(module, field)) == expected
 
 
-def test_symbol_labels_kinds_and_domains(labeler: Labeler) -> None:
-    assert render(labeler.kind("posthog.models.team.Team")[0]) == "model"
-    assert render(labeler.field_value("posthog.models.team", "posthog.models.team.Team", "silo")[0]) == "cell"
-    # a base that did not resolve leaves the kind unknown, so silo's domain is unknown too
-    assert render(labeler.kind("posthog.models.team.Mystery")[0]) == "unknown"
-    # without facts a third-party symbol has no kind, a first-party one an unknown kind: asked in
-    # that order, the first answer must not stick to the second question
-    assert render(labeler.kind("posthog.models.team.Ghost", first_party=False)[0]) == "none"
-    assert render(labeler.kind("posthog.models.team.Ghost")[0]) == "unknown"
+@pytest.mark.parametrize(
+    ("module", "owners"),
+    [
+        ("products.billing.backend.apps", ("@team-billing",)),
+        ("posthog.egress.client", ("@team-fallback",)),  # the last matching CODEOWNERS line wins
+        ("tools.script", ("@team-fallback",)),
+        # a directory without `__init__.py`: a provider sets nothing on it
+        ("products.billing", ()),
+        ("nowhere.at.all", ()),
+        (None, ()),
+    ],
+)
+def test_owners_are_read_on_the_modules_path_with_no_link(
+    tmp_path: Path, module: str | None, owners: tuple[str, ...]
+) -> None:
+    config = config_from(tmp_path, CONFIG + '\n[roles]\nowner = "owners"\n', {"CODEOWNERS": CODEOWNERS})
+    modules = {
+        "products.billing.backend.apps": "products/billing/backend/apps.py",
+        "posthog.egress.client": "posthog/egress/client.py",
+        "tools.script": "tools/script.py",
+    }
+    found = ModuleOwners(config, modules, ProviderRunner(config.providers.values(), tmp_path))
+    assert found.of_module(module) == owners
 
 
-def test_a_module_field_domain_is_the_modules_whichever_symbol_asks_first(labeler: Labeler) -> None:
-    value, _ = labeler.field_value("posthog.models.team", "posthog.models.team.Team", "legacy")
-    assert render(value) == "unknown"
+def test_symbol_labels_kinds_and_domains(labeler: NativeLabeler) -> None:
+    team, mystery, ghost = "posthog.models.team.Team", "posthog.models.team.Mystery", "posthog.models.team.Ghost"
+    entities = [
+        ("posthog.models.team", team, None),
+        # a base that did not resolve leaves the kind unknown; no assignment sets its silo
+        ("posthog.models.team", mystery, None),
+        # without facts an entity's symbol has an unknown kind: an entity is first-party
+        ("posthog.models.team", ghost, None),
+        (None, "elsewhere.Ghost", None),
+    ]
+    assert labeler.entity_identities(("kind", "silo"), entities) == [
+        ("model", "cell"),
+        ("?", "-"),
+        ("?", "-"),
+        ("?", "-"),
+    ]
+
+
+def test_a_module_field_domain_is_the_modules_whichever_symbol_asks_first(labeler: NativeLabeler) -> None:
+    entities = [("posthog.models.team", "posthog.models.team.Team", None), ("posthog.models.team", None, None)]
+    assert labeler.entity_identities(("legacy",), entities) == [("?",), ("?",)]
 
 
 @pytest.mark.parametrize(
@@ -227,11 +266,18 @@ def test_symbol_conflicts_are_a_config_error_when_no_rule_reads_the_symbol(
         Engine(config, native_graph(graph), tmp_path).evaluate()
 
 
-def test_explain_names_each_source(labeler: Labeler) -> None:
+def test_explain_names_each_source(labeler: NativeLabeler) -> None:
     rows = {name: (value, source) for name, value, source in labeler.explain("posthog.egress.client")}
-    assert rows["package"][0] == "egress"
-    assert "posthog/egress/**" in rows["package"][1]
-    assert rows["owners"][1].startswith("provider codeowners")
+    assert rows["package"] == ("egress", "[[assign]] posthog/egress/**  (hoglint.toml)")
+    assert rows["zone"] == ("infrastructure", "[[assign]] posthog/egress/**  (hoglint.toml)")
+    assert rows["owners"] == ("@team-fallback", "provider codeowners (codeowners)")
+    assert rows["stage"] == ("none", "outside the field's domain")
+    billing = {name: (value, source) for name, value, source in labeler.explain("products.billing.backend.apps")}
+    assert billing["zone"] == ("backend", "zones.backend (hoglint.toml)")
+    assert billing["registry"] == ("apps", "registries")
+    assert billing["lifecycle"] == ("setup", "registries.apps.lifecycle")
+    seed = {name: (value, source) for name, value, source in labeler.explain("products.billing.scripts.seed")}
+    assert seed["zone"] == ("internal", "default private zone under products/{product}")
 
 
 PACKAGE_ASSIGN = """
@@ -246,14 +292,15 @@ set = { package = "{product}" }
 """
 
 
-def test_labelers_sharing_a_cache_keep_the_sources_of_their_own_config(tmp_path: Path) -> None:
+def test_runs_with_the_same_policy_keep_the_sources_of_their_own_config(tmp_path: Path) -> None:
     inline = config_from(tmp_path / "inline", PACKAGE_ASSIGN)
     split = config_from(tmp_path / "split", 'schema = 1\nextends = ["base.toml"]\n', {"base.toml": PACKAGE_ASSIGN})
     graph = GraphBuilder().module("products.billing.logic").graph
-    cache = CandidateCache()
 
     sources = [
-        Labeler(config, graph, candidates=cache).field_value("products.billing.logic", None, "package")[1]
+        {name: source for name, _, source in labels_of(config, graph, tmp_path).explain("products.billing.logic")}[
+            "package"
+        ]
         for config in (inline, split)
     ]
 
@@ -284,7 +331,7 @@ def test_the_posthog_preset_gives_every_first_party_file_a_package_or_unknown(
         .graph
     )
 
-    assert render(Labeler(config, graph, tmp_path).field_value(module, None, "package")[0]) == package
+    assert render(labels_of(config, graph, tmp_path).field_value(module, "package")) == package
     run = Engine(config, native_graph(graph), tmp_path).evaluate().runs["public-surface"]
     # A folder no assignment claims is not clean: its edge into a product is incomplete, not passed.
     if package == "unknown":
@@ -294,3 +341,10 @@ def test_the_posthog_preset_gives_every_first_party_file_a_package_or_unknown(
         )
     else:
         assert ([f.identity for f in run.findings], run.incomplete) == ([(charge, module, "import")], [])
+
+
+def test_an_owner_field_on_symbols_gives_a_module_no_owners(tmp_path: Path) -> None:
+    config = config_from(tmp_path, CONFIG + '\n[roles]\nowner = "silo"\n', {"CODEOWNERS": CODEOWNERS})
+    modules = {"posthog.models.team": "posthog/models/team.py"}
+    found = ModuleOwners(config, modules, ProviderRunner(config.providers.values(), tmp_path))
+    assert found.of_module("posthog.models.team") == ()
