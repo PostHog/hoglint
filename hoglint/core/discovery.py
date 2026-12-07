@@ -52,7 +52,7 @@ class Discovery:
         narrows the includes, and git lists no file inside a submodule. Never empty, includes first."""
         includes = [f"**/{pattern}" for pattern in SOURCE_PATTERNS]
         hidden = [] if self.config.include_hidden else list(HIDDEN_PATTERNS)
-        excludes = [pattern.strip("/") for pattern in self.config.excludes if pattern.strip("/")]
+        excludes = self.config.exclude_globs.normalized
         return [*includes, *(f"!{pattern}" for pattern in [*hidden, *excludes])]
 
     def run(self, snapshot: Snapshot) -> Inventory:

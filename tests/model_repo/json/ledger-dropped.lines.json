@@ -895,7 +895,7 @@
       "rows": [
         "dropped  public-surface products.shelf.backend.logic.count.shelf_count products.reports.backend.logic.shelf_counts import  1 -> 0, the staged code has 1"
       ],
-      "title": "The staged hoglint.ledger removes or lowers 1 line of a finding that the staged code still has.",
+      "title": "The staged hoglint.ledger removes or lowers 1 line of 1 finding that the staged code still has.",
       "ways": [
         {
           "safety": "safe",

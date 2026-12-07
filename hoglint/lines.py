@@ -13,7 +13,7 @@ from __future__ import annotations
 import os
 import re
 import datetime
-import dataclasses
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -26,6 +26,8 @@ from hoglint.ledger.file import (
     LedgerFile,
     LineChange,
     LineKey,
+    change_row,
+    grown_lines,
     is_level_line,
     is_removal_line,
     render_key,
@@ -36,7 +38,19 @@ from hoglint.ledger.records import FindingRecord, IncompleteRecord
 from hoglint.ledger.removals import RemovalHit, RemovalResult
 from hoglint.ledger.scan import ScanSummary
 from hoglint.model import FindingStatus, IncompleteCause, IncompleteKind
-from hoglint.report import PAGE, Attributed, CheckReport, Policy, Problem, ReadTimeOwners, View, key_json, plural
+from hoglint.report import (
+    PAGE,
+    Attributed,
+    CheckReport,
+    Policy,
+    Problem,
+    ReadTimeOwners,
+    View,
+    key_json,
+    plural,
+    problem_count,
+    pronoun,
+)
 from hoglint.rules.exceptions import ExceptionEntry, ExceptionsFile, identity_matches
 from hoglint.rules.page import SAFETY_LABELS
 
@@ -62,17 +76,20 @@ COULD_NOT_JUDGE = (
     "hoglint: a part of hoglint failed on code that this commit changes, so it could not judge that code. "
     "The commit continues. CI runs the full check."
 )
-OUTSIDE = "{counted} outside your staged lines will fail CI; run `{program} check --index` to see {them}."
+# The line that counts what CI judges off the staged lines: one lead-in, then what to do. Each
+# template takes the same fields.
+OUTSIDE_LEAD = "{counted} outside your staged lines will fail CI"
+OUTSIDE = OUTSIDE_LEAD + "; run `{program} check --index` to see {them}."
 # Everything outside the staged lines is findings that moved: one command records the new places.
 OUTSIDE_MOVED = (
-    "{counted} outside your staged lines will fail CI: findings moved, and {ledger} records their old place. "
+    OUTSIDE_LEAD + ": findings moved, and {ledger} records their old place. "
     "Run `{program} check --write-ledger`, then stage {ledger}."
 )
 # A row outside the staged lines that HEAD does not have: a change on a staged line can break code
 # on a line the commit does not touch, such as an untouched caller of a name a facade stops exporting.
 OUTSIDE_CAUSED = (
-    "{counted} outside your staged lines will fail CI. This commit may have caused {them}: a change on a "
-    "staged line can break code on lines the commit does not change. Run `{program} check --index` to see {them}."
+    OUTSIDE_LEAD + ". This commit may have caused {them}: a change on a staged line can break code on lines "
+    "the commit does not change. Run `{program} check --index` to see {them}."
 )
 ADVISORY = (
     "hoglint (advisory, does not block) {rule} at {place}: {message}. "
@@ -145,60 +162,58 @@ def staged_config_error(problems: list[str]) -> str:
     )
 
 
-def entry_key(entry: ExceptionEntry) -> tuple[str, tuple[tuple[int, str], ...], str]:
-    """What decides which findings an exception allows: its rule, its match and its scope."""
-    return entry.rule, tuple(sorted(entry.match)), entry.scope
-
-
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class StagedPolicy:
     """What the commit changes in the ledger and the exceptions file against HEAD's. Each is read
     only when the commit stages the file, so a commit that stages neither reads nothing more.
-    `widened` holds the indexes of the added entries that drop a match column of a HEAD entry."""
+    `ledger_added` and `exceptions_removed` are counts, as only the JSON reads them; `ledger_removed`
+    holds (key, HEAD's count, the staged count). `widened` holds the indexes of the added entries
+    that drop a match column of a HEAD entry."""
 
-    ledger_added: tuple[LineChange, ...] = ()
+    ledger_added: int = 0
     ledger_removed: tuple[LineChange, ...] = ()
     exceptions_added: tuple[ExceptionEntry, ...] = ()
-    exceptions_removed: tuple[ExceptionEntry, ...] = ()
+    exceptions_removed: int = 0
     widened: frozenset[int] = frozenset()
 
     @staticmethod
-    def of_ledgers(head: LedgerFile, staged: LedgerFile) -> StagedPolicy:
-        """Every line kind counts: the staged ledger's lines above HEAD's, and those below, each as
-        (key, HEAD's count, the staged count)."""
-        added = tuple(
-            (key, head.lines.get(key, 0), count)
-            for key, count in sorted(staged.lines.items())
-            if count > head.lines.get(key, 0)
-        )
-        return StagedPolicy(ledger_added=added, ledger_removed=tuple(shrunk_lines(head, staged)))
-
-    @staticmethod
-    def of_exceptions(head: ExceptionsFile, staged: ExceptionsFile) -> StagedPolicy:
-        """An entry with no equal (rule, match, scope) on the other side is added or removed. Its
-        reason, owners and review date do not change what it allows."""
-        head_keys = {entry_key(entry) for entry in head.entries}
-        staged_keys = {entry_key(entry) for entry in staged.entries}
-        added = tuple(entry for entry in staged.entries if entry_key(entry) not in head_keys)
+    def of(
+        head_ledger: LedgerFile | None,
+        staged_ledger: LedgerFile | None,
+        head_exceptions: ExceptionsFile | None,
+        staged_exceptions: ExceptionsFile | None,
+    ) -> StagedPolicy:
+        """HEAD's file and the staged one, each pair None when the commit does not stage that file.
+        Every ledger line kind counts. An exception entry with no equal `key()` on the other side
+        is added or removed."""
+        ledger_added = 0
+        ledger_removed: tuple[LineChange, ...] = ()
+        if head_ledger is not None and staged_ledger is not None:
+            # `grown_lines` counts debt only; a level line or a removal record the commit adds counts too.
+            records = [
+                key
+                for key, count in staged_ledger.lines.items()
+                if (is_level_line(key) or is_removal_line(key)) and count > head_ledger.lines.get(key, 0)
+            ]
+            ledger_added = len(grown_lines(head_ledger, staged_ledger)) + len(records)
+            ledger_removed = tuple(shrunk_lines(head_ledger, staged_ledger))
+        if head_exceptions is None or staged_exceptions is None:
+            return StagedPolicy(ledger_added, ledger_removed)
+        head_keys = {entry.key() for entry in head_exceptions.entries}
+        staged_keys = {entry.key() for entry in staged_exceptions.entries}
+        added = tuple(entry for entry in staged_exceptions.entries if entry.key() not in head_keys)
+        removed = sum(1 for entry in head_exceptions.entries if entry.key() not in staged_keys)
+        head_by_rule: dict[tuple[str, str], list[ExceptionEntry]] = {}
+        for entry in head_exceptions.entries:
+            head_by_rule.setdefault((entry.rule, entry.scope), []).append(entry)
         widened = frozenset(
             entry.index
             for entry in added
-            if any(
-                (old.rule, old.scope) == (entry.rule, entry.scope) and set(entry.match) < set(old.match)
-                for old in head.entries
-            )
+            if any(entry.widens(old) for old in head_by_rule.get((entry.rule, entry.scope), []))
         )
-        removed = tuple(entry for entry in head.entries if entry_key(entry) not in staged_keys)
-        return StagedPolicy(exceptions_added=added, exceptions_removed=removed, widened=widened)
+        return StagedPolicy(ledger_added, ledger_removed, added, removed, widened)
 
-    def with_exceptions(self, exceptions: StagedPolicy) -> StagedPolicy:
-        return dataclasses.replace(
-            self,
-            exceptions_added=exceptions.exceptions_added,
-            exceptions_removed=exceptions.exceptions_removed,
-            widened=exceptions.widened,
-        )
-
+    @cached_property
     def dropped(self) -> dict[LineKey, tuple[int, int]]:
         """The finding lines the staged ledger removes or lowers: key -> (HEAD's count, the staged count)."""
         return {
@@ -330,31 +345,32 @@ class StagedLines:
         return not self.paths.isdisjoint([*config_paths, *head_config_paths])
 
 
-def stale_causes(
-    summary: ScanSummary, head_scan: Callable[[], ScanSummary | None], staged: StagedLines
-) -> tuple[frozenset[LineKey], frozenset[LineKey]]:
-    """The stale ledger lines of findings that this commit fixed, and those whose code it moved:
-    HEAD's scan, under the run's policy, counts more of the line than the run does. A line whose
-    code at HEAD sits in a file the commit renames is a move: it asks for `--write-ledger`, and CI
-    judges it. With no HEAD, the commit caused none."""
-    stale = [diff.key for diff in summary.stale_findings()]
-    if not stale:
-        return frozenset(), frozenset()
-    # HEAD's scan can be a full run of HEAD's tree, so it is read only when a line is stale.
-    head = head_scan()
-    if head is None:
-        return frozenset(), frozenset()
-    paths = head.findings.witness_paths(frozenset(rule for rule, _ in stale))
-    dropped = [key for key in stale if head.lines.get(key, 0) > summary.lines.get(key, 0)]
-    moved = frozenset(key for key in dropped if paths.get(key, set()) & staged.renamed_from)
-    return frozenset(dropped) - moved, moved
+@dataclass(frozen=True, slots=True)
+class StaleSplit:
+    """The stale ledger lines, split: those of findings the commit fixed (`caused`), those whose
+    code it moved with a renamed file (`moved`), and the rest (`other`)."""
+
+    caused: frozenset[LineKey]
+    moved: frozenset[LineKey]
+    other: frozenset[LineKey]
+
+
+@dataclass(frozen=True, slots=True)
+class LineFindings:
+    """The new findings of a line-scope run: those the commit owns, which block; those off the
+    staged lines that a ledger line the commit drops covered (`uncovered`), which block as one
+    problem; and the rest (`outside`), which only count."""
+
+    blocking: list[FindingRecord]
+    uncovered: list[FindingRecord]
+    outside: list[FindingRecord]
 
 
 class LineReport(CheckReport):
     """What `check --index --lines` prints and its exit code. Every row that blocks is printed,
     with no cut; the debt on changed lines stops at `DEBT_SHOWN` rows. `head_scan` reads HEAD's
-    scan under the run's policy (None: there is no HEAD); it is read at most once, and only for a
-    stale ledger line or a finding outside the staged lines. `changes` is what the commit stages
+    scan under the run's policy, None when there is no HEAD; it is read at most once, and only for
+    a stale ledger line or a finding outside the staged lines. `changes` is what the commit stages
     of the ledger and the exceptions file."""
 
     def __init__(
@@ -369,14 +385,14 @@ class LineReport(CheckReport):
         moved: frozenset[LineKey],
         removals: RemovalResult | None,
         staged: StagedLines,
-        head_scan: Callable[[], ScanSummary] | None = None,
-        changes: StagedPolicy | None = None,
+        head_scan: Callable[[], ScanSummary | None],
+        changes: StagedPolicy,
     ) -> None:
         super().__init__(summary, owners, today, policy, view, None, attributed, grown, moved, removals)
         self.show_all = True
         self.staged = staged
         self.head_scan = head_scan
-        self.changes = changes or StagedPolicy()
+        self.changes = changes
 
     # ── scope ──
 
@@ -409,32 +425,40 @@ class LineReport(CheckReport):
 
     @cached_property
     def head(self) -> ScanSummary | None:
-        """HEAD's scan, read on the first question that needs it."""
-        return self.head_scan() if self.head_scan is not None else None
+        """HEAD's scan, read on the first question that needs it; it can be a full run of HEAD's tree."""
+        return self.head_scan()
 
     @cached_property
-    def stale_split(self) -> tuple[frozenset[LineKey], frozenset[LineKey]]:
-        """The stale ledger lines the commit caused, and those whose code it moved (`stale_causes`)."""
-        return stale_causes(self.summary, lambda: self.head, self.staged)
+    def stale_split(self) -> StaleSplit:
+        """A stale ledger line is the commit's when HEAD's scan, under the run's policy, counts more
+        of the line than the run does: the commit fixed the finding. A line whose code at HEAD sits
+        in a file the commit renames is a move: it asks for `--write-ledger`, and CI judges it.
+        HEAD's scan is read only when a line is stale; with no HEAD, the commit caused none."""
+        stale = frozenset(diff.key for diff in self.summary.stale_findings())
+        if not stale or self.head is None:
+            return StaleSplit(frozenset(), frozenset(), stale)
+        head = self.head
+        paths = head.findings.witness_paths(frozenset(rule for rule, _ in stale))
+        dropped = frozenset(key for key in stale if head.lines.get(key, 0) > self.summary.lines.get(key, 0))
+        moved = frozenset(key for key in dropped if paths.get(key, set()) & self.staged.renamed_from)
+        return StaleSplit(dropped - moved, moved, stale - dropped)
 
     # ── rows and problems ──
 
     @cached_property
-    def findings(self) -> tuple[list[FindingRecord], list[FindingRecord], list[FindingRecord]]:
-        """The new findings the commit owns, which block; those off the staged lines that a ledger
-        line the commit drops covered, which block as one problem; and the rest, which only count."""
+    def findings(self) -> LineFindings:
+        """The new findings, split by what the commit owns (`LineFindings`)."""
         blocking: list[FindingRecord] = []
         uncovered: list[FindingRecord] = []
         outside: list[FindingRecord] = []
-        dropped = self.changes.dropped()
         for finding in self.violations():
             if self.owns(finding):
                 blocking.append(finding)
-            elif finding.key in dropped:
+            elif finding.key in self.changes.dropped:
                 uncovered.append(finding)
             else:
                 outside.append(finding)
-        return blocking, uncovered, outside
+        return LineFindings(blocking, uncovered, outside)
 
     @cached_property
     def unknowns_split(self) -> tuple[list[tuple[IncompleteRecord, str]], list[tuple[IncompleteRecord, str]]]:
@@ -452,24 +476,22 @@ class LineReport(CheckReport):
         other_hits: list[RemovalHit] = []
         for hit in self.removals.hits if self.removals is not None else []:
             (owned_hits if self.staged.on_line(hit.row.path, hit.row.line) else other_hits).append(hit)
-        caused_keys, _ = self.stale_split
         caused: list[LineDiff] = []
         uncaused: list[LineDiff] = []
         for diff in self.summary.stale_findings():
-            (caused if diff.key in caused_keys else uncaused).append(diff)
+            (caused if diff.key in self.stale_split.caused else uncaused).append(diff)
         ledger_staged = self.policy.ledger in self.staged.paths
         exceptions_staged = self.policy.exceptions in self.staged.paths
         headers = self.header_problems()
         exceptions = self.exception_problems()
         owned_unknowns, other_unknowns = self.unknowns_split
-        _, uncovered, _ = self.findings
         owned = [
             *self.unknown_problems(owned_unknowns),
             *self.hit_problems(owned_hits),
             *self.missing_record_problems(),
             *(headers if ledger_staged else []),
             *self.stale_problems(caused),
-            *self.dropped_problems(uncovered),
+            *self.dropped_problems(),
             *self.growth_problems(),
             *(exceptions if exceptions_staged else []),
         ]
@@ -486,21 +508,21 @@ class LineReport(CheckReport):
         ]
         return owned, others
 
-    def dropped_problems(self, findings: list[FindingRecord]) -> list[Problem]:
+    def dropped_problems(self) -> list[Problem]:
         """The ledger lines the commit drops while the staged code still has their findings, as
         one problem: the commit's own ledger change uncovers them."""
-        if not findings:
+        uncovered = self.findings.uncovered
+        if not uncovered:
             return []
-        dropped = self.changes.dropped()
-        keys = sorted({finding.key for finding in findings})
+        keys = sorted({finding.key for finding in uncovered})
         ledger = self.policy.ledger
-        lines = "1 line of a finding" if len(keys) == 1 else f"{len(keys)} lines of findings"
+        lines = f"{plural(len(keys), 'line')} of {plural(len(uncovered), 'finding')}"
         rows = []
         items = []
         for key in keys:
-            before, after = dropped[key]
+            before, after = self.changes.dropped[key]
             scanned = self.summary.lines.get(key, 0)
-            rows.append(f"dropped  {render_key(key)}  {before} -> {after}, the staged code has {scanned}")
+            rows.append(f"dropped  {change_row((key, before, after))}, the staged code has {scanned}")
             items.append({**key_json(key), "before": before, "after": after, "scanned": scanned})
         return [
             Problem(
@@ -537,7 +559,7 @@ class LineReport(CheckReport):
     def exit_code(self) -> int:
         """2 for an unknown on a staged line, 1 for a finding or a problem the commit owns, 3 when
         the only one is code that a part of hoglint failed on, else 0."""
-        blocking, _, _ = self.findings
+        blocking = self.findings.blocking
         owned, _ = self.problems_split
         unknowns, _ = self.unknowns_split
         if not all(self.hoglint_failed(item, cause) for item, cause in unknowns):
@@ -584,7 +606,7 @@ class LineReport(CheckReport):
             count=plural(len(self.allowing), "exception"),
             exceptions=self.policy.exceptions,
             entries=entries,
-            them="it" if len(self.allowing) == 1 else "them",
+            them=pronoun(len(self.allowing)),
         )
 
     @cached_property
@@ -601,9 +623,16 @@ class LineReport(CheckReport):
         return [(path, line, finding) for (path, line, _), finding in sorted(rows.items())]
 
     @cached_property
-    def recorded(self) -> frozenset[LineKey]:
-        """The keys of the debt rows whose ledger line the commit itself adds or raises."""
-        return frozenset(key for key, _, _ in self.grown)
+    def debt_split(self) -> tuple[list[tuple[str, int, FindingRecord]], list[tuple[str, int, FindingRecord]]]:
+        """The debt on changed lines: existing debt, and the debt whose ledger line the commit
+        itself adds or raises (`--record-growth`)."""
+        recorded_keys = {key for key, _, _ in self.grown}
+        existing: list[tuple[str, int, FindingRecord]] = []
+        recorded: list[tuple[str, int, FindingRecord]] = []
+        for row in self.debt:
+            _, _, finding = row
+            (recorded if finding.key in recorded_keys else existing).append(row)
+        return existing, recorded
 
     def debt_rows(self, rows: list[tuple[str, int, FindingRecord]]) -> list[str]:
         """Debt rows, cut at `DEBT_SHOWN` with a line that names the command for the rest."""
@@ -615,29 +644,27 @@ class LineReport(CheckReport):
             return shown
         return [*shown[:DEBT_SHOWN], DEBT_MORE.format(count=len(shown) - DEBT_SHOWN, program=self.program)]
 
-    def debt_lines(self) -> list[str]:
-        """The debt on changed lines: existing debt, then the debt the commit records itself."""
-        existing = [row for row in self.debt if row[2].key not in self.recorded]
-        recorded = [row for row in self.debt if row[2].key in self.recorded]
-        out = [self.debt_advice(), *self.debt_rows(existing)] if existing else []
-        if recorded:
-            out += [self.recorded_advice(), *self.debt_rows(recorded)]
-        return out
-
     def debt_advice(self) -> str:
         return DEBT.format(ledger=self.policy.ledger, program=self.program)
 
     def recorded_advice(self) -> str:
         return DEBT_RECORDED.format(ledger=self.policy.ledger)
 
+    def debt_lines(self) -> list[str]:
+        """The debt on changed lines: existing debt, then the debt the commit records itself."""
+        existing, recorded = self.debt_split
+        out = [self.debt_advice(), *self.debt_rows(existing)] if existing else []
+        if recorded:
+            out += [self.recorded_advice(), *self.debt_rows(recorded)]
+        return out
+
     def only_moves(self, outside: list[FindingRecord], others: list[Problem]) -> bool:
         """Whether all that CI judges off the staged lines is findings that moved: the ledger records
         their old place, and `check --write-ledger` records the new one."""
         if outside or not others:
             return False
-        caused_keys, moved_away = self.stale_split
-        stale = {diff.key for diff in self.summary.stale_findings()} - caused_keys
-        return {problem.kind for problem in others} <= {"ledger-moved", "ledger-stale"} and stale <= moved_away
+        moves_only = {problem.kind for problem in others} <= {"ledger-moved", "ledger-stale"}
+        return moves_only and not self.stale_split.other
 
     def may_have_caused(self, outside: list[FindingRecord]) -> bool:
         """Whether a row off the staged lines is new against HEAD: an unknown the attribution
@@ -651,23 +678,31 @@ class LineReport(CheckReport):
         head = self.head
         return any(head.lines.get(f.key, 0) < self.summary.lines.get(f.key, 0) for f in outside)
 
-    def outside_line(self, outside: list[FindingRecord], others: list[Problem]) -> list[str]:
+    @cached_property
+    def outside_line(self) -> list[str]:
         """The one line that counts what CI judges off the staged lines, with the fix when every
-        row moved, and a warning when a row is new against HEAD."""
+        row moved, and a warning when a row is new against HEAD; empty when there is none."""
+        outside = self.findings.outside
+        _, others = self.problems_split
         parts = [plural(len(outside), "finding")] if outside else []
-        parts += [plural(len(others), "other problem" if outside else "problem")] if others else []
+        parts += [problem_count(len(others), bool(outside))] if others else []
         if not parts:
             return []
-        counted = " and ".join(parts)
-        them = "it" if len(outside) + len(others) == 1 else "them"
+        template = OUTSIDE
         if self.only_moves(outside, others):
-            return [OUTSIDE_MOVED.format(counted=counted, ledger=self.policy.ledger, program=self.program)]
-        if self.may_have_caused(outside):
-            return [OUTSIDE_CAUSED.format(counted=counted, program=self.program, them=them)]
-        return [OUTSIDE.format(counted=counted, program=self.program, them=them)]
+            template = OUTSIDE_MOVED
+        elif self.may_have_caused(outside):
+            template = OUTSIDE_CAUSED
+        line = template.format(
+            counted=" and ".join(parts),
+            them=pronoun(len(outside) + len(others)),
+            ledger=self.policy.ledger,
+            program=self.program,
+        )
+        return [line]
 
     def headline_line(self) -> str:
-        blocking, _, _ = self.findings
+        blocking = self.findings.blocking
         owned, _ = self.problems_split
         if self.only_hoglint_failed() and not blocking:
             return COULD_NOT_JUDGE
@@ -678,8 +713,8 @@ class LineReport(CheckReport):
     def render(self) -> str:
         """The verdict, what blocks in full, then what does not block: advisory rows, a line for
         an exception the commit adds, the debt on changed lines and the count of what CI judges."""
-        blocking, _, outside = self.findings
-        owned, others = self.problems_split
+        blocking = self.findings.blocking
+        owned, _ = self.problems_split
         out = [self.headline_line()]
         if self.only_hoglint_failed() and not blocking:
             out.append("")
@@ -697,7 +732,7 @@ class LineReport(CheckReport):
         notice = self.exception_notice()
         out.extend([notice] if notice is not None else [])
         out.extend(self.debt_lines())
-        out.extend(self.outside_line(outside, others))
+        out.extend(self.outside_line)
         out.extend(self.notes())
         if blocking or owned:
             out.append(PAGE)
@@ -715,8 +750,7 @@ class LineReport(CheckReport):
     def judged(self) -> bool:
         """False when the run exits 3: all the commit owns is code a part of hoglint failed on,
         so nothing it owns blocks."""
-        blocking, _, _ = self.findings
-        return bool(blocking) or not self.only_hoglint_failed()
+        return bool(self.findings.blocking) or not self.only_hoglint_failed()
 
     @cached_property
     def owned_unknowns(self) -> set[int]:
@@ -738,31 +772,37 @@ class LineReport(CheckReport):
         findings per rule, on and off the staged lines, the debt on changed lines (each row at its
         first changed place, none cut), what the commit stages of the ledger and the exceptions
         file, and the exceptions it adds that allow a finding."""
-        blocking, uncovered, outside = self.findings
+        findings = self.findings
         owned, others = self.problems_split
         debt = []
         for path, line, finding in self.debt:
             row = self.finding_json(finding, FindingStatus.ACCEPTED.value, False)
             debt.append({**row, "path": path, "line": line, "staged": True})
-        recorded = sorted({finding.key for _, _, finding in self.debt} & self.recorded)
-        by_rule: dict[str, dict[str, int]] = {}
-        for finding in blocking:
-            by_rule.setdefault(finding.rule, {"staged": 0, "outside": 0})["staged"] += 1
-        for finding in [*uncovered, *outside]:
-            by_rule.setdefault(finding.rule, {"staged": 0, "outside": 0})["outside"] += 1
-        text = self.outside_line(outside, others)
+        _, recorded_rows = self.debt_split
+        recorded = sorted({finding.key for _, _, finding in recorded_rows})
+        staged_counts = Counter(finding.rule for finding in findings.blocking)
+        outside_counts = Counter(finding.rule for finding in [*findings.uncovered, *findings.outside])
+        by_rule = {
+            rule: {"staged": staged_counts[rule], "outside": outside_counts[rule]}
+            for rule in sorted({*staged_counts, *outside_counts})
+        }
+        text = self.outside_line
         changes = self.changes
         return {
-            "outside": {"findings": len(outside), "problems": len(others), "text": text[0] if text else None},
-            "blocking": {"findings": len(blocking), "problems": len(owned) if self.judged else 0},
-            "by_rule": dict(sorted(by_rule.items())),
+            "outside": {
+                "findings": len(findings.outside),
+                "problems": len(others),
+                "text": text[0] if text else None,
+            },
+            "blocking": {"findings": len(findings.blocking), "problems": len(owned) if self.judged else 0},
+            "by_rule": by_rule,
             "debt": debt,
             "debt_advice": self.debt_advice(),
             "recorded_debt": [key_json(key) for key in recorded],
             "recorded_debt_advice": self.recorded_advice() if recorded else None,
             "staged": {
-                "ledger": {"added": len(changes.ledger_added), "removed": len(changes.ledger_removed)},
-                "exceptions": {"added": len(changes.exceptions_added), "removed": len(changes.exceptions_removed)},
+                "ledger": {"added": changes.ledger_added, "removed": len(changes.ledger_removed)},
+                "exceptions": {"added": len(changes.exceptions_added), "removed": changes.exceptions_removed},
             },
             "allowing_exceptions": [
                 {

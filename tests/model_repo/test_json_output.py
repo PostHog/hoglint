@@ -36,7 +36,7 @@ from hoglint.ledger.listing import WorktreeStatus
 from hoglint.ledger.records import IncompleteRecord, StoredFindings
 from hoglint.ledger.removals import RemovalHit, RemovalResult, RemovalRow
 from hoglint.ledger.scan import ScanSummary
-from hoglint.lines import LineReport, StagedLines
+from hoglint.lines import LineReport, StagedLines, StagedPolicy
 from hoglint.model import IncompleteCause, IncompleteKind
 from hoglint.output import dumps
 from hoglint.report import CheckReport, Policy, ReadTimeOwners, View
@@ -801,6 +801,11 @@ def extractor_unknown(path: str, line: int) -> IncompleteRecord:
     )
 
 
+def no_head() -> None:
+    """HEAD's scan of a repository with no commit yet."""
+    return
+
+
 def test_at_exit_3_of_the_line_scope_nothing_blocks() -> None:
     # The only thing the commit owns is code a part of hoglint failed on: the commit continues.
     summary = ScanSummary(incomplete=[extractor_unknown("core/api.py", 3)])
@@ -816,6 +821,8 @@ def test_at_exit_3_of_the_line_scope_nothing_blocks() -> None:
         frozenset(),
         None,
         staged,
+        no_head,
+        StagedPolicy(),
     )
     data = report.to_json()
     assert (data["exit_code"], data["verdict"]) == (3, "not-judged")
@@ -832,7 +839,18 @@ def test_an_unknown_off_the_staged_lines_that_the_commit_introduced_may_be_its_o
     item = dataclasses.replace(extractor_unknown("core/api.py", 3), cause=cause)
     staged = StagedLines(added={"core/other.py": {1}}, paths={"core/other.py"})
     report = LineReport(
-        ScanSummary(incomplete=[item]), OWNERS, DAY, POLICY, View(), None, [], frozenset(), None, staged
+        ScanSummary(incomplete=[item]),
+        OWNERS,
+        DAY,
+        POLICY,
+        View(),
+        None,
+        [],
+        frozenset(),
+        None,
+        staged,
+        no_head,
+        StagedPolicy(),
     )
     text = report.to_json()["lines"]["outside"]["text"]
     assert text.startswith("1 problem outside your staged lines will fail CI"), text

@@ -10,9 +10,11 @@ so what a reader must see comes first and the whole stays under `CAP` characters
 
 from __future__ import annotations
 
+import sys
 import json
 import datetime
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -147,6 +149,16 @@ def plural(count: int, word: str) -> str:
     return f"{count} {word}" + ("" if count == 1 else "s")
 
 
+def pronoun(count: int) -> str:
+    """The word for `count` things after a verb: "it" for one, else "them"."""
+    return "it" if count == 1 else "them"
+
+
+def problem_count(count: int, after_findings: bool) -> str:
+    """A count of problems, after a count of findings ("2 other problems") or alone ("2 problems")."""
+    return plural(count, "other problem" if after_findings else "problem")
+
+
 def key_json(key: LineKey) -> dict[str, Any]:
     rule, identity = key
     return {"rule": rule, "identity": list(identity)}
@@ -231,6 +243,25 @@ class View:
     staged: StagedLines | None = None
     json: bool = False
     json_out: Path | None = None
+
+    def publish(self, data: Callable[[], dict[str, Any]], text: Callable[[], str] | None = None) -> None:
+        """Prints a report: its JSON object with `--json`, else its text, and with `--json-out` also
+        writes the object to that file. With no `text`, the run already wrote it to stderr. Each is
+        built only when it is printed. A file that cannot be written costs one line on stderr and
+        never changes the exit code: a reader of the file does not decide the verdict."""
+        if self.json:
+            sys.stdout.write(dumps(data()))
+            return
+        if text is not None:
+            sys.stdout.write(text())
+        if self.json_out is None:
+            return
+        try:
+            self.json_out.write_text(dumps(data()))
+        except OSError as error:
+            sys.stderr.write(
+                f"hoglint: could not write the JSON report to {self.json_out}: {error.strerror or error}\n"
+            )
 
 
 # The view of a report no command line asked for: the hook's, as `check` names itself.
@@ -735,7 +766,7 @@ class CheckReport:
 
     def verdict(self, violations: list[FindingRecord], problems: list[Problem]) -> str:
         parts = [plural(len(violations), "new finding")] if violations else []
-        parts += [plural(len(problems), "other problem" if violations else "problem")] if problems else []
+        parts += [problem_count(len(problems), bool(violations))] if problems else []
         return f"hoglint: this commit is blocked: {', '.join(parts)}."
 
     def headline_line(self) -> str:
@@ -1017,9 +1048,6 @@ class CheckReport:
             ],
             "lines": lines,
         }
-
-    def render_json(self) -> str:
-        return dumps(self.to_json())
 
 
 def row_order(row: dict[str, Any]) -> tuple[Any, ...]:

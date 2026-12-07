@@ -21,14 +21,13 @@ import tomllib
 import argparse
 import datetime
 import tempfile
-import functools
 import posixpath
 import traceback
 import subprocess
 import dataclasses
 import importlib.metadata
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
@@ -92,7 +91,7 @@ from hoglint.model import Finding, FindingStatus, Graph, IncompleteCause
 from hoglint.native.bridge import engine_errors
 from hoglint.native.labels import NativeLabeler
 from hoglint.native.source import NativeGraphSource, batch_mode
-from hoglint.output import FORMAT, dumps, unjudged_json
+from hoglint.output import FORMAT, unjudged_json
 from hoglint.outputs.tach_map import TachMap
 from hoglint.report import HOOK_VIEW, Attributed, CheckReport, Policy, ReadTimeOwners, View, plural
 from hoglint.rules.base import EdgeRule
@@ -205,18 +204,24 @@ class Snapshots:
             )
         self.worktrees.clear()
 
+    def text_at(self, ref: str, path: str) -> str | None:
+        """The text of a file a commit holds; None when it holds none."""
+        try:
+            return git(self.repo, "show", f"{ref}:{path}")
+        except subprocess.CalledProcessError:
+            return None
+
     def ledger_at(self, ref: str, path: str) -> LedgerFile:
         """The ledger file a commit holds; an absent one when it holds none."""
-        try:
-            return LedgerFile.parse(git(self.repo, "show", f"{ref}:{path}"))
-        except subprocess.CalledProcessError:
+        text = self.text_at(ref, path)
+        if text is None:
             return LedgerFile(source=ABSENT)
+        return LedgerFile.parse(text)
 
     def exceptions_at(self, ref: str, path: str, config: Config) -> ExceptionsFile:
         """The exceptions file a commit holds, read under `config`; an empty one when it holds none."""
-        try:
-            text = git(self.repo, "show", f"{ref}:{path}")
-        except subprocess.CalledProcessError:
+        text = self.text_at(ref, path)
+        if text is None:
             return ExceptionsFile()
         return ExceptionsFile.from_text(text, config, posixpath.basename(path))
 
@@ -334,15 +339,16 @@ class Runner:
         ledger: LedgerFile | None = None,
         files_root: Path | None = None,
         historical: bool = False,
+        exceptions: ExceptionsFile | None = None,
     ) -> Run:
         """Policy (config, ledger, exceptions) from one root, code from another, or both from one.
 
         The policy's data files are read from the policy root, whatever the code root. `tree`
         reads the code and every side input from that git tree by blob id; without it they come
         from the code root's working tree as git sees it. `files_root` is the snapshot's root when
-        the caller made one. `ledger` replaces the policy root's ledger. With `rewrite_ledger` the
-        run is judged against the ledger it would write, not the file. `historical`: the policy is
-        a base commit's (`load_config`)."""
+        the caller made one. `ledger` and `exceptions` stand in for the policy root's files when the
+        caller already read them. With `rewrite_ledger` the run is judged against the ledger it
+        would write, not the file. `historical`: the policy is a base commit's (`load_config`)."""
         code_root = code_root or policy_root
         config = load_config(policy_root, policy_root / CONFIG_FILE, historical=historical)
         files_root = files_root or self.files_root(code_root, tree, config)
@@ -350,7 +356,8 @@ class Runner:
         graph = self.source.build(code_root, judged, staged, tree)
         if ledger is None:
             ledger = LedgerFile.read(policy_root / config.ledger.file)
-        exceptions = ExceptionsFile.read(policy_root / config.ledger.exceptions, config)
+        if exceptions is None:
+            exceptions = ExceptionsFile.read(policy_root / config.ledger.exceptions, config)
         engine = Engine(judged, graph, files_root, self.today, self.index_of(graph), self.candidates)
         result = engine.evaluate(ledger, exceptions, rewrite_ledger)
         return Run(code_root, config, graph, result, result.ledger or ledger, exceptions, policy_root, files_root)
@@ -918,6 +925,21 @@ class Baselines:
         run = runner.run(policy_root, self.repo, staged=staged, tree=head_tree, ledger=ledger)
         return summary_of(run, envelope, scope, with_triples=False)
 
+    def evaluate_and_store(
+        self,
+        policy_root: Path,
+        config: Config,
+        head_tree: str,
+        envelope: Envelope,
+        staged: bool,
+        scope: frozenset[str],
+    ) -> ScanSummary:
+        """`evaluate`, then the summary stored under `envelope`."""
+        summary = self.evaluate(policy_root, config.ledger.file, head_tree, envelope, staged, scope)
+        gc.collect()  # frees HEAD's graph, as in `prepare`
+        self.store.put(summary.envelope, summary)
+        return summary
+
     def head_scan(self, policy_root: Path, scope: frozenset[str], staged: bool, ref: str = "HEAD") -> ScanSummary:
         """HEAD's tree, or `ref`'s, under the run's policy with the couplings of `scope` and the
         removal rows, from the store or from a run that is then stored: the base that a check
@@ -927,18 +949,20 @@ class Baselines:
         stored = self.store.get(wanted, frozenset({"envelope", "findings", "couplings", "removals"}))
         if stored is not None and stored.covers(scope) and stored.removals is not None:
             return stored
-        summary = self.evaluate(policy_root, config.ledger.file, head_tree, wanted, staged, scope)
-        gc.collect()  # frees HEAD's graph, as in `prepare`
-        self.store.put(summary.envelope, summary)
-        return summary
+        return self.evaluate_and_store(policy_root, config, head_tree, wanted, staged, scope)
 
-    def head_findings(self, policy_root: Path, staged: bool) -> ScanSummary:
-        """HEAD's findings and scan lines under the run's policy: only the findings section of the
-        stored summary, else `head_scan`, which runs HEAD's tree and stores it. The line scope asks
-        no more of HEAD."""
-        wanted, _ = self.engine.envelope_at(policy_root, self.repo, self.snapshots.tree_of("HEAD"))
+    def head_findings(self, policy_root: Path, staged: bool) -> ScanSummary | None:
+        """HEAD's findings and scan lines under the run's policy, None when there is no HEAD: only
+        the findings section of the stored summary, else a run of HEAD's tree that is then stored.
+        The line scope asks no more of HEAD."""
+        head_tree = self.snapshots.tree_of("HEAD")
+        if not head_tree:
+            return None
+        wanted, config = self.engine.envelope_at(policy_root, self.repo, head_tree)
         stored = self.store.get(wanted, frozenset({"envelope", "findings"}))
-        return stored if stored is not None else self.head_scan(policy_root, frozenset(), staged)
+        if stored is not None:
+            return stored
+        return self.evaluate_and_store(policy_root, config, head_tree, wanted, staged, frozenset())
 
     def attribute(self, baseline: Baseline, summary: ScanSummary) -> Attributed:
         head = summary.obligations()
@@ -993,35 +1017,6 @@ class RunMemo:
 
 
 # ── commands ──────────────────────────────────────────────────────
-
-
-def write_json_out(path: Path, text: str) -> None:
-    """Writes the JSON object to the `--json-out` file. A file that cannot be written costs one
-    line on stderr and never changes the exit code: a reader of the file does not decide the verdict."""
-    try:
-        path.write_text(text)
-    except OSError as error:
-        sys.stderr.write(f"hoglint: could not write the JSON report to {path}: {error.strerror or error}\n")
-
-
-def emit(view: View, text: Callable[[], str], data: Callable[[], str]) -> None:
-    """Prints a report: its JSON with `--json`, else its text, and with `--json-out` also its JSON
-    to that file."""
-    if view.json:
-        sys.stdout.write(data())
-        return
-    sys.stdout.write(text())
-    if view.json_out is not None:
-        write_json_out(view.json_out, data())
-
-
-def emit_json(view: View, data: dict[str, Any]) -> None:
-    """The JSON of a run that judged nothing, whose text went to stderr: on stdout with `--json`,
-    to the file with `--json-out`."""
-    if view.json:
-        sys.stdout.write(dumps(data))
-    elif view.json_out is not None:
-        write_json_out(view.json_out, dumps(data))
 
 
 class Commands:
@@ -1240,7 +1235,7 @@ class Commands:
         tree = self.snapshots.write_tree()
         if not tree:
             sys.stderr.write(f"{MERGE_CONFLICTS}\n")
-            emit_json(view, unjudged_json("check", "merge-conflicts", [MERGE_CONFLICTS], 2, UNDECIDED))
+            view.publish(lambda: unjudged_json("check", "merge-conflicts", [MERGE_CONFLICTS], 2, UNDECIDED))
             return 2
         head = self.snapshots.tree_of("HEAD")
         try:
@@ -1258,15 +1253,36 @@ class Commands:
             head_config_paths: list[str] = []
             if head:
                 _, _, head_config_paths = self.snapshots.config_of(head)
+            problems = error.problems
             if StagedLines.files(self.repo, head, tree).owns_config_error(config_paths, head_config_paths):
-                # On stderr, where every config error prints, so stdout holds only the JSON of `--json`.
-                sys.stderr.write(staged_config_error(error.problems))
-                emit_json(view, unjudged_json("check", "config", error.problems, 2, STAGED_CONFIG))
-                return 2
-            sys.stderr.write("config error:\n" + "".join(f"  {problem}\n" for problem in error.problems))
-            sys.stderr.write(UNJUDGED_CONFIG + "\n")
-            emit_json(view, unjudged_json("check", "config", error.problems, COULD_NOT_RUN, UNJUDGED_CONFIG))
-            return COULD_NOT_RUN
+                message, code, headline = staged_config_error(problems), 2, STAGED_CONFIG
+            else:
+                listed = "".join(f"  {problem}\n" for problem in problems)
+                message, code, headline = f"config error:\n{listed}{UNJUDGED_CONFIG}\n", COULD_NOT_RUN, UNJUDGED_CONFIG
+            # On stderr, where every config error prints, so stdout holds only the JSON of `--json`.
+            sys.stderr.write(message)
+            view.publish(lambda: unjudged_json("check", "config", problems, code, headline))
+            return code
+
+    def staged_policy(
+        self, config: Config, staged: StagedLines | None, ledger: LedgerFile, exceptions: ExceptionsFile
+    ) -> StagedPolicy:
+        """What the line scope's commit stages of the ledger and the exceptions file, against HEAD's.
+        `ledger` and `exceptions` are the run's own, read from the staged tree. HEAD's file is read
+        only when the commit stages it, so most commits read nothing here."""
+        if staged is None:
+            return StagedPolicy()
+        head_ledger: LedgerFile | None = None
+        staged_ledger: LedgerFile | None = None
+        if config.ledger.file in staged.paths:
+            head_ledger = self.snapshots.ledger_at("HEAD", config.ledger.file)
+            staged_ledger = ledger
+        head_exceptions: ExceptionsFile | None = None
+        staged_exceptions: ExceptionsFile | None = None
+        if config.ledger.exceptions in staged.paths:
+            head_exceptions = self.snapshots.exceptions_at("HEAD", config.ledger.exceptions, config)
+            staged_exceptions = exceptions
+        return StagedPolicy.of(head_ledger, staged_ledger, head_exceptions, staged_exceptions)
 
     def check_tree(
         self,
@@ -1281,9 +1297,12 @@ class Commands:
         drop_levels: bool,
         base: str,
     ) -> int:
-        """`check` of `tree` under the policy at `policy_root`."""
+        """`check` of `tree` under the policy at `policy_root`, whose ledger and exceptions file are
+        read once here: for a run of the index, they are the staged ones."""
         files_root = self.runner.files_root(self.repo, tree, config)
         ledger = LedgerFile.read(policy_root / config.ledger.file)
+        exceptions = ExceptionsFile.read(policy_root / config.ledger.exceptions, config)
+        changes = self.staged_policy(config, view.staged, ledger, exceptions)
         # Recorded growth needs no judgment of moves.
         head = None if changed or record_growth else self.head_ledger(config)
         baseline = None if changed else self.baselines.prepare(policy_root, tree, index)
@@ -1297,10 +1316,26 @@ class Commands:
                 grown = self.ledger_growth(head, ledger, moved)
                 removals = self.check_removals(policy_root, baseline.config, stored, ledger, tree, index, base)
                 return self.report(
-                    stored, baseline.config, policy_root, files_root, None, attributed, grown, view, moved, removals
+                    stored,
+                    baseline.config,
+                    policy_root,
+                    files_root,
+                    None,
+                    attributed,
+                    grown,
+                    view,
+                    moved,
+                    removals,
+                    changes,
                 )
         run = self.runner.run(
-            policy_root, self.repo, staged=index, rewrite_ledger=write_ledger, tree=tree, files_root=files_root
+            policy_root,
+            self.repo,
+            staged=index,
+            rewrite_ledger=write_ledger,
+            tree=tree,
+            files_root=files_root,
+            exceptions=exceptions,
         )
         summary: ScanSummary | None = None
         moved: frozenset[LineKey] = frozenset()
@@ -1330,7 +1365,9 @@ class Commands:
             self.summaries.put(summary.envelope, summary)
         attributed = self.baselines.attribute(baseline, summary)
         grown = [] if write_ledger else self.ledger_growth(head, ledger, moved)
-        return self.report(summary, run.config, policy_root, files_root, None, attributed, grown, view, moved, removals)
+        return self.report(
+            summary, run.config, policy_root, files_root, None, attributed, grown, view, moved, removals, changes
+        )
 
     def check_removals(
         self,
@@ -1379,20 +1416,17 @@ class Commands:
         view: View = HOOK_VIEW,
         moved: frozenset[LineKey] = frozenset(),
         removals: RemovalResult | None = None,
+        changes: StagedPolicy | None = None,
     ) -> int:
         """Prints the check report of a summary and returns its exit code. Owners are read from
         `files_root`, the run's own files. The line scope reads HEAD's scan only for a question
-        that needs it (a stale ledger line, a finding off the staged lines), and HEAD's ledger
-        and exceptions file only when the commit stages them."""
+        that needs it (a stale ledger line, a finding off the staged lines); `changes` is what the
+        commit stages of the ledger and the exceptions file."""
         owners = ReadTimeOwners(PolicyFiles(config).anchored(policy_root, self.repo), summary.modules, files_root)
         today = self.runner.today or datetime.date.today()
         policy = Policy.of(config, CONFIG_FILE)
         staged = view.staged
         if staged is not None:
-            head_scan = None
-            if self.snapshots.tree_of("HEAD"):
-                head_scan = functools.partial(self.baselines.head_findings, policy_root, staged=True)
-            changes = self.staged_policy(policy_root, config, staged)
             scoped = LineReport(
                 summary,
                 owners,
@@ -1404,29 +1438,14 @@ class Commands:
                 moved,
                 removals,
                 staged,
-                head_scan,
-                changes,
+                lambda: self.baselines.head_findings(policy_root, staged=True),
+                changes or StagedPolicy(),
             )
-            emit(view, scoped.render, scoped.render_json)
+            view.publish(scoped.to_json, scoped.render)
             return scoped.exit_code()
         report = CheckReport(summary, owners, today, policy, view, touched, attributed, grown, moved, removals)
-        emit(view, report.render, report.render_json)
+        view.publish(report.to_json, report.render)
         return report.exit_code()
-
-    def staged_policy(self, policy_root: Path, config: Config, staged: StagedLines) -> StagedPolicy:
-        """What the commit stages of the ledger and the exceptions file, against HEAD's. A file the
-        commit does not stage is not read, so most commits read nothing here."""
-        changes = StagedPolicy()
-        ledger = config.ledger.file
-        if ledger in staged.paths:
-            head = self.snapshots.ledger_at("HEAD", ledger)
-            changes = StagedPolicy.of_ledgers(head, LedgerFile.read(policy_root / ledger))
-        exceptions = config.ledger.exceptions
-        if exceptions in staged.paths:
-            head_exceptions = self.snapshots.exceptions_at("HEAD", exceptions, config)
-            staged_exceptions = ExceptionsFile.read(policy_root / exceptions, config)
-            changes = changes.with_exceptions(StagedPolicy.of_exceptions(head_exceptions, staged_exceptions))
-        return changes
 
     def write_outputs(self, run: Run) -> None:
         for output in run.config.outputs.values():
@@ -1705,7 +1724,7 @@ class Commands:
         def text() -> str:
             return (report.render_all() if view.all else report.render(code, head_view.rerun)) + check.render()
 
-        emit(view, text, lambda: dumps(report.to_json(code, check.to_json())))
+        view.publish(lambda: report.to_json(code, check.to_json()), text)
         return code
 
     def unwatched(
@@ -2083,9 +2102,11 @@ def command(args: argparse.Namespace) -> int:
             with commands.stores.as_current():
                 return args.handler(commands, args)
         except (ConfigError, RepoRootError) as error:
-            sys.stderr.write("config error:\n" + "".join(f"  {problem}\n" for problem in error.problems))
+            problems = error.problems
+            sys.stderr.write("config error:\n" + "".join(f"  {problem}\n" for problem in problems))
             if args.command in ("check", "compare"):
-                emit_json(view_of(args, ""), unjudged_json(args.command, "config", error.problems, 2, CONFIG_ERROR))
+                view = View(json=args.json, json_out=args.json_out)
+                view.publish(lambda: unjudged_json(args.command, "config", problems, 2, CONFIG_ERROR))
             return 2
         finally:
             commands.snapshots.close()
@@ -2097,11 +2118,10 @@ def could_not_run(args: argparse.Namespace, reason: str, trace: str = "") -> int
     hook = args.command == "check" and getattr(args, "index", False)
     line = (HOOK_COULD_NOT_RUN if hook else COMMAND_COULD_NOT_RUN).format(reason=" ".join(reason.split()).rstrip("."))
     sys.stderr.write(line + "\n")
-    json_out = getattr(args, "json_out", None)
-    if json_out is not None:
-        # `--json` prints nothing here. The file gets an object, so a file an earlier run wrote is
-        # never read as this run's.
-        write_json_out(json_out, dumps(unjudged_json(args.command, "could-not-run", [line], COULD_NOT_RUN, line)))
+    # `--json` prints nothing here, so the view takes only `--json-out`. The file gets an object,
+    # so a file an earlier run wrote is never read as this run's.
+    view = View(json_out=getattr(args, "json_out", None))
+    view.publish(lambda: unjudged_json(args.command, "could-not-run", [line], COULD_NOT_RUN, line))
     if trace and os.environ.get(TRACEBACK_ENV) == "1":
         sys.stderr.write(trace)
     return COULD_NOT_RUN

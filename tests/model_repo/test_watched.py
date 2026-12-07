@@ -638,6 +638,34 @@ def test_covers_takes_the_files_discovery_analyzes_and_no_other(derived: tuple[d
     assert wrong == []
 
 
+# Paths of each kind discovery tells apart: plain source files, a hidden directory, a hidden file,
+# a hidden directory deeper down, paths that each exclude form leaves out, and non-Python files.
+SAMPLE_PATHS = [
+    "core/api.py",
+    "products/depot/models.pyi",
+    *HIDDEN_SAMPLES,
+    "build/gen.py",
+    "docs/conf.py",
+    "vendored/lib.py",
+    "pkg/vendored/inner.py",
+    "README.md",
+    "pkg/data.json",
+]
+
+
+@pytest.mark.parametrize(
+    "core",
+    [CoreConfig(), CoreConfig(include_hidden=True), CoreConfig(excludes=("/build/", "docs/**", "vendored"))],
+    ids=["default", "hidden-included", "excludes"],
+)
+def test_covers_agrees_with_discovery_on_each_kind_of_path(core: CoreConfig) -> None:
+    discovery = Discovery(core)
+    analyzed = set(discovery.run(ListedSnapshot(SAMPLE_PATHS)).analyzed)
+    assert ("core/api.py" in analyzed, ".github/scripts/release.py" in analyzed) == (True, core.include_hidden)
+    wrong = sorted(path for path in SAMPLE_PATHS if covered(discovery.covers(), path) != (path in analyzed))
+    assert wrong == []
+
+
 def plain_reading(repo: Path, run: Run) -> set[str]:
     """Every product's watched files read the plain way: the paths the level's coverage rules
     need (a location by its `__init__.py`, else the modules directly inside it), every tracked file

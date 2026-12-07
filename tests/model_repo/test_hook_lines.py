@@ -350,7 +350,7 @@ def test_a_staged_ledger_shrink_for_debt_the_staged_code_still_has_blocks(repo: 
     code, text = hook(repo)
     assert code == 1, text
     assert text.startswith(f"{BLOCKED}1 problem.\n"), text
-    title = "The staged hoglint.ledger removes or lowers 1 line of a finding that the staged code still has."
+    title = "The staged hoglint.ledger removes or lowers 1 line of 1 finding that the staged code still has."
     assert title in text.splitlines(), text
     assert "`hoglint ledger shrink` reads the working tree, not the index" in text
     assert "git restore --staged hoglint.ledger" in text

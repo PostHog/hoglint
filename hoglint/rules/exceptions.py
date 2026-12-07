@@ -39,6 +39,16 @@ class ExceptionEntry:
     def label(self) -> str:
         return f"exception #{self.index} ({self.rule})"
 
+    def key(self) -> tuple[str, tuple[tuple[int, str], ...], str]:
+        """What decides which findings the entry allows: its rule, its match and its scope. Its
+        reason, owners and review date do not."""
+        return self.rule, tuple(sorted(self.match)), self.scope
+
+    def widens(self, other: ExceptionEntry) -> bool:
+        """Whether the entry allows more than `other` of the same rule and scope: it drops a match
+        column of `other` and keeps the rest."""
+        return (self.rule, self.scope) == (other.rule, other.scope) and set(self.match) < set(other.match)
+
 
 def render_match(value: Any) -> str | None:
     """A match value rendered the way identity columns render, or None when it cannot match one."""
