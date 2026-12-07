@@ -259,10 +259,13 @@ class StagedLines:
         return staged
 
     @staticmethod
-    def read(repo: Path, head_tree: str, tree: str, policy_paths: Iterable[str] = ()) -> StagedLines:
+    def read(
+        repo: Path, head_tree: str, tree: str, policy_paths: Iterable[str] = (), files: StagedLines | None = None
+    ) -> StagedLines:
         """`files`, with the lines of each file that can hold a place of a row: a source file,
-        or a file of the policy. The patch of any other file, a large binary say, is never read."""
-        staged = StagedLines.files(repo, head_tree, tree)
+        or a file of the policy. The patch of any other file, a large binary say, is never read.
+        `files` is the answer of `files` when the caller asked it already; its lines are filled."""
+        staged = files if files is not None else StagedLines.files(repo, head_tree, tree)
         policy = set(policy_paths)
         wanted = [
             pair for pair in staged.pairs if any(path.endswith(SOURCE_SUFFIXES) or path in policy for path in pair)

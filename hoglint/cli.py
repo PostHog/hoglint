@@ -22,12 +22,14 @@ import argparse
 import datetime
 import tempfile
 import posixpath
+import threading
 import traceback
 import subprocess
 import dataclasses
 import importlib.metadata
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Hashable, Mapping, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
@@ -73,7 +75,7 @@ from hoglint.ledger.file import (
 )
 from hoglint.ledger.growth import AttributionCheck, Renames
 from hoglint.ledger.inputs import InputDigests, RunInputs, TreeFiles
-from hoglint.ledger.listing import LINK_MODE, TreeListing, WorktreeStatus, check_root, git, records
+from hoglint.ledger.listing import LINK_MODE, BlobReader, TreeListing, WorktreeStatus, check_root, git, records
 from hoglint.ledger.obligations import attribute
 from hoglint.ledger.removals import (
     RecordKey,
@@ -110,6 +112,59 @@ PAGES = PACKAGE_DIR / "pages"
 # ── snapshots ─────────────────────────────────────────────────────
 
 
+class Calls:
+    """The answers of one run's git calls, each asked once by its key. `start` asks in a thread
+    ahead of need, so git runs while the run does other work, such as the link, which lets go of
+    the interpreter; `get` returns the answer, waiting for a started call, else asking here. An
+    error is kept and raised to each `get`, where the call would have raised it."""
+
+    THREADS = 2
+
+    def __init__(self) -> None:
+        self.answers: dict[Hashable, Future[Any]] = {}
+        self.lock = threading.Lock()
+        self.pool: ThreadPoolExecutor | None = None
+
+    @staticmethod
+    def fill(future: Future[Any], ask: Callable[[], Any]) -> None:
+        try:
+            future.set_result(ask())
+        except BaseException as error:  # noqa: BLE001 — kept for `get`, which raises it
+            future.set_exception(error)
+
+    def claim(self, key: Hashable) -> tuple[Future[Any], bool]:
+        """The future of `key`, and whether this caller made it and so must fill it."""
+        with self.lock:
+            found = self.answers.get(key)
+            if found is not None:
+                return found, False
+            made = self.answers[key] = Future()
+            return made, True
+
+    def start(self, key: Hashable, ask: Callable[[], Any]) -> None:
+        future, mine = self.claim(key)
+        if not mine:
+            return
+        with self.lock:
+            if self.pool is None:
+                self.pool = ThreadPoolExecutor(self.THREADS, thread_name_prefix="hoglint-git")
+            pool = self.pool
+        pool.submit(self.fill, future, ask)
+
+    def get(self, key: Hashable, ask: Callable[[], Any]) -> Any:
+        future, mine = self.claim(key)
+        if mine:
+            self.fill(future, ask)
+        return future.result()
+
+    def close(self) -> None:
+        """Waits for the calls already running, and drops the ones not started yet."""
+        with self.lock:
+            pool, self.pool = self.pool, None
+        if pool is not None:
+            pool.shutdown(wait=True, cancel_futures=True)
+
+
 class Snapshots:
     """Captures the index as a git tree, writes a tree's policy into a scratch directory, checks
     out commits, and names their trees."""
@@ -119,6 +174,7 @@ class Snapshots:
         self.work_dir = work_dir
         self.worktrees: list[Path] = []
         self.trees: dict[str, str] = {}
+        self.calls = Calls()
 
     def write_tree(self) -> str:
         """The index as a git tree: the one read of the index a staged run makes. Empty when the
@@ -196,6 +252,7 @@ class Snapshots:
         return target
 
     def close(self) -> None:
+        self.calls.close()
         for target in self.worktrees:
             subprocess.run(
                 ["git", "-C", str(self.repo), "worktree", "remove", "--force", str(target)],
@@ -205,7 +262,10 @@ class Snapshots:
         self.worktrees.clear()
 
     def text_at(self, ref: str, path: str) -> str | None:
-        """The text of a file a commit holds; None when it holds none."""
+        """The text of a file a commit holds; None when it holds none. Asked once per run."""
+        return self.calls.get(("text", ref, path), lambda: self.read_text(ref, path))
+
+    def read_text(self, ref: str, path: str) -> str | None:
         try:
             return git(self.repo, "show", f"{ref}:{path}")
         except subprocess.CalledProcessError:
@@ -226,6 +286,10 @@ class Snapshots:
         return ExceptionsFile.from_text(text, config, posixpath.basename(path))
 
     def merge_base(self, ref: str) -> str:
+        """Asked once per run."""
+        return self.calls.get(("merge-base", ref), lambda: self.read_merge_base(ref))
+
+    def read_merge_base(self, ref: str) -> str:
         try:
             return git(self.repo, "merge-base", ref, "HEAD").strip()
         except subprocess.CalledProcessError:
@@ -245,7 +309,11 @@ class Snapshots:
         return tracked + untracked
 
     def renames(self, ref: str, tree: str = "") -> list[tuple[str, str]]:
-        """(old path, new path) of each file `tree` renames against `ref`, else the working tree."""
+        """(old path, new path) of each file `tree` renames against `ref`, else the working tree.
+        Asked once per run."""
+        return self.calls.get(("renames", ref, tree), lambda: self.read_renames(ref, tree))
+
+    def read_renames(self, ref: str, tree: str) -> list[tuple[str, str]]:
         out = []
         for line in git(self.repo, "diff", "-M", "--name-status", ref, *([tree] if tree else [])).splitlines():
             parts = line.split("\t")
@@ -256,14 +324,20 @@ class Snapshots:
     def tree_of(self, ref: str) -> str:
         """The git tree id of a commit; empty when there is none. Asked once per ref and run."""
         found = self.trees.get(ref)
-        if found is not None:
-            return found
-        try:
-            found = git(self.repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{tree}}").strip()
-        except subprocess.CalledProcessError:
-            found = ""
-        self.trees[ref] = found
+        if found is None:
+            found = self.trees[ref] = self.calls.get(("tree", ref), lambda: self.read_tree_id(ref))
         return found
+
+    def start_tree(self, ref: str) -> None:
+        """Starts asking for the tree id of `ref` in a thread (`tree_of`)."""
+        if ref not in self.trees:
+            self.calls.start(("tree", ref), lambda: self.read_tree_id(ref))
+
+    def read_tree_id(self, ref: str) -> str:
+        try:
+            return git(self.repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{tree}}").strip()
+        except subprocess.CalledProcessError:
+            return ""
 
     def clean(self) -> bool:
         return not WorktreeStatus.of(self.repo).records
@@ -1249,17 +1323,21 @@ class Commands:
             return self.check_tree(
                 self.repo, config, tree, False, write_ledger, changed, record_growth, view, drop_levels, base
             )
+        self.snapshots.start_tree("HEAD")
         tree = self.snapshots.write_tree()
         if not tree:
             sys.stderr.write(f"{MERGE_CONFLICTS}\n")
             view.publish(lambda: unjudged_json("check", "merge-conflicts", [MERGE_CONFLICTS], 2, UNDECIDED))
             return 2
         head = self.snapshots.tree_of("HEAD")
+        if lines:
+            self.snapshots.calls.start(("staged-files", head, tree), lambda: StagedLines.files(self.repo, head, tree))
         try:
             policy_root, policy_paths = self.snapshots.policy_of(tree)
             config = load_config(policy_root, policy_root / CONFIG_FILE)
             if lines:
-                view = dataclasses.replace(view, staged=StagedLines.read(self.repo, head, tree, policy_paths))
+                files = self.staged_files(head, tree)
+                view = dataclasses.replace(view, staged=StagedLines.read(self.repo, head, tree, policy_paths, files))
             return self.check_tree(
                 policy_root, config, tree, True, write_ledger, changed, record_growth, view, drop_levels, base
             )
@@ -1271,7 +1349,7 @@ class Commands:
             if head:
                 _, _, head_config_paths = self.snapshots.config_of(head)
             problems = error.problems
-            if StagedLines.files(self.repo, head, tree).owns_config_error(config_paths, head_config_paths):
+            if self.staged_files(head, tree).owns_config_error(config_paths, head_config_paths):
                 message, code, headline = staged_config_error(problems), 2, STAGED_CONFIG
             else:
                 listed = "".join(f"  {problem}\n" for problem in problems)
@@ -1280,6 +1358,10 @@ class Commands:
             sys.stderr.write(message)
             view.publish(lambda: unjudged_json("check", "config", problems, code, headline))
             return code
+
+    def staged_files(self, head: str, tree: str) -> StagedLines:
+        """The files the commit stages (`StagedLines.files`), asked once per run."""
+        return self.snapshots.calls.get(("staged-files", head, tree), lambda: StagedLines.files(self.repo, head, tree))
 
     def staged_policy(
         self, config: Config, staged: StagedLines | None, ledger: LedgerFile, exceptions: ExceptionsFile
@@ -1331,6 +1413,8 @@ class Commands:
         # Recorded growth needs no judgment of moves.
         head = None if changed or record_growth else self.head_ledger(config)
         removal_rules = any(rule.removals for rule in config.rules.values())
+        if removal_rules and not changed:
+            self.start_removal_reads(config, tree, base)
         defer = view.staged is not None and not write_ledger and not removal_rules
         baseline = None if changed else self.baselines.prepare(policy_root, tree, index, defer)
         if baseline is not None and self.memo is not None and not write_ledger:
@@ -1422,6 +1506,21 @@ class Commands:
             return self.baselines.resolve(baseline, policy_root)
         return baseline
 
+    def start_removal_reads(self, config: Config, tree: str, base: str) -> None:
+        """Starts in a thread the git reads `check_removals` makes after the run: the base commit,
+        its renames against `tree`, its config's ledger path and that ledger. They need nothing
+        of the run, so git runs while the run does."""
+
+        def reads() -> None:
+            ref = self.snapshots.merge_base(base) if base else "HEAD"
+            ref_tree = self.snapshots.tree_of(ref)
+            if not ref_tree:
+                return
+            self.snapshots.renames(ref, tree)
+            self.snapshots.text_at(ref, self.ledger_path_at(ref_tree, config))
+
+        self.snapshots.calls.start(("removal-reads", tree, base), reads)
+
     def check_removals(
         self,
         policy_root: Path,
@@ -1451,7 +1550,12 @@ class Commands:
         return check.result()
 
     def ledger_path_at(self, tree: str, config: Config) -> str:
-        """The ledger file the config of `tree` names; `config`'s when the tree has no config."""
+        """The ledger file the config of `tree` names; `config`'s when the tree has no config.
+        Asked once per run."""
+        key = ("ledger-path", tree, config.ledger.file)
+        return self.snapshots.calls.get(key, lambda: self.read_ledger_path(tree, config))
+
+    def read_ledger_path(self, tree: str, config: Config) -> str:
         _, root, _ = self.snapshots.config_of(tree)
         if not (root / CONFIG_FILE).is_file():
             return config.ledger.file
@@ -2168,6 +2272,7 @@ def command(args: argparse.Namespace) -> int:
             return 2
         finally:
             commands.snapshots.close()
+            BlobReader.close_all()
 
 
 def could_not_run(args: argparse.Namespace, reason: str, trace: str = "") -> int:

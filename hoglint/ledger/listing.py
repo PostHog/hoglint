@@ -24,7 +24,9 @@ from __future__ import annotations
 
 import os
 import stat
+import atexit
 import shutil
+import threading
 import subprocess
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
@@ -45,6 +47,8 @@ MAX_LINK_HOPS = 40
 # Oids asked of `git cat-file --batch` at a time. A request this small fits an empty pipe even
 # with SHA-256 ids, so writing it never waits on git, which may be waiting for its output to be read.
 BLOB_CHUNK = 200
+# The `git cat-file --batch` processes kept open at once, one per repo (`BlobReader`).
+READERS_KEPT = 8
 # Fields before the path in a porcelain v2 status record, per record kind, and where the working
 # tree's file mode sits among them.
 FIELDS_BEFORE_PATH = {"1": 8, "2": 9, "u": 10}
@@ -87,39 +91,103 @@ def parse_index(output: str) -> list[IndexRecord]:
     return out
 
 
-def read_blobs(repo: Path, oids: dict[str, str]) -> dict[str, bytes]:
-    """path -> the bytes of its blob, all from one `git cat-file --batch`, asked a chunk at a
-    time, so no copy of every blob's bytes is held besides the result."""
-    if not oids:
-        return {}
-    pending = sorted(oids.items())
-    command = ["git", "-C", str(repo), "cat-file", "--batch"]
-    found: dict[str, bytes] = {}
-    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as git:
+class BlobReader:
+    """One `git cat-file --batch` per repo, kept open for every blob a process reads there. Each
+    git process that opens the object store pays to open it, and in a repo with many packs that
+    is most of the cost of a small read, so a run asks one process instead of one per read. A lock
+    lets threads share it. A request that fails closes the process; the next one starts another.
+    At most `READERS_KEPT` stay open: the oldest is closed first."""
+
+    open: ClassVar[dict[Path, BlobReader]] = {}
+    lock: ClassVar[threading.Lock] = threading.Lock()
+
+    def __init__(self, repo: Path) -> None:
+        self.repo = repo
+        self.command = ["git", "-C", str(repo), "cat-file", "--batch"]
+        self.process: subprocess.Popen[bytes] | None = None
+        self.asking = threading.Lock()
+
+    @staticmethod
+    def of(repo: Path) -> BlobReader:
+        key = repo.resolve()
+        with BlobReader.lock:
+            found = BlobReader.open.get(key)
+            if found is None:
+                while len(BlobReader.open) >= READERS_KEPT:
+                    BlobReader.open.pop(next(iter(BlobReader.open))).close()
+                found = BlobReader.open[key] = BlobReader(repo)
+            return found
+
+    @staticmethod
+    def close_all() -> None:
+        with BlobReader.lock:
+            readers = list(BlobReader.open.values())
+            BlobReader.open.clear()
+        for reader in readers:
+            reader.close()
+
+    def read(self, oids: dict[str, str]) -> dict[str, bytes]:
+        """path -> the bytes of its blob, asked a chunk at a time, so no copy of every blob's
+        bytes is held besides the result."""
+        with self.asking:
+            try:
+                return self.ask(sorted(oids.items()))
+            except BaseException:
+                self.close()
+                raise
+
+    def started(self) -> subprocess.Popen[bytes]:
+        if self.process is None or self.process.poll() is not None:
+            self.process = subprocess.Popen(
+                self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+            )
+        return self.process
+
+    def ask(self, pending: list[tuple[str, str]]) -> dict[str, bytes]:
+        git = self.started()
         requests, answers = git.stdin, git.stdout
         if requests is None or answers is None:
             raise RuntimeError("git cat-file has no pipes")
-        try:
-            for start in range(0, len(pending), BLOB_CHUNK):
-                chunk = pending[start : start + BLOB_CHUNK]
+        found: dict[str, bytes] = {}
+        for start in range(0, len(pending), BLOB_CHUNK):
+            chunk = pending[start : start + BLOB_CHUNK]
+            try:
                 requests.write("".join(f"{oid}\n" for _, oid in chunk).encode())
                 requests.flush()
-                for path, oid in chunk:
-                    header = answers.readline().decode().split()
-                    if not header:
-                        raise subprocess.CalledProcessError(git.wait(), command)
-                    if header[1:] == ["missing"]:
-                        raise EngineError(f"git has no object {oid} for {path}: a partial clone, or a pruned object")
-                    got, kind, size = header
-                    if got != oid or kind != "blob":
-                        raise RuntimeError(f"git cat-file returned {got} {kind} for {path}")
-                    found[path] = answers.read(int(size))
-                    answers.read(1)
-        finally:
-            requests.close()
-    if git.returncode != 0:
-        raise subprocess.CalledProcessError(git.returncode, command)
-    return found
+            except BrokenPipeError:
+                raise subprocess.CalledProcessError(git.wait(), self.command) from None
+            for path, oid in chunk:
+                header = answers.readline().decode().split()
+                if not header:
+                    raise subprocess.CalledProcessError(git.wait(), self.command)
+                if header[1:] == ["missing"]:
+                    raise EngineError(f"git has no object {oid} for {path}: a partial clone, or a pruned object")
+                got, kind, size = header
+                if got != oid or kind != "blob":
+                    raise RuntimeError(f"git cat-file returned {got} {kind} for {path}")
+                found[path] = answers.read(int(size))
+                answers.read(1)
+        return found
+
+    def close(self) -> None:
+        git, self.process = self.process, None
+        if git is None:
+            return
+        if git.stdin is not None:
+            git.stdin.close()
+        if git.stdout is not None:
+            git.stdout.close()
+        git.wait()
+
+
+atexit.register(BlobReader.close_all)
+
+
+def read_blobs(repo: Path, oids: dict[str, str]) -> dict[str, bytes]:
+    """path -> the bytes of its blob, from the repo's one `git cat-file --batch` (`BlobReader`)."""
+    if not oids:
+        return {}
+    return BlobReader.of(repo).read(oids)
 
 
 class Links:
@@ -278,9 +346,11 @@ class Listing:
 
 class TreeListing(Listing):
     """Every file of one git tree, from one `git ls-tree -r -z`. A tree is immutable, so each one
-    is listed at most once per process. Submodules are no files."""
+    is listed at most once per process; a lock makes a thread that asks for a tree another thread
+    is listing wait for that listing. Submodules are no files."""
 
     taken: ClassVar[dict[tuple[Path, str], TreeListing]] = {}
+    listing: ClassVar[threading.Lock] = threading.Lock()
 
     @staticmethod
     def parse(output: str) -> dict[str, tuple[str, str]]:
@@ -299,12 +369,16 @@ class TreeListing(Listing):
         found = TreeListing.taken.get(key)
         if found is not None:
             return found
-        entries = TreeListing.parse(git(repo, "ls-tree", "-r", "-z", tree))
-        modes = {path: mode for path, (mode, _) in entries.items()}
-        blobs = {path: oid for path, (mode, oid) in entries.items() if mode != LINK_MODE}
-        links = {path: oid for path, (mode, oid) in entries.items() if mode == LINK_MODE}
-        found = TreeListing.taken[key] = TreeListing(repo, modes, blobs, links)
-        return found
+        with TreeListing.listing:
+            found = TreeListing.taken.get(key)
+            if found is not None:
+                return found
+            entries = TreeListing.parse(git(repo, "ls-tree", "-r", "-z", tree))
+            modes = {path: mode for path, (mode, _) in entries.items()}
+            blobs = {path: oid for path, (mode, oid) in entries.items() if mode != LINK_MODE}
+            links = {path: oid for path, (mode, oid) in entries.items() if mode == LINK_MODE}
+            found = TreeListing.taken[key] = TreeListing(repo, modes, blobs, links)
+            return found
 
 
 @dataclass(frozen=True, slots=True)
