@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+**A class's kind reads through third-party bases everywhere the rules read it.** The rules follow
+a class's lineage through the third-party classes whose sources the run reads (`[discovery]
+external`), but the steps Python runs stopped at the first third-party class. For such a class,
+`explain` could show a `kind` and symbol labels the verdicts did not use, a layout rule's
+`registry` check reported a member that subclasses the registry's base through a third-party class,
+and a class that two kinds hold only through third-party bases stopped the run with an internal
+error instead of reporting the kind conflict. They now read the same lineage as the rules. Classes
+whose lineage stays in the repo, and packages the run does not read, are unchanged.
+
 ## 0.3.4
 
 **`check --json` and `compare --json` print the report as one JSON object.** CI can read
