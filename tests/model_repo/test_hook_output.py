@@ -383,7 +383,7 @@ def test_a_large_change_leads_with_what_a_reader_must_see_and_stays_under_the_ca
     preview = printed[:PREVIEW]
     assert preview.startswith("hoglint: this commit is blocked: 64 new findings.")
     assert "New findings by rule:\n    27  core-internals\n" in preview
-    assert "Do not edit hoglint.ledger, hoglint.exceptions.toml, hoglint.toml or a preset" in preview
+    assert "Do not hand-edit hoglint.ledger, hoglint.exceptions.toml, hoglint.toml or a preset" in preview
     assert "  see: hoglint explain public-surface\n" in preview
     assert "hoglint check --index --all" in printed
     assert "hoglint help hook" in printed

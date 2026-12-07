@@ -10,6 +10,17 @@ CI and other programs read it; a person reads the text.
 - A run that judges nothing prints an object too, with empty lists: a config error (one problem of kind `config` per error) and, for `check --index`, an index with merge conflicts (one problem of kind `merge-conflicts`, exit 2). stderr still says what went wrong.
 - When hoglint could not run at all (exit 3 with one line on stderr), there is no object on stdout. A reader must handle that.
 
+## `--json-out <path>`
+
+`check` and `compare` take `--json-out <path>`: the run prints its text as usual and writes the same object that `--json` prints to the file, from the same run.
+A hook can show the text to a person and hand the object to telemetry without a second scan.
+
+- The exit code is the same as without it. The file is written whatever the verdict: a block, exit 2 and exit 3.
+- When hoglint could not run at all, where `--json` prints nothing, the file gets an object with one problem of kind `could-not-run`, exit code 3. A file that an earlier run wrote is never left for this run's.
+- The file is UTF-8, whatever the locale.
+- When the file cannot be written or encoded, hoglint prints one line on stderr and keeps the exit code of the check.
+- It takes none of `--json`, `--rule`, `--write-ledger` and `--changed`.
+
 The object is built from the same rows and problems the text prints, so the two do not drift.
 
 ## The format
@@ -77,6 +88,7 @@ The kinds:
 
 - `config`: the config has an error.
 - `merge-conflicts`: the index holds merge conflicts, so there is no staged tree to check.
+- `could-not-run`: only in a `--json-out` file, when hoglint could not run at all; the title is the line stderr shows.
 - `unknowns`: blocking unknowns of one rule, kind and cause; `items` are the unknowns, without `blocking` and `staged` (the problem's own `blocking` says it).
 - `removal-comeback`, `removal-record`, `removal-clean`: a removed coupling comes back, a record this change adds names a coupling the code still has, a clean package takes its first row.
 - `removal-records-missing`: removal records the ledger must keep.
@@ -84,6 +96,7 @@ The kinds:
 - `ledger-moved`: findings that moved, and the ledger records the old place.
 - `ledger-stale`: ledger lines of findings the code no longer has; `items` hold `recorded` and `scanned`.
 - `ledger-growth`: lines this change adds to the ledger; `items` hold `before` and `after`.
+- `ledger-dropped`: with `--lines`, lines the staged ledger removes or lowers while the staged code still has their findings; `items` hold `before` (HEAD's ledger), `after` (the staged ledger) and `scanned` (the staged code). Those findings sit off the staged lines, so their rows have `blocking` false; this problem blocks.
 - `level-lost`, `level-new`: a group no longer passes a level the ledger records; the ledger does not record a group that now passes.
 - `exception-stale`: an exception that matches no finding.
 - `exception-invalid`: an exception with a problem.
@@ -95,8 +108,15 @@ The kinds:
 With `check --index --lines`:
 
 - `outside`: what CI judges and the commit does not own: `findings` and `problems` (counts), and `text`, the line the text prints (`null` when both are 0).
+- `blocking`: what blocks the commit: `findings` and `problems` (counts). Both are 0 when `exit_code` is 3.
+- `by_rule`: per rule, the new findings with a place on a staged line (`staged`) and the others (`outside`).
 - `debt`: the ledger debt on changed lines, a finding row each, at its first changed place. None is cut.
 - `debt_advice`: what the text says above that debt.
+- `recorded_debt`: the `rule` and `identity` of each row of `debt` whose ledger line this commit adds itself, such as with `--record-growth`. That is new debt, which blocks as `ledger-growth`.
+- `recorded_debt_advice`: what the text says above those rows; `null` when there are none.
+- `staged`: what the commit stages against HEAD: `ledger` (`added`: lines added or raised, `removed`: lines removed or lowered) and `exceptions` (`added` and `removed`: entries whose rule, match or scope HEAD's file does not hold). 0 when the commit does not stage the file.
+- `allowing_exceptions`: each exception this commit adds or widens that allows a finding: `exception` (as the text names it), `rule`, `allows` (how many findings) and `widens` (it drops a match column of an entry HEAD has). It does not block: the owners of the exceptions file review it in CI.
+- `exception_notice`: the line the text prints for those exceptions; `null` when there are none.
 
 ## `compare --json`
 

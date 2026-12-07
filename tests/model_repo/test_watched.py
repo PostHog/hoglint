@@ -17,13 +17,17 @@ from typing import Any
 import pytest
 
 from hoglint.cli import Commands, Run
+from hoglint.config import load_config
+from hoglint.core.config import CoreConfig, PathGlobs
+from hoglint.core.discovery import Discovery
 from hoglint.globs import Braces, compile_glob
+from hoglint.ledger.envelope import ConfigInputs
 from hoglint.ledger.listing import WorktreeStatus
 from hoglint.packs.django.app_setup import AppSetupImports
 from native.require import native_module
 
 from model_repo.derive import derive_preset
-from model_repo.harness import PRESET, PRESET_IN_TREE, copy_tree, stub_site
+from model_repo.harness import PRESET, PRESET_IN_TREE, TREE, copy_tree, stub_site
 
 DEPOT = "products/depot"
 
@@ -567,6 +571,112 @@ def test_the_same_tree_gives_the_same_bytes(derived: tuple[dict[str, Any], Path]
     answer, repo = derived
     again, _ = watched(repo, tmp_path / "again")
     assert json.dumps(again, sort_keys=True) == json.dumps(answer, sort_keys=True)
+
+
+def covered(covers: list[str], path: str) -> bool:
+    """Whether the `covers` patterns take a path, read as gitignore reads them: in order, the last
+    pattern that matches deciding, `!` leaving a path out."""
+    taken = False
+    for pattern in covers:
+        if PathGlobs((pattern.removeprefix("!"),)).matches(path):
+            taken = not pattern.startswith("!")
+    return taken
+
+
+def assert_includes_come_first(covers: list[str]) -> None:
+    """The contract of `covers`: never empty, and every include before every exclusion, so a
+    reader that applies the patterns in order gets the analyzed files."""
+    assert covers, "covers is empty"
+    first_exclusion = next((at for at, pattern in enumerate(covers) if pattern.startswith("!")), len(covers))
+    assert all(not pattern.startswith("!") for pattern in covers[:first_exclusion]), covers
+    assert all(pattern.startswith("!") for pattern in covers[first_exclusion:]), covers
+    assert first_exclusion > 0, covers
+
+
+@pytest.mark.parametrize(
+    "core",
+    [CoreConfig(), CoreConfig(include_hidden=True), CoreConfig(excludes=("/build/", "docs/**", "vendored"))],
+    ids=["default", "hidden-included", "excludes"],
+)
+def test_covers_lists_every_include_before_every_exclusion(core: CoreConfig) -> None:
+    assert_includes_come_first(Discovery(core).covers())
+
+
+class ListedSnapshot:
+    """The source files of a list of paths, as discovery reads a snapshot."""
+
+    def __init__(self, paths: list[str]) -> None:
+        self.paths = paths
+
+    @property
+    def root(self) -> Path:
+        return TREE
+
+    def source_paths(self, patterns: tuple[str, ...]) -> list[str]:
+        return sorted(path for path in self.paths if path.endswith((".py", ".pyi")))
+
+
+# What discovery skips, next to the model repository's own files: a hidden directory, a hidden
+# file and a file in a hidden directory deeper down. The excluded eval trees (RY03) and the
+# non-Python files are the repository's own.
+HIDDEN_SAMPLES = (".github/scripts/release.py", "posthog/.cache_stub.py", "products/depot/.generated/models.pyi")
+
+
+def test_covers_takes_the_files_discovery_analyzes_and_no_other(derived: tuple[dict[str, Any], Path]) -> None:
+    answer, _ = derived
+    config = load_config(TREE, TREE / "hoglint.toml")
+    discovery = Discovery(ConfigInputs.of(config).core)
+    assert answer["covers"] == discovery.covers()
+    assert_includes_come_first(answer["covers"])
+    paths = [path.relative_to(TREE).as_posix() for path in TREE.rglob("*") if path.is_file()]
+    paths += list(HIDDEN_SAMPLES)
+    analyzed = set(discovery.run(ListedSnapshot(paths)).analyzed)
+    skipped = ["products/racks/evals/bridge.py", "products/depot/product.yaml", "package.json", *HIDDEN_SAMPLES]
+    assert set(skipped) <= set(paths) - analyzed, sorted(set(skipped) - set(paths))
+    assert analyzed, "discovery analyzed nothing"
+    wrong = sorted(path for path in paths if covered(answer["covers"], path) != (path in analyzed))
+    assert wrong == []
+
+
+# Paths of each kind discovery tells apart: plain source files, a hidden directory, a hidden file,
+# a hidden directory deeper down, paths that each exclude form leaves out, and non-Python files,
+# one of them under a directory named like a source file.
+SAMPLE_PATHS = [
+    "core/api.py",
+    "products/depot/models.pyi",
+    *HIDDEN_SAMPLES,
+    "build/gen.py",
+    "docs/conf.py",
+    "vendored/lib.py",
+    "pkg/vendored/inner.py",
+    "README.md",
+    "pkg/data.json",
+    "generated.py/schema.json",
+    "pkg/stubs.pyi/notes.txt",
+]
+
+
+@pytest.mark.parametrize(
+    "core",
+    [CoreConfig(), CoreConfig(include_hidden=True), CoreConfig(excludes=("/build/", "docs/**", "vendored"))],
+    ids=["default", "hidden-included", "excludes"],
+)
+def test_covers_agrees_with_discovery_on_each_kind_of_path(core: CoreConfig) -> None:
+    discovery = Discovery(core)
+    analyzed = set(discovery.run(ListedSnapshot(SAMPLE_PATHS)).analyzed)
+    assert ("core/api.py" in analyzed, ".github/scripts/release.py" in analyzed) == (True, core.include_hidden)
+    wrong = sorted(path for path in SAMPLE_PATHS if covered(discovery.covers(), path) != (path in analyzed))
+    assert wrong == []
+
+
+@pytest.mark.parametrize("path", ["generated.py/inner.py", "pkg/stubs.pyi/inner.pyi"])
+def test_covers_leaves_out_a_source_file_under_a_directory_named_like_one(path: str) -> None:
+    """Discovery analyzes such a file, but `covers` lists it as not covered, on purpose: a pattern
+    that matches the directory would cover every file under it, and a reader that takes a file as
+    not covered only widens what it selects."""
+    discovery = Discovery(CoreConfig())
+    assert path in discovery.run(ListedSnapshot([path])).analyzed
+    assert not covered(discovery.covers(), path)
 
 
 def plain_reading(repo: Path, run: Run) -> set[str]:

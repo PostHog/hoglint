@@ -5,7 +5,7 @@
 
 ## How to read this log
 
-This is history. Entries are in the order they were written, from Nov 9 to Nov 11, 2026; a few entries carry an earlier date than their neighbours, because they were written up later. Decisions were revised in place: an entry marked REVISED, amended, superseded or withdrawn is followed by its new form, and a later entry wins over an earlier one. For the current state by topic, read `docs/design/` first (`docs/design/README.md` is the index). The log continues in `docs/history/decision-log-2.md` (D22 to D47) and `docs/history/decision-log-3.md` (D48 to D70, then D100, D127 to D144 and D150 to D157; the numbers between are not published).
+This is history. Entries are in the order they were written, from Nov 9 to Nov 11, 2026; a few entries carry an earlier date than their neighbours, because they were written up later. Decisions were revised in place: an entry marked REVISED, amended, superseded or withdrawn is followed by its new form, and a later entry wins over an earlier one. For the current state by topic, read `docs/design/` first (`docs/design/README.md` is the index). The log continues in `docs/history/decision-log-2.md` (D22 to D47) and `docs/history/decision-log-3.md` (D48 to D70, then D100, D127 to D144 and D150 to D162; the numbers between are not published).
 
 **Who decided.** A decision marked "the owner" was stated by Hoglint's owner. Every other decision is the architect's: an AI agent that designed the engine, wrote this log and directed the agents that built each phase. The owner could veto any of the architect's decisions. "The architect's call" in an entry means the same thing as an unmarked decision.
 

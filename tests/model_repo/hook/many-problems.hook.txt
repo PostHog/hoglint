@@ -3,7 +3,7 @@ hoglint: this commit is blocked: 47 new findings, 2 other problems.
 New findings by rule:
     46  wiring-watched
      1  core-internals
-Fix each finding, or stop and tell the person. Do not edit hoglint.ledger, hoglint.exceptions.toml, hoglint.toml or a preset to make this check pass.
+Fix each finding, or stop and tell the person. Do not hand-edit hoglint.ledger, hoglint.exceptions.toml, hoglint.toml or a preset to make this check pass.
 
 dynamic-imports: each of these 12 places goes through a value that hoglint does not follow (a computed name, a variable or a call).
   at posthog/api/plugin_loader_0.py:5: dynamic-import '' did not resolve

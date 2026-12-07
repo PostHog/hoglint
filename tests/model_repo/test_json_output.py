@@ -17,40 +17,48 @@ import json
 import shutil
 import contextlib
 import subprocess
+import dataclasses
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 
-from hoglint import compare as compare_module
+from hoglint import (
+    cli,
+    compare as compare_module,
+)
 from hoglint.cli import Commands, main
 from hoglint.compare import BASE_PREDATES, CompareReport
+from hoglint.ledger.envelope import EngineError
 from hoglint.ledger.growth import GrowthResult
 from hoglint.ledger.listing import WorktreeStatus
 from hoglint.ledger.records import IncompleteRecord, StoredFindings
 from hoglint.ledger.removals import RemovalHit, RemovalResult, RemovalRow
 from hoglint.ledger.scan import ScanSummary
-from hoglint.lines import LineReport, StagedLines
+from hoglint.lines import LineReport, StagedLines, StagedPolicy
 from hoglint.model import IncompleteCause, IncompleteKind
 from hoglint.output import dumps
 from hoglint.report import CheckReport, Policy, ReadTimeOwners, View
 from native.require import native_module
 
 from model_repo.harness import copy_tree, stub_site
-from model_repo.test_hook_lines import CATALOG_API, CATALOG_DEBT_LINES, touch_lines
+from model_repo.test_hook_lines import CATALOG_API, CATALOG_DEBT_LINES, SHELF_FIX, touch_lines
 from model_repo.test_hook_output import (
     DAY,
     FAILING_CLAIMS,
     ONE_FINDING,
+    SHELF_COUNTS,
     SUMMARY_KEY,
     blocking_incomplete,
     claim_fails,
+    exception_complete,
     exception_no_reason,
     git,
     move_across_products,
     move_in_product,
     one_finding,
+    run,
     sixty,
     stale_ledger_line,
     write,
@@ -101,8 +109,24 @@ PROBLEM_KEYS = {"kind", "title", "blocking", "rows", "items", "why", "ways", "ex
 WAY_KEYS = {"safety", "text"}
 RULE_KEYS = {"advisory", "why", "ways", "explain"}
 NOTE_KEYS = {"text", "exception", "review_by"}
-LINES_KEYS = {"outside", "debt", "debt_advice"}
+LINES_KEYS = {
+    "outside",
+    "blocking",
+    "by_rule",
+    "debt",
+    "debt_advice",
+    "recorded_debt",
+    "recorded_debt_advice",
+    "staged",
+    "allowing_exceptions",
+    "exception_notice",
+}
 OUTSIDE_KEYS = {"findings", "problems", "text"}
+BLOCKING_KEYS = {"findings", "problems"}
+BY_RULE_KEYS = {"staged", "outside"}
+STAGED_KEYS = {"ledger", "exceptions"}
+DELTA_KEYS = {"added", "removed"}
+ALLOWING_KEYS = {"exception", "rule", "allows", "widens"}
 CHECK_COUNTS = {"new", "advisory", "moved", "accepted", "old_unknowns", "advisory_unknowns"}
 BASE_KEYS = {"reference", "failure", "source", "note", "growth_skipped"}
 SECTION_KEYS = {"title", "fails", "review", "rows", "items"}
@@ -158,6 +182,7 @@ PROBLEM_KINDS = {
     "ledger-moved",
     "ledger-stale",
     "ledger-growth",
+    "ledger-dropped",
     "level-lost",
     "level-new",
     "exception-stale",
@@ -165,12 +190,14 @@ PROBLEM_KINDS = {
     "claim-failed",
     "claim-unreadable",
     "merge-conflicts",
+    "could-not-run",
 }
 
 # The lines a text view prints at the line start that the JSON does not mirror, by why not.
 UNMIRRORED = {
     "New findings by rule:": "a count of `findings` by rule",
     "Fix each finding, or stop and tell the person.": "advice to whoever runs the hook; a renderer writes its own",
+    "Do what each problem below says, or stop and tell the person.": "the same advice, when no finding blocks",
     "What the hook checks and what to do": "a pointer to `hoglint help hook`",
     "Needs a person's review": "a heading over the sections whose `review` is true",
 }
@@ -230,6 +257,21 @@ def clean(repo: Path) -> None:
     write(repo, "products/inventory/backend/logic/totals.py", "def total(items: list[int]) -> int:\n    return 0\n")
 
 
+def ledger_dropped(repo: Path) -> None:
+    """`ledger shrink` after a fix, then the fix taken back: the commit stages a ledger that drops
+    the line of a finding its code still has."""
+    original = (repo / SHELF_COUNTS).read_text()
+    write(repo, SHELF_COUNTS, SHELF_FIX)
+    run(repo, repo.parent / "work-ledger-dropped-shrink", lambda c: c.shrink_ledger())
+    write(repo, SHELF_COUNTS, original)
+
+
+def ledger_growth(repo: Path) -> None:
+    """A new finding, and its ledger line recorded with `--record-growth`."""
+    one_finding(repo)
+    run(repo, repo.parent / "work-ledger-growth-record", lambda c: c.check(False, True, False, True))
+
+
 # name: (change, the views it runs, committed before compare)
 SCENARIOS: dict[str, tuple[Callable[[Path], None], tuple[str, ...]]] = {
     "clean": (clean, ("check",)),
@@ -241,6 +283,9 @@ SCENARIOS: dict[str, tuple[Callable[[Path], None], tuple[str, ...]]] = {
     "move-in-product": (move_in_product, ("check",)),
     "config-error": (config_error, ("check",)),
     "debt-on-changed-lines": (debt_on_changed_lines, ("lines",)),
+    "exception-complete": (exception_complete, ("lines",)),
+    "ledger-dropped": (ledger_dropped, ("lines",)),
+    "ledger-growth": (ledger_growth, ("lines",)),
     "sixty-findings": (sixty, ("check", "compare")),
     "move-across-products": (move_across_products, ("compare",)),
 }
@@ -376,6 +421,12 @@ def check_check(data: dict[str, Any]) -> None:
     if lines is not None:
         assert set(lines) == LINES_KEYS
         assert set(lines["outside"]) == OUTSIDE_KEYS
+        assert set(lines["blocking"]) == BLOCKING_KEYS
+        assert all(set(counts) == BY_RULE_KEYS for counts in lines["by_rule"].values())
+        assert set(lines["staged"]) == STAGED_KEYS
+        assert all(set(delta) == DELTA_KEYS for delta in lines["staged"].values())
+        assert all(set(entry) == ALLOWING_KEYS for entry in lines["allowing_exceptions"])
+        assert all(set(key) == {"rule", "identity"} for key in lines["recorded_debt"])
         for row in lines["debt"]:
             check_finding(row)
             assert row["status"] == "accepted"
@@ -403,6 +454,7 @@ def test_the_page_names_every_key_of_the_contract() -> None:
     page = PAGE.read_text()
     keys = CHECK_KEYS | COMPARE_KEYS | FINDING_KEYS | WITNESS_KEYS | UNKNOWN_KEYS | PROBLEM_KEYS | WAY_KEYS | RULE_KEYS
     keys |= NOTE_KEYS | LINES_KEYS | OUTSIDE_KEYS | CHECK_COUNTS | BASE_KEYS | SECTION_KEYS | COMPARE_COUNTS
+    keys |= BLOCKING_KEYS | BY_RULE_KEYS | STAGED_KEYS | DELTA_KEYS | ALLOWING_KEYS
     keys |= SECTIONS | STATUSES | set(VERDICTS.values()) | SAFETIES | PROBLEM_KINDS
     missing = sorted(key for key in keys if f"`{key}`" not in page)
     assert missing == []
@@ -427,6 +479,26 @@ def test_each_scenario_shows_what_it_was_written_for(outputs: dict[str, tuple[st
     debt = json.loads(outputs["debt-on-changed-lines.lines"][0])
     assert debt["exit_code"] == 0
     assert len(debt["lines"]["debt"]) > 10  # the text view cuts at 10; the JSON never cuts
+    excepted = json.loads(outputs["exception-complete.lines"][0])
+    assert (excepted["exit_code"], excepted["lines"]["staged"]["exceptions"]) == (0, {"added": 1, "removed": 0})
+    assert excepted["lines"]["allowing_exceptions"] == [
+        {"exception": "exception #0 (core-internals)", "rule": "core-internals", "allows": 1, "widens": False}
+    ]
+    dropped = json.loads(outputs["ledger-dropped.lines"][0])
+    assert dropped["exit_code"] == 1
+    assert [(p["kind"], p["blocking"]) for p in dropped["problems"] if p["blocking"]] == [("ledger-dropped", True)]
+    assert dropped["lines"]["staged"]["ledger"] == {"added": 0, "removed": 1}
+    assert (dropped["lines"]["blocking"], dropped["lines"]["outside"]["findings"]) == (
+        {"findings": 0, "problems": 1},
+        0,
+    )
+    growth = json.loads(outputs["ledger-growth.lines"][0])
+    assert growth["lines"]["recorded_debt"] == [
+        {
+            "rule": "core-internals",
+            "identity": ["products.catalog.backend.logic.pricing.price_for", "posthog.api.price_badge", "import"],
+        }
+    ]
     sixty_compare = json.loads(outputs["sixty-findings.compare"][0])
     assert len(sixty_compare["sections"]["code_growth"]["items"]) == 55
     assert sixty_compare["sections"]["new_group_edges"]["items"]
@@ -490,7 +562,8 @@ def check_lines_match(data: dict[str, Any], text: str, full: bool) -> list[str]:
     for line in top_lines(text):
         if line == data["headline"] or line in titles or line in notes or unmirrored(line):
             continue
-        if not full and (line in headlines or line in (outside, lines.get("debt_advice"))):
+        said = (outside, lines.get("debt_advice"), lines.get("recorded_debt_advice"), lines.get("exception_notice"))
+        if not full and (line in headlines or line in said):
             continue
         if not full and line.startswith("hoglint (advisory, does not block) "):
             rule = line.split(" ")[5]
@@ -619,11 +692,111 @@ def test_the_cli_prints_json_and_keeps_its_exit_code(base: Path, tmp_path: Path)
 
 
 @pytest.mark.parametrize("flags", [["--rule", "core-internals"], ["--write-ledger"], ["--changed"]])
-def test_json_refuses_a_flag_that_would_cut_or_change_it(flags: list[str], capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("json_flag", [["--json"], ["--json-out", "report.json"]], ids=["json", "json-out"])
+def test_json_refuses_a_flag_that_would_cut_or_change_it(
+    flags: list[str], json_flag: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
     with pytest.raises(SystemExit) as stopped:
-        main(["check", "--json", *flags])
+        main(["check", *json_flag, *flags])
     assert stopped.value.code == 2
     assert "--json" in capsys.readouterr().err
+
+
+def run_cli(repo: Path, *args: str) -> tuple[int, str, str]:
+    """The command line in this process: its exit code, stdout and stderr."""
+    WorktreeStatus.taken.pop(repo.resolve(), None)
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = main(["--repo", str(repo), *args])
+    return code, out.getvalue(), err.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [(one_finding, 1), (config_error, 2)],
+    ids=["one-finding", "staged-config-error"],
+)
+def test_json_out_writes_what_json_prints_and_prints_the_text(
+    base: Path, tmp_path: Path, change: Callable[[Path], None], code: int
+) -> None:
+    repo = tmp_path / "repo"
+    shutil.copytree(base, repo, symlinks=True)
+    change(repo)
+    git(repo, "add", "-A")
+    target = tmp_path / "report.json"
+    with pytest.MonkeyPatch.context() as patch, stub_site():
+        patch.setenv("XDG_CACHE_HOME", str(base.parent / "cache"))
+        printed = run_cli(repo, "check", "--index", "--lines", "--json-out", str(target))
+        as_json = run_cli(repo, "check", "--index", "--lines", "--json")
+        as_text = run_cli(repo, "check", "--index", "--lines")
+    assert (printed[0], as_json[0], as_text[0]) == (code, code, code)
+    assert target.read_text() == as_json[1]
+    assert (printed[1], printed[2]) == (as_text[1], as_text[2])
+    assert printed[1] + printed[2]
+    assert json.loads(as_json[1])["exit_code"] == code
+
+
+def test_json_out_that_cannot_be_written_keeps_the_verdict(base: Path, tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    shutil.copytree(base, repo, symlinks=True)
+    one_finding(repo)
+    git(repo, "add", "-A")
+    target = tmp_path / "no-such-directory" / "report.json"
+    with pytest.MonkeyPatch.context() as patch, stub_site():
+        patch.setenv("XDG_CACHE_HOME", str(base.parent / "cache"))
+        code, out, err = run_cli(repo, "check", "--index", "--lines", "--json-out", str(target))
+    assert code == 1
+    assert out.startswith("hoglint: this commit is blocked: 1 new finding.")
+    assert err.splitlines() == [f"hoglint: could not write the JSON report to {target}: No such file or directory"]
+
+
+def test_json_out_that_cannot_be_encoded_keeps_the_verdict(base: Path, tmp_path: Path) -> None:
+    """A write that fails to encode, as on a locale whose encoding has no form for a character of
+    the report, costs one line on stderr; the check's exit code stays."""
+    repo = tmp_path / "repo"
+    shutil.copytree(base, repo, symlinks=True)
+    one_finding(repo)
+    git(repo, "add", "-A")
+    target = tmp_path / "report.json"
+    written: list[str | None] = []
+
+    def write_text(self: Path, data: str, encoding: str | None = None, *_: object, **__: object) -> int:
+        written.append(encoding)
+        raise UnicodeEncodeError("ascii", data, 0, 1, "ordinal not in range(128)")
+
+    with pytest.MonkeyPatch.context() as patch, stub_site():
+        patch.setenv("XDG_CACHE_HOME", str(base.parent / "cache"))
+        patch.setattr(Path, "write_text", write_text)
+        code, out, err = run_cli(repo, "check", "--index", "--lines", "--json-out", str(target))
+    assert code == 1
+    assert out.startswith("hoglint: this commit is blocked: 1 new finding.")
+    assert written == ["utf-8"]
+    assert len(err.splitlines()) == 1
+    assert err.startswith(f"hoglint: could not write the JSON report to {target}: "), err
+
+
+def test_json_out_of_a_run_that_could_not_run_says_so(
+    base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*_: object, **__: object) -> int:
+        raise EngineError("the engine stopped")
+
+    monkeypatch.setattr(cli.Commands, "check", fail)
+    target = tmp_path / "report.json"
+    target.write_text("an earlier run's report")
+    code, out, _ = run_cli(base, "check", "--index", "--lines", "--json-out", str(target))
+    data = json.loads(target.read_text())
+    assert (code, out) == (3, "")
+    assert (data["exit_code"], data["verdict"]) == (3, "not-judged")
+    assert [(p["kind"], p["blocking"]) for p in data["problems"]] == [("could-not-run", False)]
+    check_check(data)
+
+
+def test_json_and_json_out_are_one_or_the_other(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        main(["check", "--index", "--json", "--json-out", "report.json"])
+    assert stopped.value.code == 2
+    assert "--json-out" in capsys.readouterr().err
 
 
 # ── cases the model repository's scenarios do not reach: report objects made by hand ──
@@ -653,6 +826,11 @@ def extractor_unknown(path: str, line: int) -> IncompleteRecord:
     )
 
 
+def no_head() -> None:
+    """HEAD's scan of a repository with no commit yet."""
+    return
+
+
 def test_at_exit_3_of_the_line_scope_nothing_blocks() -> None:
     # The only thing the commit owns is code a part of hoglint failed on: the commit continues.
     summary = ScanSummary(incomplete=[extractor_unknown("core/api.py", 3)])
@@ -668,13 +846,40 @@ def test_at_exit_3_of_the_line_scope_nothing_blocks() -> None:
         frozenset(),
         None,
         staged,
-        frozenset(),
+        no_head,
+        StagedPolicy(),
     )
     data = report.to_json()
     assert (data["exit_code"], data["verdict"]) == (3, "not-judged")
     assert [(p["kind"], p["blocking"]) for p in data["problems"]] == [("unknowns", False)]
     assert [(u["cause"], u["staged"], u["blocking"]) for u in data["unknowns"]] == [("extractor", True, False)]
     assert data["headline"] == report.render().splitlines()[0]
+
+
+@pytest.mark.parametrize(("cause", "caused"), [(IncompleteCause.INTRODUCED, True), (IncompleteCause.EXTRACTOR, False)])
+def test_an_unknown_off_the_staged_lines_that_the_commit_introduced_may_be_its_own(
+    cause: IncompleteCause, caused: bool
+) -> None:
+    # The commit edits another file; the unknown is new against HEAD only when its cause says so.
+    item = dataclasses.replace(extractor_unknown("core/api.py", 3), cause=cause)
+    staged = StagedLines(added={"core/other.py": {1}}, paths={"core/other.py"})
+    report = LineReport(
+        ScanSummary(incomplete=[item]),
+        OWNERS,
+        DAY,
+        POLICY,
+        View(),
+        None,
+        [],
+        frozenset(),
+        None,
+        staged,
+        no_head,
+        StagedPolicy(),
+    )
+    text = report.to_json()["lines"]["outside"]["text"]
+    assert text.startswith("1 problem outside your staged lines will fail CI"), text
+    assert ("This commit may have caused it" in text) == caused, text
 
 
 def test_at_exit_3_an_unstaged_config_error_prints_a_problem_that_does_not_block(base: Path, tmp_path: Path) -> None:

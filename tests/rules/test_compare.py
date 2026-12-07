@@ -433,7 +433,7 @@ def test_the_ledger_shrinks_freely_and_grows_only_with_a_person(tmp_path: Path) 
     (repo / "core/api.py").write_text("from products.billing.logic import charge\n")
     shrunk = hoglint(repo, "ledger", "shrink")
     assert shrunk.returncode == 0, shrunk.stdout + shrunk.stderr
-    assert "removed or lowered 1 lines" in shrunk.stdout, shrunk.stdout + shrunk.stderr
+    assert "removed or lowered 1 line" in shrunk.stdout, shrunk.stdout + shrunk.stderr
     lines = (repo / "hoglint.ledger").read_text().splitlines()
     assert lines == [line for line in ledger.splitlines() if "alerts.logic" not in line] != ledger.splitlines()
     assert hoglint(repo, "check").returncode == 1

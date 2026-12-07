@@ -832,7 +832,7 @@
     }
   ],
   "format": 1,
-  "headline": "hoglint: this commit is blocked: 2 other problems.",
+  "headline": "hoglint: this commit is blocked: 2 problems.",
   "levels": {
     "isolated": {
       "fail": 12,

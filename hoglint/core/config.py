@@ -79,14 +79,16 @@ class PathGlobs:
                 regex += cls.translate_segment(segment) + ("" if last else "/")
         return "^" + regex + "$"
 
+    @property
+    def normalized(self) -> list[str]:
+        """The patterns as they match: without their outer slashes, and none that is empty."""
+        return [pattern.strip("/") for pattern in self.patterns if pattern.strip("/")]
+
     def __init__(self, patterns: tuple[str, ...]) -> None:
         self.patterns = patterns
         self.component_res: list[re.Pattern[str]] = []
         self.anchored_res: list[re.Pattern[str]] = []
-        for pattern in patterns:
-            stripped = pattern.strip("/")
-            if not stripped:
-                continue
+        for stripped in self.normalized:
             if "/" in stripped:
                 self.anchored_res.append(re.compile(self.translate(stripped)))
             else:

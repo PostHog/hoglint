@@ -37,11 +37,11 @@ A preset holds policy only (fields, assignments, zones, exports, rules, levels a
 | `hoglint check --write-ledger` | Rewrites the ledger from the scan. It adds new lines only with `--record-growth`. It keeps the level line of a group that no longer passes the level and exits 1; a person who lets the group lose the level passes `--drop-levels`. |
 | `hoglint ledger shrink` | Removes stale ledger lines. It never adds a line. It keeps the level line of a group that no longer passes the level and exits 1; a person who lets the group lose the level passes `--drop-levels`. |
 | `hoglint compare --base <ref>` | Checks a pull request against the merge base of `<ref>`. |
-| `hoglint check --json`, `hoglint compare --base <ref> --json` | Print one JSON object (format 1) instead of the text: the verdict, every finding, unknown and problem, and compare's sections, none cut, with the same exit code. `hoglint help json` describes the keys. |
+| `hoglint check --json`, `hoglint compare --base <ref> --json` | Print one JSON object (format 1) instead of the text: the verdict, every finding, unknown and problem, and compare's sections, none cut, with the same exit code. `--json-out <path>` prints the text and writes the same object to a file. `hoglint help json` describes the keys. |
 | `hoglint explain <rule>` | Prints the page of a rule. It also explains the labels of a path or module. |
 | `hoglint query --by owners` | Lists open findings and accepted debt, grouped by owners, by target or by package (`--by package`, the package label of the module a line comes from). `--json` prints the counts per group, status and rule as one JSON object. A status is `new` (it blocks), `advisory` (its rule never blocks) or `accepted` (in the ledger). |
 | `hoglint map` | Prints the dependents map of the repo's Python files. It runs no rule. |
-| `hoglint watched` | Prints, for each group of a level, whether it claims and passes the level and which files it watches, as one JSON object, with each limit site: a place where a written limit means the reading does not follow the code. `--map` adds the dependents map from the same run. |
+| `hoglint watched` | Prints, for each group of a level, whether it claims and passes the level and which files it watches, as one JSON object, with each limit site: a place where a written limit means the reading does not follow the code. `covers` names, as patterns, the files the run analyzes at all. `--map` adds the dependents map from the same run. |
 | `hoglint --version` | Prints the installed version. |
 
 ## Exit codes

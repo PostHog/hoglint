@@ -190,7 +190,7 @@ def test_a_product_that_stops_passing_needs_a_person(
         # `check --write-ledger` keeps it too, by the same person's switch.
         code, out = run(repo, tmp_path / "write", lambda c: c.check(False, True, False, True))
         assert code == 1, out
-        assert "kept 1 level lines" in out, out
+        assert "kept 1 level line of" in out, out
         assert "depot" in level_lines(repo), out
         code, out = run(repo, tmp_path / "drop", lambda c: c.shrink_ledger(drop_levels=True))
         assert code == 0, out

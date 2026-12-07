@@ -2,7 +2,7 @@ exit 1
 hoglint: this commit is blocked: 1 new finding, 1 other problem.
 New findings by rule:
      1  core-internals
-Fix each finding, or stop and tell the person. Do not edit hoglint.ledger, hoglint.exceptions.toml, hoglint.toml or a preset to make this check pass.
+Fix each finding, or stop and tell the person. Do not hand-edit hoglint.ledger, hoglint.exceptions.toml, hoglint.toml or a preset to make this check pass.
 
 hoglint.exceptions.toml exception #0: missing reason.
   needs a person: a person writes and reviews exceptions. Do not write or complete one to make this check pass.

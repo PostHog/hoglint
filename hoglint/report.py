@@ -10,9 +10,11 @@ so what a reader must see comes first and the whole stays under `CAP` characters
 
 from __future__ import annotations
 
+import sys
 import json
 import datetime
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -55,6 +57,12 @@ CAUSE_WHY = {
         "A part of hoglint failed on this code, so hoglint cannot judge it. The fault is in hoglint, not in the code."
     ),
 }
+# Why a file hoglint cannot read blocks. It carries the extractor cause, but the fault is in the
+# file: a link that leads nowhere, or bytes that cannot be read, so `CAUSE_WHY` does not fit it.
+UNREADABLE_WHY = (
+    "hoglint cannot read the bytes of this file: it is a link that leads nowhere or out of the repository, "
+    "or a file that cannot be read. The fault is in the file, not in hoglint."
+)
 # The most the hook's view prints, under a harness's cap on hook output. Problems stop at
 # `PROBLEMS_BUDGET`, so a first finding starts in a harness's short preview; findings stop where
 # the closing lines still fit.
@@ -118,7 +126,10 @@ KIND_WORDS: dict[IncompleteKind, tuple[str, list[tuple[str, str]]]] = {
     ),
     IncompleteKind.UNREADABLE: (
         "has no facts, because hoglint cannot read the file",
-        [("safe", "Make the file valid Python in UTF-8.")],
+        [
+            ("care", "If the file is a link, point it at a file in the repository, or remove the link."),
+            ("person", "If you did not add or change the file, stop and tell the person."),
+        ],
     ),
     IncompleteKind.STALE_NAME: (
         "is named by the config, and the tree no longer has it",
@@ -136,6 +147,16 @@ KIND_WORDS: dict[IncompleteKind, tuple[str, list[tuple[str, str]]]] = {
 
 def plural(count: int, word: str) -> str:
     return f"{count} {word}" + ("" if count == 1 else "s")
+
+
+def pronoun(count: int) -> str:
+    """The word for `count` things after a verb: "it" for one, else "them"."""
+    return "it" if count == 1 else "them"
+
+
+def problem_count(count: int, after_findings: bool) -> str:
+    """A count of problems, after a count of findings ("2 other problems") or alone ("2 problems")."""
+    return plural(count, "other problem" if after_findings else "problem")
 
 
 def key_json(key: LineKey) -> dict[str, Any]:
@@ -212,7 +233,8 @@ class View:
     `rerun` is the command that printed it, which the output names for more rows. `program` is
     the command a reader runs for a hint. `staged` is the line scope of `check --index --lines`
     (lines.py), read once the staged tree is written. `json`: one JSON object of every row
-    instead of the text (output.py)."""
+    instead of the text (output.py). `json_out`: the text as usual, and the same object written
+    to this file."""
 
     rerun: str = "hoglint check"
     all: bool = False
@@ -220,6 +242,29 @@ class View:
     program: str = "hoglint"
     staged: StagedLines | None = None
     json: bool = False
+    json_out: Path | None = None
+
+    def publish(self, data: Callable[[], dict[str, Any]], text: Callable[[], str] | None = None) -> None:
+        """Prints a report: its JSON object with `--json`, else its text, and with `--json-out` also
+        writes the object to that file. With no `text`, the run already wrote it to stderr. Each is
+        built only when it is printed. The file is UTF-8 whatever the locale. A file that cannot be
+        written or encoded costs one line on stderr and never changes the exit code: a reader of the
+        file does not decide the verdict."""
+        if self.json:
+            sys.stdout.write(dumps(data()))
+            return
+        if text is not None:
+            sys.stdout.write(text())
+        if self.json_out is None:
+            return
+        try:
+            self.json_out.write_text(dumps(data()), encoding="utf-8")
+        except OSError as error:
+            sys.stderr.write(
+                f"hoglint: could not write the JSON report to {self.json_out}: {error.strerror or error}\n"
+            )
+        except ValueError as error:  # UnicodeError is a ValueError
+            sys.stderr.write(f"hoglint: could not write the JSON report to {self.json_out}: {error}\n")
 
 
 # The view of a report no command line asked for: the hook's, as `check` names itself.
@@ -388,11 +433,14 @@ class CheckReport:
         at = f" {place}:" if place else ""
         return f"  {item.rule} [{cause}, {item.kind.value}]{at} {item.reason}"
 
-    def guard(self) -> str:
+    def guard(self, violations: list[FindingRecord]) -> str:
+        """What to do and what not to do. A problem's fix can be a hoglint command that writes the
+        ledger, so the ledger is not edited by hand."""
         policy = self.policy
+        lead = "Fix each finding" if violations else "Do what each problem below says"
         return (
-            "Fix each finding, or stop and tell the person. Do not edit "
-            f"{policy.ledger}, {policy.exceptions}, {policy.config} or a preset to make this check pass."
+            f"{lead}, or stop and tell the person. Do not hand-edit {policy.ledger}, {policy.exceptions}, "
+            f"{policy.config} or a preset to make this check pass."
         )
 
     # ── problems that are not findings ──
@@ -431,7 +479,7 @@ class CheckReport:
                     f"{rule}: {subject} {title}.",
                     rows=tuple(f"at {item.place() or item.key}: {item.reason}" for item in items),
                     items=tuple(unknown_data(item, cause) for item in items),
-                    why=CAUSE_WHY[cause],
+                    why=UNREADABLE_WHY if kind is IncompleteKind.UNREADABLE else CAUSE_WHY[cause],
                     ways=tuple(ways),
                     see=rule if rule in self.policy.rules else "",
                 )
@@ -721,7 +769,7 @@ class CheckReport:
 
     def verdict(self, violations: list[FindingRecord], problems: list[Problem]) -> str:
         parts = [plural(len(violations), "new finding")] if violations else []
-        parts += [plural(len(problems), "other problem")] if problems else []
+        parts += [problem_count(len(problems), bool(violations))] if problems else []
         return f"hoglint: this commit is blocked: {', '.join(parts)}."
 
     def headline_line(self) -> str:
@@ -754,7 +802,7 @@ class CheckReport:
         out = [self.verdict(violations, problems)]
         if violations:
             out.extend(self.by_rule(violations))
-        out.extend([self.guard(), ""])
+        out.extend([self.guard(violations), ""])
         self.first_problems(problems, out)
         shown = self.first_findings(violations, out)
         rest = len(violations) - shown
@@ -825,7 +873,7 @@ class CheckReport:
         out = [self.verdict(violations, problems) if violations or problems else NO_NEW_PROBLEMS]
         if violations:
             out.extend(self.by_rule(violations))
-            out.append(self.guard())
+            out.append(self.guard(violations))
         for problem in problems:
             out.extend(self.problem_lines(problem))
         out.append(f"new findings ({len(violations)})")
@@ -1003,9 +1051,6 @@ class CheckReport:
             ],
             "lines": lines,
         }
-
-    def render_json(self) -> str:
-        return dumps(self.to_json())
 
 
 def row_order(row: dict[str, Any]) -> tuple[Any, ...]:

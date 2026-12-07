@@ -12,7 +12,7 @@ Most ideas that look obviously right were already weighed.
 - `docs/design/README.md`: the current design, one page per topic, and how to use it.
 - `docs/design/traps.md`: ideas that look right and were turned down.
 - `docs/design/glossary.md`: the words of the code, the config and the docs that plain English does not explain.
-- `docs/history/decision-log.md` (D1 to D21), `decision-log-2.md` (D22 to D47) and `decision-log-3.md` (D48 to D70, then D100, D127 to D144 and D150 to D157): the published decisions in order; the numbers between are not published.
+- `docs/history/decision-log.md` (D1 to D21), `decision-log-2.md` (D22 to D47) and `decision-log-3.md` (D48 to D70, then D100, D127 to D144 and D150 to D162): the published decisions in order; the numbers between are not published.
 - `docs/research/README.md`: the studies, spikes and second opinions behind the decisions.
 
 Read each topic page's "As it stands" block first: what is true today, in plain words, before the decisions and their history.

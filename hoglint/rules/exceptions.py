@@ -39,6 +39,16 @@ class ExceptionEntry:
     def label(self) -> str:
         return f"exception #{self.index} ({self.rule})"
 
+    def key(self) -> tuple[str, tuple[tuple[int, str], ...], str]:
+        """What decides which findings the entry allows: its rule, its match and its scope. Its
+        reason, owners and review date do not."""
+        return self.rule, tuple(sorted(self.match)), self.scope
+
+    def widens(self, other: ExceptionEntry) -> bool:
+        """Whether the entry allows more than `other` of the same rule and scope: it drops a match
+        column of `other` and keeps the rest."""
+        return (self.rule, self.scope) == (other.rule, other.scope) and set(self.match) < set(other.match)
+
 
 def render_match(value: Any) -> str | None:
     """A match value rendered the way identity columns render, or None when it cannot match one."""
@@ -61,11 +71,16 @@ class ExceptionsFile:
     def read(path: Path, config: Config) -> ExceptionsFile:
         if not path.is_file():
             return ExceptionsFile()
+        return ExceptionsFile.from_text(path.read_text(), config, path.name)
+
+    @staticmethod
+    def from_text(text: str, config: Config, name: str) -> ExceptionsFile:
+        """The file's entries from its text, such as the text a commit holds."""
         try:
-            data = tomllib.loads(path.read_text())
+            data = tomllib.loads(text)
         except tomllib.TOMLDecodeError as error:
-            return ExceptionsFile(problems=[f"{path.name}: {error}"])
-        return ExceptionsFile.parse(data, config, path.name)
+            return ExceptionsFile(problems=[f"{name}: {error}"])
+        return ExceptionsFile.parse(data, config, name)
 
     @staticmethod
     def parse(data: dict[str, Any], config: Config, name: str = "hoglint.exceptions.toml") -> ExceptionsFile:
@@ -173,14 +188,18 @@ def in_scope(entry: ExceptionEntry, in_test: bool) -> bool:
 
 @dataclass(frozen=False, slots=True)
 class ExceptionReport:
+    """`allows` counts, per entry index, the rows that entry allowed. A row an entry's rule and
+    match fit but its scope does not counts for the entry that allowed it, or for none."""
+
     stale: list[ExceptionEntry] = field(default_factory=list)
     expired: list[ExceptionEntry] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
+    allows: dict[int, int] = field(default_factory=dict)
 
 
 def apply_exceptions(runs: dict[str, RuleRun], exceptions: ExceptionsFile, today: datetime.date) -> ExceptionReport:
     """Marks the rows an exception allows and reports entries that are stale or past review."""
-    used: set[int] = set()
+    allows: dict[int, int] = {}
     by_rule: dict[str, list[ExceptionEntry]] = {}
     for entry in exceptions.entries:
         by_rule.setdefault(entry.rule, []).append(entry)
@@ -199,11 +218,11 @@ def apply_exceptions(runs: dict[str, RuleRun], exceptions: ExceptionsFile, today
             entry = next((e for e in matching if in_scope(e, in_test)), None)
             if entry is None:
                 continue
-            used.add(entry.index)
+            allows[entry.index] = allows.get(entry.index, 0) + 1
             table.allow(row)
-    report = ExceptionReport(problems=list(exceptions.problems))
+    report = ExceptionReport(problems=list(exceptions.problems), allows=allows)
     for entry in exceptions.entries:
-        if entry.index not in used:
+        if entry.index not in allows:
             report.stale.append(entry)
         if entry.review_by < today:
             report.expired.append(entry)
