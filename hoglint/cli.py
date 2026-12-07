@@ -906,6 +906,10 @@ class Baselines:
         self.work_dir = snapshots.work_dir
         self.engine = engine
         self.store = store
+        # The problems of a config error that a run of HEAD's tree gave, by policy root and tree.
+        # A failed run is never stored, so without this the check's config error path would
+        # evaluate HEAD's whole tree a second time.
+        self.config_problems: dict[tuple[Path, str], list[str]] = {}
 
     def prepare(self, policy_root: Path, tree: str, staged: bool) -> Baseline:
         """`tree` is the tree the run reads: a staged run's, written from the index, or HEAD's for
@@ -941,11 +945,25 @@ class Baselines:
         scope: frozenset[str] = frozenset(),
     ) -> ScanSummary:
         """HEAD's tree under the run's policy, with HEAD's own ledger, in a runner of its own so its
-        graph can be freed before the run. A commit's baseline takes the staged thread count."""
+        graph can be freed before the run. A commit's baseline takes the staged thread count.
+
+        A config error is raised again, with its problems only, from the first run of the same
+        tree under the same policy: no second run, and no traceback that holds the first graph."""
+        known = self.config_problems.get((policy_root, head_tree))
+        if known is not None:
+            raise ConfigError(known)
         ledger = self.snapshots.ledger_at(head_tree, ledger_path)
         work = Path(tempfile.mkdtemp(prefix="baseline-", dir=self.work_dir))
         runner = Runner(NativeGraphSource(work, self.store.stores))
-        run = runner.run(policy_root, self.repo, staged=staged, tree=head_tree, ledger=ledger)
+        problems: list[str] | None = None
+        try:
+            run = runner.run(policy_root, self.repo, staged=staged, tree=head_tree, ledger=ledger)
+        except ConfigError as error:
+            problems = error.problems
+        if problems is not None:
+            # Raised outside the handler, so the new error does not chain the first one.
+            self.config_problems[(policy_root, head_tree)] = problems
+            raise ConfigError(problems)
         return summary_of(run, envelope, scope, with_triples=False)
 
     def evaluate_and_store(
@@ -1298,8 +1316,9 @@ class Commands:
     def config_problems_head_lacks(self, policy_root: Path | None, head: str, problems: list[str]) -> list[str]:
         """The problems of a staged run's config error that HEAD's tree, under the same policy, does
         not give: the staged code caused them (a class that matches two kinds). HEAD's run is the
-        baseline the check stored before its own run, else a run of HEAD's tree. Empty with no
-        policy or no HEAD, and when HEAD gives every problem too."""
+        baseline the check stored before its own run, else the config error the baseline's run of
+        HEAD gave (`Baselines.evaluate` keeps it), else a run of HEAD's tree. Empty with no policy
+        or no HEAD, and when HEAD gives every problem too."""
         if policy_root is None or not head:
             return []
         try:

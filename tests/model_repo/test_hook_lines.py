@@ -11,6 +11,7 @@ import shutil
 import contextlib
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -452,10 +453,23 @@ def test_a_config_error_from_code_head_has_too_lets_the_commit_continue(repo: Pa
         "def total(items: list[int]) -> int:\n    return sum(items)\n",
     )
     git(repo, "add", "-A")
-    code, text = hook(repo)
+    head_tree = cli.git(repo, "rev-parse", "HEAD^{tree}").strip()
+    head_runs: list[str] = []
+    real_run = cli.Runner.run
+
+    def counted_run(self: cli.Runner, *args: Any, **kwargs: Any) -> cli.Run:
+        if kwargs.get("tree") == head_tree:
+            head_runs.append(head_tree)
+        return real_run(self, *args, **kwargs)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(cli.Runner, "run", counted_run)
+        code, text = hook(repo)
     assert code == 3, text
     assert BOTH_ERROR in text
     assert "The commit continues. CI runs the full check." in text
+    # The baseline's run of HEAD gave the error; the error path reuses it, with no second run.
+    assert len(head_runs) == 1, head_runs
 
 
 def test_an_advisory_row_on_a_staged_line_gets_one_line(repo: Path) -> None:
