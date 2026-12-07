@@ -88,7 +88,7 @@ The hook reads the exit code (D155); CI still needs every row of `compare` and o
 **`--json-out <path>`: the hook's JSON for telemetry from the same run** (the driver's brief for 0.3.5, Dec 7; D162).
 PostHog's hook prints Hoglint's text, and its telemetry needs the run's data without a second scan.
 - `check` and `compare` take `--json-out <path>`: the text goes to stdout as before, and the object `--json` prints goes to the file. The exit code is the same, and the file is written whatever the verdict.
-- A file that cannot be written costs one line on stderr; the exit code stays the check's. A telemetry problem never changes a verdict.
+- The file is UTF-8 whatever the locale. A file that cannot be written or encoded costs one line on stderr; the exit code stays the check's. A telemetry problem never changes a verdict.
 - `--json` with `--json-out` is a usage error; `--json-out` refuses what `--json` refuses.
 - When Hoglint could not run at all, where `--json` prints nothing, the file gets an object with one `could-not-run` problem, so a file an earlier run wrote is never read as this run's.
 - The line scope's `lines` object gains what telemetry counts, additive in format 1: `blocking`, `by_rule`, `staged` (ledger and exception lines added and removed), `allowing_exceptions`, `exception_notice`, and the debt the commit records itself.

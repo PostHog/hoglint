@@ -15,8 +15,8 @@ add exceptions to silence a finding.
 
 **`--json-out <path>` writes the JSON report next to the text.** `check` and `compare` print their
 text as usual and write the object that `--json` prints to the file, from the same run and with the
-same exit code, whatever the verdict. A file that cannot be written costs one line on stderr and
-never changes the exit code. When Hoglint could not run at all, the file holds a `could-not-run`
+same exit code, whatever the verdict. The file is UTF-8. A file that cannot be written costs one
+line on stderr and never changes the exit code. When Hoglint could not run at all, the file holds a `could-not-run`
 problem. `--json` and `--json-out` together are refused. Under `--lines`, the JSON also counts what
 blocks, the new findings per rule on and off the staged lines, the ledger lines and exceptions the
 commit stages, and the exceptions it adds that allow a finding (additive, format 1).

@@ -17,7 +17,8 @@ A hook can show the text to a person and hand the object to telemetry without a 
 
 - The exit code is the same as without it. The file is written whatever the verdict: a block, exit 2 and exit 3.
 - When hoglint could not run at all, where `--json` prints nothing, the file gets an object with one problem of kind `could-not-run`, exit code 3. A file that an earlier run wrote is never left for this run's.
-- When the file cannot be written, hoglint prints one line on stderr and keeps the exit code of the check.
+- The file is UTF-8, whatever the locale.
+- When the file cannot be written or encoded, hoglint prints one line on stderr and keeps the exit code of the check.
 - It takes none of `--json`, `--rule`, `--write-ledger` and `--changed`.
 
 The object is built from the same rows and problems the text prints, so the two do not drift.

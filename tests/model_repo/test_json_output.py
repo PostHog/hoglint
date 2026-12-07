@@ -750,6 +750,31 @@ def test_json_out_that_cannot_be_written_keeps_the_verdict(base: Path, tmp_path:
     assert err.splitlines() == [f"hoglint: could not write the JSON report to {target}: No such file or directory"]
 
 
+def test_json_out_that_cannot_be_encoded_keeps_the_verdict(base: Path, tmp_path: Path) -> None:
+    """A write that fails to encode, as on a locale whose encoding has no form for a character of
+    the report, costs one line on stderr; the check's exit code stays."""
+    repo = tmp_path / "repo"
+    shutil.copytree(base, repo, symlinks=True)
+    one_finding(repo)
+    git(repo, "add", "-A")
+    target = tmp_path / "report.json"
+    written: list[str | None] = []
+
+    def write_text(self: Path, data: str, encoding: str | None = None, *_: object, **__: object) -> int:
+        written.append(encoding)
+        raise UnicodeEncodeError("ascii", data, 0, 1, "ordinal not in range(128)")
+
+    with pytest.MonkeyPatch.context() as patch, stub_site():
+        patch.setenv("XDG_CACHE_HOME", str(base.parent / "cache"))
+        patch.setattr(Path, "write_text", write_text)
+        code, out, err = run_cli(repo, "check", "--index", "--lines", "--json-out", str(target))
+    assert code == 1
+    assert out.startswith("hoglint: this commit is blocked: 1 new finding.")
+    assert written == ["utf-8"]
+    assert len(err.splitlines()) == 1
+    assert err.startswith(f"hoglint: could not write the JSON report to {target}: "), err
+
+
 def test_json_out_of_a_run_that_could_not_run_says_so(
     base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

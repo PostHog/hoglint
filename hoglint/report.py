@@ -247,8 +247,9 @@ class View:
     def publish(self, data: Callable[[], dict[str, Any]], text: Callable[[], str] | None = None) -> None:
         """Prints a report: its JSON object with `--json`, else its text, and with `--json-out` also
         writes the object to that file. With no `text`, the run already wrote it to stderr. Each is
-        built only when it is printed. A file that cannot be written costs one line on stderr and
-        never changes the exit code: a reader of the file does not decide the verdict."""
+        built only when it is printed. The file is UTF-8 whatever the locale. A file that cannot be
+        written or encoded costs one line on stderr and never changes the exit code: a reader of the
+        file does not decide the verdict."""
         if self.json:
             sys.stdout.write(dumps(data()))
             return
@@ -257,11 +258,13 @@ class View:
         if self.json_out is None:
             return
         try:
-            self.json_out.write_text(dumps(data()))
+            self.json_out.write_text(dumps(data()), encoding="utf-8")
         except OSError as error:
             sys.stderr.write(
                 f"hoglint: could not write the JSON report to {self.json_out}: {error.strerror or error}\n"
             )
+        except ValueError as error:  # UnicodeError is a ValueError
+            sys.stderr.write(f"hoglint: could not write the JSON report to {self.json_out}: {error}\n")
 
 
 # The view of a report no command line asked for: the hook's, as `check` names itself.
