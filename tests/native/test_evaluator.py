@@ -977,6 +977,26 @@ def test_a_plan_with_its_modules_in_another_order_stops_the_evaluator(
         assert native.evaluator
 
 
+@pytest.mark.parametrize(("place", "key", "misspelled"), [("plan", "group", "grup"), ("rule", "offered", "offerred")])
+def test_a_misspelled_plan_key_stops_the_evaluator(
+    world: World, monkeypatch: pytest.MonkeyPatch, place: str, key: str, misspelled: str
+) -> None:
+    """A plan key the evaluator does not read is an error, not a key read as its default: at the
+    top of the plan, and in a rule, whose keys reach the struct of its mode."""
+    native = world.context(world.config(READS_SYMBOLS))
+    data = RulePlan.data
+
+    def misspelled_data(self: RulePlan) -> dict[str, Any]:
+        found = data(self)
+        table = found if place == "plan" else found["rules"][0]
+        table[misspelled] = table.pop(key)
+        return found
+
+    monkeypatch.setattr(RulePlan, "data", misspelled_data)
+    with pytest.raises(EngineError, match=f"unknown field `{misspelled}`"):
+        assert native.evaluator
+
+
 def test_a_capture_over_a_directory_that_is_not_ascii_gives_one_zone_in_both_engines(world: World) -> None:
     config = world.config(rule_table("ascii", CORNERS["non-ascii-capture-under-within"]))
     assert_stored(world, "ascii", rule_table("ascii", CORNERS["non-ascii-capture-under-within"]))
