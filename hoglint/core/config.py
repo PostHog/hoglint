@@ -40,6 +40,8 @@ class PathGlobs:
     A pattern without a slash matches one path component at any depth. A pattern with a slash is
     anchored at the repo root. `*` stays inside one component, `**` spans any number of them.
     A pattern matches a path when it matches the path itself or one of its parent directories.
+    Discovery matches `excludes` here, since Rust has no discovery pass; the link matches
+    `test_paths` and `migration_paths` for the path contexts (src/link/paths.rs).
     """
 
     @staticmethod
@@ -226,14 +228,6 @@ class CoreConfig:
     @cached_property
     def exclude_globs(self) -> PathGlobs:
         return PathGlobs(self.excludes)
-
-    @cached_property
-    def test_globs(self) -> PathGlobs:
-        return PathGlobs(self.test_paths)
-
-    @cached_property
-    def migration_globs(self) -> PathGlobs:
-        return PathGlobs(self.migration_paths)
 
     def watched_callee_names(self) -> tuple[str, ...]:
         """Last dotted parts of the dynamic loaders, the path callees, the patch callees and the

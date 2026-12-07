@@ -1,8 +1,5 @@
-"""The PostHog pack: the repo's own producer (drives), for the `[posthog]` section.
-
-The facade facts producer is no part of a check: core derives the signature slots of contract
-surfaces itself, and only the legacy ledger script runs the producer.
-"""
+"""The PostHog pack: the repo's own producer (drives), for the `[posthog]` section. Core derives
+the signature slots of contract surfaces itself (`src/link/surface.rs`)."""
 
 from __future__ import annotations
 

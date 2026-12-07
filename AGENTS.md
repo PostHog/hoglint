@@ -12,7 +12,7 @@ Most ideas that look obviously right were already weighed.
 - `docs/design/README.md`: the current design, one page per topic, and how to use it.
 - `docs/design/traps.md`: ideas that look right and were turned down.
 - `docs/design/glossary.md`: the words of the code, the config and the docs that plain English does not explain.
-- `docs/history/decision-log.md` (D1 to D21), `decision-log-2.md` (D22 to D47) and `decision-log-3.md` (D48 to D70, then D100, D127 to D144 and D150 to D162): the published decisions in order; the numbers between are not published.
+- `docs/history/decision-log.md` (D1 to D21), `decision-log-2.md` (D22 to D47) and `decision-log-3.md` (D48 to D70, then D100, D127 to D144, from D150): the published decisions in order; the numbers between are not published.
 - `docs/research/README.md`: the studies, spikes and second opinions behind the decisions.
 
 Read each topic page's "As it stands" block first: what is true today, in plain words, before the decisions and their history.
@@ -77,9 +77,6 @@ bin/prove                                   # all of the above side by side, plu
 - `bin/prove` builds first, runs every check above with a private copy of the native module and a private cache per check, and prints one line per check, with a log file each.
   With `--real <snapshot> --base <rev>` it also compares the head with the base row by row at real size; `--replay <sample>` adds the replay sample.
   `bin/prove --help` names the options and the environment variables for real-size runs.
-- `bin/parity <monorepo root>` runs each old boundary tool of the PostHog monorepo (tach, its map, the import-linter contracts, the crossings scanner, the product lint's isolation checks, the migration invariant test) and Hoglint on the same tree, and prints one verdict per tool: equal, explained, or unexplained.
-  A difference is explained only by a reason that code checks for that item; the file per tool lists every difference with its reason.
-  Set `HOGLINT_PYTHON` to the monorepo's own interpreter, which holds the old tools.
 - One wheel named `hoglint` ships the package, the native module and the `hoglint-facts` binary.
   `bin/stage-facts` stages the binary, then `maturin build --release --locked` builds the wheel; `bin/build` does both and leaves the wheel in `$CARGO_TARGET_DIR/wheels`.
   `.github/workflows/ci.yml` runs the checks above on each pull request; `.github/workflows/wheels.yml` builds the release wheels and publishes them on a `v*` tag only.

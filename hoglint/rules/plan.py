@@ -1,5 +1,5 @@
 """How a rule writes itself into the native evaluator's plan (src/link/rules/plan.rs): selector
-trees; context bits are `model.context_bits`. Each rule class builds its own part (`plan()`) from
+trees; context bits are `hoglint.constants.context_bits`. Each rule class builds its own part (`plan()`) from
 what it derived."""
 
 from __future__ import annotations

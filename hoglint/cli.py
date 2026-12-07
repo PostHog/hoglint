@@ -97,6 +97,7 @@ from hoglint.lines import (
     staged_config_error,
 )
 from hoglint.model import Finding, FindingStatus, Graph
+from hoglint.native import bridge
 from hoglint.native.bridge import engine_errors
 from hoglint.native.labels import NativeLabeler
 from hoglint.native.source import NativeGraphSource, batch_mode
@@ -1809,14 +1810,14 @@ class Commands:
 
     def module_renames(self, ref: str, config: Config, tree: str = "") -> Renames:
         """The modules `tree`, else the working tree, renames against `ref`."""
-        from hoglint.core.modules import ModuleNamer  # noqa: PLC0415 — the extractor stack loads only when needed
-
-        namer = ModuleNamer(as_tuple(config.discovery.get("source_roots", ["."])))
-        mapping = {}
-        for old, new in self.snapshots.renames(ref, tree):
-            if old.endswith(".py") and new.endswith(".py"):
-                mapping[namer.module_of(new)[0]] = namer.module_of(old)[0]
-        return Renames(mapping)
+        roots = list(as_tuple(config.discovery.get("source_roots", ["."])))
+        moved = [
+            (old, new) for old, new in self.snapshots.renames(ref, tree) if old.endswith(".py") and new.endswith(".py")
+        ]
+        native = bridge.load()
+        olds = native.module_names(roots, [old for old, _ in moved])
+        news = native.module_names(roots, [new for _, new in moved])
+        return Renames(dict(zip(news, olds, strict=True)))
 
     def stored(self, key: Envelope, scope: frozenset[str], triples: bool = False) -> ScanSummary | None:
         """The stored summary for `key` when its couplings and triples serve this comparison."""

@@ -24,7 +24,8 @@ Its case study is the PostHog monorepo.
 There it replaces five tools: tach, the boundary contracts of import-linter, the isolation checks in `hogli product:lint`, the crossings scanner, and repo invariants that boot Django.
 - A real build, under the name Hoglint (owner, Nov 4).
 - tach and import-linter are not kept as a base.
-  Their outputs serve only as parity oracles while Hoglint runs in shadow (owner, Nov 5).
+  Their outputs served only as parity oracles while Hoglint ran in shadow (owner, Nov 5).
+  The tool that ran them side by side, `bin/parity`, is gone: PostHog no longer has their configs (D170, Dec 7).
 - Hoglint can still write tach's module map JSON, so tools that read it keep working until they switch.
 - A later `hoglint impact` command is to give other tools one graph of what a change reaches, in place of several partial graphs (owner, in principle, Nov 9).
 

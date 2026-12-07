@@ -12,14 +12,17 @@ from core.support import (
     import_row as import_from,
 )
 from django_facts import FIRST_PARTY, FactRepo
+from hoglint.constants import statement_flags
 from hoglint.core.config import CoreConfig
-from hoglint.core.symbols import FUNC
 from hoglint.ledger.cache import RunStores
 from hoglint.model import Resolution
 from hoglint.packs.django.apps import AppReader
 from hoglint.packs.django.config import DatabaseRouting, DjangoPackConfig
 from hoglint.packs.django.migrations import AliasProjection, MigrationReader, SummaryCache
 from hoglint.packs.django.pack import MODEL_KINDS
+
+# The extractor's statement flags, from the built engine: a missing one fails collection here.
+FUNC = statement_flags()["FUNC"]
 
 RECEIVERS = {
     "shop/receivers.py": {
