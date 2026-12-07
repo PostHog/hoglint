@@ -86,7 +86,16 @@ from hoglint.ledger.removals import (
 )
 from hoglint.ledger.scan import Obligation, ProtocolError, ScanSummary, source_columns
 from hoglint.ledger.store import ExtractorStore, SummaryStore, cache_root
-from hoglint.lines import STAGED_CONFIG, UNJUDGED_CONFIG, LineReport, StagedLines, StagedPolicy, staged_config_error
+from hoglint.lines import (
+    STAGED_CODE_CONFIG,
+    STAGED_CODE_CONFIG_WAYS,
+    STAGED_CONFIG,
+    UNJUDGED_CONFIG,
+    LineReport,
+    StagedLines,
+    StagedPolicy,
+    staged_config_error,
+)
 from hoglint.model import Finding, FindingStatus, Graph
 from hoglint.native.bridge import engine_errors
 from hoglint.native.labels import NativeLabeler
@@ -1229,8 +1238,9 @@ class Commands:
         reads HEAD's tree when the working tree holds HEAD's inputs, else the working tree. The
         removal records and clean packages judge the run against HEAD, or against the merge base
         with `base`. With `lines` (and `index`), the view carries the commit's staged lines, and
-        only what they own blocks (lines.py); a config error in a file the commit does not stage
-        exits 3."""
+        only what they own blocks (lines.py). A config error blocks (exit 2) when the commit stages
+        a file of the config, or when its staged code gives an error HEAD's tree does not have under
+        the same policy; any other config error exits 3."""
         if not index:
             config = load_config(self.repo, self.repo / CONFIG_FILE)
             tree = self.worktree_tree(config)
@@ -1243,6 +1253,7 @@ class Commands:
             view.publish(lambda: unjudged_json("check", "merge-conflicts", [MERGE_CONFLICTS], 2, UNDECIDED))
             return 2
         head = self.snapshots.tree_of("HEAD")
+        policy_root: Path | None = None
         try:
             policy_root, policy_paths = self.snapshots.policy_of(tree)
             config = load_config(policy_root, policy_root / CONFIG_FILE)
@@ -1259,8 +1270,16 @@ class Commands:
             if head:
                 _, _, head_config_paths = self.snapshots.config_of(head)
             problems = error.problems
-            if StagedLines.files(self.repo, head, tree).owns_config_error(config_paths, head_config_paths):
+            caused: list[str] = []
+            owned = StagedLines.files(self.repo, head, tree).owns_config_error(config_paths, head_config_paths)
+            if not owned:
+                caused = self.config_problems_head_lacks(policy_root, head, problems)
+            if owned:
                 message, code, headline = staged_config_error(problems), 2, STAGED_CONFIG
+            elif caused:
+                problems = caused
+                message = staged_config_error(caused, STAGED_CODE_CONFIG, STAGED_CODE_CONFIG_WAYS)
+                code, headline = 2, STAGED_CODE_CONFIG
             else:
                 listed = "".join(f"  {problem}\n" for problem in problems)
                 message, code, headline = f"config error:\n{listed}{UNJUDGED_CONFIG}\n", COULD_NOT_RUN, UNJUDGED_CONFIG
@@ -1268,6 +1287,19 @@ class Commands:
             sys.stderr.write(message)
             view.publish(lambda: unjudged_json("check", "config", problems, code, headline))
             return code
+
+    def config_problems_head_lacks(self, policy_root: Path | None, head: str, problems: list[str]) -> list[str]:
+        """The problems of a staged run's config error that HEAD's tree, under the same policy, does
+        not give: the staged code caused them (a class that matches two kinds). HEAD's run is the
+        baseline the check stored before its own run, else a run of HEAD's tree. Empty with no
+        policy or no HEAD, and when HEAD gives every problem too."""
+        if policy_root is None or not head:
+            return []
+        try:
+            self.baselines.head_findings(policy_root, staged=True)
+        except ConfigError as error:
+            return [problem for problem in problems if problem not in error.problems]
+        return list(problems)
 
     def staged_policy(
         self, config: Config, staged: StagedLines | None, ledger: LedgerFile, exceptions: ExceptionsFile

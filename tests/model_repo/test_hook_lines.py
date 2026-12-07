@@ -1,7 +1,8 @@
 """`check --index --lines` on the model repository, in real git repos: a finding blocks only when
 one of its places sits on a line the commit stages, a stale ledger line only when the commit
-causes it, a config error only when the commit stages the config. Everything else is counted in
-one line, and the debt on the changed lines is listed without blocking."""
+causes it, a config error only when the commit stages the config or its staged code causes the
+error. Everything else is counted in one line, and the debt on the changed lines is listed
+without blocking."""
 
 from __future__ import annotations
 
@@ -420,6 +421,40 @@ def test_a_config_error_the_commit_does_not_stage_lets_it_continue(repo: Path) -
     code, text = hook(repo)
     assert code == 3, text
     assert "bogus" in text
+    assert "The commit continues. CI runs the full check." in text
+
+
+# A class that matches two kinds is a config error that the code, not the config, causes.
+BOTH_KINDS = (
+    "products/inventory/backend/logic/both.py",
+    "from django.db import models\n\n\nclass Both(models.Manager, models.QuerySet):\n    pass\n",
+)
+BOTH_ERROR = "products.inventory.backend.logic.both.Both: matches kinds manager, queryset"
+
+
+def test_staged_code_that_gives_the_config_an_error_blocks(repo: Path) -> None:
+    write(repo, *BOTH_KINDS)
+    git(repo, "add", "-A")
+    code, text = hook(repo)
+    assert code == 2, text
+    lines = text.splitlines()
+    assert lines[0] == f"{BLOCKED}the staged code gives the config an error that HEAD does not have.", text
+    assert f"  {BOTH_ERROR}" in lines
+    assert lines[-1] == PAGE
+
+
+def test_a_config_error_from_code_head_has_too_lets_the_commit_continue(repo: Path) -> None:
+    write(repo, *BOTH_KINDS)
+    commit(repo, "a class of two kinds")
+    write(
+        repo,
+        "products/inventory/backend/logic/totals.py",
+        "def total(items: list[int]) -> int:\n    return sum(items)\n",
+    )
+    git(repo, "add", "-A")
+    code, text = hook(repo)
+    assert code == 3, text
+    assert BOTH_ERROR in text
     assert "The commit continues. CI runs the full check." in text
 
 

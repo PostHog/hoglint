@@ -885,3 +885,8 @@ From a blind test of 36 cases of the PostHog hook (`check --index --lines`) on a
 - Decided: a whole-pack failure marks the kinds the pack refines as well as those it makes, in the general mechanism (`failed_producers` matches a rule by the kinds it reads).
 - Mine (builder): a pack declares `refined_kinds` next to `edge_kinds` (Django: `dotted-path`, `import`), over deriving them from the plan, because a pack can fail before its plan exists (a missing policy file, a raise in `produce`); a test holds the declaration to cover every step's kinds.
 - The "labels a pack sets" of the brief are, for these rules, edge fields that refinements set: no pack sets module labels (providers and assigns do, and a failed provider already reads as unknown).
+
+**D166 (the driver's call, Dec 7; built by a build agent). A config error the staged code causes blocks the commit.**
+- What prompted it: a staged class that subclasses a Manager and a QuerySet makes the code match two kinds, a config error; `--lines` reported it as "an error that this commit does not stage" and let the commit through, though the commit caused it.
+- Decided: with `--lines`, a config error that no staged config file explains blocks (exit 2) when HEAD's tree under the same policy does not give it; the problems HEAD gives too keep exit 3.
+- Mine (builder): HEAD's answer is the baseline the check stored before its own run (`head_findings`), so the error path costs a lookup, and a run of HEAD's tree only when nothing is stored. The block lists only the problems HEAD lacks, under its own headline and ways ("the staged code gives the config an error that HEAD does not have"; change the code, or tell the person that the config must change).
