@@ -143,6 +143,27 @@ def test_a_stored_summary_serves_only_its_exact_envelope(
     assert (found is not None and found.covers(scope) and found.obligations() == {DYNAMIC: ["f1"]}) is hit
 
 
+def test_a_summary_with_an_extractor_failure_is_never_stored_and_reads_as_a_miss(tmp_path: Path) -> None:
+    failed = IncompleteRecord(
+        "dynamic-imports",
+        "producer flaky@1 failed",
+        "producer flaky@1 failed: MemoryError",
+        IncompleteCause.EXTRACTOR,
+        (),
+        "",
+        IncompleteKind.PRODUCER_FAILED,
+        "",
+        0,
+    )
+    summary = ScanSummary(envelope=STORED, incomplete=[failed])
+    store = SummaryStore(tmp_path)
+    assert store.put(STORED, summary) is None
+    # A store written by an older engine, which stored such summaries, is read as a miss.
+    store.write(STORED, summary)
+    assert store.get(STORED) is None
+    assert store.get(STORED, frozenset({"envelope", "findings"})) is None
+
+
 @pytest.mark.parametrize(
     "row",
     [
@@ -396,13 +417,6 @@ def attribution_of(out: str) -> str:
 
 
 @needs_extractor
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Baselines.prepare and head_scan store and reuse a HEAD summary whose producers failed, under the "
-        "key of a healthy run; RunMemo refuses such summaries because the failure can be transient"
-    ),
-)
 def test_a_producer_that_fails_once_changes_no_verdict_of_the_next_check(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:

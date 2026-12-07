@@ -87,7 +87,7 @@ from hoglint.ledger.removals import (
 from hoglint.ledger.scan import Obligation, ProtocolError, ScanSummary, source_columns
 from hoglint.ledger.store import ExtractorStore, SummaryStore, cache_root
 from hoglint.lines import STAGED_CONFIG, UNJUDGED_CONFIG, LineReport, StagedLines, StagedPolicy, staged_config_error
-from hoglint.model import Finding, FindingStatus, Graph, IncompleteCause
+from hoglint.model import Finding, FindingStatus, Graph
 from hoglint.native.bridge import engine_errors
 from hoglint.native.labels import NativeLabeler
 from hoglint.native.source import NativeGraphSource, batch_mode
@@ -992,8 +992,8 @@ class RunMemo:
     review depend on other files and on the day, so the report reads them when it renders.
 
     These stay live: a working tree whose inputs differ from HEAD's, `--changed`,
-    `--write-ledger`, a policy with outputs (they are written from the graph), and a summary with
-    an extractor failure, which can be transient."""
+    `--write-ledger` and a policy with outputs (they are written from the graph). A run with an
+    extractor failure, which can be transient, is never stored (`SummaryStore.put`)."""
 
     SECTIONS = frozenset({"envelope", "incompletes", "findings", "levels", "removals"})
 
@@ -1010,8 +1010,6 @@ class RunMemo:
             return None
         summary = self.store.get(key, self.SECTIONS)
         if summary is None or summary.ledger != LedgerFile.source_of(policy_root / config.ledger.file):
-            return None
-        if any(item.cause is IncompleteCause.EXTRACTOR for item in summary.incomplete):
             return None
         return summary
 
@@ -1830,7 +1828,8 @@ class Commands:
     def summary(self, action: str, ref: str, file: Path | None) -> int:
         """`key` prints the cache key of the commit's tree under the engine and policy that commit
         holds; `export` writes that summary to a file, from the store or from a run; `import` puts
-        a summary file into the store under its own envelope. A file that does not read is a miss."""
+        a summary file into the store under its own envelope. A file that does not read, or whose
+        run had an extractor failure (the store never holds one), is a miss."""
         if action == "import":
             if file is None:
                 raise EngineError("summary import needs --file")
@@ -1838,6 +1837,9 @@ class Commands:
                 summary = ScanSummary.read(file)
             except ProtocolError as error:
                 sys.stderr.write(f"summary not imported: {error}\n")
+                return 0
+            if summary.extractor_failed:
+                sys.stderr.write("summary not imported: a part of hoglint failed in the run that wrote it\n")
                 return 0
             self.summaries.put(summary.envelope, summary)
             sys.stdout.write(f"{summary.envelope.key()}\n")
