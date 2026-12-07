@@ -47,7 +47,6 @@ from compression import zstd
 
 from hoglint.config.model import RuleSpec
 from hoglint.config.schema import canonical
-from hoglint.index import Memo
 from hoglint.ledger.cache import write_atomic
 from hoglint.ledger.couplings import Coupling, CouplingScan
 from hoglint.ledger.envelope import PROTOCOL, Envelope, short_digest
@@ -489,32 +488,15 @@ def context_text(contexts: Iterable[Context]) -> str:
 
 def group_triples(result: RunResult, graph: Graph) -> set[Triple]:
     """(src group, dst group, kind, context) for every edge between two known groups (`[roles] group`).
-    A native graph walks its edges in the link, with the groups the labeler gives each graph module
-    and each module an edge sits in; `python_group_triples` is its twin."""
+    The link walks the edges, with the groups the labeler gives each graph module and each module an
+    edge sits in."""
     group = result.config.roles.group
     if not group:
         return set()
     if not isinstance(graph, NativeGraph):
-        return python_group_triples(result, graph, group)
+        raise TypeError("group edges are walked by the native link; this graph has none")
     labeler = result.labeler
     groups = {module: labeler.known_text(module, group) for module in graph.modules}
     sources = {module: labeler.known_text(module, group) for module in graph.link.edge_modules()}
     rows = graph.link.group_edges(groups, sources)
     return {(src, dst, kind, context_text(CONTEXT_SETS[bits])) for src, dst, kind, bits in rows}
-
-
-def python_group_triples(result: RunResult, graph: Graph, group: str) -> set[Triple]:
-    labeler = result.labeler
-    out: set[Triple] = set()
-    group_of = Memo(lambda module: labeler.known_text(module, group))
-    for edge in graph.edges:
-        src = group_of(edge.site.module)
-        if src is None:
-            continue
-        context = context_text(edge.contexts)
-        for target in edge.targets:
-            module = labeler.module_of_symbol(str(target))
-            dst = group_of(module) if module is not None else None
-            if dst is not None and dst != src:
-                out.add((src, dst, edge.kind, context))
-    return out
