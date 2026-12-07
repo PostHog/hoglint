@@ -498,6 +498,44 @@ def test_a_ledger_git_cannot_read_ends_the_run_and_a_missing_one_reads_as_absent
     assert "git cannot read hoglint.ledger" in err, err
 
 
+@needs_extractor
+def test_a_commit_git_cannot_read_ends_the_run_and_an_unborn_head_reads_as_absent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    # Principle 2: a commit git cannot read is unknown, not "no such commit", which would read
+    # HEAD's ledger as absent. Only git's own "no such ref" (exit 1, nothing on stderr) is absent.
+    repo = tmp_path / "repo"
+    write_files(repo, {"hoglint.toml": DYNAMIC_CONFIG, "core/__init__.py": "", "core/loader.py": LOADER})
+    git_in(repo, "init", "-q")
+    (tmp_path / "work").mkdir()
+    unborn = Snapshots(repo, tmp_path / "work")
+    assert unborn.tree_of("HEAD") == ""
+    assert unborn.ledger_at("HEAD", "hoglint.ledger").source == ABSENT
+    assert unborn.tree_of("no-such-base") == ""
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    git_in(repo, "add", "-A")
+    assert cli_module.main(["--repo", str(repo), "check", "--index"]) != 3, capfd.readouterr().err
+
+    hoglint(repo, "check", "--write-ledger")
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "one computed import and its ledger")
+    (repo / "core/__init__.py").write_text("X = 1\n")
+    git_in(repo, "add", "-A")
+    real_git = cli_module.git
+
+    def git_that_cannot_read_head(root: Path, *args: str, stdin: str | None = None) -> str:
+        if args[:2] == ("rev-parse", "--verify") and args[-1] == "HEAD^{tree}":
+            stderr = "fatal: loose object 2e98 (stored in .git/objects/2e/98) is corrupt"
+            raise subprocess.CalledProcessError(128, ["git", *args], stderr=stderr)
+        return real_git(root, *args, stdin=stdin)
+
+    monkeypatch.setattr(cli_module, "git", git_that_cannot_read_head)
+    capfd.readouterr()
+    assert cli_module.main(["--repo", str(repo), "check", "--index"]) == 3
+    err = capfd.readouterr().err
+    assert "git cannot read the commit HEAD: fatal: loose object 2e98" in err, err
+
+
 ENGINE_LIST = """# a test engine
 [facts]
 src/**/*.rs

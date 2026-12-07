@@ -270,13 +270,20 @@ class Snapshots:
         return out
 
     def tree_of(self, ref: str) -> str:
-        """The git tree id of a commit; empty when there is none. Asked once per ref and run."""
+        """The git tree id of a commit; empty when there is none. Asked once per ref and run.
+
+        With `--quiet`, git exits 1 and prints nothing when the ref names no commit, as for an
+        unborn HEAD. Any other failure (an object git cannot read, an I/O error) is an
+        EngineError: read as "no such commit", HEAD's ledger would read as absent."""
         found = self.trees.get(ref)
         if found is not None:
             return found
         try:
             found = git(self.repo, "rev-parse", "--verify", "--quiet", f"{ref}^{{tree}}").strip()
-        except subprocess.CalledProcessError:
+        except subprocess.CalledProcessError as error:
+            stderr = (error.stderr or "").strip()
+            if error.returncode != 1 or stderr:
+                raise EngineError(f"git cannot read the commit {ref}: {stderr[-500:]}") from error
             found = ""
         self.trees[ref] = found
         return found

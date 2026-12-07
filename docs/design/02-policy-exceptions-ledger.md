@@ -162,6 +162,7 @@ A reader reads protocols 6 and 7 too, with no removal scan.
 **A ledger or exceptions file git cannot read ends the run** (driver, D164).
 A commit's ledger and exceptions file are read with `git show`; only a path the commit does not hold (`git ls-tree` lists nothing) reads as absent.
 Any other git failure is an EngineError, exit 3: an absent ledger judges every ledgered finding new, and absent exceptions allow none.
+The commit's tree id comes first, from `git rev-parse --verify --quiet`: only git's "no such ref" (exit 1, nothing on stderr, as for an unborn HEAD) reads as no commit; any other failure there is an EngineError too.
 
 ## Why
 

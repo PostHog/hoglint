@@ -879,6 +879,7 @@ From a blind test of 36 cases of the PostHog hook (`check --index --lines`) on a
 - What prompted it: `ledger_at` read any `git show` failure as "the commit holds no ledger", so a git failure while a baseline was computed would store every ledgered finding as new under the key of the real ledger.
 - Decided: absent only when the path is not in the commit's tree; any other failure ends the run as "could not judge" (exit 3).
 - Mine (builder): the check sits in `Snapshots.text_at`, so the exceptions file read at a ref gets it too; a ref with no commit (an unborn HEAD) still reads as absent, as before.
+- Mine (builder, review fix): `Snapshots.tree_of` read any `rev-parse` failure as "no such commit", so a commit git could not read still gave an absent ledger. Now only exit 1 with an empty stderr is "no commit"; the check sits in `tree_of`, so every caller gets it.
 
 **D165 (the driver's call, Dec 7; built by a build agent). A pack that fails as a whole makes incomplete every rule that reads a kind it refines.**
 - What prompted it: in the hook speed study the `django` pack failed outside its steps, and `request-path` (kinds `import` and `dotted-path`) still ran: its selection reads `edge.setting`, which the pack writes on core `dotted-path` edges, so with no settings keys it reached through every setting and gave 61k rows instead of 1.6k.
