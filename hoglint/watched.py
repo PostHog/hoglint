@@ -12,6 +12,8 @@ A group's watched files are a pure function of the tree, the policy and the engi
 - the `__init__.py` of every package above a watched file, which Python runs on import.
 A path belongs to the group of its module, so a group's paths outside its directory appear too.
 The closure and the group graph come from the import map of the same run (hoglint/closure.py).
+`covers` names the files the run analyzes at all, as patterns (`Discovery.covers`): a change to a
+file outside them is one Hoglint did not read, so a reader must not take it as unwatched.
 
 The answer is complete only when nothing unknown can make a set too small: a claim that cannot be
 read, an unknown that no group owns, a file that cannot be read. A selector widens on anything
@@ -30,8 +32,10 @@ from typing import Any
 
 from hoglint.closure import ImportClosure, SnapshotPaths
 from hoglint.config.model import Config, CoverSpec, LevelSpec
+from hoglint.core.discovery import Discovery
 from hoglint.globs import Braces, compile_glob
 from hoglint.labels import Labeler
+from hoglint.ledger.envelope import ConfigInputs
 from hoglint.ledger.listing import Listing
 from hoglint.rules.base import RuleRun
 from hoglint.rules.engine import UNREADABLE, RunResult
@@ -343,6 +347,7 @@ def watched_answer(
     data = {
         "format": FORMAT,
         **header,
+        "covers": Discovery(ConfigInputs.of(config).core).covers(),
         "level": level.name,
         "complete": not problems,
         "problems": problems,
