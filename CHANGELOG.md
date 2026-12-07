@@ -23,8 +23,10 @@ commit stages, and the exceptions it adds that allow a finding (additive, format
 
 **`hoglint watched` names the files a run analyzes.** The new key `covers` lists gitignore-style
 patterns, read in order: the includes (`**/*.py`, `**/*.pyi`), then each exclusion with `!`
-(hidden paths and each `[discovery] exclude`). A reader can tell a file Hoglint never reads from a
-file no group watches. The format stays 2.
+(hidden paths, everything under a directory named like a source file, such as `generated.py/`,
+and each `[discovery] exclude`). A reader can tell a file Hoglint never reads from a file no group
+watches. A source file under such a directory is listed as not covered, on purpose: it only widens
+what a reader selects. The format stays 2.
 
 **The hook's words match each case.** A block with no finding says "1 problem", not "1 other
 problem", and the guard says not to hand-edit the ledger, since a fix can be a Hoglint command. A

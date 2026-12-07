@@ -639,7 +639,8 @@ def test_covers_takes_the_files_discovery_analyzes_and_no_other(derived: tuple[d
 
 
 # Paths of each kind discovery tells apart: plain source files, a hidden directory, a hidden file,
-# a hidden directory deeper down, paths that each exclude form leaves out, and non-Python files.
+# a hidden directory deeper down, paths that each exclude form leaves out, and non-Python files,
+# one of them under a directory named like a source file.
 SAMPLE_PATHS = [
     "core/api.py",
     "products/depot/models.pyi",
@@ -650,6 +651,8 @@ SAMPLE_PATHS = [
     "pkg/vendored/inner.py",
     "README.md",
     "pkg/data.json",
+    "generated.py/schema.json",
+    "pkg/stubs.pyi/notes.txt",
 ]
 
 
@@ -664,6 +667,16 @@ def test_covers_agrees_with_discovery_on_each_kind_of_path(core: CoreConfig) -> 
     assert ("core/api.py" in analyzed, ".github/scripts/release.py" in analyzed) == (True, core.include_hidden)
     wrong = sorted(path for path in SAMPLE_PATHS if covered(discovery.covers(), path) != (path in analyzed))
     assert wrong == []
+
+
+@pytest.mark.parametrize("path", ["generated.py/inner.py", "pkg/stubs.pyi/inner.pyi"])
+def test_covers_leaves_out_a_source_file_under_a_directory_named_like_one(path: str) -> None:
+    """Discovery analyzes such a file, but `covers` lists it as not covered, on purpose: a pattern
+    that matches the directory would cover every file under it, and a reader that takes a file as
+    not covered only widens what it selects."""
+    discovery = Discovery(CoreConfig())
+    assert path in discovery.run(ListedSnapshot([path])).analyzed
+    assert not covered(discovery.covers(), path)
 
 
 def plain_reading(repo: Path, run: Run) -> set[str]:

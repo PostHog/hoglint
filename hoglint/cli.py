@@ -2062,7 +2062,9 @@ def parser() -> argparse.ArgumentParser:
             "`watch_zones`, and the package __init__.py files above them. A group's `closure` adds every file of "
             "the group that code outside it imports, what those and the watched files import inside the group, "
             "the package __init__.py files above them, and the paths a symlink runs through. `graph` maps each "
-            "group to the groups its files import. `complete` is false when an unknown "
+            "group to the groups its files import. `covers` lists, as gitignore-style patterns, the files the run "
+            "analyzes at all; a source file under a directory named like a source file (generated.py/) is listed "
+            "as not covered, on purpose. `complete` is false when an unknown "
             "can make a set too small; `problems` says why. The same tree, policy and engine give the same bytes. "
             "Exit 0 when it printed an answer, 2 on a config error, 3 when it could not run."
         ),

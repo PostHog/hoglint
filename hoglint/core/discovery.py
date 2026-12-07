@@ -46,14 +46,19 @@ class Discovery:
     def covers(self) -> list[str]:
         """The files `run` analyzes, as gitignore-style patterns read in order, the last match
         deciding: every source suffix at any depth, then each path it leaves out with a leading
-        `!`. Hidden paths unless `include_hidden`, then each exclude as `PathGlobs` reads it: without
-        its outer slashes, so a pattern with no slash matches at any depth and one that matches a
-        directory covers what is under it. `run` reads the whole snapshot, so no source root
-        narrows the includes, and git lists no file inside a submodule. Never empty, includes first."""
+        `!`. Hidden paths unless `include_hidden`; then everything under a directory named like a
+        source file (`!**/*.py/**`), since in gitignore `**/*.py` matches such a directory and so
+        every file under it. That also lists a source file under such a directory as not covered
+        though `run` analyzes it, on purpose: a reader only widens what it selects. Then each
+        exclude as `PathGlobs` reads it: without its outer slashes, so a pattern with no slash
+        matches at any depth and one that matches a directory covers what is under it. `run` reads
+        the whole snapshot, so no source root narrows the includes, and git lists no file inside a
+        submodule. Never empty, includes first."""
         includes = [f"**/{pattern}" for pattern in SOURCE_PATTERNS]
         hidden = [] if self.config.include_hidden else list(HIDDEN_PATTERNS)
+        named_like_source = [f"**/{pattern}/**" for pattern in SOURCE_PATTERNS]
         excludes = self.config.exclude_globs.normalized
-        return [*includes, *(f"!{pattern}" for pattern in [*hidden, *excludes])]
+        return [*includes, *(f"!{pattern}" for pattern in [*hidden, *named_like_source, *excludes])]
 
     def run(self, snapshot: Snapshot) -> Inventory:
         files = [rel for rel in snapshot.source_paths(SOURCE_PATTERNS) if not self.is_skipped(rel)]

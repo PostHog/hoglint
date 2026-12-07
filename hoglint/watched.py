@@ -13,7 +13,9 @@ A group's watched files are a pure function of the tree, the policy and the engi
 A path belongs to the group of its module, so a group's paths outside its directory appear too.
 The closure and the group graph come from the import map of the same run (hoglint/closure.py).
 `covers` names the files the run analyzes at all, as patterns (`Discovery.covers`): a change to a
-file outside them is one Hoglint did not read, so a reader must not take it as unwatched.
+file outside them is one Hoglint did not read, so a reader must not take it as unwatched. A
+source file under a directory named like a source file (`generated.py/`) is listed as not
+covered, on purpose: it only widens what a reader selects.
 
 The answer is complete only when nothing unknown can make a set too small: a claim that cannot be
 read, an unknown that no group owns, a file that cannot be read. A selector widens on anything
