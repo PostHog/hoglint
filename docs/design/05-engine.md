@@ -128,8 +128,9 @@ Each phase landed with zero delta unless a delta is named.
   On Nov 17 the owner put the pack back in the Hoglint repo, as Python (`hoglint/packs/posthog/`).
 - The PostHog preset lives in the monorepo; the copy left here is the model repository's test data (D15, D144).
 - One snapshot object per run, to replace process-wide registries (`PLUGIN_ROOTS`, `WorktreeStatus.taken`, `WorktreeListing.taken`, `RunInputs.taken`).
+- Whether the link reads module-level sequences on demand (D180): it waits on the owner's call on `limit-12` sites, which every list's reading adds today.
 - Proposals not yet decided by measurement: facade facts as a generic engine analysis for any repo (partly done in N3b); the PostHog pack's name lists moved into a `[posthog]` config section.
 
 ## Sources
 
-`docs/history/decision-log.md` (D1, D2, D7 original); `docs/history/decision-log-2.md` (D7 amended, D22, D29-D31, D38, D39, D42, D47, "The PostHog pack's home"); `docs/history/decision-log-3.md` (D49, D62-D64, D157); `docs/research/native-engine-design.md`; `docs/research/engine-synthesis.md`; `docs/research/spike-n3.md`; `docs/research/data-model-2.md`; not published (the progress log; "Every pack in the wheel", Nov 17).
+`docs/history/decision-log.md` (D1, D2, D7 original); `docs/history/decision-log-2.md` (D7 amended, D22, D29-D31, D38, D39, D42, D47, "The PostHog pack's home"); `docs/history/decision-log-3.md` (D49, D62-D64, D157, D180); `docs/research/native-engine-design.md`; `docs/research/engine-synthesis.md`; `docs/research/spike-n3.md`; `docs/research/data-model-2.md`; not published (the progress log; "Every pack in the wheel", Nov 17).

@@ -1,4 +1,4 @@
-# Engine decision log, part 3 (D48 to D70, then D100, D127 to D144 and D150 to D162)
+# Engine decision log, part 3 (D48 to D70, then D100, D127 to D144, D150 to D162 and D178 to D180)
 
 > The engine decision log of Hoglint, part 3: the public surface in the engine (D48), the packs, N2, memory and the fact cache, the reuse spikes (N7 to N9, D59 to D61), the own repo, contract surfaces (D62 to D65), the ledger and triage (D66, D67), the public record (D68) and the settled contradictions (D70), Nov 10 to Nov 11, 2026; then the published decisions of Dec 1 to Dec 7 (D100, D127 to D144, D150 to D157). The numbers between are not published.
 > Partly replaced: the current state of each topic is in `docs/design/` (start at `docs/design/README.md`); the section "The record by topic, and what compiling it showed" settles contradictions in the earlier entries.
@@ -868,3 +868,24 @@ From a blind test of 36 cases of the PostHog hook (`check --index --lines`) on a
 - Decided: the text goes to stdout as before and the object `--json` prints goes to the file, with the same exit code, whatever the verdict. A file that cannot be written costs one line on stderr and never changes the exit code. `--json` with `--json-out` is a usage error; `--json-out` refuses what `--json` refuses.
 - Mine (builder): when Hoglint could not run at all, the file gets an object with one `could-not-run` problem (exit 3), over writing nothing as `--json` does, so a file an earlier run left is never read as this run's.
 - The line scope's `lines` object gains what the telemetry counts, additive in format 1: `blocking`, `by_rule`, `staged` (ledger lines and exception entries added and removed), `allowing_exceptions`, `exception_notice`, `recorded_debt` and `recorded_debt_advice`. New problem kinds: `ledger-dropped`, `could-not-run`.
+
+## The link's `sequences` step (Dec 7)
+
+From measurement M1 (`sequences` resolves 96,355 keys a run; coverage, its only reader, asks for 1,399) and the phase A brief, which asked for zero delta.
+
+**D178 (builder, Dec 7, on the phase A brief). The `sequences` step reads each file's touches once.**
+- What prompted it: M1 found that `binding_items` reads a whole file's rows (`touches`) again for each name it follows, 0.83 s on the devbox. A probe counted 2,836 such reads (nested ones and `registrable`'s included) in 2,250 distinct files, almost all of files whose own pass had already run, so a memo of those reads alone saved 0.21 s.
+- Decided: one memo per file serves the file's own pass and `binding_items`. `touches` reads every class; the pass keeps the keys `stored_key` names, the filter `touches` applied before. A file's rows sit in one vector, the memo is dropped when the step ends, and a traced run skips it so each owner's trace keeps its reads.
+- Measured on PostHog (warm `check --index --lines`, 3 same-minute pairs, CPU from the thread's schedstat): the step takes 2.18 to 2.21 s against 2.93 to 2.96 s. Peak RSS is 37 to 74 MB higher (3.10 to 3.14 GB against 3.06 GB). The whole check's CPU moves inside its spread.
+- Considered and rejected: a memo of `binding_items`' reads only (0.21 s saved, 17 MB more); a pass that takes its file's entry out of the memo (0.1 to 0.24 s saved); a vector per key, shrunk to fit (0.5 s saved, 77 to 110 MB more).
+
+**D179 (builder, Dec 7, on the phase A brief). Each reader of a kept `bound_name` answer records the binding read.**
+- What prompted it: `bound_name` reads what a name holds where it is bound once and keeps it (`declared`, `attributes`). Only the first owner recorded `alias` for it; a later owner that got the kept answer recorded nothing, though its item depends on the binding as much. The trace's own rule is that a file's trace never depends on which file asked first.
+- Decided: a kept answer records `alias` for the name in the reader's trace. A traced run only; test `test_every_registry_file_that_declares_a_shared_list_traces_its_binding`.
+
+**D180 (builder, Dec 7; open for the owner). `sequences` on demand is not built: as planned it cannot be zero delta.**
+- The plan (M1): compute what a name holds only for the keys a reader asks for, and `touches` only for their files.
+- Found, 1: the rules run after `release_facts` (D23), so coverage asks for its keys when no fact row is left to read them. The keys must be known before the release, and the link does not know the rule plan: an `: items` cover can ask for any key an edge names; a `registered` cover asks for each registry module's attribute and the lists under it.
+- Found, 2: a walk has outputs besides its list. `chain_items` calls `decorated_item`, which adds a `limit-12` site and its wrappers' files (`limit_sites`, `item_wrappers`) for each decorated item of every list the reading reads (limit 12 "as built", `docs/design/03-levels-and-isolated.md`). A probe on PostHog: of 1,219 `limit-12` sites, 229 are reached only by walks of lists that are not registry declarations, such as core's worker lists under `posthog/temporal/ai`. A step driven by registries drops them from the run's limits, `compare`'s new limits and the watched files.
+- For the owner: (a) `limit-12` sites only for the lists a reader asks for, a named delta (229 fewer on PostHog), with a link config key that says whether a coverage rule reads `: items`; with none, only registry lists and the lists under them are read (up to about 1.4 s more of the step, an estimate); (b) a `limit-12` site for every decorated item under a registering decorator, read from the defs whether a list holds it or not, another named delta, then the lists on demand; (c) the step stays eager.
+- M1's two hazards still hold for any form of it: a key that is a root and is also reached through `bound_name` gets its items twice at the merge, and a kept answer must be traced for each reader (D179). The test that a key recomputed alone equals the eager answer needs a hook into the step; it belongs with that change and is not added.
