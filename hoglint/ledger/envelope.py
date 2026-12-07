@@ -37,7 +37,7 @@ from typing import Any, ClassVar
 from hoglint.config.loader import PACK_PREFIX
 from hoglint.config.model import Config
 from hoglint.config.schema import as_tuple, canonical
-from hoglint.core.config import CoreConfig
+from hoglint.core.config import CoreConfig, ExportSurface
 from hoglint.ledger.cache import answer_key
 from hoglint.ledger.errors import EngineError
 from hoglint.plugins import REGISTRY
@@ -364,8 +364,10 @@ class ConfigInputs:
         # The contract surfaces: the files of exports whose shape makes their signatures part of
         # their contract. The export surfaces: the files of every export.
         exports = config.exports.values()
-        self.contract_surfaces = tuple(spec.files for spec in exports if config.shapes[spec.shape].signatures)
-        self.export_surfaces = tuple(spec.files for spec in exports)
+        self.contract_surfaces = tuple(
+            ExportSurface(spec.within, spec.paths) for spec in exports if config.shapes[spec.shape].signatures
+        )
+        self.export_surfaces = tuple(ExportSurface(spec.within, spec.paths) for spec in exports)
         # The link reads what each registry's attribute registers in the registry's files, and
         # each call of a registry's loader.
         self.registries = tuple((spec.module, spec.attribute, spec.loader) for spec in config.registries.values())

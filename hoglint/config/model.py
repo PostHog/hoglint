@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
-from hoglint.globs import ExportPaths
 from hoglint.selectors import FieldType, Selector
 
 
@@ -129,10 +128,6 @@ class ExportSpec:
     subclass_of: tuple[str, ...] = ()
     symbols: tuple[str, ...] = ()  # only these symbols, not their subclasses
     source: str = ""
-    files: ExportPaths = field(init=False, compare=False, repr=False)
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "files", ExportPaths(self.within, self.paths))
 
     def label(self) -> str:
         return f"[exports.{self.name}]  ({self.source})"

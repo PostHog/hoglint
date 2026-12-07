@@ -5,8 +5,7 @@ from __future__ import annotations
 import pytest
 
 from hoglint.constants import statement_flags
-from hoglint.core.config import CoreConfig
-from hoglint.globs import ExportPaths
+from hoglint.core.config import CoreConfig, ExportSurface
 from hoglint.model import Context, Resolution
 from hoglint.outputs.tach_map import TachMap
 
@@ -145,7 +144,7 @@ def test_a_listed_name_read_through_a_module_alias_of_an_export_has_one_edge() -
         FileFacts(VIEWS).import_module("checkout.logic", asname="logic").use("logic", "charge"),
     ]
     config = CoreConfig(
-        reference_names=("checkout.logic.charge",), export_surfaces=(ExportPaths("", ("checkout/**",)),)
+        reference_names=("checkout.logic.charge",), export_surfaces=(ExportSurface("", ("checkout/**",)),)
     )
     edges = edges_of(build(files, config), "reference", VIEWS)
     assert [(edge.surface, str(edge.target)) for edge in edges] == [("checkout.logic.charge", "checkout.logic.charge")]

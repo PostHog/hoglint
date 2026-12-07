@@ -24,15 +24,19 @@ import posixpath
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from hoglint.config.model import LevelSpec
 from hoglint.index import Memo
-from hoglint.labels import Labeler, label_text
+from hoglint.labels import label_text
 from hoglint.model import FindingStatus
 from hoglint.plugins import REGISTRY, open_coverage
 from hoglint.rules.base import IncompleteItem, RuleRun
 from hoglint.rules.findings import FindingTable
-from hoglint.selectors import State, Truth
+from hoglint.selectors import State
+
+if TYPE_CHECKING:
+    from hoglint.native.labels import NativeLabeler
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,7 +111,7 @@ class LevelResult:
 
 class LevelEvaluator:
     def __init__(
-        self, spec: LevelSpec, labeler: Labeler, runs: dict[str, RuleRun], repo_root: Path | None = None
+        self, spec: LevelSpec, labeler: NativeLabeler, runs: dict[str, RuleRun], repo_root: Path | None = None
     ) -> None:
         self.spec = spec
         self.labeler = labeler
@@ -120,28 +124,16 @@ class LevelEvaluator:
         `__init__.py` whose module reads no group, such as a layout root just below a package that
         is in no group, is read as the directory itself."""
         labeler = self.labeler
-        value, _ = labeler.field_value(labeler.module_of_symbol(subject) or subject, None, self.spec.group_by)
-        if value.state is not State.KNOWN and subject in labeler.namespaces.paths:
-            value, _ = labeler.field_value(subject, None, self.spec.group_by)
-        if value.state is not State.KNOWN:
+        module = labeler.module_of_symbol(subject)
+        value = labeler.field_value(module, self.spec.group_by) if module is not None else None
+        if (value is None or value.state is not State.KNOWN) and subject in labeler.namespaces:
+            value = labeler.field_value(subject, self.spec.group_by)
+        if value is None or value.state is not State.KNOWN:
             return None
         return label_text(value.data)
 
     def groups(self) -> list[str]:
-        found = self.labeler.level_groups(self.spec)
-        if found is not None:
-            return found
-        out: set[str] = set()
-        for module in self.labeler.graph.modules:
-            group = self.group_of(module)
-            if group is None:
-                continue
-            if self.spec.select is not None:
-                resolve = self.labeler.entity_resolver(module, None)
-                if self.spec.select.evaluate(resolve) is not Truth.TRUE:
-                    continue
-            out.add(group)
-        return sorted(out)
+        return self.labeler.level_groups(self.spec)
 
     def evaluate(self) -> LevelResult:
         result = LevelResult(self.spec.name)

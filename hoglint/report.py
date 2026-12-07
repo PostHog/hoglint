@@ -14,24 +14,24 @@ import sys
 import json
 import datetime
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from hoglint.config.model import Config, RuleSpec
-from hoglint.labels import Labeler
+from hoglint.labels import ProviderRunner
 from hoglint.ledger.equality import LineDiff
 from hoglint.ledger.file import LineChange, LineKey, change_row, is_level_line, render_key
 from hoglint.ledger.obligations import BLOCKING, Attribution, Labels
 from hoglint.ledger.records import FindingRecord, IncompleteRecord, touches
 from hoglint.ledger.removals import HIT_TITLES, HIT_WAYS, MISSING_TITLE, RemovalHit, RemovalResult
 from hoglint.ledger.scan import ScanSummary
-from hoglint.model import FindingStatus, Graph, IncompleteCause, IncompleteKind
+from hoglint.model import FindingStatus, IncompleteCause, IncompleteKind
+from hoglint.native.labels import ModuleOwners
 from hoglint.output import FORMAT, VERDICTS, dumps, ways_json
 from hoglint.plugins import REGISTRY
 from hoglint.rules.page import SAFETY_LABELS, way_lines
-from hoglint.selectors import State
 
 if TYPE_CHECKING:
     # lines.py builds on this module.
@@ -292,22 +292,12 @@ class Policy:
         return Policy(dict(config.rules), config.ledger.file, config.ledger.exceptions, config_file, in_lists)
 
 
-class ReadTimeOwners:
+class ReadTimeOwners(ModuleOwners):
     """A finding's owners, looked up when it is rendered, from the owners files under `root`.
     Summaries never store owners (D12), so an owners file edit needs no new summary."""
 
-    def __init__(self, config: Config, modules: dict[str, str], root: Path) -> None:
-        self.field = config.roles.owner
-        self.labeler = Labeler(config, Graph(modules=dict(modules)), root)
-
-    def of_module(self, owner: str) -> tuple[str, ...]:
-        """The owners of a finding whose owner module is `owner` (empty for none)."""
-        if not self.field or not owner:
-            return ()
-        value, _ = self.labeler.field_value(owner, None, self.field)
-        if value.state is State.KNOWN and isinstance(value.data, frozenset):
-            return tuple(sorted(value.data))
-        return ()
+    def __init__(self, config: Config, modules: Mapping[str, str], root: Path) -> None:
+        super().__init__(config, modules, ProviderRunner(config.providers.values(), root))
 
 
 class CheckReport:

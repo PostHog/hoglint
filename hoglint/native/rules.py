@@ -16,8 +16,6 @@ from typing import Any, TypeVar
 
 from hoglint.config.model import Config, CoverSpec
 from hoglint.index import DECL_NAMES, MODULE_SCOPE, GraphIndex, Memo, SymbolFacts
-from hoglint.labels import Labeler
-from hoglint.ledger.envelope import EngineError
 from hoglint.model import Edge, Finding, FindingDetail, Graph, Owners, Shown, WitnessRow, owner_module
 from hoglint.native.bridge import engine_errors, import_module
 from hoglint.native.graph import SYMBOL_KINDS, NativeGraph, NativeSymbols
@@ -373,17 +371,18 @@ class NativeRuleContext(RuleContext):
     """RuleContext over a NativeGraphIndex: the evaluator judges, selects and searches; Python
     makes findings and messages."""
 
-    def __init__(self, config: Config, graph: Graph, labeler: Labeler, repo_root: Path | None = None) -> None:
+    def __init__(self, config: Config, graph: Graph, labeler: NativeLabeler, repo_root: Path | None = None) -> None:
         super().__init__(config, graph, labeler, repo_root)
         index = labeler.index
         assert isinstance(index, NativeGraphIndex)
         self.native = index
         self.owners: dict[str, Owners | None] = {}
+        labeler.read_from(self)
 
     @cached_property
     def plan(self) -> RulePlan:
         rules = [primitive_of(spec)(self, spec) for spec in self.config.rules.values()]
-        return RulePlan(self.config, self.native.native, self.labeler, rules)
+        return RulePlan(self.config, self.native.native, self.labeler.providers, rules)
 
     @cached_property
     def evaluator(self) -> Any:
@@ -400,34 +399,17 @@ class NativeRuleContext(RuleContext):
 
     def find_conflicts(self) -> None:
         """The evaluator labels every module before any rule runs and finds each label set two
-        ways; the labeler words each one with its sources (D44)."""
+        ways, with the sources of each (D44, D168)."""
         with engine_errors():
             conflicts = self.evaluator.conflicts()
-        self.word(conflicts)
-        if conflicts and not self.labeler.conflicts:
-            raise EngineError(f"the evaluator finds labels set two ways that the labeler does not: {conflicts[:3]}")
-        if isinstance(self.labeler, NativeLabeler):
-            self.labeler.read_from(self.evaluator)
+        self.labeler.word(conflicts)
 
     def met_conflicts(self) -> None:
         """The labels set two ways that the evaluator met so far, in rules and levels: those met
         only where something reads them."""
         with engine_errors():
             met = self.evaluator.met()
-        self.word(met)
-
-    def word(self, conflicts: list[tuple[str, str, str]]) -> None:
-        """Has the labeler record each conflict, with its sources, as reading its entity does."""
-        labeler = self.labeler
-        for what, entity, _ in conflicts:
-            if what in ("module", "zones"):
-                labeler.module_labels(entity)
-            elif what == "kind":
-                labeler.kind_conflict(entity)
-            elif what == "symbol":
-                labeler.symbol_labels(entity)
-            else:
-                labeler.provider_labels(entity)
+        self.labeler.word(met)
 
     @staticmethod
     def alone_reports(rule: EdgeRule, rows: JudgedRows) -> Iterator[tuple[int, RuleRun]]:
@@ -611,7 +593,7 @@ class NativeGraphIndex(GraphIndex):
         self.module_of_symbol = Memo(self.find_module)
 
     context_class: type[RuleContext] = NativeRuleContext
-    labeler_class: type[Labeler] = NativeLabeler
+    labeler_class: type[NativeLabeler] = NativeLabeler
 
     def modules_of(self, kind: str) -> list[str]:
         """Source modules of `kind` in the order their first edge appears."""

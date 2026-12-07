@@ -1,5 +1,5 @@
 //! Endpoints and the selector environment of one edge, and the label environment a field's
-//! domain reads (`Labeler.label_resolver`).
+//! domain reads.
 
 use super::conflicts::Conflict;
 use super::labels::{Cell, FieldKind, Namespace};
@@ -128,7 +128,7 @@ impl<'a> Cx<'a> {
 
     /// The longest dotted prefix of a first-party name that is a graph module or a directory
     /// without `__init__.py`, a directory two graph modules place apart included
-    /// (`Labeler.name_owner`), with the graph module's place.
+    ///, with the graph module's place.
     fn name_owner(&self, name: &str) -> Option<(Sid, Option<u32>)> {
         let rules = self.rules;
         name_owner(
@@ -184,7 +184,7 @@ impl<'a> Cx<'a> {
             .and_then(|found| found.labels[field].as_ref())
     }
 
-    /// The path that labels a module (`Labeler.labelled_path`): its file, or the directory of a
+    /// The path that labels a module: its file, or the directory of a
     /// namespace package.
     fn labelled_path(&self, module: Option<Sid>, at: Option<u32>) -> Option<&'a str> {
         self.path_at(at)
@@ -390,7 +390,7 @@ impl<'a> Cx<'a> {
         }
     }
 
-    /// The symbol's kind from [kinds] (`Labeler.kind`).
+    /// The symbol's kind from [kinds].
     pub fn kind(&self, symbol: &str, first_party: bool) -> Value<'a> {
         let rules = self.rules;
         if let Some(kinds) = rules.kind_sets.kinds_of.get(symbol) {
@@ -434,7 +434,7 @@ impl<'a> Cx<'a> {
         Value::Set(names)
     }
 
-    /// Whether an export's `within` holds a module (`Labeler.door`): a graph module by its file, a
+    /// Whether an export's `within` holds a module: a graph module by its file, a
     /// directory without `__init__.py` by the path that labels it; none for a module with neither.
     pub fn door(&self, module: Option<Sid>, at: Option<u32>) -> Value<'a> {
         let rules = self.rules;
@@ -493,7 +493,7 @@ impl<'a> Cx<'a> {
         }
     }
 
-    /// A field's value on a module and, for a symbol field, the symbol (`Labeler.field_value`).
+    /// A field's value on a module and, for a symbol field, the symbol.
     pub fn field_value(
         &self,
         field: usize,
@@ -532,7 +532,7 @@ impl<'a> Cx<'a> {
         self.domain_value(field, module, at, Some(symbol))
     }
 
-    /// Unknown inside the field's domain, else none (`Labeler.compute_value` with no label).
+    /// A field with no label: unknown inside its domain, else none.
     pub fn domain_value(
         &self,
         field: usize,
@@ -933,7 +933,7 @@ fn last_name(text: Cow<'_, str>) -> Cow<'_, str> {
     }
 }
 
-/// What a field's domain reads (`Labeler.label_resolver`): builtins of the entity, and the
+/// What a field's domain reads: builtins of the entity, and the
 /// labels of other fields, with no domain.
 pub struct LabelEnv<'a, 's> {
     pub cx: Cx<'a>,
@@ -987,7 +987,7 @@ impl<'a> Resolve<'a> for LabelEnv<'a, '_> {
 }
 
 impl<'a> LabelEnv<'a, '_> {
-    /// A field as its labels say, without the domain (`Labeler.label_only`).
+    /// A field as its labels say, without the domain.
     fn label_only(&self, field: usize) -> Value<'a> {
         let cx = self.cx;
         let rules = cx.rules;
@@ -1016,8 +1016,8 @@ impl<'a> LabelEnv<'a, '_> {
     }
 }
 
-/// What an entity selector reads (`Labeler.entity_resolver`): builtins of the entity, and
-/// declared fields with their domain, as `Labeler.field_value` reads them.
+/// What an entity selector reads: builtins of the entity, and declared fields with their
+/// domain.
 pub struct EntityEnv<'a, 's> {
     pub cx: Cx<'a>,
     pub module: Option<Sid>,
