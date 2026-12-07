@@ -1,6 +1,63 @@
 # Changelog
 
-## Unreleased
+## 0.3.5
+
+**`compare --head <rev>` judges a commit, not the working tree.** The code, the policy, the merge
+base and the renames come from the commit, so unstaged and untracked files no longer change the
+verdict. Without `--head`, `compare` reads the working tree as before. A pre-push hook runs
+`hoglint compare --base <merge base> --head <pushed sha>`.
+
+**`compare` reuses what `check` stored.** Every stored summary now lists its group edges, so a
+`compare` right after a `check` of the same tree reads the head, and the base when it is stored,
+from the store, and checks out the base only when it reads the base's code. On the PostHog
+monorepo a push right after a commit fell from about 64 s to about 1 s of CPU on a server.
+Summaries grow by about 4 %.
+
+**The hook leaves removal records to `compare`.** `check --index --lines` no longer checks owed
+removal records, so a rule with `removals = true` no longer runs HEAD's whole tree first, and the
+first commit after a pull takes about 45 % less CPU on the PostHog monorepo. `check` without
+`--lines`, `check --write-ledger` and `compare` still check them.
+
+**A line that growth admits reads the same in both parts of `compare`.** Its head check reports
+the line as moved, as `check` does: it asks for `--write-ledger`, not a fix.
+
+**The hook starts fewer git processes.** One `git cat-file --batch` serves every blob a run reads,
+each git answer is kept once per run, and reads that need nothing of the run start in threads: 12
+git processes instead of 18. A `cat-file` that dies mid-blob fails the read instead of handing
+back a cut-off file.
+
+**A run whose producer failed is never stored.** A producer that failed once, for a reason outside
+the cache key, used to store its result as a healthy run, and the next commit read it as HEAD's
+baseline and could block on a wrong "introduced". `summary import` skips such a summary, and
+`compare` then scans the base itself.
+
+**Git failures end the run instead of reading as absent.** A ledger or exceptions file git cannot
+read, or a commit it cannot resolve, now exits 3 with git's message. Only a missing path or commit
+reads as absent.
+
+**A failed pack makes the rules that read its edges incomplete.** Packs declare the kinds they
+refine, so a whole-pack failure no longer leaves those rules judging a graph without the pack's
+facts.
+
+**A config error that staged code causes blocks the commit.** Under `--lines`, a config error that
+HEAD does not have, such as a staged class that matches two kinds, blocks with its own headline
+instead of letting the commit through.
+
+**Labels, label globs and selectors are written once, in Rust.** The Python labeler, its selector
+evaluation and its label glob dialect are gone. Owners at report time, `explain` sources, entity
+selection, levels and watched covers read from the engine, with the same output. An owner field
+declared on symbols shows no owners instead of an error, and a coverage rule whose identity reads a
+provider field no longer fails.
+
+**The engine words a Django uses failure itself.** The Python copy of the Django use shapes is
+gone. A file the engine cannot read gives the same failure text; only malformed derived JSON, which
+the extractor never writes, now carries serde's wording.
+
+**Adapter globs turn paths away by their literal ends first.** A glob such as
+`**/**/**/**/generated.py` over deep paths took seconds and now takes milliseconds.
+
+**The first run after upgrading extracts facts again.** The facts id changed once, because the
+flag names now live next to the flags in the engine.
 
 **`bin/parity` and the PostHog pack's facade facts producer are gone.** The tool compared Hoglint
 with tach, import-linter, the product lint and Django's invariant test, and PostHog has none of

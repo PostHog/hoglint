@@ -134,6 +134,7 @@ Each phase landed with zero delta unless a delta is named.
   On Nov 17 the owner put the pack back in the Hoglint repo, as Python (`hoglint/packs/posthog/`).
 - The PostHog preset lives in the monorepo; the copy left here is the model repository's test data (D15, D144).
 - One snapshot object per run, to replace process-wide registries (`PLUGIN_ROOTS`, `WorktreeStatus.taken`, `WorktreeListing.taken`, `RunInputs.taken`).
+- Module-level sequences on demand: not built, because it changes the `limit-12` sites a run reports; it comes with the goal-directed hook's demand model.
 - Proposals not yet decided by measurement: facade facts as a generic engine analysis for any repo (partly done in N3b); the PostHog pack's name lists moved into a `[posthog]` config section.
 
 ## Sources

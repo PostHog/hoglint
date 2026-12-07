@@ -982,6 +982,23 @@ From the timing job of Dec 7 on a pre-commit and pre-push split for PostHog. The
 - Mine: the base's policy files and engine lock are written alone into a scratch directory, as for `--head`, and the checkout is made only when the base's code or an engine package inside the repo is read. Runs read the same checkout as before, so no row moves.
 - Measured on PostHog, warm push case, 2 runs each: 6.3 and 6.5 s CPU before, 1.2 and 1.1 s after. An empty store gives the same text, JSON and exit; the oracle test now also checks that the reuse path checks out no commit.
 
+## The link's `sequences` step (Dec 7)
+
+From measurement M1 (`sequences` resolves 96,355 keys a run; coverage, its only reader, asks for 1,399) and the phase A brief, which asked for zero delta.
+
+**D179 (builder, Dec 7, on the phase A brief). The `sequences` step reads each file's touches once.**
+- What prompted it: M1 found that `binding_items` reads a whole file's rows (`touches`) again for each name it follows, 0.83 s on the devbox. A probe counted 2,836 such reads (nested ones and `registrable`'s included) in 2,250 distinct files, almost all of files whose own pass had already run, so a memo of those reads alone saved 0.21 s.
+- Decided: one memo per file serves the file's own pass and `binding_items`. `touches` reads every class; the pass keeps the keys `stored_key` names, the filter `touches` applied before. A file's rows sit in one vector, the memo is dropped when the step ends, and a traced run skips it so each owner's trace keeps its reads.
+- Measured on PostHog (warm `check --index --lines`, 3 same-minute pairs, CPU from the thread's schedstat): the step takes 2.18 to 2.21 s against 2.93 to 2.96 s. Peak RSS is 37 to 74 MB higher (3.10 to 3.14 GB against 3.06 GB). The whole check's CPU moves inside its spread.
+- Considered and rejected: a memo of `binding_items`' reads only (0.21 s saved, 17 MB more); a pass that takes its file's entry out of the memo (0.1 to 0.24 s saved); a vector per key, shrunk to fit (0.5 s saved, 77 to 110 MB more).
+
+**D180 (builder, Dec 7, on the phase A brief). Each reader of a kept `bound_name` answer records the binding read.**
+- What prompted it: `bound_name` reads what a name holds where it is bound once and keeps it (`declared`, `attributes`). Only the first owner recorded `alias` for it; a later owner that got the kept answer recorded nothing, though its item depends on the binding as much. The trace's own rule is that a file's trace never depends on which file asked first.
+- Decided: a kept answer records `alias` for the name in the reader's trace. A traced run only; test `test_every_registry_file_that_declares_a_shared_list_traces_its_binding`.
+
+**Not built: `sequences` on demand.** As planned it cannot be zero delta: rules run after `release_facts`, so the demand would have to be known before the release, and every list's walk adds `limit-12` sites and their wrapper files (on PostHog, 229 of 1,219 sites come only from walks of lists no registry declares). Mine (the architect): the step stays eager; reading sequences on demand comes back with the goal-directed hook's demand model, which needs the demand before the release anyway.
+
+- M1's two hazards still hold for any form of it: a key that is a root and is also reached through `bound_name` gets its items twice at the merge, and a kept answer must be traced for each reader (D180). The test that a key recomputed alone equals the eager answer needs a hook into the step; it belongs with that change and is not added.
 
 ## Phase A: one shared pass over the edges (Dec 7)
 
