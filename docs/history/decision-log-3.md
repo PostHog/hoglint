@@ -905,6 +905,12 @@ From a blind test of 36 cases of the PostHog hook (`check --index --lines`) on a
 
 Under the owner's D168 (finish every ongoing Rust port, delete Python copies that are stale or a maintenance burden). The architect wrote the brief from the twin inventory; a build agent built it.
 
+**D167 (the driver's brief, Dec 7; built by a build agent). The line scope defers HEAD's summary on a store miss.**
+- What prompted it: after a pull, `Baselines.prepare` misses HEAD's summary and runs HEAD's whole tree before the staged run: 2x a warm hook on PostHog (hook speed study, Dec 7).
+- Decided (driver): a `--lines` run computes HEAD's summary only when something that can block needs it. Every reader of the baseline gets a right answer or says less: never a wrong block, never a wrong pass. Plain `check --index` keeps its behaviour.
+- Mine (builder): the questions that need HEAD are an unknown the commit owns (new or inherited), a new finding it owns (moved or not), a stale ledger line, and a staged ledger file (growth against HEAD's moves). Without them, attribution labels the unknowns `unattributed` and move admission is skipped. Off the staged lines that only changes counts and words; the JSON says so with `lines.head_skipped` and `lines.outside.unattributed_unknowns`, and `counts.old_unknowns` leaves the unattributed ones out.
+- Mine (builder): a config with a `removals = true` rule computes HEAD before the run, as before, because the removal check reads HEAD's removal rows in every check and an owed record blocks. So is `--write-ledger`, which writes what moved. PostHog has such a rule, so its hook measured the same, warm and after a pull. The model repository has none: its `exception-complete.lines` JSON, whose staged exceptions change the policy key, now shows the skipped path (122 old unknowns `unattributed`, same verdict and text). The other line-scope goldens only gain the two keys.
+
 **D170 (the architect, Dec 7, under the owner's D168). `bin/parity`, its package, the facade facts producer and the legacy ledger script are deleted.**
 - What prompted it: PostHog master has no `tach.toml` and no `.importlinter` any more (checked Dec 7), so `bin/parity` cannot run against a current tree. Its tree (`hoglint/packs/posthog/parity/`, about 2,350 lines and 360 test lines) had no change but lint since Nov 17.
 - `hoglint/packs/posthog/facade.py` (539 lines) was a Python copy of what `src/link/surface.rs` and `src/link/rules/export.rs` compute, three weeks behind them. Its only caller was `legacy_ledger.py`, the crossings parity run, "no part of a check". Both go, with their tests and the layout helpers only they used.
@@ -924,3 +930,4 @@ Under the owner's D168 (finish every ongoing Rust port, delete Python copies tha
 - Mine (builder): read on first use over at import, because `model.py` and `core/sites.py` load before any run can stop with exit 3; reading at import would turn a missing native module into a traceback.
 - Mine (builder): the names list sits in `src/facts.rs` next to the flags, over writing it in the binding, so a new flag is listed where it is defined. This moves the facts id once: the next run extracts again.
 - Mine (builder): tests that write fact rows by hand read the flags at module level, so without a built engine those three test modules fail at collection instead of skipping; CI and gates set `HOGLINT_REQUIRE_NATIVE=1`, where a missing engine fails anyway.
+

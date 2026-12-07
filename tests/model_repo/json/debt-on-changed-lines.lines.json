@@ -1574,10 +1574,12 @@
     ],
     "debt_advice": "Existing ledger debt on a line you changed. It does not block. Fix it if the repair fits this change; do not turn this commit into a cleanup sweep. After a fix run `hoglint ledger shrink` and stage hoglint.ledger. Never add ledger lines or exceptions to silence this.",
     "exception_notice": null,
+    "head_skipped": false,
     "outside": {
       "findings": 0,
       "problems": 0,
-      "text": null
+      "text": null,
+      "unattributed_unknowns": 0
     },
     "recorded_debt": [],
     "recorded_debt_advice": null,

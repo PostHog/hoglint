@@ -104,8 +104,8 @@
     "against": "HEAD",
     "counts": {
       "ambiguous": 0,
-      "inherited": 122,
-      "introduced": 0
+      "introduced": 0,
+      "unattributed": 122
     }
   },
   "command": "check",
@@ -115,7 +115,7 @@
     "advisory_unknowns": 7,
     "moved": 0,
     "new": 0,
-    "old_unknowns": 122
+    "old_unknowns": 0
   },
   "exit_code": 0,
   "findings": [
@@ -823,10 +823,12 @@
     "debt": [],
     "debt_advice": "Existing ledger debt on a line you changed. It does not block. Fix it if the repair fits this change; do not turn this commit into a cleanup sweep. After a fix run `hoglint ledger shrink` and stage hoglint.ledger. Never add ledger lines or exceptions to silence this.",
     "exception_notice": "This commit adds 1 exception in hoglint.exceptions.toml: exception #0 (core-internals) allows 1 finding. It does not block: its owners review it in CI. An agent must not add exceptions to silence a finding; tell the person instead.",
+    "head_skipped": true,
     "outside": {
       "findings": 0,
       "problems": 0,
-      "text": null
+      "text": null,
+      "unattributed_unknowns": 122
     },
     "recorded_debt": [],
     "recorded_debt_advice": null,
