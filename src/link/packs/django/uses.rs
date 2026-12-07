@@ -165,12 +165,9 @@ impl LocalSources {
 /// A file's `derived` rows in source order (line, then column). The failure text of rows that
 /// cannot be read: a row too short to have a line and column is an index error, as Python's
 /// sort key meets it; JSON that is not a list of rows names serde's error.
-fn sorted_derived(raw: Option<Vec<u8>>) -> Result<Vec<Vec<Value>>, String> {
-    let Some(raw) = raw else {
-        return Ok(Vec::new());
-    };
+fn sorted_derived(raw: &[u8]) -> Result<Vec<Vec<Value>>, String> {
     let value: Value =
-        serde_json::from_slice(&raw).map_err(|error| format!("JSONDecodeError: {error}"))?;
+        serde_json::from_slice(raw).map_err(|error| format!("JSONDecodeError: {error}"))?;
     let rows: Vec<Vec<Value>> =
         serde_json::from_value(value).map_err(|error| format!("TypeError: {error}"))?;
     let mut keyed = Vec::with_capacity(rows.len());
@@ -202,6 +199,21 @@ fn derived_row(row: Vec<Value>) -> Result<Derived, String> {
         ));
     }
     serde_json::from_value(Value::Array(row)).map_err(|error| format!("TypeError: {error}"))
+}
+
+/// A file's `derived` rows in source order (line, then column), each read or with the failure
+/// text it gives. Rows the extractor wrote parse straight into their fields; only rows that do
+/// not are read one by one, so a failure names the first error in Python's order: the caller
+/// may meet a lost scope on an earlier row first.
+fn derived_rows(raw: Option<Vec<u8>>) -> Result<Vec<Result<Derived, String>>, String> {
+    let Some(raw) = raw else {
+        return Ok(Vec::new());
+    };
+    if let Ok(mut rows) = serde_json::from_slice::<Vec<Derived>>(&raw) {
+        rows.sort_by_key(|row| (row.2, row.3));
+        return Ok(rows.into_iter().map(Ok).collect());
+    }
+    Ok(sorted_derived(&raw)?.into_iter().map(derived_row).collect())
 }
 
 /// One use of a file once judged: its edge, its shape in the memo, its flow shape, and the
@@ -291,8 +303,8 @@ impl<'l> Judge<'l> {
                 .facts
                 .raw(file as usize, "derived")
                 .map_err(|error| format!("ValueError: {error}"))?;
-            for row in sorted_derived(raw)? {
-                let (at_scope, _, line, column, _, root, chain, up, origin) = derived_row(row)?;
+            for row in derived_rows(raw)? {
+                let (at_scope, _, line, column, _, root, chain, up, origin) = row?;
                 if !locals.contains(&root) {
                     continue;
                 }
