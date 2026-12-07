@@ -432,10 +432,7 @@ class CompareBase:
         self.config: Config | None = None
         if (self.policy / CONFIG_FILE).is_file():
             self.config = load_config(self.policy, self.policy / CONFIG_FILE, historical=True)
-            lock = snapshots.text_at(sha, self.config.engine.lock)
-            if lock is not None:
-                (self.policy / self.config.engine.lock).parent.mkdir(parents=True, exist_ok=True)
-                (self.policy / self.config.engine.lock).write_text(lock)
+            TreeFiles(TreeListing.of(snapshots.repo, tree)).write(self.policy, [self.config.engine.lock])
         self.root: Path | None = None
 
     def checkout(self) -> Path:

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from hoglint.cli import ENGINE_LOCATORS, BaseEngines, EngineInstalls, LockPin
+from hoglint.cli import ENGINE_LOCATORS, BaseEngines, CompareBase, EngineInstalls, LockPin, Snapshots
 from hoglint.compare import Comparer, RawPolicy, Scans
 from hoglint.config.model import DEFAULT_INSTALL
 from hoglint.facts import find_binary
@@ -956,6 +956,22 @@ def test_an_installed_engine_scans_the_base_with_the_version_the_base_pins(
     pruned = hoglint(repo, "compare", "--base", "base", package_root=site)
     assert pruned.returncode == code, pruned.stdout + pruned.stderr
     assert engine_calls(log)[len(calls) :] == [["install", pin], ["engine-id", [], sys.executable]]
+
+
+def test_the_base_engine_lock_behind_a_link_gives_the_pin_it_leads_to(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    lock = 'version = 1\n\n[[package]]\nname = "hoglint"\nversion = "0.1.0"\n'
+    write_files(repo, {**FILES, "locks/uv.lock": lock})
+    (repo / "uv.lock").symlink_to("locks/uv.lock")
+    git_in(repo, "init", "-q")
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "base")
+    sha = git_in(repo, "rev-parse", "HEAD").strip()
+    snapshots = Snapshots(repo, tmp_path / "work")
+    (tmp_path / "work").mkdir()
+    base = CompareBase(snapshots, sha, snapshots.tree_of(sha))
+    assert base.config is not None
+    assert LockPin.read(base.policy / base.config.engine.lock) == "0.1.0"
 
 
 def failed_scan(reason: str) -> ScanSummary:
