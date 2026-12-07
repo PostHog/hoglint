@@ -135,9 +135,7 @@ def provided_values(config: Config, providers: ProviderRunner, path: str | None)
 class RulePlan:
     """The plan of one run over a native graph, and each rule's place in it."""
 
-    def __init__(
-        self, config: Config, graph: NativeGraph, providers: ProviderRunner, rules: list[RuleType]
-    ) -> None:
+    def __init__(self, config: Config, graph: NativeGraph, providers: ProviderRunner, rules: list[RuleType]) -> None:
         self.config = config
         self.graph = graph
         self.providers = providers

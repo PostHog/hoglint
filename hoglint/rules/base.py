@@ -20,7 +20,6 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from hoglint.config.model import Config, CoverSpec, RuleSpec
 from hoglint.index import GraphIndex
-from hoglint.labels import Labeler
 from hoglint.ledger.errors import EngineError
 from hoglint.model import (
     NO_LITERAL,
@@ -38,6 +37,7 @@ from hoglint.model import (
 )
 
 if TYPE_CHECKING:
+    from hoglint.native.labels import NativeLabeler
     from hoglint.rules.entities import CoveragePrimitive, EdgeInventory, EntityRule
     from hoglint.rules.exports import ExportPrimitive
     from hoglint.rules.graphs import CyclePrimitive, CycleRow, Found, ReachPrimitive
@@ -45,7 +45,7 @@ if TYPE_CHECKING:
 from hoglint.plugins import REGISTRY
 from hoglint.rules.findings import FindingTable
 from hoglint.rules.plan import identity_paths, ref_paths, selector_tree, tree
-from hoglint.selectors import Ref, Resolver, Selector, State, conjuncts, render_value
+from hoglint.selectors import Ref, Resolver, Selector, conjuncts, render_value
 
 PRIMITIVE_KINDS: dict[str, tuple[str, ...]] = {
     "use-shape": ("reference",),
@@ -181,7 +181,7 @@ class RuleContext:
     """Shared state of one evaluation: config, graph, labels and the runs so far. The native
     evaluator judges (`NativeRuleContext`); a rule words what it gives."""
 
-    def __init__(self, config: Config, graph: Graph, labeler: Labeler, repo_root: Path | None = None) -> None:
+    def __init__(self, config: Config, graph: Graph, labeler: NativeLabeler, repo_root: Path | None = None) -> None:
         self.config = config
         self.graph = graph
         self.labeler = labeler
@@ -190,13 +190,13 @@ class RuleContext:
         self.results: dict[str, RuleRun] = {}
 
     def find_conflicts(self) -> None:
-        """Records every label the config sets two ways on this graph, before any rule runs
-        (`Labeler.find_conflicts`)."""
-        self.labeler.find_conflicts()
+        """Records every label the config sets two ways on this graph, before any rule runs."""
+        raise NotImplementedError
 
     def met_conflicts(self) -> None:
-        """Records the labels set two ways that the run met so far, outside the labeler. The
-        labeler records them as it reads them, so there is nothing left to do here."""
+        """Records the labels set two ways that the run met so far: those met only where
+        something reads them."""
+        raise NotImplementedError
 
     # What the native evaluator answers (`NativeRuleContext`): a rule asks its context, and words
     # what comes back.
@@ -276,13 +276,7 @@ class RuleContext:
         return Owners(module, self.owners_of) if module is not None and self.config.roles.owner else None
 
     def owners_of(self, module: str | None) -> tuple[str, ...]:
-        owner = self.config.roles.owner
-        if module is None or not owner:
-            return ()
-        value, _ = self.labeler.field_value(module, None, owner)
-        if value.state is State.KNOWN and isinstance(value.data, frozenset):
-            return tuple(sorted(value.data))
-        return ()
+        return self.labeler.owners.of_module(module)
 
 
 def unresolved_kind(edge: Edge) -> IncompleteKind:
@@ -324,9 +318,12 @@ def context_class(index: GraphIndex) -> type[RuleContext]:
     return found
 
 
-def labeler_class(index: GraphIndex) -> type[Labeler]:
-    """The labeler for an index: an index whose labels the native evaluator makes brings its own."""
-    return getattr(index, "labeler_class", Labeler)
+def labeler_class(index: GraphIndex) -> type[NativeLabeler]:
+    """The labels for an index: the native evaluator's, read through the native graph's index."""
+    found = getattr(index, "labeler_class", None)
+    if found is None:
+        raise EngineError("labels come from the native evaluator only: link the graph natively first")
+    return found
 
 
 def rule_kinds(spec: RuleSpec, views: dict[str, tuple[str, ...]]) -> tuple[str, ...]:

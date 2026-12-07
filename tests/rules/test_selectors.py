@@ -1,122 +1,89 @@
-from __future__ import annotations
+"""Selector parsing and validation, and the truth the evaluator gives an entity selector (the
+missing-side table, `missing_side.txt`, is read by `src/link/rules/selector.rs`)."""
 
-from dataclasses import dataclass
-from pathlib import Path
+from __future__ import annotations
 
 import pytest
 
-from hoglint.selectors import NONE, UNKNOWN, Catalog, FieldInfo, FieldType, Ref, Selector, SelectorError, Truth, Value
+from hoglint.native.labels import NativeLabeler
+from hoglint.rules.engine import Engine
+from hoglint.selectors import Catalog, FieldInfo, FieldType, Selector, SelectorError, Truth
 
-VALUES: dict[str, Value] = {
-    "src.package": Value.known("billing"),
-    "dst.package": Value.known("core"),
-    "dst.tier": Value.known("product"),
-    "dst.zone": Value.known("contracts", chain=("contracts", "facade", "backend")),
-    "dst.role": NONE,
-    "dst.layer": UNKNOWN,
-    "src.aliases": Value.known(frozenset({"default"})),
-    "dst.aliases": Value.known(frozenset({"default", "replica"})),
-    "src.context": Value.known(frozenset({"test", "function_local"})),
-    "dst.exported": Value.known(True),
-    "dst.module": Value.known("saleor.core.development.utils"),
-}
+from rules.support import GraphBuilder, config_from, native_graph
+
+SELECTED = """
+schema = 1
+
+[fields]
+package = { type = "id" }
+tier = { type = "enum", values = ["core", "product"] }
+zone = { type = "zone" }
+aliases = { type = "set" }
+flag = { type = "bool" }
+# outside its domain a field is a known none; inside it, a value nothing sets is unknown
+role = { type = "enum", values = ["feature"], required_on = ["other/**"] }
+layer = { type = "enum", values = ["graphql"], required_on = ["products/**"] }
+
+[[assign]]
+match = "products/{product}/**"
+set = { package = "{product}", tier = "product", aliases = ["default", "replica"], flag = true }
+
+[zones]
+within = "products/{product}"
+backend = { paths = ["backend/**"] }
+facade = { parent = "backend", paths = ["backend/facade/**"] }
+contracts = { parent = "facade", paths = ["backend/facade/contracts.py"] }
+"""
+MODULE = "products.billing.backend.facade.contracts"
 
 
-def resolve(ref: Ref) -> Value:
-    return VALUES[str(ref)]
+@pytest.fixture(scope="module")
+def labels(tmp_path_factory: pytest.TempPathFactory) -> NativeLabeler:
+    root = tmp_path_factory.mktemp("selected")
+    engine = Engine(config_from(root, SELECTED), native_graph(GraphBuilder().module(MODULE).graph), root)
+    engine.rule_context().find_conflicts()
+    return engine.labeler
 
 
 @pytest.mark.parametrize(
     ("source", "expected"),
     [
-        ("src.package != dst.package", Truth.TRUE),
-        ("dst.tier in ['core', 'product']", Truth.TRUE),
-        ("dst.tier not in ['core', 'product']", Truth.FALSE),
+        ("package == 'billing'", Truth.TRUE),
+        ("package != 'billing'", Truth.FALSE),
+        ("tier in ['core', 'product']", Truth.TRUE),
+        ("tier not in ['core', 'product']", Truth.FALSE),
         # a zone includes its ancestors: selecting facade includes contracts
-        ("dst.zone == 'facade'", Truth.TRUE),
-        ("dst.zone in ['backend'] and not dst.zone in ['facade']", Truth.FALSE),
+        ("zone == 'facade'", Truth.TRUE),
+        ("zone in ['backend'] and not zone in ['facade']", Truth.FALSE),
         # outside its domain a field is a known none, so comparisons are definite
-        ("dst.role == 'feature'", Truth.FALSE),
-        ("dst.role == none", Truth.TRUE),
-        ("not dst.role == 'feature'", Truth.TRUE),
+        ("role == 'feature'", Truth.FALSE),
+        ("role == none", Truth.TRUE),
+        ("not role == 'feature'", Truth.TRUE),
         # inside its domain a missing value is unknown, and unknown never escapes
-        ("dst.layer == 'graphql'", Truth.UNKNOWN),
-        ("not dst.layer == 'graphql'", Truth.UNKNOWN),
-        ("dst.layer == 'graphql' or dst.tier == 'product'", Truth.TRUE),
-        ("dst.layer == 'graphql' and dst.tier == 'core'", Truth.FALSE),
-        ("src.aliases subset_of dst.aliases", Truth.TRUE),
-        ("dst.aliases subset_of src.aliases", Truth.FALSE),
-        ("src.context == 'test'", Truth.TRUE),
-        ("dst.exported", Truth.TRUE),
-        ("dst.module startswith 'saleor.core.development'", Truth.TRUE),
-        # a set or a list read as text is its identity column, whatever the hash seed
-        ("dst.aliases startswith 'default,replica'", Truth.TRUE),
-        ("src.context startswith 'function_local,test'", Truth.TRUE),
-        ("dst.package == ['core']", Truth.TRUE),
+        ("layer == 'graphql'", Truth.UNKNOWN),
+        ("not layer == 'graphql'", Truth.UNKNOWN),
+        ("layer == none", Truth.UNKNOWN),
+        ("layer == 'graphql' or tier == 'product'", Truth.TRUE),
+        ("layer == 'graphql' and tier == 'core'", Truth.FALSE),
+        ("layer == 'graphql' or tier == 'core'", Truth.UNKNOWN),
+        ("layer startswith 'g'", Truth.UNKNOWN),
+        ("layer in ['graphql']", Truth.UNKNOWN),
+        ("layer", Truth.UNKNOWN),
+        # a set equals each of its items
+        ("aliases == 'replica'", Truth.TRUE),
+        ("aliases in ['default']", Truth.TRUE),
+        ("aliases == 'primary'", Truth.FALSE),
+        ("flag", Truth.TRUE),
+        ("not flag", Truth.FALSE),
+        ("module startswith 'products.billing.backend'", Truth.TRUE),
+        # a set read as text is its identity column, whatever the hash seed
+        ("aliases startswith 'default,replica'", Truth.TRUE),
+        ("package == ['billing']", Truth.TRUE),
         ("true", Truth.TRUE),
     ],
 )
-def test_three_valued_evaluation(source: str, expected: Truth) -> None:
-    assert Selector.parse(source).evaluate(resolve) is expected
-
-
-MISSING_SIDE_TABLE = Path(__file__).with_name("missing_side.txt")
-
-
-@dataclass(frozen=True, slots=True)
-class MissingSideCase:
-    """One row of missing_side.txt: a comparison with a side that may have no value."""
-
-    op: str
-    left: str
-    right: str
-    truth: Truth
-    negated: Truth
-
-    @staticmethod
-    def read_all() -> list[MissingSideCase]:
-        cases = []
-        for line in MISSING_SIDE_TABLE.read_text().splitlines():
-            if not line.strip() or line.startswith("#"):
-                continue
-            op, left, right, truth, negated = line.split()
-            cases.append(MissingSideCase(op, left, right, Truth(truth), Truth(negated)))
-        return cases
-
-    @staticmethod
-    def operand_text(spec: str, ref: str) -> str:
-        kind, _, rest = spec.partition(":")
-        if kind in ("field", "set"):
-            return ref
-        if kind == "list":
-            return "[" + ", ".join(f"'{item}'" for item in rest.split(",")) + "]"
-        return "none" if rest == "none" else f"'{rest}'"
-
-    @staticmethod
-    def operand_value(spec: str) -> Value:
-        kind, _, rest = spec.partition(":")
-        if kind == "set":
-            return Value.known(frozenset(rest.split(",")))
-        if rest == "none":
-            return NONE
-        if rest == "unknown":
-            return UNKNOWN
-        return Value.known(rest)
-
-    def text(self) -> str:
-        left = self.operand_text(self.left, "src.left")
-        if self.op == "bare":
-            return left
-        return f"{left} {self.op.replace('-', ' ')} {self.operand_text(self.right, 'dst.right')}"
-
-    def resolve(self, ref: Ref) -> Value:
-        return self.operand_value(self.left if str(ref) == "src.left" else self.right)
-
-
-@pytest.mark.parametrize("case", MissingSideCase.read_all(), ids=lambda case: case.text())
-def test_a_missing_side_differs_from_every_value_and_equals_another_missing_side(case: MissingSideCase) -> None:
-    assert Selector.parse(case.text()).evaluate(case.resolve) is case.truth
-    assert Selector.parse(f"not ({case.text()})").evaluate(case.resolve) is case.negated
+def test_three_valued_evaluation(labels: NativeLabeler, source: str, expected: Truth) -> None:
+    assert labels.entity_truths(Selector.parse(source), [(MODULE, None, None)]) == [expected]
 
 
 CATALOG = Catalog(

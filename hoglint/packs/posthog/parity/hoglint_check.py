@@ -18,9 +18,9 @@ from pathlib import Path
 
 from hoglint.cli import Runner
 from hoglint.config import CONFIG_FILE, Config, load_config
-from hoglint.labels import Labeler
 from hoglint.ledger.envelope import PolicyFiles
 from hoglint.model import Context, Edge, Finding, Graph, Resolution
+from hoglint.native.labels import NativeLabeler
 from hoglint.native.source import NativeGraphSource, batch_mode
 from hoglint.plugins import REGISTRY, open_coverage
 from hoglint.rules.base import RuleContext
@@ -208,7 +208,7 @@ def settings_names(graph: Graph) -> dict[str, list[tuple[str, str]]]:
     return dict(out)
 
 
-def core_reach_unwatched(graph: Graph, labeler: Labeler, covered: Callable[[str], bool]) -> dict[str, list[str]]:
+def core_reach_unwatched(graph: Graph, labeler: NativeLabeler, covered: Callable[[str], bool]) -> dict[str, list[str]]:
     """Product files a core import statement names at module level, which the product's
     contract-check inputs do not watch, by product. The file is the one the statement names; a
     name a facade hands out from elsewhere stays behind the facade."""
@@ -280,7 +280,7 @@ class HoglintCheck:
         judged = PolicyFiles(config).anchored(self.root, self.root)
         graph = source.build(self.root, judged)
         files_root = runner.files_root(self.root, "", config)
-        engine = RecordingEngine(judged, graph, files_root, runner.today, runner.index_of(graph), runner.candidates)
+        engine = RecordingEngine(judged, graph, files_root, runner.today, runner.index_of(graph))
         result = engine.evaluate(rewrite_ledger=True)
         labeler = result.labeler
         packages = {}

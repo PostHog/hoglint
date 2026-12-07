@@ -41,7 +41,6 @@ from hoglint.config.model import PYTHON_SLOT, TARGET_SLOT, VERSION_SLOT, RuleSpe
 from hoglint.config.schema import as_tuple
 from hoglint.facts import find_binary
 from hoglint.index import GraphIndex, index_of
-from hoglint.labels import CandidateCache
 from hoglint.ledger.cache import RunStores
 from hoglint.ledger.couplings import CouplingScan
 from hoglint.ledger.envelope import (
@@ -297,14 +296,12 @@ class Run:
 
 
 class Runner:
-    """Runs policy over code. One GraphIndex per graph serves every run that reads that graph, and
-    one CandidateCache every run."""
+    """Runs policy over code. One GraphIndex per graph serves every run that reads that graph."""
 
     def __init__(self, source: GraphSource, today: datetime.date | None = None) -> None:
         self.source = source
         self.today = today
         self.indexes: dict[int, tuple[Graph, GraphIndex]] = {}
-        self.candidates = CandidateCache()
 
     def index_of(self, graph: Graph) -> GraphIndex:
         held = self.indexes.get(id(graph))
@@ -326,7 +323,7 @@ class Runner:
         judged = PolicyFiles(config).anchored(policy_root, code_root)
         graph = self.source.build(code_root, judged)
         files_root = self.files_root(code_root, "", config)
-        engine = Engine(judged, graph, files_root, self.today, self.index_of(graph), self.candidates)
+        engine = Engine(judged, graph, files_root, self.today, self.index_of(graph))
         return graph, engine.evaluate()
 
     def run(
@@ -358,7 +355,7 @@ class Runner:
             ledger = LedgerFile.read(policy_root / config.ledger.file)
         if exceptions is None:
             exceptions = ExceptionsFile.read(policy_root / config.ledger.exceptions, config)
-        engine = Engine(judged, graph, files_root, self.today, self.index_of(graph), self.candidates)
+        engine = Engine(judged, graph, files_root, self.today, self.index_of(graph))
         result = engine.evaluate(ledger, exceptions, rewrite_ledger)
         return Run(code_root, config, graph, result, result.ledger or ledger, exceptions, policy_root, files_root)
 
@@ -1538,7 +1535,7 @@ class Commands:
         """Each rule over edges that sees the edge, and per destination the truth of each of its
         selectors, as the evaluator reads them."""
         labeler = run.result.labeler
-        if not isinstance(labeler, NativeLabeler) or labeler.evaluator is None:
+        if not isinstance(labeler, NativeLabeler) or labeler.context is None:
             raise EngineError("explain edge: needs a run of the native evaluator")
         ordinals = labeler.index.ordinals
         edge = next((e for e in run.graph.edges if e.run_id(ordinals.get(e.handle, 0)) == run_id), None)
@@ -1555,8 +1552,8 @@ class Commands:
             if not issubclass(primitive_of(spec), EdgeRule):
                 continue
             with engine_errors():
-                found = labeler.evaluator.explain_edge(at, edge.handle)
-                offers = offers_of_edge(labeler.evaluator, at, spec, edge.handle)
+                found = labeler.answers().explain_edge(at, edge.handle)
+                offers = offers_of_edge(labeler.answers(), at, spec, edge.handle)
             written = dict(spec.written)
             for place, (dst_symbol, dst_module, truths) in enumerate(found or ()):
                 parts = [

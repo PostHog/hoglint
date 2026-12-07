@@ -12,9 +12,9 @@ from hoglint.config.schema import required_file
 from hoglint.globs import alternatives
 from hoglint.model import IncompleteKind
 from hoglint.plugins import PLUGIN_ROOTS, REGISTRY, open_coverage
-from hoglint.rules.base import EdgeRule, IncompleteItem, Judgment, RuleContext, RuleRun, RuleType, Seen, project
+from hoglint.rules.base import EdgeRule, IncompleteItem, Judgment, RuleContext, RuleRun, RuleType, Seen
 from hoglint.rules.plan import identity_paths, selector_tree, tree
-from hoglint.selectors import Node, Ref, Resolver, Truth, Value, conjuncts, joined, refs
+from hoglint.selectors import Node, Truth, conjuncts, joined, refs
 
 # The edge fields that every edge of one kind with one set of contexts shares.
 KIND_AND_CONTEXT = frozenset({("edge", "kind"), ("edge", "context")})
@@ -30,20 +30,21 @@ class EntityRule(RuleType):
         self.ctx = ctx
         self.spec = spec
         self.run = RuleRun(spec)
+        # (subject, module, symbol, message) of each finding the rule found itself, in order:
+        # their identities are read at once (`flush`).
+        self.pending: list[tuple[str, str | None, str | None, str]] = []
 
-    def resolver(self, module: str | None, symbol: str | None, subject: str) -> Resolver:
-        base = self.ctx.labeler.entity_resolver(module, symbol)
+    def emit(self, subject: str, module: str | None, message: str, symbol: str | None = None) -> None:
+        self.pending.append((subject, module, symbol, message))
 
-        def resolve(ref: Ref) -> Value:
-            if ref.path == ("subject",):
-                return Value.known(subject)
-            return base(ref)
-
-        return resolve
-
-    def emit(self, subject: str, module: str | None, message: str, resolve: Resolver) -> None:
-        identity = project(self.spec.identity, resolve)
-        self.run.findings.append(self.ctx.finding(self.spec, identity, message, module, (module or subject,)))
+    def flush(self) -> None:
+        """The findings `emit` kept, in order, each with its identity read on its entity: the
+        module, the symbol, and the subject a bare `subject` reads."""
+        entities = [(module, symbol, subject) for subject, module, symbol, _ in self.pending]
+        identities = self.ctx.labeler.entity_identities(self.spec.identity, entities)
+        for (subject, module, _, message), identity in zip(self.pending, identities, strict=True):
+            self.run.findings.append(self.ctx.finding(self.spec, identity, message, module, (module or subject,)))
+        self.pending.clear()
 
     def incomplete(self, subject: str, module: str | None, reason: str, kind: IncompleteKind) -> None:
         self.run.incomplete.append(IncompleteItem(self.spec.id, subject, reason, (module or subject,), kind=kind))
@@ -112,6 +113,7 @@ class LayoutPrimitive(EntityRule):
             self.check_files()
         for name in self.spec.registry:
             self.check_registry(self.ctx.config.registries[name])
+        self.flush()
         return self.run
 
     def check_entities(self) -> None:
@@ -134,13 +136,13 @@ class LayoutPrimitive(EntityRule):
         alternatives, and may name a declaration it must define, which the evaluator answers once
         for every root."""
         repo = self.ctx.repo_root
-        namespaces = {directory: name for name, directory in self.ctx.labeler.namespaces.directory_of.items()}
+        namespaces = {directory: name for name, directory in self.ctx.labeler.namespaces.items()}
         defining: list[tuple[str, str | None, str]] = []
-        for root in self.ctx.layout_roots(self.spec.within):
-            module = self.root_module(root, namespaces)
-            resolve = self.resolver(module, None, root)
-            if self.spec.select is not None and self.spec.select.evaluate(resolve) is not Truth.TRUE:
-                continue
+        roots = [(root, self.root_module(root, namespaces)) for root in self.ctx.layout_roots(self.spec.within)]
+        if self.spec.select is not None:
+            truths = self.ctx.labeler.entity_truths(self.spec.select, [(module, None, root) for root, module in roots])
+            roots = [found for found, truth in zip(roots, truths, strict=True) if truth is Truth.TRUE]
+        for root, module in roots:
             for required in self.spec.files:
                 if repo is None:
                     self.incomplete(root, module, "no repo root to check files against", IncompleteKind.PRODUCER_FAILED)
@@ -149,22 +151,12 @@ class LayoutPrimitive(EntityRule):
                 held = [f"{root}/{choice.strip('/')}" for choice in alternatives(path)]
                 held = [found for found in held if PLUGIN_ROOTS.holds(repo, found)]
                 if not held:
-                    self.emit(
-                        f"{root}/{path}",
-                        module,
-                        f"{root} lacks {path}",
-                        self.resolver(module, None, f"{root}/{path}"),
-                    )
+                    self.emit(f"{root}/{path}", module, f"{root} lacks {path}")
                 elif decl:
                     defining.append((held[0], module, decl))
             for forbidden in self.spec.absent:
                 if repo is not None and PLUGIN_ROOTS.holds(repo, f"{root}/{forbidden.strip('/')}"):
-                    self.emit(
-                        f"{root}/{forbidden}",
-                        module,
-                        f"{root}/{forbidden} must be gone",
-                        self.resolver(module, None, f"{root}/{forbidden}"),
-                    )
+                    self.emit(f"{root}/{forbidden}", module, f"{root}/{forbidden} must be gone")
         if defining:
             self.check_defined(defining)
 
@@ -177,24 +169,20 @@ class LayoutPrimitive(EntityRule):
                 reason = f"no module has the path {path}, so what it defines cannot be told"
                 self.incomplete(path, module, reason, IncompleteKind.UNRESOLVED)
             elif decl not in decls:
-                self.emit(path, module, f"{path} defines no {decl}", self.resolver(module, None, path))
+                self.emit(path, module, f"{path} defines no {decl}")
 
     def check_registry(self, registry: RegistrySpec) -> None:
         facts = self.ctx.labeler.facts
         base = registry.shape.removeprefix("abc:")
         for module, path in self.ctx.registry_modules(registry.module):
             attribute = f"{module}.{registry.attribute}"
-            resolve = self.resolver(module, None, attribute)
             if not facts.has(attribute) and not facts.any_decl("assignment"):
                 reason = "no producer records module-level assignments"
                 self.incomplete(attribute, module, reason, IncompleteKind.NOT_MODELLED)
                 continue
             if not facts.has(attribute):
                 self.emit(
-                    attribute,
-                    module,
-                    f"{path} matches registry {registry.name} but defines no {registry.attribute}",
-                    resolve,
+                    attribute, module, f"{path} matches registry {registry.name} but defines no {registry.attribute}"
                 )
                 continue
             for raw in facts.get(attribute, "members").split(","):
@@ -208,12 +196,7 @@ class LayoutPrimitive(EntityRule):
                     reason = f"cannot tell whether {member} subclasses {base}"
                     self.incomplete(member, module, reason, IncompleteKind.UNRESOLVED)
                     continue
-                self.emit(
-                    member,
-                    module,
-                    f"{member} in {attribute} does not subclass {base}",
-                    self.resolver(module, member, member),
-                )
+                self.emit(member, module, f"{member} in {attribute} does not subclass {base}", member)
 
 
 class EntityInventory(EntityRule):
@@ -461,14 +444,13 @@ class CoveragePrimitive(EntityRule):
                 if any(adapter.covered(handle, path)[0] for path in paths):
                     continue
                 _, decided = adapter.covered(handle, paths[0])
-                resolve = self.resolver(module, None, location)
-                self.emit(location, module, f"{decided} watches no file in {location}: {why}", resolve)
+                self.emit(location, module, f"{decided} watches no file in {location}: {why}")
                 continue
             for path in paths:
                 covered, decided = adapter.covered(handle, path)
                 if covered:
                     continue
                 owner_module = module or self.ctx.labeler.path_to_module.get(path)
-                resolve = self.resolver(owner_module, None, path)
-                self.emit(path, owner_module, f"{decided} does not watch {path}: {why}", resolve)
+                self.emit(path, owner_module, f"{decided} does not watch {path}: {why}")
+        self.flush()
         return self.run
