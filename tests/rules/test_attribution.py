@@ -42,7 +42,9 @@ from hoglint.ledger.records import IncompleteRecord, ShownRecord, StoredFindings
 from hoglint.ledger.scan import ProtocolError, ScanSummary
 from hoglint.ledger.store import CacheRoot, SummaryStore
 from hoglint.model import FindingStatus, IncompleteCause, IncompleteKind
+from hoglint.native.source import NativeGraphSource
 from hoglint.packs.posthog.owners import OWNERS_YAML
+from hoglint.plugins import ProducerFailure
 from hoglint.report import View
 from hoglint.rules.engine import Engine
 from hoglint.rules.exceptions import ExceptionsFile
@@ -385,6 +387,65 @@ def test_a_cache_that_cannot_be_used_warns_once_and_changes_no_verdict(
     printed = capfd.readouterr()
     assert printed.out == expected
     assert printed.err.count("cannot use the cache") == 1, printed.err
+
+
+def attribution_of(out: str) -> str:
+    """The counts of `check`'s attribution line, without where its baseline came from."""
+    line = next(line for line in out.splitlines() if line.startswith("unknowns attributed against"))
+    return line.rpartition("): ")[2]
+
+
+@needs_extractor
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "Baselines.prepare and head_scan store and reuse a HEAD summary whose producers failed, under the "
+        "key of a healthy run; RunMemo refuses such summaries because the failure can be transient"
+    ),
+)
+def test_a_producer_that_fails_once_changes_no_verdict_of_the_next_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    # Principle 3: a cache problem is never a wrong answer. A producer can fail for a reason that
+    # is not in the run's inputs (memory, a full disk, a bug in a wrapper), and the first check
+    # says so honestly. The next check, with nothing failing, must judge as a check with a clean
+    # cache does: the staged commit adds no unknown, so it passes.
+    repo = tmp_path / "repo"
+    write_files(repo, {"hoglint.toml": DYNAMIC_CONFIG, "core/__init__.py": "", "core/loader.py": LOADER})
+    git_in(repo, "init", "-q")
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "one computed import")
+    (repo / "core/__init__.py").write_text("X = 1\n")
+    git_in(repo, "add", "-A")
+    build_fresh = NativeGraphSource.build_fresh
+    failing = False
+
+    def build_with_a_transient_failure(self: NativeGraphSource, *args: Any, **kwargs: Any) -> Any:
+        graph = build_fresh(self, *args, **kwargs)
+        if failing:
+            failure = ProducerFailure("MemoryError: a failure that is not in the inputs", frozenset({"dynamic-import"}))
+            graph.failed_producers["flaky@1"] = failure
+        return graph
+
+    monkeypatch.setattr(NativeGraphSource, "build_fresh", build_with_a_transient_failure)
+
+    def check(cache: Path) -> tuple[int, str]:
+        monkeypatch.setenv("XDG_CACHE_HOME", str(cache))
+        (tmp_path / "work").mkdir(exist_ok=True)
+        commands = Commands(repo, tmp_path / "work")
+        try:
+            code = commands.check(True, False, False, view=View("hoglint check --index", all=True))
+        finally:
+            commands.snapshots.close()
+        return code, capfd.readouterr().out
+
+    healthy, healthy_out = check(tmp_path / "healthy")
+    assert (healthy, attribution_of(healthy_out)) == (0, "0 introduced, 0 ambiguous, 1 inherited"), healthy_out
+    failing = True
+    check(tmp_path / "flaky")
+    failing = False
+    code, out = check(tmp_path / "flaky")
+    assert (code, attribution_of(out)) == (healthy, attribution_of(healthy_out)), out
 
 
 ENGINE_LIST = """# a test engine
