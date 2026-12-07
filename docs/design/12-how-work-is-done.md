@@ -13,7 +13,8 @@
 - A build agent's numbers count as verified only after the architect reruns its repros and recomputes them.
 - Finished work gets a code review and a simplification review; designs also get blind, adversarial and second-opinion reviews.
 - A proposal to change a decided design names the earlier decision, its reason, and what changed since.
-- No push, pull request, repo creation or publishing happens without the owner; parallel agents each use their own git worktree.
+- Parallel agents each use their own git worktree.
+- Pushes and pull requests happen under the owner's go; each release tag needs the owner's go.
 
 ## Decided
 
@@ -75,7 +76,7 @@ Each tree runs with a model of the product in the slot, with `int`, with a name 
 
 **`bin/prove`** (architect, Nov 13).
 One command runs the mechanical checks side by side and prints one verdict table: per check, passed or failed, one line, its seconds, and a log file.
-- **Always:** the build; the model repository (its rows and its stored tables); pytest with the native engine required (the known failures named); `cargo test`; clippy; `cargo fmt`; ruff check and format; `ty` against its baseline count; determinism on the model repository (three hash seeds times one and four threads); the store modes on the model repository (memo off, answers off, trace on, fill, warm), each against a cold dump.
+- **Always:** the build; the model repository (its rows and its stored tables); pytest with the native engine required (the known failures named); `cargo test`; clippy; `cargo fmt`; ruff check and format; `ty` at zero diagnostics; determinism on the model repository (three hash seeds times one and four threads); the store modes on the model repository (memo off, answers off, trace on, fill, warm), each against a cold dump.
 - **At real size, by argument:** `--real <snapshot>` (repeatable) with `--base <rev>` builds the base into its own target directory, dumps both in the native engine on a copy of each snapshot read with its own root config and preset (`--lay PATH=FILE` lays files over it, D144), and prints per rule the findings and incomplete items that came and went, edges by kind, and the products that gain or lose a level; the moved rows go to files. `--replay <sample>` runs the replay sample in today mode and as the certificate.
 - **Private by construction:** each run has its own work directory, a private copy of the native module, and a private cache per check. Snapshots and samples are copied, never changed. Paths of snapshots, the sample, the Python for real-size runs and the base's target directory come by argument or environment variable.
 - **What it is not:** real size is a measurement read by the architect, not a correctness proof; correctness lives in the small trees.
@@ -110,7 +111,8 @@ N2's bar was 0.45 s; it met it with 1.1-1.4 s.
 
 ## Standing limits on agents
 
-No push, no PR, no repo creation and no publishing without the owner.
+Pushes and pull requests happen under the owner's go; each release tag needs the owner's go.
+No repo is created without the owner.
 Nothing deleted outside the program's scratch area.
 Disk and memory rules in every brief.
 Other checkouts are used read-only.

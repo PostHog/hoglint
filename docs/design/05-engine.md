@@ -68,7 +68,7 @@ Each phase landed with zero delta unless a delta is named.
 - A pack is a directory of `hoglint/packs/` with its `pack.toml` (vocabulary, sections).
   A config loads it only by naming it, with `extends = ["hoglint:<name>"]`; that reads the `pack.toml` and imports the pack's module.
   Core (the rest of `hoglint/`) imports no pack; a test holds it.
-- `drives` (1,044 lines; PostHog's query-runner dispatch) stays a Python producer (owner, Nov 10), in the PostHog pack, `hoglint/packs/posthog/` (owner, Nov 17).
+- `drives` (1,180 lines; PostHog's query-runner dispatch) stays a Python producer (owner, Nov 10), in the PostHog pack, `hoglint/packs/posthog/` (owner, Nov 17).
 - The pack API must be stable enough for a version pin.
   It is not published as a public surface (D31 dropped).
 - `PackSink` takes new edges, refinements by edge handle, symbol facts and producer failures.

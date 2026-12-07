@@ -44,17 +44,19 @@ The architect then checked five of the largest claims against the dump and the c
 - A rule that repeats what another rule already reports.
 - Type aliases read as unknown although their expansion is known (fixed by D70).
 
-**Kinds of tool or config defect found** (to fix in the next engine phase):
-- a context (`migration`) that no discovery setting assigned, so every `exclude = ["migration"]` did nothing;
-- strings that look like dotted module paths read as references;
-- a framework call (`get_model`) matched by name only;
-- signal connections with no sender read as targets;
-- a framework package treated as a product boundary;
-- a policy file that does not exist read as empty (it must be a config error);
-- mock patch targets resolved to their origin instead of the named module;
-- a production module matched by a test-file glob;
-- a third-party package with the same top-level name as a first-party package resolved as first-party;
-- one producer's results kept at a coarser grain than the rule needs.
+**Kinds of tool or config defect found**, and the commit that fixed each:
+- a context (`migration`) that no discovery setting assigned, so every `exclude = ["migration"]` did nothing: fixed, the preset names the Django migration packages (83e0ca5);
+- strings that look like dotted module paths read as references: fixed, an unresolved dotted string is an edge only where the code holds a path (c37774a);
+- a framework call (`get_model`) matched by name only: fixed, only Django's app registry counts (781daeb, ca7c645);
+- signal connections with no sender read as targets: fixed, a receiver with no sender goes to its signal (b159c6e);
+- a framework package treated as a product boundary: fixed, a third-party app is no package boundary for `reverse-accessor` (aff3be6);
+- a policy file that does not exist read as empty (it must be a config error): unchecked;
+- mock patch targets resolved to their origin instead of the named module: fixed, a cover reads the module the string names (b4af33b);
+- a production module matched by a test-file glob: unchecked;
+- a third-party package with the same top-level name as a first-party package resolved as first-party: unchecked;
+- one producer's results kept at a coarser grain than the rule needs: unchecked.
+
+Unchecked means this record names no fix; it does not say whether the defect is still there.
 
 **Cross-checks against the tools Hoglint replaces** were part of the triage.
 Where a rule has a predecessor, its findings matched the predecessor's baseline almost line for line, plus a few new rows.

@@ -126,6 +126,6 @@ bin/prove                                   # all of the above side by side, plu
   Parallel agents use one git worktree each.
 - Conventional commits; the body says why.
 - In prose, write the tool as "Hoglint", like Ruff or Turbo. Literal uses stay lowercase: the command, the package, file names, config keys, rule IDs, paths and the messages the tool prints.
-- No push, no remote, no publishing without the owner's explicit go.
+- Pushes and pull requests happen under the owner's go; each release tag needs the owner's go.
 - Code is boring and easy to read.
   A rule type is declared once, on its class; derive the schema, the plan and the generator from it.

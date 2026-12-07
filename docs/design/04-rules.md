@@ -18,8 +18,9 @@
 
 ## Decided
 
-**Eleven primitives; everything else is config** (architect, Nov 4):
-`edge`, `entrypoint`, `export`, `signature`, `use-shape`, `reach`, `cycle`, `layout`, `coverage`, `level`, `inventory`.
+**Ten rule primitives and levels; everything else is config** (architect, Nov 4, as eleven primitives with `level`):
+`edge`, `entrypoint`, `export`, `signature`, `use-shape`, `reach`, `cycle`, `layout`, `coverage`, `inventory`.
+- A level is no rule: it is declared under `[levels.<name>]` and reads the rules it requires; a rule with `primitive = "level"` is a config error (`hoglint/config/schema.py`).
 - No rule DSL.
   Selectors have no joins, no recursion and no aggregation.
   Anything that needs one of those is a derived-edge producer.
@@ -89,8 +90,8 @@ A rule selects on labels, never on a folder alone:
 
 **Which rule families block at adoption: all of them, with the existing debt in the ledger** (owner, Nov 9).
 
-**Rule states today:** enforced (blocks new debt; existing debt is in the ledger) and `off` (added by the architect, Nov 11).
-The preset has no `off` key yet: a rule that is off is a commented-out table with its reason (`own-database`, D118).
+**Rule states today:** a rule blocks (`report = "blocking"`, the default) or is advisory (`report = "advisory"`: its findings show and never block), and it keeps a ledger (`ledger = true`, the default) or not.
+A rule that is off (the architect, Nov 11) is a commented-out table with its reason (`own-database`, D118); there is no `off` key.
 
 **The PostHog preset's rule scope** (D118, Nov 16).
 `generated-producer` and `registry-slots` left the preset: the monorepo's own generated-files test and the registry loader check the same at run time, and neither rule had a producer.
@@ -361,10 +362,11 @@ Never `ignore` (architect default, Nov 4).
 
 - **Ruff-like rule codes** (preset rule codes, engine diagnostic codes, `hoglint rule <code>`): proposed Nov 5, not decided.
 - **A warn severity.**
-  tach has one; Hoglint only blocks or ledgers.
+  tach has one; Hoglint's nearest is an advisory rule, whose findings show and never block.
   The question (Nov 9): was a warn state considered, or must every state be deterministic?
   No answer is recorded.
-- **An `experimental` state** (from the second opinion) and an advisory `check --changed` (agreed in the prior-art round) are not specified together.
+- **An `experimental` state** (from the second opinion) is not specified.
+  The advisory `check --changed` (agreed in the prior-art round) is built: it shows only what the touched files show and always exits 0.
 - **Rule renames:** a `renamed_from` key was proposed for the owner to decide.
 
 ## Sources

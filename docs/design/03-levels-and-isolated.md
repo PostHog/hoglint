@@ -73,7 +73,8 @@ Dropping the narrowing is a person's decision, because the product is then no lo
   A claiming group that the level's `select` leaves out fails too: it cannot pass the level it claims.
 - The turbo adapter: a package narrows a task when its own `turbo.json` gives the task an `inputs` list without `$TURBO_DEFAULT$`.
   Inputs a package inherits from the root config narrow nothing of its own; that is how the monorepo's test selection reads the skip.
-- The preset: `[levels.isolated] claimed_by = { adapter = "turbo", task = "backend:contract-check" }`.
+- PostHog's preset no longer claims Isolated: its `[levels.isolated]` has no `claimed_by`.
+  The model repository's copy keeps a claim for its tests: `[levels.isolated] claimed_by = { adapter = "turbo", task = "backend:contract-check" }`.
 - The adapter's files are part of the run's key, as a coverage rule's are, and the stored run summary keeps each level's claims (protocol 5), so a check that a stored summary answers fails the same way.
 
 Why a level key and not a rule that reads a level's result:
