@@ -233,6 +233,9 @@ class ModuleOwners:
         """The owners of a finding whose owner module is `owner` (empty for none)."""
         if not self.field or not owner:
             return ()
+        # A module has no value of a field on symbols: the module shows no owners.
+        if self.config.fields[self.field].on == "symbol":
+            return ()
         path = self.modules.get(owner)
         given = self.providers.values(path).get(self.field) if path is not None else None
         provided = provider_value(self.config.fields[self.field], given)

@@ -341,3 +341,10 @@ def test_the_posthog_preset_gives_every_first_party_file_a_package_or_unknown(
         )
     else:
         assert ([f.identity for f in run.findings], run.incomplete) == ([(charge, module, "import")], [])
+
+
+def test_an_owner_field_on_symbols_gives_a_module_no_owners(tmp_path: Path) -> None:
+    config = config_from(tmp_path, CONFIG + '\n[roles]\nowner = "silo"\n', {"CODEOWNERS": CODEOWNERS})
+    modules = {"posthog.models.team": "posthog/models/team.py"}
+    found = ModuleOwners(config, modules, ProviderRunner(config.providers.values(), tmp_path))
+    assert found.of_module("posthog.models.team") == ()
