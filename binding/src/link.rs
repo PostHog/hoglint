@@ -42,7 +42,7 @@ type ModuleListing = (
 #[pyclass(module = "hoglint_native", unsendable)]
 pub(crate) struct Staged {
     pub(crate) refinements: Refinements,
-    pub(crate) failed: Vec<u32>,
+    pub(crate) failed: Vec<(u32, String)>,
 }
 
 #[pymethods]
@@ -51,8 +51,9 @@ impl Staged {
         self.refinements.len()
     }
 
-    /// The file ids whose uses the producer could not read, in the producer's order.
-    fn failed(&self) -> Vec<u32> {
+    /// The files whose uses the producer could not read, in the producer's order, as (file id,
+    /// failure text): the text names the error as Python would, `ExceptionClass: message`.
+    fn failed(&self) -> Vec<(u32, String)> {
         self.failed.clone()
     }
 }
@@ -617,7 +618,8 @@ impl Link {
     /// Judges the `django.uses@1` refinements of the analyzed files `files` (file ids, in the
     /// producer's order) onto `models` in the link (`hoglint/packs/django/native_uses.py`), with no
     /// Python object per use, reading the shape code's names from `vocabulary` (the tables of
-    /// hoglint/packs/django/shapes.py by name). Nothing is applied: `refine_staged` applies them.
+    /// hoglint/packs/django/shapes.py by name). Nothing is applied: `refine_staged` applies them;
+    /// `Staged.failed` words the files it could not read.
     fn django_uses(
         &mut self,
         files: Vec<u32>,

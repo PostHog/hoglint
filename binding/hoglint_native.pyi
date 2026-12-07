@@ -58,8 +58,9 @@ class Staged:
     """Refinements a link producer judged and has not applied; its rows stay in Rust."""
 
     def __len__(self) -> int: ...
-    def failed(self) -> list[int]:
-        """The file ids whose uses the producer could not read, in the producer's order."""
+    def failed(self) -> list[tuple[int, str]]:
+        """The files whose uses the producer could not read, in the producer's order, as (file id,
+        failure text): the text names the error as Python would, `ExceptionClass: message`."""
 
 class Link:
     def timings(self) -> list[tuple[str, float]]: ...

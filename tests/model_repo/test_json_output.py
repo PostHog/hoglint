@@ -120,8 +120,9 @@ LINES_KEYS = {
     "staged",
     "allowing_exceptions",
     "exception_notice",
+    "head_skipped",
 }
-OUTSIDE_KEYS = {"findings", "problems", "text"}
+OUTSIDE_KEYS = {"findings", "problems", "text", "unattributed_unknowns"}
 BLOCKING_KEYS = {"findings", "problems"}
 BY_RULE_KEYS = {"staged", "outside"}
 STAGED_KEYS = {"ledger", "exceptions"}
@@ -346,9 +347,17 @@ def outputs(base: Path) -> dict[str, tuple[str, str]]:
 OLD_UNKNOWNS = "the inherited unknowns of clean.check.json"
 
 
+def old_cause(check: dict[str, Any]) -> str:
+    """The cause the old unknowns carry: `inherited`, or `unattributed` in a line-scope run that
+    skipped HEAD's summary (`lines.head_skipped`)."""
+    lines = check.get("lines")
+    return "unattributed" if lines is not None and lines["head_skipped"] else "inherited"
+
+
 def old_unknowns(check: dict[str, Any]) -> list[tuple[str, str, str]]:
-    """(rule, key, reason) of each inherited unknown, sorted."""
-    return sorted((i["rule"], i["key"], i["reason"]) for i in check["unknowns"] if i["cause"] == "inherited")
+    """(rule, key, reason) of each old unknown, sorted."""
+    cause = old_cause(check)
+    return sorted((i["rule"], i["key"], i["reason"]) for i in check["unknowns"] if i["cause"] == cause)
 
 
 def golden_form(name: str, text: str, held: list[tuple[str, str, str]]) -> str:
@@ -360,7 +369,8 @@ def golden_form(name: str, text: str, held: list[tuple[str, str, str]]) -> str:
     check = data["check"] if data["command"] == "compare" else data
     if check["unknowns"]:
         assert old_unknowns(check) == held, name
-        check["unknowns"] = [OLD_UNKNOWNS, *(item for item in check["unknowns"] if item["cause"] != "inherited")]
+        cause = old_cause(check)
+        check["unknowns"] = [OLD_UNKNOWNS, *(item for item in check["unknowns"] if item["cause"] != cause)]
     if data["command"] == "compare":
         inherited = data["sections"]["incomplete_inherited"]
         assert sorted((i["rule"], i["key"], i["reason"]) for i in inherited["items"]) == held, name

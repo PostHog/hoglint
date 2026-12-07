@@ -15,15 +15,11 @@ from hoglint.plugins import PackReader
 
 USES_PRODUCER = "django.uses@1"
 GET_MODEL_PRODUCER = "django.get-model@1"
-CORE_REFERENCE_PRODUCER = "core-reference@1"
 GET_MODEL = "get_model"
 # Django's app registry, by origin.
 APP_REGISTRIES = frozenset({"django.apps.apps", "django.apps.registry.apps"})
 # The parameter a migration function takes the historical app registry by.
 REGISTRY_PARAMETER = "apps"
-
-
-USE_COLUMNS = ("producer", "path", "scope", "line", "column", "target", "attr:chain", "attr:up")
 
 
 class GetModelProducer:

@@ -18,8 +18,9 @@ def failure_text(error: Exception) -> str:
     return f"{type(error).__name__}: {error}"
 
 
-def failure_edge(kind: str, producer: str, site: Site, contexts: frozenset[Context], error: Exception) -> Edge:
-    """One item a producer could not read: unknown on that item, while the other items still count."""
+def failure_text_edge(kind: str, producer: str, site: Site, contexts: frozenset[Context], text: str) -> Edge:
+    """One item a producer could not read, with its error worded (`failure_text`): unknown on that
+    item, while the other items still count."""
     return Edge(
         kind=kind,
         site=site,
@@ -28,8 +29,13 @@ def failure_edge(kind: str, producer: str, site: Site, contexts: frozenset[Conte
         resolution=Resolution.UNRESOLVED,
         contexts=contexts,
         producer=producer,
-        attrs=(("reason", PRODUCER_ERROR), ("error", failure_text(error))),
+        attrs=(("reason", PRODUCER_ERROR), ("error", text)),
     )
+
+
+def failure_edge(kind: str, producer: str, site: Site, contexts: frozenset[Context], error: Exception) -> Edge:
+    """One item a producer could not read: unknown on that item, while the other items still count."""
+    return failure_text_edge(kind, producer, site, contexts, failure_text(error))
 
 
 # Made is what a producer makes per item: edges, or edges and refinements.

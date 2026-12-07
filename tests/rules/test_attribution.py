@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 import json
 import base64
 import shutil
@@ -38,7 +39,7 @@ from hoglint.ledger.envelope import (
 )
 from hoglint.ledger.file import ABSENT, LedgerFile
 from hoglint.ledger.inputs import SOURCE_INPUTS, InputDigests, InputPatterns, RunInputs, TreeFiles
-from hoglint.ledger.listing import TreeListing, WorktreeListing, WorktreeStatus, read_blobs
+from hoglint.ledger.listing import BlobReader, TreeListing, WorktreeListing, WorktreeStatus, read_blobs
 from hoglint.ledger.obligations import Attribution, attribute, expose, rows
 from hoglint.ledger.records import IncompleteRecord, ShownRecord, StoredFindings
 from hoglint.ledger.scan import ProtocolError, ScanSummary
@@ -1297,3 +1298,20 @@ def test_a_blob_git_does_not_have_is_an_engine_error_that_names_the_path(tmp_pat
     lost = "1" * 40  # a partial clone or a pruned object
     with pytest.raises(EngineError, match=f"git has no object {lost} for b.py"):
         read_blobs(tmp_path, {"a.py": present, "b.py": lost})
+
+
+@pytest.mark.parametrize(
+    "answer",
+    ["{oid} blob 10\nabc", "{oid} blob 3\nabc"],
+    ids=["the payload is short", "the newline after it is missing"],
+)
+def test_a_blob_cut_off_by_a_dying_cat_file_is_an_error_not_a_shorter_file(tmp_path: Path, answer: str) -> None:
+    oid = "2" * 40
+    reader = BlobReader(tmp_path)
+    reader.command = [
+        sys.executable,
+        "-c",
+        f"import sys; sys.stdin.readline(); sys.stdout.write({answer.format(oid=oid)!r}); sys.exit(1)",
+    ]
+    with pytest.raises(subprocess.CalledProcessError):
+        reader.read({"a.py": oid})
