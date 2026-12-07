@@ -54,6 +54,9 @@ SYMBOLS_PRODUCER = "django.symbols@1"
 MODEL_KINDS = frozenset({"relation", "reverse-accessor", "model-label", "reference", "signal"})
 USES_KINDS = frozenset({"reference"})
 EDGE_KINDS = frozenset({*MODEL_KINDS, "migration-parent", "installs", "loads"})
+# Core kinds the steps refine: the settings steps name each dotted path's setting, and the
+# installs, app setup and autodiscovery steps mark the imports that run.
+REFINED_KINDS = frozenset({"dotted-path", "import"})
 FACT_NEEDS = FactNeeds(
     kinds=frozenset({"imports", "defs", "assigns", "binds", "refs", "derived", "uses", "calls", "callees", "mentions"}),
     watch_callees=frozenset({"get_model", "setdefault", "append", "connect", "autodiscover_tasks", *LOADER_NAMES}),
@@ -332,6 +335,7 @@ class DjangoPack:
     name = SECTION
     allowed_keys = ALLOWED_KEYS
     edge_kinds = EDGE_KINDS
+    refined_kinds = REFINED_KINDS
     policy_file_keys = ("db_routing",)  # keys that name policy data files; see hoglint/ledger/envelope.py
 
     def fact_needs(self, section: Mapping[str, Any]) -> FactNeeds:

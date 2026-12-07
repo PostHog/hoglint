@@ -81,6 +81,8 @@ Each phase landed with zero delta unless a delta is named.
   It is not published as a public surface (D31 dropped).
 - `PackSink` takes new edges, refinements by edge handle, symbol facts and producer failures.
   Two refiners that disagree on a field are a producer failure (D22).
+- A failed step makes every rule that reads a kind it makes or refines incomplete.
+  A pack that fails as a whole (it raises outside a step, or a policy file is missing) marks the kinds it makes (`edge_kinds`) and the core kinds it refines (`refined_kinds`): a rule that reads a refined kind would otherwise judge the edges without the pack's fields, such as a settings key, and give rows, not unknowns (D165).
 
 ## Why
 
