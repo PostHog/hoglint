@@ -1,4 +1,5 @@
-//! Path globs (hoglint/core/config.py `PathGlobs`), module names for paths, and the module index.
+//! Path globs for the test and migration contexts (discovery's `excludes` match in Python,
+//! hoglint/core/config.py `PathGlobs`), module names for paths, and the module index.
 //! Names and the index have no Python copy: Python reads them through the binding
 //! (`Link.module_index`, `module_exists`, `module_is_package`, `module_names`).
 
