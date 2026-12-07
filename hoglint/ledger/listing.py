@@ -165,8 +165,10 @@ class BlobReader:
                 got, kind, size = header
                 if got != oid or kind != "blob":
                     raise RuntimeError(f"git cat-file returned {got} {kind} for {path}")
-                found[path] = answers.read(int(size))
-                answers.read(1)
+                payload = answers.read(int(size))
+                if len(payload) != int(size) or answers.read(1) != b"\n":
+                    raise subprocess.CalledProcessError(git.wait(), self.command)
+                found[path] = payload
         return found
 
     def close(self) -> None:
