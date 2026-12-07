@@ -17,7 +17,6 @@ from typing import Any, TypeVar
 from hoglint.config.model import Config, CoverSpec
 from hoglint.index import DECL_NAMES, MODULE_SCOPE, GraphIndex, Memo, SymbolFacts
 from hoglint.labels import Labeler
-from hoglint.ledger.envelope import EngineError
 from hoglint.model import Edge, Finding, FindingDetail, Graph, Owners, Shown, WitnessRow, owner_module
 from hoglint.native.bridge import engine_errors, import_module
 from hoglint.native.graph import SYMBOL_KINDS, NativeGraph, NativeSymbols
@@ -41,6 +40,22 @@ from hoglint.rules.graphs import CyclePrimitive, CycleRow, Found, ReachPrimitive
 from hoglint.selectors import Truth
 
 T = TypeVar("T")
+
+
+def part_text(kind: str, text: str) -> str:
+    """A candidate value as a conflict names it: its `repr`."""
+    return repr(text) if kind == "text" else text
+
+
+def conflict_message(what: str, entity: str, field: str, parts: list[tuple[str, str, str]]) -> str:
+    """A label set two ways, in words: the entity, then each source that sets it."""
+    if what == "zones":
+        names = ", ".join(text for _, text, _ in parts)
+        return f"{entity}: zones {names} all match; mark one `override = true`"
+    if what == "kind":
+        return f"{entity}: matches kinds {', '.join(text for _, text, _ in parts)}"
+    sources = "; ".join(f"{part_text(kind, text)} from {source}" for kind, text, source in parts)
+    return f"{entity}: field {field!r} set differently by {sources}"
 
 
 class LazyModules(Mapping[str, Any]):
@@ -383,7 +398,7 @@ class NativeRuleContext(RuleContext):
     @cached_property
     def plan(self) -> RulePlan:
         rules = [primitive_of(spec)(self, spec) for spec in self.config.rules.values()]
-        return RulePlan(self.config, self.native.native, self.labeler, rules)
+        return RulePlan(self.config, self.native.native, self.labeler.providers, rules)
 
     @cached_property
     def evaluator(self) -> Any:
@@ -400,12 +415,10 @@ class NativeRuleContext(RuleContext):
 
     def find_conflicts(self) -> None:
         """The evaluator labels every module before any rule runs and finds each label set two
-        ways; the labeler words each one with its sources (D44)."""
+        ways, with the sources of each (D44, D168)."""
         with engine_errors():
             conflicts = self.evaluator.conflicts()
         self.word(conflicts)
-        if conflicts and not self.labeler.conflicts:
-            raise EngineError(f"the evaluator finds labels set two ways that the labeler does not: {conflicts[:3]}")
         if isinstance(self.labeler, NativeLabeler):
             self.labeler.read_from(self.evaluator)
 
@@ -416,18 +429,9 @@ class NativeRuleContext(RuleContext):
             met = self.evaluator.met()
         self.word(met)
 
-    def word(self, conflicts: list[tuple[str, str, str]]) -> None:
-        """Has the labeler record each conflict, with its sources, as reading its entity does."""
-        labeler = self.labeler
-        for what, entity, _ in conflicts:
-            if what in ("module", "zones"):
-                labeler.module_labels(entity)
-            elif what == "kind":
-                labeler.kind_conflict(entity)
-            elif what == "symbol":
-                labeler.symbol_labels(entity)
-            else:
-                labeler.provider_labels(entity)
+    def word(self, conflicts: list[tuple[str, str, str, list[tuple[str, str, str]]]]) -> None:
+        """Records each conflict the evaluator words (`sources::ConflictWords`) as its message."""
+        self.labeler.conflicts.extend(conflict_message(*conflict) for conflict in conflicts)
 
     @staticmethod
     def alone_reports(rule: EdgeRule, rows: JudgedRows) -> Iterator[tuple[int, RuleRun]]:

@@ -6,7 +6,8 @@ use super::conflicts::{Conflict, conflict_key};
 use super::env::Cx;
 use super::glob::{Captures, ExportPaths, Glob, capture, fill};
 use super::plan::{
-    AssignPlan, ExportPlan, Plan, RegistryPlan, SetValue, SymbolMatchPlan, ValuePlan, ZonesPlan,
+    AssignPlan, ExportPlan, Plan, ProviderValuePlan, RegistryPlan, SetValue, SymbolMatchPlan,
+    ZonesPlan,
 };
 use super::selector::Node;
 use super::value::{Value, Zone};
@@ -59,6 +60,29 @@ pub enum Candidate {
 }
 
 impl Candidate {
+    /// The candidate of a value a source sets on a field of `kind`, its templates filled from
+    /// `captures` when it has any (a path assignment's): a set field reads a single value as a
+    /// one-item set.
+    pub fn of(value: &SetValue, captures: Option<&[(String, String)]>, kind: FieldKind) -> Candidate {
+        let candidate = match value {
+            SetValue::Text(text) => {
+                Candidate::Text(captures.map_or_else(|| text.clone(), |found| fill(text, found)))
+            }
+            SetValue::Bool(flag) => Candidate::Bool(*flag),
+            SetValue::Items(items) => Candidate::Items(items.clone()),
+            SetValue::Other(text, repr) => Candidate::Other(text.clone(), repr.clone()),
+        };
+        match (kind, candidate) {
+            (FieldKind::Set, Candidate::Text(text) | Candidate::Other(text, _)) => {
+                Candidate::Items(vec![text])
+            }
+            (FieldKind::Set, Candidate::Bool(flag)) => {
+                Candidate::Items(vec![Candidate::Bool(flag).text()])
+            }
+            (_, candidate) => candidate,
+        }
+    }
+
     /// What a conflict compares: two candidates with different keys disagree (`repr`).
     fn key(&self) -> (u8, &str) {
         match self {
@@ -78,6 +102,68 @@ impl Candidate {
             Candidate::Items(items) => format!("{items:?}"),
         }
     }
+
+    /// The value as a conflict's words name it, as (kind, text): "text" (Python writes its
+    /// `repr`), "bool" or "repr" (the text is the `repr`).
+    fn words(&self) -> (&'static str, String) {
+        match self {
+            Candidate::Text(text) => ("text", text.clone()),
+            Candidate::Bool(_) => ("bool", self.text()),
+            Candidate::Other(_, repr) => ("repr", repr.clone()),
+            Candidate::Items(items) => (
+                "repr",
+                format!(
+                    "[{}]",
+                    items
+                        .iter()
+                        .map(|item| format!("'{item}'"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            ),
+        }
+    }
+}
+
+/// The config entry a candidate comes from, which `explain` and a conflict's words name.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Origin {
+    /// An assignment, by place.
+    Assign(usize),
+    /// A zone, by place.
+    Zone(usize),
+    /// The default zone under a `within`, by place.
+    Default(usize),
+    /// A Python provider's value for a field on a graph module: (field, module).
+    Provider(usize, u32),
+    /// A provider's value `explain` was given, whose source it was given with.
+    Given,
+}
+
+/// One source's value for a field: the candidate, whether it overrides, and where it comes from.
+pub type Sourced = (Candidate, bool, Origin);
+
+/// A value as Python reads it: (type, items). Types: unknown, none, text, bool (items "True" or
+/// "False"), set, zone (the zone's name).
+pub type Typed = (&'static str, Vec<String>);
+
+/// One candidate of a conflict as its words name it: (kind, text, source); see `Candidate::words`.
+pub type Part = (&'static str, String, String);
+
+/// What one field's candidates decide, before a zone gets its code.
+enum Decided {
+    Set(Vec<Box<str>>),
+    Zone(String),
+    Bool(bool),
+    Text(String),
+}
+
+/// What the candidates of one field settle to, with the source of the label.
+pub enum Settled {
+    None,
+    Label(Typed, String),
+    /// Two candidates set the field apart: each candidate of the pool.
+    Apart(Vec<Part>),
 }
 
 fn compile_globs(patterns: &[String]) -> Result<Vec<Glob>, String> {
@@ -95,6 +181,8 @@ pub struct Assign {
     pub overrides: bool,
     /// For a symbol assignment: the symbols it matches.
     pub symbols: Option<SymbolMatchPlan>,
+    /// The entry as `explain` and a conflict name it.
+    pub source: String,
 }
 
 impl Assign {
@@ -117,6 +205,7 @@ impl Assign {
             sets,
             overrides: plan.overrides,
             symbols: plan.symbols.clone(),
+            source: plan.source.clone(),
         })
     }
 
@@ -166,26 +255,11 @@ impl Assign {
         &self,
         captures: &[(String, String)],
         fields: &[Field],
-    ) -> Vec<(usize, Candidate, bool)> {
+    ) -> Vec<(usize, Candidate)> {
         self.sets
             .iter()
             .map(|(field, value)| {
-                let candidate = match value {
-                    SetValue::Text(text) => Candidate::Text(fill(text, captures)),
-                    SetValue::Bool(flag) => Candidate::Bool(*flag),
-                    SetValue::Items(items) => Candidate::Items(items.clone()),
-                    SetValue::Other(text, repr) => Candidate::Other(text.clone(), repr.clone()),
-                };
-                let candidate = match (fields[*field].kind, candidate) {
-                    (FieldKind::Set, Candidate::Text(text) | Candidate::Other(text, _)) => {
-                        Candidate::Items(vec![text])
-                    }
-                    (FieldKind::Set, Candidate::Bool(flag)) => {
-                        Candidate::Items(vec![Candidate::Bool(flag).text()])
-                    }
-                    (_, candidate) => candidate,
-                };
-                (*field, candidate, self.overrides)
+                (*field, Candidate::of(value, Some(captures), fields[*field].kind))
             })
             .collect()
     }
@@ -196,12 +270,14 @@ pub struct ZoneDef {
     parent: String,
     globs: Vec<Glob>,
     overrides: bool,
+    source: String,
 }
 
 /// [zones]: the zone tree, and where each zone applies.
 pub struct Zones {
     within: Vec<(String, Glob)>,
     default: String,
+    default_sources: Vec<String>,
     defs: Vec<ZoneDef>,
     /// Every zone name a label holds, with its ancestors.
     pub infos: Vec<Zone>,
@@ -224,12 +300,17 @@ impl Zones {
                     parent: zone.parent.clone(),
                     globs: compile_globs(&zone.paths)?,
                     overrides: zone.overrides,
+                    source: zone.source.clone(),
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
+        if plan.default_sources.len() != within.len() {
+            return Err("a zones plan with a default source per `within`".to_string());
+        }
         Ok(Zones {
             within,
             default: plan.default.clone(),
+            default_sources: plan.default_sources.clone(),
             defs,
             infos: Vec::new(),
             at: FxHashMap::default(),
@@ -269,36 +350,38 @@ impl Zones {
         at
     }
 
-    /// The path's zone (`Labeler.zone_candidate`): None outside every `within`, and Err when
-    /// several leaf zones match and none overrides, a conflict.
-    fn of(&self, path: &str) -> Result<Option<&str>, ()> {
-        for (within, inside) in &self.within {
+    /// The path's zone and where it comes from (`Labeler.zone_candidate`): None outside every
+    /// `within`, and Err with the leaf zones' names when several match and none overrides, a
+    /// conflict.
+    fn of(&self, path: &str) -> Result<Option<(&str, Origin)>, Vec<String>> {
+        for (place, (within, inside)) in self.within.iter().enumerate() {
             let Some(root) = inside.captures(path) else {
                 continue;
             };
             let relative = path.get(fill(within, &root).len() + 1..).unwrap_or("");
-            let matched: Vec<&ZoneDef> = self
+            let matched: Vec<(usize, &ZoneDef)> = self
                 .defs
                 .iter()
-                .filter(|zone| zone.globs.iter().any(|glob| glob.is_match(relative)))
+                .enumerate()
+                .filter(|(_, zone)| zone.globs.iter().any(|glob| glob.is_match(relative)))
                 .collect();
             let ancestors: Vec<String> = matched
                 .iter()
-                .flat_map(|zone| self.chain(&zone.name).into_iter().skip(1))
+                .flat_map(|(_, zone)| self.chain(&zone.name).into_iter().skip(1))
                 .collect();
-            let leaves: Vec<&ZoneDef> = matched
+            let leaves: Vec<(usize, &ZoneDef)> = matched
                 .into_iter()
-                .filter(|zone| !ancestors.contains(&zone.name))
+                .filter(|(_, zone)| !ancestors.contains(&zone.name))
                 .collect();
             return match leaves.as_slice() {
-                [] => Ok(Some(&self.default)),
-                [one] => Ok(Some(&one.name)),
+                [] => Ok(Some((&self.default, Origin::Default(place)))),
+                [(at, one)] => Ok(Some((&one.name, Origin::Zone(*at)))),
                 several => {
-                    let overriding: Vec<&&ZoneDef> =
-                        several.iter().filter(|zone| zone.overrides).collect();
+                    let overriding: Vec<&(usize, &ZoneDef)> =
+                        several.iter().filter(|(_, zone)| zone.overrides).collect();
                     match overriding.as_slice() {
-                        [one] => Ok(Some(&one.name)),
-                        _ => Err(()),
+                        [(at, one)] => Ok(Some((&one.name, Origin::Zone(*at)))),
+                        _ => Err(several.iter().map(|(_, zone)| zone.name.clone()).collect()),
                     }
                 }
             };
@@ -374,7 +457,7 @@ impl Export {
 
 /// A file name no glob spells (`labels.NAMESPACE_PROBE`): a namespace directory is labelled by
 /// the path of a module file directly inside it.
-const NAMESPACE_PROBE: &str = "\0.py";
+pub const NAMESPACE_PROBE: &str = "\0.py";
 
 /// A directory without `__init__.py` that holds graph modules (`labels.NamespaceDirectories`):
 /// an edge can name one, and the path of a file directly inside it labels it.
@@ -435,7 +518,7 @@ fn module_directories<'p>(module: &str, path: &'p str) -> Option<(Vec<&'p str>, 
 
 /// The namespace directories of the graph's modules, by dotted name, and the names two modules
 /// place in two directories, which are left out of the first.
-fn namespace_paths(paths: &[&str], modules: &[&str]) -> (Vec<(String, String)>, Vec<String>) {
+pub fn namespace_paths(paths: &[&str], modules: &[&str]) -> (Vec<(String, String)>, Vec<String>) {
     let names: FxHashSet<&str> = modules.iter().copied().collect();
     let mut found: FxHashMap<String, String> = FxHashMap::default();
     let mut clashes: FxHashSet<String> = FxHashSet::default();
@@ -483,13 +566,17 @@ pub struct Labels {
     pub door_of: Vec<bool>,
     /// Fields whose provider failed.
     pub failed: Vec<bool>,
-    /// Fields the plan sent a provider column for.
+    /// Fields the plan sent a provider's values for.
     pub columns: Vec<bool>,
+    /// `provided[field][module]`: what a Python provider gives the module, for the fields the
+    /// plan sent values for; empty for every other field.
+    pub provided: Vec<Vec<Option<ProviderValuePlan>>>,
     /// (module, field) where two sources set a module's field apart, with no field where two
-    /// leaf zones claim its path: config errors the Python labeler words with their sources.
+    /// leaf zones claim its path: config errors found before any rule runs.
     pub conflicts: Vec<(u32, Option<usize>)>,
-    /// Per module, whether a Python provider's labels of it disagree with another source: met
-    /// where something reads a provider column of the module, as `Labeler.label_provided` is.
+    /// Per module, whether a provider's value disagrees with another source on one of the
+    /// module's provider-set fields: met where something reads a provider column of the module,
+    /// as `Labeler.label_provided` is.
     pub provider_conflicts: Vec<bool>,
     /// The namespace directories by dotted name.
     pub namespaces: FxHashMap<Box<str>, Namespace>,
@@ -501,6 +588,46 @@ pub struct Labels {
 const MAX_EXPORTS: usize = 64;
 
 impl Labels {
+    /// The label tables of a config with no module labelled yet.
+    pub fn compile(
+        fields: Vec<Field>,
+        assigns: &[AssignPlan],
+        zones: &ZonesPlan,
+        registries: &[RegistryPlan],
+        failed: &[String],
+        count: usize,
+    ) -> Result<Labels, String> {
+        let assigns = assigns
+            .iter()
+            .map(|assign| Assign::new(assign, &fields))
+            .collect::<Result<Vec<_>, String>>()?;
+        let registries = registries
+            .iter()
+            .map(Registry::new)
+            .collect::<Result<Vec<_>, String>>()?;
+        let failed: Vec<bool> = fields
+            .iter()
+            .map(|field| failed.contains(&field.name))
+            .collect();
+        Ok(Labels {
+            labels: vec![Vec::with_capacity(count); fields.len()],
+            columns: vec![false; fields.len()],
+            provided: vec![Vec::new(); fields.len()],
+            fields,
+            assigns,
+            zones: Zones::new(zones)?,
+            registries,
+            registry_of: Vec::with_capacity(count),
+            exports_of: Vec::with_capacity(count),
+            door_of: Vec::with_capacity(count),
+            failed,
+            conflicts: Vec::new(),
+            provider_conflicts: vec![false; count],
+            namespaces: FxHashMap::default(),
+            namespace_clashes: FxHashSet::default(),
+        })
+    }
+
     pub fn new(
         plan: &Plan,
         fields: Vec<Field>,
@@ -514,36 +641,14 @@ impl Labels {
                 exports.len()
             ));
         }
-        let assigns = plan
-            .assigns
-            .iter()
-            .map(|assign| Assign::new(assign, &fields))
-            .collect::<Result<Vec<_>, String>>()?;
-        let registries = plan
-            .registries
-            .iter()
-            .map(Registry::new)
-            .collect::<Result<Vec<_>, String>>()?;
-        let failed: Vec<bool> = fields
-            .iter()
-            .map(|field| plan.failed.contains(&field.name))
-            .collect();
-        let mut out = Labels {
-            labels: vec![Vec::with_capacity(paths.len()); fields.len()],
+        let mut out = Labels::compile(
             fields,
-            assigns,
-            zones: Zones::new(&plan.zones)?,
-            registries,
-            registry_of: Vec::with_capacity(paths.len()),
-            exports_of: Vec::with_capacity(paths.len()),
-            door_of: Vec::with_capacity(paths.len()),
-            columns: vec![false; failed.len()],
-            failed,
-            conflicts: Vec::new(),
-            provider_conflicts: vec![false; paths.len()],
-            namespaces: FxHashMap::default(),
-            namespace_clashes: FxHashSet::default(),
-        };
+            &plan.assigns,
+            &plan.zones,
+            &plan.registries,
+            &plan.failed,
+            paths.len(),
+        )?;
         for (at, (path, module)) in paths.iter().zip(modules).enumerate() {
             out.label_module(at as u32, path, module, exports);
         }
@@ -573,42 +678,41 @@ impl Labels {
                 },
             );
         }
-        out.fill_provided(plan)?;
+        out.fill_provided(plan, paths)?;
         Ok(out)
     }
 
-    /// What assignments and zones say about one path, and whether two leaf zones claim it.
-    fn path_candidates(&self, path: &str) -> (Vec<Vec<(Candidate, bool)>>, bool) {
-        let mut collected: Vec<Vec<(Candidate, bool)>> = vec![Vec::new(); self.fields.len()];
-        for assign in self
-            .assigns
-            .iter()
-            .filter(|assign| assign.symbols.is_none())
-        {
+    /// What assignments and zones say about one path, each candidate with its origin, and the
+    /// leaf zones' names when two or more claim it.
+    pub fn path_candidates(&self, path: &str) -> (Vec<Vec<Sourced>>, Option<Vec<String>>) {
+        let mut collected: Vec<Vec<Sourced>> = vec![Vec::new(); self.fields.len()];
+        for (place, assign) in self.assigns.iter().enumerate() {
+            if assign.symbols.is_some() {
+                continue;
+            }
             let Some(captures) = assign.captures(path) else {
                 continue;
             };
-            for (field, candidate, overrides) in assign.candidates(&captures, &self.fields) {
-                collected[field].push((candidate, overrides));
+            for (field, candidate) in assign.candidates(&captures, &self.fields) {
+                collected[field].push((candidate, assign.overrides, Origin::Assign(place)));
             }
         }
-        let mut zone_conflict = false;
+        let mut zone_conflict = None;
         if self
             .fields
             .iter()
             .any(|field| field.kind == FieldKind::Zone)
         {
             match self.zones.of(path) {
-                Ok(Some(zone)) => {
-                    let zone = zone.to_string();
+                Ok(Some((zone, origin))) => {
                     for (at, field) in self.fields.iter().enumerate() {
                         if field.kind == FieldKind::Zone {
-                            collected[at].push((Candidate::Text(zone.clone()), false));
+                            collected[at].push((Candidate::Text(zone.to_string()), false, origin));
                         }
                     }
                 }
                 Ok(None) => {}
-                Err(()) => zone_conflict = true,
+                Err(leaves) => zone_conflict = Some(leaves),
             }
         }
         (collected, zone_conflict)
@@ -628,7 +732,7 @@ impl Labels {
             }
             let zone = field.kind == FieldKind::Zone;
             let label = match self.resolve(at, candidates) {
-                Ok(_) if zone && zone_conflict => Some(Cell::Unknown),
+                Ok(_) if zone && zone_conflict.is_some() => Some(Cell::Unknown),
                 Ok(label) => label,
                 Err(()) => Some(Cell::Unknown),
             };
@@ -644,7 +748,7 @@ impl Labels {
     /// a door package.
     fn label_module(&mut self, module_at: u32, path: &str, module: &str, exports: &[Export]) {
         let (collected, zone_conflict) = self.path_candidates(path);
-        if zone_conflict {
+        if zone_conflict.is_some() {
             self.conflicts.push((module_at, None));
         }
         for (at, candidates) in collected.iter().enumerate() {
@@ -679,20 +783,26 @@ impl Labels {
             .push(exports.iter().any(|export| export.holds(path)));
     }
 
-    /// The label of one field from its candidates (`Labeler.resolve_candidates`): a set field
-    /// unions them; otherwise the overriding ones win, and two that differ are a conflict.
-    fn resolve(
-        &mut self,
-        field: usize,
-        candidates: &[(Candidate, bool)],
-    ) -> Result<Option<Cell>, ()> {
+    /// The overriding candidates when any override, else all: the ones that must agree.
+    fn pool(candidates: &[Sourced]) -> Vec<&Sourced> {
+        let overriding: Vec<&Sourced> = candidates.iter().filter(|(_, overrides, _)| *overrides).collect();
+        if overriding.is_empty() {
+            candidates.iter().collect()
+        } else {
+            overriding
+        }
+    }
+
+    /// What one field's candidates decide (`Labeler.settle`): a set field unions them; otherwise
+    /// the overriding ones win, and two that differ are a conflict (Err).
+    fn decide(&self, field: usize, candidates: &[Sourced]) -> Result<Option<Decided>, ()> {
         if candidates.is_empty() {
             return Ok(None);
         }
         let kind = self.fields[field].kind;
         if kind == FieldKind::Set {
             let mut items: Vec<Box<str>> = Vec::new();
-            for (candidate, _) in candidates {
+            for (candidate, _, _) in candidates {
                 match candidate {
                     Candidate::Items(found) => {
                         items.extend(found.iter().map(|item| item.as_str().into()));
@@ -702,79 +812,157 @@ impl Labels {
             }
             items.sort();
             items.dedup();
-            return Ok(Some(Cell::Set(items)));
+            return Ok(Some(Decided::Set(items)));
         }
-        let overriding: Vec<&Candidate> = candidates
-            .iter()
-            .filter(|(_, overrides)| *overrides)
-            .map(|(c, _)| c)
-            .collect();
-        let pool: Vec<&Candidate> = if overriding.is_empty() {
-            candidates.iter().map(|(c, _)| c).collect()
-        } else {
-            overriding
-        };
+        let pool = Self::pool(candidates);
         if pool
             .iter()
-            .any(|candidate| candidate.key() != pool[0].key())
+            .any(|(candidate, _, _)| candidate.key() != pool[0].0.key())
         {
             return Err(());
         }
-        Ok(Some(match (kind, pool[0]) {
-            (FieldKind::Zone, candidate) => Cell::Zone(self.zones.code(&candidate.text())),
-            (_, Candidate::Bool(flag)) => Cell::Bool(*flag),
-            (_, candidate) => Cell::Text(candidate.text().into()),
+        Ok(Some(match (kind, &pool[0].0) {
+            (FieldKind::Zone, candidate) => Decided::Zone(candidate.text()),
+            (_, Candidate::Bool(flag)) => Decided::Bool(*flag),
+            (_, candidate) => Decided::Text(candidate.text()),
         }))
     }
 
-    /// The columns a Python provider set, from the plan.
-    fn fill_provided(&mut self, plan: &Plan) -> Result<(), String> {
+    /// The label of one field from its candidates (`Labeler.resolve_candidates`), or Err where
+    /// two set it apart.
+    pub fn resolve(&mut self, field: usize, candidates: &[Sourced]) -> Result<Option<Cell>, ()> {
+        Ok(self.decide(field, candidates)?.map(|decided| match decided {
+            Decided::Set(items) => Cell::Set(items),
+            Decided::Zone(name) => Cell::Zone(self.zones.code(&name)),
+            Decided::Bool(flag) => Cell::Bool(flag),
+            Decided::Text(text) => Cell::Text(text.into()),
+        }))
+    }
+
+    /// The config entry an origin names, as `explain` and a conflict name it; `given` is the
+    /// source of a value `explain` was given.
+    pub fn source<'s>(&'s self, origin: Origin, given: &'s str) -> &'s str {
+        match origin {
+            Origin::Given => given,
+            Origin::Assign(at) => &self.assigns[at].source,
+            Origin::Zone(at) => &self.zones.defs[at].source,
+            Origin::Default(at) => &self.zones.default_sources[at],
+            Origin::Provider(field, module) => self.provided[field]
+                .get(module as usize)
+                .and_then(Option::as_ref)
+                .map_or("", |found| found.source.as_str()),
+        }
+    }
+
+    /// `decide` with the source of the label (`Label.source`): a set's sources joined by "; ",
+    /// else the first of the pool's; or each candidate of the pool, worded, when they disagree.
+    pub fn settle(&self, field: usize, candidates: &[Sourced], given: &str) -> Settled {
+        match self.decide(field, candidates) {
+            Ok(None) => Settled::None,
+            Ok(Some(decided)) => {
+                let source = if self.fields[field].kind == FieldKind::Set {
+                    candidates
+                        .iter()
+                        .map(|(_, _, origin)| self.source(*origin, given))
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                } else {
+                    self.source(Self::pool(candidates)[0].2, given).to_string()
+                };
+                let typed = match decided {
+                    Decided::Set(items) => ("set", items.iter().map(ToString::to_string).collect()),
+                    Decided::Zone(name) => ("zone", vec![name]),
+                    Decided::Bool(flag) => ("bool", vec![if flag { "True" } else { "False" }.into()]),
+                    Decided::Text(text) => ("text", vec![text]),
+                };
+                Settled::Label(typed, source)
+            }
+            Err(()) => Settled::Apart(
+                Self::pool(candidates)
+                    .into_iter()
+                    .map(|(candidate, _, origin)| {
+                        let (kind, text) = candidate.words();
+                        (kind, text, self.source(*origin, given).to_string())
+                    })
+                    .collect(),
+            ),
+        }
+    }
+
+    /// The candidate a Python provider gives module `at` for `field`, if the plan sent one.
+    fn provider_candidate(&self, field: usize, at: u32) -> Option<Sourced> {
+        let found = self.provided[field].get(at as usize)?.as_ref()?;
+        let candidate = Candidate::of(&found.value, None, self.fields[field].kind);
+        Some((candidate, false, Origin::Provider(field, at)))
+    }
+
+    /// Every candidate of a provider-set field on graph module `at` at `path`: assignments and
+    /// zones, then the provider's value (`Labeler.label_provided`).
+    pub fn provided_candidates(&self, field: usize, at: u32, path: &str) -> Vec<Sourced> {
+        let (mut collected, _) = self.path_candidates(path);
+        let mut out = std::mem::take(&mut collected[field]);
+        out.extend(self.provider_candidate(field, at));
+        out
+    }
+
+    /// The provider-set fields of the plan's values, labelled on every graph module from those
+    /// values and the module's assignments and zones. A module where they disagree on any such
+    /// field has a provider conflict, met where something reads one of them.
+    fn fill_provided(&mut self, plan: &Plan, paths: &[&str]) -> Result<(), String> {
         for provided in &plan.provided {
             let Some(at) = self
                 .fields
                 .iter()
-                .position(|field| field.name == provided.field)
+                .position(|field| field.name == provided.field && field.provided)
             else {
                 return Err(format!(
-                    "a provided column for {}, which no field declares",
+                    "provider values for {}, which no provider sets",
                     provided.field
                 ));
             };
-            if provided.labels.len() != self.registry_of.len() {
+            if provided.values.len() != paths.len() {
                 return Err(format!(
-                    "the provided column of {} has a value per module of another graph",
+                    "the provider values of {} have a value per module of another graph",
                     provided.field
                 ));
             }
-            self.labels[at] = provided
-                .labels
-                .iter()
-                .map(|value| self.cell_of(value))
-                .collect();
+            self.provided[at].clone_from(&provided.values);
             self.columns[at] = true;
         }
-        for &at in &plan.provider_conflicts {
-            let Some(slot) = self.provider_conflicts.get_mut(at as usize) else {
-                return Err(format!(
-                    "a provider conflict on module {at} of another graph"
-                ));
-            };
-            *slot = true;
+        let sent: Vec<usize> = (0..self.fields.len()).filter(|&at| self.columns[at]).collect();
+        if sent.is_empty() {
+            return Ok(());
+        }
+        for (module, path) in paths.iter().enumerate() {
+            let module = module as u32;
+            let (mut collected, _) = self.path_candidates(path);
+            for &field in &sent {
+                let mut candidates = std::mem::take(&mut collected[field]);
+                candidates.extend(self.provider_candidate(field, module));
+                let label = match self.resolve(field, &candidates) {
+                    Ok(label) => label,
+                    Err(()) => {
+                        self.provider_conflicts[module as usize] = true;
+                        None
+                    }
+                };
+                self.labels[field][module as usize] =
+                    if self.fields[field].on_symbol { None } else { label };
+            }
         }
         Ok(())
     }
 
-    /// A value from the plan as a label: `none` is no label.
-    pub fn cell_of(&mut self, value: &ValuePlan) -> Option<Cell> {
-        Some(match value {
-            ValuePlan::None => return None,
-            ValuePlan::Text(text) => Cell::Text(text.as_str().into()),
-            ValuePlan::Bool(flag) => Cell::Bool(*flag),
-            ValuePlan::Set(items) => {
-                Cell::Set(items.iter().map(|item| item.as_str().into()).collect())
-            }
-            ValuePlan::Zone(name) => Cell::Zone(self.zones.code(name)),
-        })
+    /// A label as Python reads it.
+    pub fn typed(&self, cell: &Cell) -> Typed {
+        match cell {
+            Cell::Unknown => ("unknown", Vec::new()),
+            Cell::None => ("none", Vec::new()),
+            Cell::Text(text) => ("text", vec![text.to_string()]),
+            Cell::Bool(flag) => ("bool", vec![if *flag { "True" } else { "False" }.into()]),
+            Cell::Set(items) => ("set", items.iter().map(ToString::to_string).collect()),
+            Cell::Zone(code) => ("zone", vec![self.zones.infos[*code as usize].name.clone()]),
+        }
     }
 }
 

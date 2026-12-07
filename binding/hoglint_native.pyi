@@ -216,6 +216,23 @@ whose `from` is unknown; no path), "unresolved", "unknown" (a hop the rule canno
 follow) or "denied". The verdict of a denied target is a truth's name ("true" or "unknown"),
 None for anything else."""
 
+Typed = tuple[str, list[str]]
+"""A label value: (type, items), type one of unknown, none, text, bool, set, zone."""
+
+ConflictWords = tuple[str, str, str, list[tuple[str, str, str]]]
+"""A label set two ways: (what, entity, field, parts). What "field" (parts: (kind, text, source)
+of each candidate, kind text, bool or repr), "zones" or "kind" (parts: ("name", name, ""))."""
+
+EntityName = tuple[str | None, str | None, str | None]
+"""An entity Python reads: (module, symbol, subject)."""
+
+class PathLabels:
+    """Labels of paths with no link, for owners at report time."""
+
+    def __init__(self, plan: str, modules: list[str], paths: list[str]) -> None: ...
+    def label(self, field: str, module: str, provided: str) -> Typed:
+        """The label of a module field on a module; `provided` is JSON: a provider's value or null."""
+
 class Rules:
     """The labels and compiled rules of one run over a link (src/link/rules), from a plan
     (`hoglint.native.plan`). Evaluation runs on the threads the link was built with."""
@@ -248,9 +265,9 @@ class Rules:
         """What a layout rule or an entity inventory reports on its entities, in order, as data the
         rule words: (what, subject, module, count, identity), what "finding", "unknown-selection"
         or "unknown-value"."""
-    def level_groups(self, level: int) -> list[str]:
-        """The groups a level of the plan judges: its group field known on a graph module whose
-        `select` is true."""
+    def level_groups(self, level: int) -> list[Typed]:
+        """The groups a level of the plan judges: the distinct known values of its group field on
+        the graph modules whose `select` is true, in the order first read."""
     def kind_members(self, name: str) -> list[str]:
         """Every name a kind holds, sorted."""
     def layout_roots(self, within: str) -> list[str]:
@@ -263,14 +280,28 @@ class Rules:
     def passing(self, kinds: list[str], selector: str) -> bytes:
         """The edges of `kinds`, kind by kind in graph order, that a selector (its plan tree as
         JSON) does not make false, each read with its source as both ends."""
-    def conflicts(self) -> list[tuple[str, str, str]]:
-        """Every label `Labeler.find_conflicts` finds set two ways: (what, entity, field), what
-        one of module, zones, kind, symbol, provided."""
-    def met(self) -> list[tuple[str, str, str]]:
+    def conflicts(self) -> list[ConflictWords]:
+        """Every label set two ways on this graph that is a conflict whatever the rules read."""
+    def met(self) -> list[ConflictWords]:
         """The labels set two ways that the rules met while they ran, as `conflicts` gives them."""
-    def values(self, field: str) -> tuple[list[tuple[str, list[str]]], bytes]:
-        """A module field's value on every graph module: its distinct values as (type, items),
-        and each module's place among them as u32s, 0xFFFFFFFF where Python reads it itself."""
+    def values(self, field: str) -> tuple[list[Typed], bytes]:
+        """A module field's value on every graph module: its distinct values, and each module's
+        place among them as u32s, 0xFFFFFFFF where reading it meets a provider conflict
+        (`module_values` reads it then)."""
+    def module_values(self, field: str, modules: list[str]) -> list[Typed]:
+        """A module field's value at each named module, as any read reads it."""
+    def explain_labels(
+        self, module: str, provided: str
+    ) -> tuple[list[tuple[str, Typed, str, str]], Typed | None, tuple[str, Typed] | None]:
+        """`explain` of a module's labels: per module field (name, value, why, source), why one
+        of label, apart, failed, domain, outside; the zones it hands out names from, or None;
+        (registry, lifecycle) or None. `provided` is JSON: per field, a provider's value or null."""
+    def entity_truths(self, selector: str, entities: list[EntityName]) -> list[str]:
+        """The truth name of an entity selector (its plan tree as JSON) at each entity."""
+    def entity_identities(self, paths: list[list[str]], entities: list[EntityName]) -> list[list[str]]:
+        """Each entity's values at `paths`, rendered as identity columns."""
+    def namespace_directories(self) -> list[tuple[str, str]]:
+        """The directories without `__init__.py` that hold graph modules: (dotted name, directory)."""
     def registries(self) -> bytes:
         """Each graph module's registry by its place in the plan, as u32s; 0xFFFFFFFF for none."""
 

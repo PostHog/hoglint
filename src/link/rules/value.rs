@@ -140,7 +140,7 @@ impl<'a> Value<'a> {
     }
 
     /// `selectors.members`: a set's items, a zone and its ancestors, else the value itself.
-    fn members(&self) -> Vec<Cow<'_, str>> {
+    pub fn members(&self) -> Vec<Cow<'_, str>> {
         match self {
             Value::Zone(zone) => zone
                 .chain

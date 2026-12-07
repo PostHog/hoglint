@@ -24,7 +24,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
 /// The binding's call protocol. Bump it when a call's shape or meaning changes.
-const PROTOCOL: u32 = 1;
+const PROTOCOL: u32 = 2;
 
 pub(crate) type Pair = (String, String);
 pub(crate) type HitTuple = (&'static str, Vec<Pair>);
@@ -58,6 +58,7 @@ fn hoglint_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<Link>()?;
     module.add_class::<link::Staged>()?;
     module.add_class::<evaluator::Rules>()?;
+    module.add_class::<evaluator::PathLabels>()?;
     module.add_function(wrap_pyfunction!(link_jsonl, module)?)?;
     module.add_function(wrap_pyfunction!(link_blobs, module)?)?;
     module.add_function(wrap_pyfunction!(inventory, module)?)?;

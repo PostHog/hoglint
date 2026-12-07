@@ -962,7 +962,7 @@ def test_a_provider_field_read_without_its_column_stops_the_evaluator(
 ) -> None:
     config = world.config(rule_table("teams", TEAM_CYCLE), PROVIDED)
     native = world.context(config)
-    monkeypatch.setattr(RulePlan, "provided", lambda self, names: ([], []))
+    monkeypatch.setattr(RulePlan, "provided", lambda self, names: [])
     with pytest.raises(EngineError, match="field team, which a provider sets"):
         assert native.evaluator
 

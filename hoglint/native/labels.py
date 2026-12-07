@@ -7,18 +7,33 @@ from its columns, and the Python label pass runs only to word a conflict and for
 
 from __future__ import annotations
 
+import json
 from array import array
 from typing import Any
 
 from hoglint.config.model import KindSpec, LevelSpec
-from hoglint.labels import HANDOUT_ZONES, Labeler, render
+from hoglint.labels import HANDOUT_ZONES, Labeler, label_text, render
 from hoglint.native.bridge import engine_errors, import_module
-from hoglint.selectors import NONE, UNKNOWN, FieldType, Value
+from hoglint.native.plan import provided_values
+from hoglint.selectors import NONE, UNKNOWN, Value
 
 # The source a value read from a column names: only `explain` shows sources, and it asks the
 # Python label pass for them (`sourced`).
 COLUMN_SOURCE = "evaluator"
 REGISTRY_NAMES = frozenset({"registry", "lifecycle"})
+# Why a field reads what `explain` shows, when no source sets it (`sources::ExplainedRow`).
+UNSET_SOURCES = {
+    "apart": "the files directly inside the directory read it apart",
+    "failed": "provider failed",
+    "domain": "inside the field's domain, but nothing sets it",
+    "outside": "outside the field's domain",
+}
+
+
+def source_text(why: str, source: str) -> str:
+    """The source `explain` names for a field: the config entry that set it, else why it reads
+    as it does."""
+    return source if why == "label" else UNSET_SOURCES[why]
 
 
 class NativeLabeler(Labeler):
@@ -96,23 +111,21 @@ class NativeLabeler(Labeler):
         return Value.known(spec.lifecycle) if spec.lifecycle else NONE
 
     def explain(self, module: str) -> list[tuple[str, str, str]]:
-        """`Labeler.explain` with each value the evaluator holds taken from it; the Python label
-        pass gives the source of each and the values it alone holds (provider fields)."""
-        rows = super().explain(module)
+        """(field, value, source) for every module field of a module, the zones it hands out
+        names from when it is an export module, and its registry: what a rule row reads of the
+        module. The evaluator gives each value and its source (D168); providers are read now."""
         if self.evaluator is None:
-            return rows
-        out = []
-        for name, _, source in rows:
-            if name == HANDOUT_ZONES:
-                with engine_errors():
-                    kind, items = self.evaluator.handout_zones(module)
-                value = render(self.value_of(kind, items))
-            elif name in REGISTRY_NAMES:
-                found = self.builtin(module, None, name)
-                value = str(found.data) if name == "registry" else render(found)
-            else:
-                value = render(self.field_value(module, None, name)[0])
-            out.append((name, value, source))
+            return super().explain(module)
+        provided = provided_values(self.config, self.providers, self.graph.modules.get(module))
+        with engine_errors():
+            rows, handout, registry = self.evaluator.explain_labels(module, json.dumps(provided))
+        out = [(name, render(self.value_of(kind, items)), source_text(why, source)) for name, (kind, items), why, source in rows]
+        if handout is not None:
+            out.append((HANDOUT_ZONES, render(self.value_of(*handout)), "hand-outs"))
+        if registry is not None:
+            name, lifecycle = registry
+            out.append(("registry", name, "registries"))
+            out.append(("lifecycle", render(self.value_of(*lifecycle)), f"registries.{name}.lifecycle"))
         return out
 
     def kind_members(self, spec: KindSpec) -> frozenset[str]:
@@ -123,10 +136,9 @@ class NativeLabeler(Labeler):
             return frozenset(self.evaluator.kind_members(spec.name))
 
     def level_groups(self, spec: LevelSpec) -> list[str] | None:
-        """The evaluator's groups of a level, when its group field is not a set: a set's group is
-        named by its `frozenset(...)` text, which only Python writes (`labels.label_text`)."""
-        field = self.config.fields.get(spec.group_by)
-        if self.evaluator is None or field is None or field.type is FieldType.SET:
+        """The evaluator's groups of a level, each named by its value's text (`label_text`)."""
+        if self.evaluator is None:
             return None
         with engine_errors():
-            return self.evaluator.level_groups(list(self.config.levels).index(spec.name))
+            found = self.evaluator.level_groups(list(self.config.levels).index(spec.name))
+        return sorted({label_text(self.value_of(kind, items).data) for kind, items in found})
