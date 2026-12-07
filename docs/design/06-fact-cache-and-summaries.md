@@ -1,7 +1,7 @@
 # 6. The fact cache and stored run summaries
 
 > Design record by topic, compiled Nov 11, 2026, from the decision log and the research.
-> Current as of Dec 7, 2026. D178 (a reuse `compare` checks out no commit) is the latest change.
+> Current as of Dec 7, 2026. D184 (`compare` stores base code under the head's engine and policy) is the latest change.
 
 ## As it stands
 
@@ -16,6 +16,7 @@
 - Only `facts/` may be copied to another machine; `extractors/` and `engines/` hold executables and are never copied.
 - CI can publish run summaries with `hoglint summary export`; a pull request's `compare` reads the base's summary or scans the base on a miss.
 - Every stored summary lists its group edges, so a summary `check` stores serves `compare` as its head or its base: a push of a tree the pre-commit hook judged runs no scan (D176).
+- `compare` stores its scan of base code under the head's engine and policy, so a repeat push of a policy or pin change runs no scan and checks out nothing (D184).
 - Open for the owner: the bodies stay uncompressed and the bound stays at 1 GB.
 
 The fact cache, the run summaries and the pack memo are per machine, shared by all worktrees, under one cache root: `hoglint` under `XDG_CACHE_HOME`, which defaults to `.cache` in the home directory (D3, D10, D19).
@@ -80,6 +81,14 @@ There are no checkouts.
 - What prompted it: with both summaries stored, `compare --head` still took 6.2 s CPU on PostHog. A cProfile of the warm push case put 6.1 s wall in `git worktree add` of the base and 2.5 s in its removal; reading the two summaries and the report took about 0.4 s.
 - Mine: the base's policy files and its engine lock are written alone into a scratch directory (`CompareBase`), as `--head` does for the head, and the base commit is checked out only when something reads its code (a base run, an evaluation under the head's policy, a claimed level) or an engine package inside the repo. A base without a config reads its ledger from the checkout, as before. Runs read the same checkout as before, so no row moves.
 - Measured on PostHog, the warm push case (a pre-commit, its commit, then `compare --base <master> --head <sha> --base-engine current`), 2 runs each, alternating, load 4 to 9: 6.3 and 6.5 s CPU (8.1 and 9.6 s wall, 0.8 GB max RSS) before; 1.2 and 1.1 s CPU (2.0 and 1.4 s wall, 0.2 GB) after. The same compare in an empty store printed the same text and JSON, apart from the provenance lines, with the same exit.
+
+**`compare` stores base code under the head's engine and policy** (the driver's brief for 0.3.6, Dec 7; D184).
+- What prompted it: a branch that changes the policy or the engine pin paid a checkout of the base and a full run of base code under the head's engine and policy on every push, about 30 s on PostHog, because that run was never stored.
+- Decided: the run is stored and read back under its key: the base tree's inputs digest under the head's patterns, the head's engine id, policy digest and framework digest. The store's rules hold: a run with a failed producer or an unread source is not stored, writes are atomic, a corrupt entry is a miss. A level a group claims still evaluates base code for its unwatched files, as before.
+- Mine: the inputs digest is marked (`BASE_UNDER_HEAD`), over the plain digest, because this run reads no ledger and no exceptions. Unmarked, a policy edit on the base commit gives the head's summary the same key, and `compare` read the head's summary, ledger and exceptions applied, as base code under the head's policy. A test fails without the mark.
+- Proven: a second push of a policy change runs nothing and checks out no commit, and prints the same text and JSON, with the same exit, as the same `compare` in an empty store, apart from the provenance lines (`tests/rules/test_compare_reuse.py`).
+- Measured on PostHog (master 440bd111437, a branch that adds one preset rule, `--base-engine current`, 2 runs each, load 3 to 6): the second push 35.0 and 33.5 s CPU (31.6 s wall) before, 1.6 and 1.7 s CPU (1.6 and 1.7 s wall) after; with `--json-out` 36.0 and 35.3 s before, 3.1 s after. The first push stays at about 103 s CPU and 59 s wall: it also runs the head under the base's policy (`head_base`), which it stores. Same text, JSON and exit in all pairs.
+- Limit: the first push of each new merge base pays the full run, as any base scan does.
 
 - Limit: a change with Python file renames needs the couplings of the renamed modules, which a summary `check` stores does not hold, so its head runs.
 

@@ -981,3 +981,14 @@ From the timing job of Dec 7 on a pre-commit and pre-push split for PostHog. The
 - What prompted it: the driver's brief asked to remove the 6.2 s CPU floor of a reuse `compare` on PostHog. A cProfile put it in the base checkout: 6.1 s wall in `git worktree add` and 2.5 s in its removal.
 - Mine: the base's policy files and engine lock are written alone into a scratch directory, as for `--head`, and the checkout is made only when the base's code or an engine package inside the repo is read. Runs read the same checkout as before, so no row moves.
 - Measured on PostHog, warm push case, 2 runs each: 6.3 and 6.5 s CPU before, 1.2 and 1.1 s after. An empty store gives the same text, JSON and exit; the oracle test now also checks that the reuse path checks out no commit.
+
+**D184 (the build agent, Dec 7). `compare` stores its scan of base code under the head's engine and policy.**
+- What prompted it: the driver's brief for 0.3.6. On PostHog, every push of a branch that changes the policy or the engine pin took about 30 s warm: `compare` checked out the base and ran base code under the head's engine and policy, and never stored the result.
+- Decided (driver): store it under a key of everything it reads, with the store's rules, and prove the output equal to a run with an empty store and that the reuse path checks out no commit.
+- Mine: the key is the base tree's inputs digest under the head's patterns, marked as a run with no ledger and no exceptions, plus the head's engine id, policy digest and framework digest. Unmarked, a policy edit on the base commit gives the head's summary the same key, and `compare` read it as base code under the head's policy.
+- Measured on PostHog, a branch that adds one preset rule, `--base-engine current`, 2 runs each: the second push 35.0 and 33.5 s CPU before, 1.6 and 1.7 s after (3.1 s with `--json-out`); a code-only branch 1.3 to 1.4 s in both builds. Same text, JSON and exit in all pairs.
+
+**D185 (the build agent, Dec 7). `--json-out` costs about 1.5 s on PostHog, and is not repeated work; nothing changes.**
+- What prompted it: the brief reported 58 s for `compare --json-out` against 33 s without, on a policy change.
+- Found: the 25 s is the first push against the second, not the flag. The first `compare` of a policy change also runs head code under the base's policy (`head_base`) and stores it, so it takes 58 to 61 s wall with or without `--json-out`; the second takes 32 to 33 s in 0.3.5. Measured in alternating pairs: `--json-out` adds 1.0 to 1.8 s CPU on the policy branch and 1.4 s on a code-only branch.
+- Where it goes: the JSON holds every row, here 4,902 advisory `public-surface` rows the text does not print, and each row names its owners. Owners are read when shown (D12), once per module: 1,224 modules through PostHog's owners provider (`owners_yaml`, glob matching), about 4.5 s under cProfile, about 1.5 s without it. No module is resolved twice.
