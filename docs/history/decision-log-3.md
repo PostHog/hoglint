@@ -1,4 +1,4 @@
-# Engine decision log, part 3 (D48 to D70, then D100, D127 to D144 and D150 to D162)
+# Engine decision log, part 3 (D48 to D70, then D100, D127 to D144 and D150 to D162, D167, D173 on)
 
 > The engine decision log of Hoglint, part 3: the public surface in the engine (D48), the packs, N2, memory and the fact cache, the reuse spikes (N7 to N9, D59 to D61), the own repo, contract surfaces (D62 to D65), the ledger and triage (D66, D67), the public record (D68) and the settled contradictions (D70), Nov 10 to Nov 11, 2026; then the published decisions of Dec 1 to Dec 7 (D100, D127 to D144, D150 to D157). The numbers between are not published.
 > Partly replaced: the current state of each topic is in `docs/design/` (start at `docs/design/README.md`); the section "The record by topic, and what compiling it showed" settles contradictions in the earlier entries.
@@ -874,3 +874,15 @@ From a blind test of 36 cases of the PostHog hook (`check --index --lines`) on a
 - Decided (driver): a `--lines` run computes HEAD's summary only when something that can block needs it. Every reader of the baseline gets a right answer or says less: never a wrong block, never a wrong pass. Plain `check --index` keeps its behaviour.
 - Mine (builder): the questions that need HEAD are an unknown the commit owns (new or inherited), a new finding it owns (moved or not), a stale ledger line, and a staged ledger file (growth against HEAD's moves). Without them, attribution labels the unknowns `unattributed` and move admission is skipped. Off the staged lines that only changes counts and words; the JSON says so with `lines.head_skipped` and `lines.outside.unattributed_unknowns`, and `counts.old_unknowns` leaves the unattributed ones out.
 - Mine (builder): a config with a `removals = true` rule computes HEAD before the run, as before, because the removal check reads HEAD's removal rows in every check and an owed record blocks. So is `--write-ledger`, which writes what moved. PostHog has such a rule, so its hook measured the same, warm and after a pull. The model repository has none: its `exception-complete.lines` JSON, whose staged exceptions change the policy key, now shows the skipped path (122 old unknowns `unattributed`, same verdict and text). The other line-scope goldens only gain the two keys.
+
+## The blocking pre-push step (Dec 7)
+
+From the timing job of Dec 7 on a pre-commit and pre-push split for PostHog. The owner decided the split; the driver wrote the brief, a build agent built it.
+
+**D173 (the owner, Dec 7). PostHog gets a blocking pre-push Hoglint step with 0.3.5 and its pin, and the removal-record check moves into it.**
+- Decided: the pre-push step runs `hoglint compare --base <merge base with origin/master> --head <pushed commit>`. The pre-commit hook (`check --index --lines`) no longer judges removal records: under `--lines` an owed record does not block, and a rule with `removals = true` no longer computes HEAD's summary. `check` without `--lines`, `check --write-ledger` and `compare` keep the check.
+- What prompted it: after a pull, the hook ran HEAD's whole tree only for the removal check (D167 left it in). Measured on PostHog: 43.9 s CPU after a pull with the check, 24.0 s with a scratch switch that skipped it, with byte-identical text and exit in all pairs; nothing measurable when warm.
+
+**D174 (the build agent, Dec 7). The line scope drops the removal hits with the owed records.**
+- Mine: comebacks and clean-package hits on a staged line leave the line scope too, over keeping them, because they read HEAD's removal rows as the owed records do; keeping them keeps HEAD's run after a pull. `compare` judges all three.
+- What it costs: a comeback of a `public-surface` coupling on a staged line now passes the hook and blocks at the push. `public-surface` has no ledger, so its rows never blocked a commit on their own.

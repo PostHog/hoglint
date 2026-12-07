@@ -1403,19 +1403,21 @@ class Commands:
         and HEAD decides that only for an unknown or a new finding it owns, a stale ledger line, or
         a staged ledger file (`StagedLines.needs_head`). Then it is computed after the staged run,
         so both graphs are held at once; else neither the attribution nor the move admission reads
-        HEAD, and the report says less off the staged lines. A rule that keeps removal records reads
-        HEAD's scan in every check, and `--write-ledger` writes what moved, so with either the
-        summary is computed before the run, as without `--lines`."""
+        HEAD, and the report says less off the staged lines. The line scope judges no removal
+        records and clean packages: `compare` does, before a push and in CI (D173). `--write-ledger`
+        writes what moved and the records owed, so with it the summary is computed before the run,
+        as without `--lines`."""
         files_root = self.runner.files_root(self.repo, tree, config)
         ledger = LedgerFile.read(policy_root / config.ledger.file)
         exceptions = ExceptionsFile.read(policy_root / config.ledger.exceptions, config)
         changes = self.staged_policy(config, view.staged, ledger, exceptions)
         # Recorded growth needs no judgment of moves.
         head = None if changed or record_growth else self.head_ledger(config)
-        removal_rules = any(rule.removals for rule in config.rules.values())
-        if removal_rules and not changed:
+        line_scope = view.staged is not None and not write_ledger
+        judge_removals = not line_scope and any(rule.removals for rule in config.rules.values())
+        if judge_removals and not changed:
             self.start_removal_reads(config, tree, base)
-        defer = view.staged is not None and not write_ledger and not removal_rules
+        defer = line_scope
         baseline = None if changed else self.baselines.prepare(policy_root, tree, index, defer)
         if baseline is not None and self.memo is not None and not write_ledger:
             stored = self.memo.lookup(baseline, policy_root)
@@ -1428,7 +1430,9 @@ class Commands:
                     moved = self.moved_lines(policy_root, head, stored, renames, index, None, tree)
                 attributed = self.baselines.attribute(baseline, stored)
                 grown = self.ledger_growth(head, ledger, moved)
-                removals = self.check_removals(policy_root, baseline.config, stored, ledger, tree, index, base)
+                removals = None
+                if judge_removals:
+                    removals = self.check_removals(policy_root, baseline.config, stored, ledger, tree, index, base)
                 return self.report(
                     stored,
                     baseline.config,
@@ -1461,7 +1465,8 @@ class Commands:
             if not baseline.deferred:
                 renames = self.move_renames(head, ledger, run.result.scan, config, tree)
                 moved = self.moved_lines(policy_root, head, summary, renames, index, run, tree)
-            removals = self.check_removals(policy_root, run.config, summary, ledger, tree, index, base)
+            if judge_removals:
+                removals = self.check_removals(policy_root, run.config, summary, ledger, tree, index, base)
         if write_ledger:
             if index:
                 sys.stderr.write("--write-ledger writes the working tree file, not the index\n")

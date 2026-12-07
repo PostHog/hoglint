@@ -335,6 +335,20 @@ def test_won_ground_needs_its_record_and_keeps_it(tmp_path: Path) -> None:
     assert RECORD in (repo / "hoglint.ledger").read_text()
 
 
+@needs_extractor
+def test_the_line_scope_leaves_removal_records_to_compare(tmp_path: Path) -> None:
+    # D173: the pre-commit line scope judges no removal records; `compare` does, before a push.
+    repo = committed(tmp_path, FILES)
+    change(repo, {"products/alerts/other.py": None})
+    scoped = hoglint(repo, "check", "--index", "--lines")
+    assert scoped.returncode == 0, scoped.stdout + scoped.stderr
+    assert "removal record" not in scoped.stdout
+    assert hoglint(repo, "check", "--index").returncode == 1
+    code, out = compare(repo)
+    assert code == 1, out
+    assert "removal records the ledger must keep" in out
+
+
 def won(tmp_path: Path, files: dict[str, str] | None = None) -> Path:
     """A repo whose branch `won` removed alerts' use of `secret` and holds its record."""
     repo = committed(tmp_path, {**FILES, "products/billing/admin.py": f"from {LOGIC} import secret\n", **(files or {})})

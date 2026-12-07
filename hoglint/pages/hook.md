@@ -27,7 +27,8 @@ hoglint reads the staged diff against HEAD (no context lines, with renames found
 - A file that only moved owns none of its rows: debt in a renamed file does not block.
 - A stale ledger line blocks when the commit caused it: the commit fixed accepted debt and did not shrink the ledger. Run `hoglint ledger shrink`, then stage `hoglint.ledger`.
 - A staged `hoglint.ledger` that removes or lowers a line while the staged code still has the finding blocks. `hoglint ledger shrink` reads the working tree, not the index, so this happens when the code fix stays unstaged (with `git add -p`, say). Stage the code fix too, or unstage the ledger change.
-- Ledger lines that the commit adds block. So do the removal records that the commit owes, and a problem in `hoglint.exceptions.toml` when the commit stages that file.
+- Ledger lines that the commit adds block. So does a problem in `hoglint.exceptions.toml` when the commit stages that file.
+- Removal records and clean packages are not checked here. `hoglint compare` checks them. PostHog runs it before a push and in CI. When it says that the ledger must keep removal records, run the command it names, then commit `hoglint.ledger`.
 - A config error blocks (exit 2) when the commit stages the config or a file that it extends. A config error in a file that the commit does not stage exits 3: hoglint did not judge the commit, the commit continues, and CI runs the full check.
 - Everything else does not block. One line counts it, because CI will fail on it. `hoglint check --index` shows it.
   When all of it is findings that moved with a renamed file, the line says so and names the fix: run `hoglint check --write-ledger`, then stage `hoglint.ledger`.
@@ -111,6 +112,7 @@ It does what the hook does, and also:
 - It lets new debt through when the change's own change to `hoglint.toml` or the preset drops it, with the same engine on both sides. It lists that debt under "needs a person's review". The owners of the policy files review it.
 - It labels each change to `hoglint.toml`, the preset or the exceptions as tighten or relax. A relaxation needs the review of the owners.
 - It blocks when the engine of the base commit cannot run.
+- It checks removal records and clean packages, which the line scope leaves out.
 
 ## More output
 
