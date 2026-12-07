@@ -594,6 +594,7 @@ fn label_symbol<'s>(module: &str, symbol: &'s str) -> Cow<'s, str> {
 
 /// The environment of one edge and one destination. With no edge it is the environment of two
 /// endpoints: edge fields are unknown.
+#[derive(Clone, Copy)]
 pub struct Env<'a> {
     pub cx: Cx<'a>,
     pub edge: Option<u32>,

@@ -385,8 +385,10 @@ class Engine:
         self.raise_conflicts(ctx)
         empty = self.empty_expected_kinds()
         ordered = sorted(self.config.rules.values(), key=lambda spec: spec.primitive == "coverage")
+        failed = {spec.id: self.failed_producers(spec) + self.missing_kinds(spec, empty) for spec in ordered}
+        ctx.prepare([spec for spec in ordered if not failed[spec.id]])
         for spec in ordered:
-            failures = self.failed_producers(spec) + self.missing_kinds(spec, empty)
+            failures = failed[spec.id]
             if failures:
                 run = RuleRun(spec)
                 run.incomplete.extend(

@@ -37,7 +37,7 @@ impl Rules {
         let rows = self.over_candidates(link, &ids, |cx, id, dsts, out| {
             let src = cx.src_endpoint(id);
             cx.dst_endpoints(id, edges.role, dsts);
-            self.touch_sources(cx, edges, id, src, dsts);
+            self.touch_sources(cx, edges, id, src, dsts.is_empty());
             for (target, dst) in dsts.iter().enumerate() {
                 let env = Env::new(*cx, Some(id), src, *dst);
                 let selected = edges.staged.truth(&env);

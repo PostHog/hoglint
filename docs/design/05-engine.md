@@ -55,6 +55,9 @@ Rust settles provider values, words each label set two ways as parts and sources
 Owners at report time read a link-free labeler of paths (`PathLabels`), one module at a time, so D12 holds.
 What the twin test checked now rests on hand-written label tests and the stored outputs above.
 
+**The judged rules and the coverage rules' edge covers share one pass over the edges** (the build agent, Dec 7, D181, D182).
+Python hands the evaluator the rules a run is about to run once (`Rules.prepare`); each edge they read is read once, its source and per role its destinations, and judged by every rule and cover that reads it. Each rule's rows and each cover's kept destinations keep their own order, so no row moves.
+
 **The Django use shapes live in Rust only** (the owner, Dec 7, D169, under D168).
 The link words the failure of a file it cannot read (`Staged.failed()` gives each file's text, in Python's `ExceptionClass: message` form), so the Python twin `OrmShapes` and its tests went; `hoglint/packs/django/shapes.py` keeps only the names the link reads.
 

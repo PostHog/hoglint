@@ -5,6 +5,7 @@
 
 use super::env::{Cx, Endpoint, EntityEnv, Env, Role, Symbol};
 use super::labels::Field;
+use super::pass::Ends;
 use super::plan::CoverPlan;
 use super::selector::{Compiler, Node, Ref, Resolve, evaluate};
 use super::staged::{Staged, class_truth, parts_truth};
@@ -124,16 +125,95 @@ pub struct Required {
     pub incomplete: Vec<(&'static str, u32, Option<String>, String)>,
 }
 
-/// The edge ids each cover reads: the witnesses of the named rule's findings, in order, or None
-/// when that rule did not run; every edge of the cover's kinds for an edge selection.
+/// The edge ids each rule cover reads: the witnesses of the named rule's findings, in order, or
+/// None when that rule did not run. An edge cover's entry is not read: its edges are read in the
+/// shared pass (`Kept`).
 pub type CoverInputs = Vec<Option<Vec<u32>>>;
 
-/// What the covers need, over the inputs Python gathered (`CoverInputs`).
+/// A destination of an edge that an edge cover goes on with, past its selection: kept or unknown,
+/// or with `: items`, dropped at a source the selection keeps, where a list may still register
+/// what it holds.
+pub struct Kept {
+    pub id: u32,
+    pub target: u32,
+    /// The truth of the conjuncts that read only the edge's kind and contexts.
+    pub edge_truth: Truth,
+    /// The truth of the whole selection.
+    pub truth: Truth,
+}
+
+/// The destinations of the edge `ends` reads that edge cover `cover` goes on with (`Kept`).
+pub fn kept_at<'a>(cover: &Cover, ends: &mut Ends<'a>, out: &mut Vec<Kept>) {
+    let Cover::Edges {
+        by_edge,
+        rest,
+        surface,
+        via,
+        items,
+        ..
+    } = cover
+    else {
+        return;
+    };
+    let (cx, id, src) = (ends.cx, ends.id, ends.src);
+    let edge_truth = match by_edge {
+        Some(node) => evaluate(node, &Env::new(cx, Some(id), src, src)),
+        None => Truth::True,
+    };
+    if edge_truth == Truth::False {
+        return;
+    }
+    let hops: Vec<Endpoint<'a>> = if *via {
+        ends.envs(Role::Via).iter().map(|env| env.dst).collect()
+    } else {
+        Vec::new()
+    };
+    // An origin the link cannot name, inside a module of the graph (a name only a module's
+    // `__getattr__` serves), is judged as that module's.
+    let inside = if *items {
+        ends.envs(Role::Surface)
+            .first()
+            .filter(|env| env.dst.at.is_some())
+            .copied()
+    } else {
+        None
+    };
+    let role = if *surface {
+        Role::Surface
+    } else {
+        Role::Origin
+    };
+    for (target, env) in ends.envs(role).iter().enumerate() {
+        let env = match inside {
+            Some(inside) if env.dst.unresolved => inside,
+            _ => *env,
+        };
+        let held = if *via {
+            via_truth(cx, rest, id, src, env.dst, &hops)
+        } else {
+            rest.truth(&env)
+        };
+        let truth = all_of([edge_truth, held]);
+        // Only a source the selection keeps registers what a list holds.
+        if truth == Truth::False && (!*items || parts_truth(rest.src(), &env) != Truth::True) {
+            continue;
+        }
+        out.push(Kept {
+            id,
+            target: target as u32,
+            edge_truth,
+            truth,
+        });
+    }
+}
+
+/// What the covers need, over the inputs Python gathered (`CoverInputs`) and the destinations
+/// the shared pass kept for each edge cover (`Kept`), in the cover's order.
 #[expect(
     clippy::too_many_lines,
     reason = "one ordered pass whose steps share local state; a split is a redesign"
 )]
-pub fn required(cx: Cx, covers: &[Cover], inputs: &CoverInputs) -> Required {
+pub fn required(cx: Cx, covers: &[Cover], inputs: &CoverInputs, kept: &[Vec<Kept>]) -> Required {
     let mut out = Required::default();
     let mut found: FxHashMap<String, (u32, Option<String>)> = FxHashMap::default();
     let mut dsts: Vec<Endpoint> = Vec::with_capacity(2);
@@ -174,12 +254,10 @@ pub fn required(cx: Cx, covers: &[Cover], inputs: &CoverInputs) -> Required {
                 }
             }
             Cover::Edges {
-                by_edge,
                 rest,
                 src: from_src,
                 surface,
                 chain,
-                via,
                 items,
                 ..
             } => {
@@ -188,50 +266,33 @@ pub fn required(cx: Cx, covers: &[Cover], inputs: &CoverInputs) -> Required {
                 } else {
                     Role::Origin
                 };
-                for &id in ids.as_deref().unwrap_or_default() {
+                for records in kept[at as usize].chunk_by(|a, b| a.id == b.id) {
+                    let id = records[0].id;
                     let src = cx.src_endpoint(id);
-                    let edge_truth = match by_edge {
-                        Some(node) => evaluate(node, &Env::new(cx, Some(id), src, src)),
-                        None => Truth::True,
-                    };
-                    if edge_truth == Truth::False {
-                        continue;
-                    }
                     cx.dst_endpoints(id, role, &mut dsts);
-                    if *via || *chain {
-                        cx.dst_endpoints(id, Role::Via, &mut hops);
-                    }
                     if *chain {
+                        cx.dst_endpoints(id, Role::Via, &mut hops);
                         cx.dst_endpoints(id, Role::Surface, &mut named);
                     }
-                    for dst in &dsts {
-                        let mut dst = dst;
-                        // An origin the link cannot name, inside a module of the graph (a name
-                        // only a module's `__getattr__` serves), is judged as that module's.
+                    let mut surfaces_read = false;
+                    for one in records {
+                        let mut dst = &dsts[one.target as usize];
                         if *items && dst.unresolved {
-                            cx.dst_endpoints(id, Role::Surface, &mut surfaces);
+                            if !surfaces_read {
+                                surfaces_read = true;
+                                cx.dst_endpoints(id, Role::Surface, &mut surfaces);
+                            }
                             if let Some(inside) = surfaces.first().filter(|end| end.at.is_some()) {
                                 dst = inside;
                             }
                         }
-                        let held = if *via {
-                            via_truth(cx, rest, id, src, *dst, &hops)
-                        } else {
-                            rest.truth(&Env::new(cx, Some(id), src, *dst))
-                        };
-                        let truth = all_of([edge_truth, held]);
-                        if truth == Truth::False {
-                            // Only a source the selection keeps registers what a list holds.
-                            let env = Env::new(cx, Some(id), src, *dst);
-                            if !*items || parts_truth(rest.src(), &env) != Truth::True {
-                                continue;
-                            }
+                        if one.truth == Truth::False {
                             match registered(cx, id, &src, dst) {
                                 Registered::List(list) => {
                                     let mut through = Through {
                                         cx,
                                         rest,
-                                        edge_truth,
+                                        edge_truth: one.edge_truth,
                                         id,
                                         src,
                                         at,
@@ -240,8 +301,8 @@ pub fn required(cx: Cx, covers: &[Cover], inputs: &CoverInputs) -> Required {
                                     };
                                     through.lists(list);
                                 }
-                                // What a registration point registers from a module no group
-                                // owns, which the link cannot read, may be any product's list.
+                                // What a registration point registers from a module no group owns,
+                                // which the link cannot read, may be any product's list.
                                 Registered::Unread(module, named) => {
                                     let row = ("unread-core-items", at, Some(module), named);
                                     out.incomplete.push(row);
@@ -250,7 +311,7 @@ pub fn required(cx: Cx, covers: &[Cover], inputs: &CoverInputs) -> Required {
                             }
                             continue;
                         }
-                        if truth == Truth::Unknown {
+                        if one.truth == Truth::Unknown {
                             out.incomplete.push(unplaced(cx, at, &src, id));
                             continue;
                         }
