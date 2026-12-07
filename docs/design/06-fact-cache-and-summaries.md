@@ -1,7 +1,7 @@
 # 6. The fact cache and stored run summaries
 
 > Design record by topic, compiled Nov 11, 2026, from the decision log and the research.
-> Current as of Dec 7, 2026. D176 (`compare` reuses the summaries `check` stores) is the latest change.
+> Current as of Dec 7, 2026. D178 (a reuse `compare` checks out no commit) is the latest change.
 
 ## As it stands
 
@@ -75,6 +75,11 @@ There are no checkouts.
 - Mine: the group edges are walked in the link (`Link.group_edges`), with the labeler's group of each graph module and of each module an edge sits in (a pack can site one in a third-party module), over the Python walk, because the Python walk made an `Edge` object of each of the 1.78 million edges: 15.9 s CPU on PostHog with its external packages installed, against 0.29 s for the link's walk, with the same 9,428 edges. They add about 34 KB (zstd) to a summary of about 935 KB. No Python walk remains (D168: no Python copy of Rust logic); a test checks the link's triples on the model repository against triples read from the sources, with an edge sited outside the graph too.
 - Mine: `compare` says where a stored head came from in one line (`head summary: the stored summary <key>`, JSON `head.source`), as it does for the base; a run says nothing. Proven: a push right after a pre-commit runs neither the head nor the base, and prints the same text and JSON, with the same exit, as the same `compare` in an empty store, apart from those lines (`tests/rules/test_compare_reuse.py`).
 - Measured on PostHog (master, `compare --base <master> --head <sha> --base-engine current`, the commit judged by the pre-commit hook first, 2 runs each, load 3 to 6): right after the pre-commit 6.2 s CPU and 6.7 s wall, both summaries stored, the same for a second push and for a 3-commit branch; after a pull (base not stored) 25.9 s CPU and 21.8 s wall, the head stored and the base scanned. Before (7197b52, without `--head`, clean working tree): 64 s CPU and 54 s wall in both states, 3.5 GB max RSS against 0.8 GB warm and 1.7 GB after a pull.
+**A reuse `compare` checks out no commit** (the driver's brief, Dec 7; D178).
+- What prompted it: with both summaries stored, `compare --head` still took 6.2 s CPU on PostHog. A cProfile of the warm push case put 6.1 s wall in `git worktree add` of the base and 2.5 s in its removal; reading the two summaries and the report took about 0.4 s.
+- Mine: the base's policy files and its engine lock are written alone into a scratch directory (`CompareBase`), as `--head` does for the head, and the base commit is checked out only when something reads its code (a base run, an evaluation under the head's policy, a claimed level) or an engine package inside the repo. A base without a config reads its ledger from the checkout, as before. Runs read the same checkout as before, so no row moves.
+- Measured on PostHog, the warm push case (a pre-commit, its commit, then `compare --base <master> --head <sha> --base-engine current`), 2 runs each, alternating, load 4 to 9: 6.3 and 6.5 s CPU (8.1 and 9.6 s wall, 0.8 GB max RSS) before; 1.2 and 1.1 s CPU (2.0 and 1.4 s wall, 0.2 GB) after. The same compare in an empty store printed the same text and JSON, apart from the provenance lines, with the same exit.
+
 - Limit: a change with Python file renames needs the couplings of the renamed modules, which a summary `check` stores does not hold, so its head runs.
 
 **A consuming repo's main-branch CI can publish run summaries under the same key, from an existing CI job, with no new workflow** (owner, Nov 9; D14).

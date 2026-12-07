@@ -395,6 +395,39 @@ class CompareHead:
     result: RunResult | None = None
 
 
+class CompareBase:
+    """The base of a comparison. Its policy files and its engine lock are written alone into a
+    scratch directory, as `--head` reads the head's; the whole commit is checked out only for what
+    reads its code or an engine package inside the repo. When both summaries are stored, nothing
+    does, and the checkout and its removal cost more than the rest of the comparison."""
+
+    def __init__(self, snapshots: Snapshots, sha: str, tree: str) -> None:
+        self.snapshots = snapshots
+        self.sha = sha
+        self.tree = tree
+        self.policy, _ = snapshots.policy_of(tree)
+        self.config: Config | None = None
+        if (self.policy / CONFIG_FILE).is_file():
+            self.config = load_config(self.policy, self.policy / CONFIG_FILE, historical=True)
+            lock = snapshots.text_at(sha, self.config.engine.lock)
+            if lock is not None:
+                (self.policy / self.config.engine.lock).parent.mkdir(parents=True, exist_ok=True)
+                (self.policy / self.config.engine.lock).write_text(lock)
+        self.root: Path | None = None
+
+    def checkout(self) -> Path:
+        if self.root is None:
+            self.root = self.snapshots.commit(self.sha)
+        return self.root
+
+    def engine_root(self, engines: BaseEngines) -> Path:
+        """Where `BaseEngines` reads the base engine: an engine package inside the repo is read
+        from the checkout; any other engine reads only the lock file, which the policy holds."""
+        if engines.current or engines.package() is None:
+            return self.policy
+        return self.checkout()
+
+
 class Runner:
     """Runs policy over code. One GraphIndex per graph serves every run that reads that graph, and
     one CandidateCache every run."""
@@ -1842,8 +1875,7 @@ class Commands:
         self.base_engines.current = current_engine
         head_commit = self.snapshots.commit_of(head_rev) if head_rev else ""
         base_sha = self.snapshots.merge_base(ref, head_commit or "HEAD")
-        base_tree = self.snapshots.tree_of(base_sha)
-        base_root = self.snapshots.commit(base_sha)
+        base = CompareBase(self.snapshots, base_sha, self.snapshots.tree_of(base_sha))
         if head_commit:
             head_tree = self.snapshots.tree_of(head_commit)
             policy_root, _ = self.snapshots.policy_of(head_tree)
@@ -1854,42 +1886,44 @@ class Commands:
         renames = self.module_renames(base_sha, head_config, head_commit)
         head = self.compare_head(policy_root, head_tree, head_key, head_config, renames)
         scans = Scans(head=head.summary)
-        base_config = None
-        if (base_root / CONFIG_FILE).is_file():
-            base_config = load_config(base_root, base_root / CONFIG_FILE, historical=True)
+        base_config = base.config
         base_exceptions = ExceptionsFile()
         same_policy = False
         if base_config is not None:
-            base_exceptions = ExceptionsFile.read(base_root / base_config.ledger.exceptions, base_config)
-            base_policy = policy_digest(base_config, base_exceptions.raw, base_exceptions.problems, base_root)
+            base_exceptions = ExceptionsFile.read(base.policy / base_config.ledger.exceptions, base_config)
+            base_policy = policy_digest(base_config, base_exceptions.raw, base_exceptions.problems, base.policy)
             same_policy = base_policy == scans.head.envelope.policy
             try:
                 scans.base, scans.head_base, scans.base_source = self.base_scans(
-                    base_tree, base_root, base_config, base_policy, head_tree, scans.head, same_policy
+                    base, base_config, base_policy, head_tree, scans.head, same_policy
                 )
             except EngineError as error:
                 scans.base_failure = str(error)
             scans.drop_incomplete_base()
             if scans.base is None and not scans.base_failure:
-                scans.base_failure = self.base_engines.unscanned(base_root, base_config)
+                scans.base_failure = self.base_engines.unscanned(base.engine_root(self.base_engines), base_config)
         base_head: RunResult | None = None
         base_graph: Graph | None = None
         same_engine = scans.base is not None and scans.base.envelope.engine == scans.head.envelope.engine
         if not same_engine or not same_policy:
             # Head engine and policy on base code: the reference when no base scan exists, the
             # evidence that labels each policy change, and what tells exposed unknowns apart.
-            base_graph, base_head = self.runner.evaluate(head.config, base_root, policy_root)
+            base_graph, base_head = self.runner.evaluate(head.config, base.checkout(), policy_root)
             envelope = Envelope("", self.engine.id, scans.head.envelope.policy, scans.head.envelope.framework)
-            scans.base_head = ScanSummary.from_run(base_head, base_graph, envelope, roots=(policy_root, base_root))
+            scans.base_head = ScanSummary.from_run(
+                base_head, base_graph, envelope, roots=(policy_root, base.checkout())
+            )
         if head_commit:
             touched_paths = set(self.snapshots.paths_between(base_sha, head_commit))
         else:
             touched_paths = set(self.snapshots.changed_paths(base_sha))
         touched = {module for module, path in head.summary.modules.items() if path in touched_paths}
-        base_files = PolicyFiles(base_config).digests(base_root) if base_config is not None else {}
+        base_files = PolicyFiles(base_config).digests(base.policy) if base_config is not None else {}
         # The base's own ledger file: a change that moves the ledger must not leave its records behind.
-        base_ledger_file = base_config.ledger.file if base_config is not None else head.config.ledger.file
-        base_ledger = LedgerFile.read(base_root / base_ledger_file)
+        if base_config is not None:
+            base_ledger = LedgerFile.read(base.policy / base_config.ledger.file)
+        else:
+            base_ledger = LedgerFile.read(base.checkout() / head.config.ledger.file)
         report: CompareReport = Comparer(
             scans,
             base_ledger,
@@ -1900,9 +1934,7 @@ class Commands:
             renames,
             frozenset(touched_paths),
         ).report()
-        report.unwatched = self.unwatched(
-            head.config, head.result, head_tree, base_root, base_tree, base_head, policy_root
-        )
+        report.unwatched = self.unwatched(head.config, head.result, head_tree, base, base_head, policy_root)
         report.head_source = head.source
         owners = ReadTimeOwners(
             PolicyFiles(head.config).anchored(policy_root, self.repo), scans.head.modules, head.files_root
@@ -1964,8 +1996,7 @@ class Commands:
         config: Config,
         result: RunResult | None,
         head_tree: str,
-        base_root: Path,
-        base_tree: str,
+        base: CompareBase,
         base_head: RunResult | None,
         policy_root: Path,
     ) -> list[tuple[str, str, str]]:
@@ -1979,9 +2010,9 @@ class Commands:
         if result is None:
             raise EngineError("the files a claimed level stops watching need a run of the head")
         if base_head is None:
-            _, base_head = self.runner.evaluate(config, base_root, policy_root)
+            _, base_head = self.runner.evaluate(config, base.checkout(), policy_root)
         head_tracked = GraphSource.listing_of(self.repo, head_tree).paths
-        base_tracked = GraphSource.listing_of(self.repo, base_tree).paths
+        base_tracked = GraphSource.listing_of(self.repo, base.tree).paths
         before = WatchedSets(config, base_head, level, base_tracked).build()
         after = WatchedSets(config, result, level, head_tracked).build()
         return stopped_watching(before, after, set(head_tracked))
@@ -2004,8 +2035,7 @@ class Commands:
 
     def base_scans(
         self,
-        base_tree: str,
-        base_root: Path,
+        base: CompareBase,
         base_config: Config,
         base_policy: str,
         head_tree: str,
@@ -2023,15 +2053,15 @@ class Commands:
         working tree holds HEAD's inputs, and is then read from HEAD's tree. When the engine and
         the policy did not change, the head scan already is head code under the base policy.
         """
-        engine = self.base_engines.of(base_root, base_config)
+        engine = self.base_engines.of(base.engine_root(self.base_engines), base_config)
         if engine is None:
             return None, None, ""
         scope, framework = head.scope, head.envelope.framework
-        base_key = Envelope(self.engine.inputs(self.repo, base_tree, base_config), engine.id, base_policy, framework)
+        base_key = Envelope(self.engine.inputs(self.repo, base.tree, base_config), engine.id, base_policy, framework)
         found = self.summaries.get(base_key)
-        base = found if found is not None and found.covers(scope, triples=True) else None
+        base_scan = found if found is not None and found.covers(scope, triples=True) else None
         source = f"the stored summary {base_key.key()}"
-        if base is None:
+        if base_scan is None:
             if found is not None:
                 lacks = "this rename's couplings" if not found.covers(scope) else "the group edges compare lists"
                 source = f"the stored summary {base_key.key()} lacks {lacks}, so the full base scan ran"
@@ -2039,24 +2069,24 @@ class Commands:
                 missing = "no CI summary was found" if os.environ.get("CI") else "no stored summary was found"
                 source = f"{missing} for {base_key.key()}, so the full base scan ran"
             if engine.in_process:
-                run = self.runner.run(base_root, tree=base_tree, historical=True)
-                base = summary_of(run, base_key, scope)
+                run = self.runner.run(base.checkout(), tree=base.tree, historical=True)
+                base_scan = summary_of(run, base_key, scope)
             else:
-                base = self.base_engines.scan(engine, base_root, base_root, base_tree, scope)
-            self.summaries.put(base.envelope, base)
+                base_scan = self.base_engines.scan(engine, base.checkout(), base.checkout(), base.tree, scope)
+            self.summaries.put(base_scan.envelope, base_scan)
         if same_policy and engine.in_process:
-            return base, head, source
+            return base_scan, head, source
         head_inputs = self.engine.inputs(self.repo, head_tree, base_config)
         head_base_key = Envelope(head_inputs, engine.id, base_policy, framework)
         head_base = self.stored(head_base_key, scope)
         if head_base is None:
             if engine.in_process:
-                run = self.runner.run(base_root, code_root=self.repo, tree=head_tree, historical=True)
+                run = self.runner.run(base.checkout(), code_root=self.repo, tree=head_tree, historical=True)
                 head_base = summary_of(run, head_base_key, scope)
             else:
-                head_base = self.base_engines.scan(engine, base_root, self.repo, head_tree, scope)
+                head_base = self.base_engines.scan(engine, base.checkout(), self.repo, head_tree, scope)
             self.summaries.put(head_base.envelope, head_base)
-        return base, head_base, source
+        return base_scan, head_base, source
 
     def scan(self, code_root: Path, out: Path, tree: str, scope_file: Path | None) -> int:
         """One summary of code under this repo's policy and this engine: what a newer engine asks

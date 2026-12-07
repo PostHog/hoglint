@@ -1,6 +1,6 @@
-# Engine decision log, part 3 (D48 to D70, then D100, D127 to D144, D150 to D162, D167 and D173 to D177)
+# Engine decision log, part 3 (D48 to D70, then D100, D127 to D144, D150 to D162, D167 and D173 to D178)
 
-> The engine decision log of Hoglint, part 3: the public surface in the engine (D48), the packs, N2, memory and the fact cache, the reuse spikes (N7 to N9, D59 to D61), the own repo, contract surfaces (D62 to D65), the ledger and triage (D66, D67), the public record (D68) and the settled contradictions (D70), Nov 10 to Nov 11, 2026; then the published decisions of Dec 1 to Dec 7 (D100, D127 to D144, D150 to D162, D167 and D173 to D177). The numbers between are not published.
+> The engine decision log of Hoglint, part 3: the public surface in the engine (D48), the packs, N2, memory and the fact cache, the reuse spikes (N7 to N9, D59 to D61), the own repo, contract surfaces (D62 to D65), the ledger and triage (D66, D67), the public record (D68) and the settled contradictions (D70), Nov 10 to Nov 11, 2026; then the published decisions of Dec 1 to Dec 7 (D100, D127 to D144, D150 to D162, D167 and D173 to D178). The numbers between are not published.
 > Partly replaced: the current state of each topic is in `docs/design/` (start at `docs/design/README.md`); the section "The record by topic, and what compiling it showed" settles contradictions in the earlier entries.
 
 This is part 3 of a chronological log; read the note on how to read it, and who decided, at the top of `docs/history/decision-log.md`. A decision marked "the owner" was stated by Hoglint's owner; every other decision is the architect's (an AI agent), and the owner could veto it.
@@ -906,3 +906,8 @@ From the timing job of Dec 7 on a pre-commit and pre-push split for PostHog. The
 - What prompted it: in the timing job a `facade-bypass` row on an untouched file was an admitted export (passes, for review) in `compare`'s sections and a new finding (blocks) in `compare`'s head check; `check --index --lines` called it `ledger-moved`.
 - The record settles it: D134 admits the growth and has `check --write-ledger` record the lines without `--record-growth`; `check` judges its moved lines as `compare` judges growth and reports them as `ledger-moved` with the status `moved`, because they ask for `--write-ledger`, not a fix (D156). So the row is admitted, and the ledger must record it; it is not a new finding.
 - Decided: `compare` passes the lines its growth check admits (head lines above the base whose growth key is not code growth) to its head check. The exit code is unchanged, since the ledger still differs from the scan until `--write-ledger` runs; the head check's words and the JSON status of those rows change. Admitted moves had the same split and are fixed with it.
+
+**D178 (the build agent, Dec 7). A `compare` that reuses both summaries checks out no commit.**
+- What prompted it: the driver's brief asked to remove the 6.2 s CPU floor of a reuse `compare` on PostHog. A cProfile put it in the base checkout: 6.1 s wall in `git worktree add` and 2.5 s in its removal.
+- Mine: the base's policy files and engine lock are written alone into a scratch directory, as for `--head`, and the checkout is made only when the base's code or an engine package inside the repo is read. Runs read the same checkout as before, so no row moves.
+- Measured on PostHog, warm push case, 2 runs each: 6.3 and 6.5 s CPU before, 1.2 and 1.1 s after. An empty store gives the same text, JSON and exit; the oracle test now also checks that the reuse path checks out no commit.

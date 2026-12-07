@@ -1,7 +1,7 @@
 """`compare --head` reuses the summaries `check` stores (D176): a pre-commit of a tree, then a push
-of the commit that holds it, runs neither the head nor the base again. The oracle: the same
-compare in a store that holds nothing prints the same text and JSON and exits the same, apart from
-the lines that say where each summary came from."""
+of the commit that holds it, runs neither the head nor the base again and checks out no commit
+(D178). The oracle: the same compare in a store that holds nothing prints the same text and JSON
+and exits the same, apart from the lines that say where each summary came from."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from hoglint.cli import Runner, main
+from hoglint.cli import Runner, Snapshots, main
 from hoglint.ledger.listing import WorktreeStatus
 
 from rules.test_compare import FILES, git_in, needs_extractor, write_files
@@ -33,9 +33,9 @@ def hoglint_in(repo: Path, *args: str) -> tuple[int, str]:
 
 
 def counting_runs(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The tree of each run and each evaluation, from now on."""
+    """The tree of each run, each evaluation and each checkout of a commit, from now on."""
     trees: list[str] = []
-    run, evaluate = Runner.run, Runner.evaluate
+    run, evaluate, commit = Runner.run, Runner.evaluate, Snapshots.commit
 
     def counted_run(self: Runner, *args: Any, **kwargs: Any) -> Any:
         trees.append(kwargs.get("tree", "") or "working tree")
@@ -45,8 +45,13 @@ def counting_runs(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         trees.append("evaluate")
         return evaluate(self, *args, **kwargs)
 
+    def counted_commit(self: Snapshots, ref: str) -> Any:
+        trees.append(f"checkout {ref}")
+        return commit(self, ref)
+
     monkeypatch.setattr(Runner, "run", counted_run)
     monkeypatch.setattr(Runner, "evaluate", counted_evaluate)
+    monkeypatch.setattr(Snapshots, "commit", counted_commit)
     return trees
 
 
@@ -101,7 +106,9 @@ def test_a_push_after_a_pre_commit_reruns_nothing_and_prints_what_a_full_run_pri
         monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / name))
         full.append(hoglint_in(repo, *COMPARE, *flags))
     assert "head summary: " not in full[0][1]
-    assert len(runs) == 4  # the head and the base, in each cold store
+    # The head and the base run in each cold store; each base run reads a checkout of the base.
+    assert len([tree for tree in runs if not tree.startswith("checkout ")]) == 4
+    assert len([tree for tree in runs if tree.startswith("checkout ")]) == 2
     assert reused[0] == full[0][0] == reused_json[0] == full[1][0] == (0 if change == "clean" else 1)
     assert without_provenance(reused[1]) == without_provenance(full[0][1])
     assert json_without_provenance(reused_json[1]) == json_without_provenance(full[1][1])
