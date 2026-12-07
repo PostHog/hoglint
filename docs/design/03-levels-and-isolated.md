@@ -1,7 +1,20 @@
 # 3. Levels and the Isolated test skip
 
 > Design record by topic, compiled Nov 11, 2026, from the decision log and the research.
-> Current as of Nov 17, 2026.
+> Current as of Dec 2, 2026.
+
+## As it stands
+
+- A level is a named set of rules that a group passes or fails, computed from rule results, never from a stored baseline.
+- PostHog's Isolated level requires four rules, all strict: `reached-watched`, `wiring-watched`, `presentation-uses-facade` and `has-facade`.
+- Only what can make a skip miss tests blocks it: an unwatched file reached past the export, own presentation past the facade, unwatched wiring.
+- A level may say where a group claims it (`claimed_by`); a claiming group that fails the level fails `check`, which no ledger line accepts.
+- `hoglint watched` prints each group's verdict, watched files and closure and the group graph as one JSON document, stamped with the checkout it read.
+- A test selector treats any answer that is not complete as no product isolated: more tests, never fewer.
+- An incomplete result belongs to whoever caused it; a new unknown in code no product owns blocks the change that adds it.
+- Where the reading knowingly does not follow the code, it lists a limit site; `compare` shows new sites for a person and never blocks.
+- `compare` lists gaps an engine or policy change exposes in old code apart, and they block like gaps the change adds.
+- A group that stops passing a level loses its ledger line only when a person passes `--drop-levels`.
 
 Background: in the PostHog monorepo, a product on the Isolated rung skips other products' test suites when only that product changes.
 The skip is sound only if no coupling is missed.
@@ -60,7 +73,8 @@ Dropping the narrowing is a person's decision, because the product is then no lo
   A claiming group that the level's `select` leaves out fails too: it cannot pass the level it claims.
 - The turbo adapter: a package narrows a task when its own `turbo.json` gives the task an `inputs` list without `$TURBO_DEFAULT$`.
   Inputs a package inherits from the root config narrow nothing of its own; that is how the monorepo's test selection reads the skip.
-- The preset: `[levels.isolated] claimed_by = { adapter = "turbo", task = "backend:contract-check" }`.
+- PostHog's preset no longer claims Isolated: its `[levels.isolated]` has no `claimed_by`.
+  The model repository's copy keeps a claim for its tests: `[levels.isolated] claimed_by = { adapter = "turbo", task = "backend:contract-check" }`.
 - The adapter's files are part of the run's key, as a coverage rule's are, and the stored run summary keeps each level's claims (protocol 5), so a check that a stored summary answers fails the same way.
 
 Why a level key and not a rule that reads a level's result:

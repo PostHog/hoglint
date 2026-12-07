@@ -1,7 +1,18 @@
 # 7. Speed and memory: what was measured, what worked, what did not
 
 > Design record by topic, compiled Nov 11, 2026, from the decision log and the research.
-> Current as of Nov 11, 2026.
+> Current as of Dec 4, 2026.
+
+## As it stands
+
+- The pre-commit check targets 2 to 3 s per commit on a loaded laptop, about 2.2 s on a quiet one.
+- Memory has no target; it is measured as the physical footprint, with RSS next to it.
+- The newest real-size timing of a staged check is about 3.6 s on one thread and 3.2 s on four, at 1.16 GB.
+- No real-size timing in this record shows the target met; the reuse plan in `08-fast-hook.md` is the road to it.
+- A check whose input set has a stored summary takes about 0.55 s wall.
+- The line-scoped hook is timed on the model repository only, at about half a second, not at real size.
+- A number counts only from same-minute pairs, CPU next to wall; a profile share or a reading of code is an estimate.
+- Profile shares overstate Python against native code; confirm one with low-overhead timers before a redesign.
 
 Every number below carries its date, its commit and its conditions.
 Timings were measured on a developer laptop, often under load.

@@ -12,8 +12,10 @@ Most ideas that look obviously right were already weighed.
 - `docs/design/README.md`: the current design, one page per topic, and how to use it.
 - `docs/design/traps.md`: ideas that look right and were turned down.
 - `docs/design/glossary.md`: the words of the code, the config and the docs that plain English does not explain.
-- `docs/history/decision-log.md` (then `-2`, `-3`): the decisions D1 to D70 in order.
+- `docs/history/decision-log.md` (D1 to D21), `decision-log-2.md` (D22 to D47) and `decision-log-3.md` (D48 to D70, then D100, D127 to D144 and D150 to D157): the published decisions in order; the numbers between are not published.
 - `docs/research/README.md`: the studies, spikes and second opinions behind the decisions.
+
+Read each topic page's "As it stands" block first: what is true today, in plain words, before the decisions and their history.
 
 **Before you propose a design change:** read `docs/design/<topic>.md` and `docs/design/traps.md`.
 In the proposal, say what was decided before and why, and what changed since (a new measurement, a changed condition, a new decision by the owner).
@@ -37,10 +39,14 @@ A change that breaks one is a design change for the owner, not a refactor.
 4. **Core holds no framework or company name.**
    Django lives in the Django pack, PostHog in its pack and preset.
    A pack is a directory of `hoglint/packs/` with its `pack.toml`, loaded only by a config's `extends = ["hoglint:<name>"]`; the rest of `hoglint/` imports no pack.
+   A pack's Rust part lives under `src/link/packs/<name>/` with its binding entry; the crate outside `src/link/packs/` names no framework.
+   A pack written in Python needs no crate change; a Rust pack needs a crate change and a wheel release.
    The engine's word for a public surface is `export`, not "facade".
 5. **One engine; a change moves no row it does not name.**
    The native engine builds the graph and judges every rule; Python words its rows and holds the rule metadata and the steps with no Rust twin.
-   A rule, label or selector change is written once, in Rust.
+   Rule judgment and edge values are written once, in Rust.
+   Module and symbol labels, entity-selector evaluation and the label glob dialect have a Python twin, which serves wording, `explain`'s sources, owners at report time and entity selection.
+   The twin tests hold the two sides equal, and a change to these is written on both sides.
    A change to rows or words is a named delta against the model repository's stored rows, tables and messages, the stored rule runs (`tests/native/stored_rows.json`, and one generated config per rule mode in `generated_runs.jsonl`), the stored sample of `explain` (`tests/model_repo/explained.txt`), the slot table test and the real-size compare with a base.
 6. **Every run is exact.**
    Any reuse of a stored answer must equal a full run, and an oracle must prove it.
@@ -124,6 +130,6 @@ bin/prove                                   # all of the above side by side, plu
   Parallel agents use one git worktree each.
 - Conventional commits; the body says why.
 - In prose, write the tool as "Hoglint", like Ruff or Turbo. Literal uses stay lowercase: the command, the package, file names, config keys, rule IDs, paths and the messages the tool prints.
-- No push, no remote, no publishing without the owner's explicit go.
+- Pushes and pull requests happen under the owner's go; each release tag needs the owner's go.
 - Code is boring and easy to read.
   A rule type is declared once, on its class; derive the schema, the plan and the generator from it.

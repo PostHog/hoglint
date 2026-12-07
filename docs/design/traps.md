@@ -1,7 +1,7 @@
 # Traps: ideas that look right and were turned down
 
 > The list of traps, compiled Nov 11, 2026, from the decision log and the research.
-> Current as of Nov 11, 2026.
+> Current as of Dec 2, 2026.
 
 Read this before you propose a change.
 Each row gives the idea, why it tempts, and why it was turned down or under which condition it would be right.
