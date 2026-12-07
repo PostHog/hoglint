@@ -17,7 +17,7 @@ use super::surface::{
 };
 use super::trace::{Kind, Memo};
 use crate::path::listed;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use serde::Deserialize;
 use serde_json::Value as J;
 use serde_json::value::RawValue;
@@ -1331,6 +1331,37 @@ struct Link {
 /// with the bare name.
 type Touches<'r> = FxHashMap<Sid, (Sid, Vec<Touching<'r>>)>;
 
+/// `Touches` of whole files, by file (`Producers::file_touches`).
+#[derive(Default)]
+pub struct FileTouches<'r>(FxHashMap<u32, Rc<FileRows<'r>>>);
+
+/// The `Touches` of one file, with every key's rows in one vector: the memo holds one for each
+/// file while the `sequences` step runs.
+struct FileRows<'r> {
+    /// Per key: the bare name and where its rows sit in `rows`.
+    keys: FxHashMap<Sid, (Sid, u32, u32)>,
+    rows: Vec<Touching<'r>>,
+}
+
+impl<'r> FileRows<'r> {
+    fn new(touches: Touches<'r>) -> FileRows<'r> {
+        let count = touches.values().map(|(_, rows)| rows.len()).sum();
+        let mut rows = Vec::with_capacity(count);
+        let mut keys = FxHashMap::with_capacity_and_hasher(touches.len(), FxBuildHasher);
+        for (key, (name, touching)) in touches {
+            let start = rows.len() as u32;
+            rows.extend(touching);
+            keys.insert(key, (name, start, rows.len() as u32));
+        }
+        FileRows { keys, rows }
+    }
+
+    fn get(&self, key: Sid) -> Option<(Sid, &[Touching<'r>])> {
+        let &(name, start, end) = self.keys.get(&key)?;
+        Some((name, &self.rows[start as usize..end as usize]))
+    }
+}
+
 /// The arguments of a call as the extractor wrote it: positional (`*x` too), then each keyword's
 /// value (`**x` too).
 fn call_arguments(call: &serde_json::Map<String, J>) -> impl Iterator<Item = &J> {
@@ -1376,6 +1407,9 @@ fn unread_cause(rows: &[Touching]) -> Option<&'static str> {
 /// Builds the core edges of every analyzed file, producer by producer.
 pub struct Producers<'p> {
     pub core: &'p mut Core,
+    /// The fact rows `core` reads, borrowed for as long as the producers run, so a memo can hold
+    /// rows (`file_touches`).
+    pub facts: &'p FactSet,
     pub scopes: &'p mut [Scope],
     pub settings: &'p Producing,
     /// `config.first_party` or, when empty, every repo top-level module.
@@ -1399,6 +1433,10 @@ pub struct Producers<'p> {
     pub dataclass_bases: FxHashMap<(usize, u32), bool>,
     /// What each module-level sequence of names holds (`sequences`).
     pub sequences: Sequences,
+    /// The rows that touch each name of a file, every class's too, by file, while the
+    /// `sequences` step runs: a file's own pass and each name `binding_items` follows there read
+    /// them (`file_touches`).
+    pub file_touches: FileTouches<'p>,
     /// The classes, by (module, qualified name), whose attributes a reference edge reads as
     /// plain attributes (`Class.ATTR`, `Class().ATTR`, `Outer.Inner.ATTR`): `sequences` reads
     /// their class-body bindings too (`read_classes`).
@@ -1496,7 +1534,7 @@ pub enum Held {
 /// are released (`Link::sequences`), to need the modules that define a registered list's items.
 pub type Sequences = FxHashMap<(Sid, Sid), Vec<Option<Ent>>>;
 
-impl Producers<'_> {
+impl<'p> Producers<'p> {
     #[expect(
         clippy::too_many_arguments,
         reason = "one argument per field of the edge row"
@@ -1676,6 +1714,7 @@ impl Producers<'_> {
         self.each(Self::values);
         self.void_iter_reads();
         self.each(Self::sequences);
+        self.file_touches = FileTouches::default();
         let read = std::mem::take(&mut self.declared);
         let attributes = std::mem::take(&mut self.attributes);
         for (key, items) in read.into_iter().chain(attributes) {
@@ -1992,15 +2031,9 @@ impl Producers<'_> {
     /// The rows of a file that touch each name it binds, by key (`binding_key`), in source order,
     /// then what else touches them: escapes (`escape_touches`), star imports after a binding
     /// (`star_rebinds`), a loader handed a computed name (`loader_namespace`), and aliases
-    /// (`aliases`). Class keys are read for every class, so an alias in any class body counts;
-    /// only those of classes in `read_classes` are kept, unless `all_classes`. A bare annotation
-    /// touches nothing.
-    fn touches<'r>(
-        &mut self,
-        owner: usize,
-        record: &'r FileFacts,
-        all_classes: bool,
-    ) -> Touches<'r> {
+    /// (`aliases`). Class keys are read for every class, so an alias in any class body counts
+    /// (`sequences` keeps those of `stored_key`). A bare annotation touches nothing.
+    fn touches<'r>(&mut self, owner: usize, record: &'r FileFacts) -> Touches<'r> {
         let mut out: Touches<'r> = FxHashMap::default();
         for (at, row) in record.assigns.iter().enumerate() {
             let touch = match row.op {
@@ -2061,17 +2094,33 @@ impl Producers<'_> {
         if self.relied_touches(owner, relied, &mut out) {
             Self::aliases(&mut out, links);
         }
-        if !all_classes {
-            let module = self.scopes[owner].module;
-            out.retain(|key, _| {
-                let Some((class, _)) = self.core.it.s(*key).rsplit_once('.') else {
-                    return true;
-                };
-                let class = self.core.it.get(class);
-                class.is_some_and(|class| self.read_classes.contains(&(module, class)))
-            });
-        }
         out
+    }
+
+    /// `touches` of the file of `owner`, read once per file while the `sequences` step runs
+    /// (`file_touches`). A traced run reads it again for each owner, so each owner's trace holds
+    /// the reads it makes.
+    fn file_touches(&mut self, owner: usize, record: &'p FileFacts) -> Rc<FileRows<'p>> {
+        if self.core.rec.on {
+            return Rc::new(FileRows::new(self.touches(owner, record)));
+        }
+        let file = self.scopes[owner].file;
+        if let Some(found) = self.file_touches.0.get(&file) {
+            return found.clone();
+        }
+        let touches = Rc::new(FileRows::new(self.touches(owner, record)));
+        self.file_touches.0.insert(file, touches.clone());
+        touches
+    }
+
+    /// Whether `sequences` stores a key of `module`'s touches: a module-level name, or a name of
+    /// the body of a class in `read_classes`.
+    fn stored_key(&self, module: Sid, key: Sid) -> bool {
+        let Some((class, _)) = self.core.it.s(key).rsplit_once('.') else {
+            return true;
+        };
+        let class = self.core.it.get(class);
+        class.is_some_and(|class| self.read_classes.contains(&(module, class)))
     }
 
     /// What each escape of the file (`FileFacts::escapes`) touches, and the aliases it names
@@ -3826,7 +3875,7 @@ impl Producers<'_> {
     /// to constants holds none and is left out of the table, and is noted in `bound`.
     /// In a registry's file, the attribute its loader reads is a declaration (`Reading`).
     fn sequences(&mut self, owner: usize) {
-        let facts = self.core.facts.clone();
+        let facts = self.facts;
         let file = self.scopes[owner].file as usize;
         let record = &facts.files[file];
         if !record.ok() {
@@ -3846,9 +3895,9 @@ impl Producers<'_> {
                 self.defined.insert((module, key));
             }
         }
-        let touches = self.touches(owner, record, false);
+        let touches = self.file_touches(owner, record);
         if let Some(attribute) = declared
-            && !touches.contains_key(&attribute)
+            && !(touches.keys.contains_key(&attribute) && self.stored_key(module, attribute))
         {
             // A module `__getattr__` may serve the attribute the file does not bind (a lazy
             // export): the declaration is unread, never empty.
@@ -3862,11 +3911,15 @@ impl Producers<'_> {
             }
         }
         self.rebound_imports(owner, record, &touches);
-        let mut text = AssignText::new(facts.clone(), file);
-        let mut keys: Vec<Sid> = touches.keys().copied().collect();
+        let mut text = AssignText::new(self.core.facts.clone(), file);
+        let mut keys: Vec<Sid> = (touches.keys.keys().copied())
+            .filter(|&key| self.stored_key(module, key))
+            .collect();
         keys.sort_unstable();
         for key in keys {
-            let (name, rows) = &touches[&key];
+            let Some((name, rows)) = touches.get(key) else {
+                continue;
+            };
             let reading = if declared == Some(key) {
                 Reading::Declaration
             } else {
@@ -3874,14 +3927,14 @@ impl Producers<'_> {
             };
             let mut seen = FxHashSet::default();
             seen.insert(Ent { m: module, s: key });
-            let items = self.name_items(owner, module, *name, rows, reading, &mut text, &mut seen);
+            let items = self.name_items(owner, module, name, rows, reading, &mut text, &mut seen);
             self.bound.insert((module, key));
             if items.contains(&None)
                 && let Some(cause) = unread_cause(rows)
             {
                 self.unread_causes.insert((module, key), cause);
             }
-            if key == *name && self.holds_paths(*name, rows) {
+            if key == name && self.holds_paths(name, rows) {
                 self.path_lists.insert((module, key));
             }
             if !items.is_empty() {
@@ -3896,7 +3949,7 @@ impl Producers<'_> {
     /// names, so its list is unread at this module (`bound` "rebound"), which the item cover reads
     /// before following the import (`coverage::rebound_surface`). A name bound by an assignment
     /// and then by an import is not one: the link follows the import.
-    fn rebound_imports(&mut self, owner: usize, record: &FileFacts, touches: &Touches) {
+    fn rebound_imports(&mut self, owner: usize, record: &FileFacts, touches: &FileRows) {
         let module = self.scopes[owner].module;
         let is_package = self.scopes[owner].is_package;
         let mut imported = FxHashSet::default();
@@ -3918,7 +3971,9 @@ impl Producers<'_> {
             let Some(name) = self.core.it.get(name) else {
                 continue;
             };
-            if touches.contains_key(&name) || !imported.contains(&name) {
+            if (touches.keys.contains_key(&name) && self.stored_key(module, name))
+                || !imported.contains(&name)
+            {
                 continue;
             }
             self.sequences.insert((module, name), vec![None]);
@@ -4367,7 +4422,13 @@ impl Producers<'_> {
             Reading::Declaration => &self.declared,
             Reading::List => &self.attributes,
         };
-        if stored.contains_key(&key) || !seen.insert(target) {
+        if stored.contains_key(&key) {
+            // The reader's item depends on the binding as much as the first reader's did, and a
+            // file's trace never depends on which file asked first.
+            self.core.rec.read(Kind::Alias, target.m, target.s);
+            return true;
+        }
+        if !seen.insert(target) {
             return true;
         }
         let Some(items) = self.binding_items(target, reading, seen) else {
@@ -4395,15 +4456,14 @@ impl Producers<'_> {
         let table = self.core.table(target.m)?;
         let file = self.core.table_at(table).record?;
         let owner = *self.scope_of_file.get(&file)? as usize;
-        let facts = self.core.facts.clone();
-        let record = &facts.files[file as usize];
+        let record = &self.facts.files[file as usize];
         if !record.ok() {
             return Some(vec![None]);
         }
-        let mut touches = self.touches(owner, record, true);
-        let (name, rows) = touches.remove(&target.s)?;
-        let mut text = AssignText::new(facts.clone(), file as usize);
-        let items = self.name_items(owner, target.m, name, &rows, reading, &mut text, seen);
+        let touches = self.file_touches(owner, record);
+        let (name, rows) = touches.get(target.s)?;
+        let mut text = AssignText::new(self.core.facts.clone(), file as usize);
+        let items = self.name_items(owner, target.m, name, rows, reading, &mut text, seen);
         Some(items)
     }
 
