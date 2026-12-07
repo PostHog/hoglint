@@ -51,7 +51,7 @@ from hoglint.report import (
     problem_count,
     pronoun,
 )
-from hoglint.rules.exceptions import ExceptionEntry, ExceptionsFile, identity_matches
+from hoglint.rules.exceptions import ExceptionEntry, ExceptionsFile
 from hoglint.rules.page import SAFETY_LABELS
 
 # `--text`: a `binary` or `-diff` attribute would hide the hunks of a source file.
@@ -584,13 +584,11 @@ class LineReport(CheckReport):
 
     @cached_property
     def allowing(self) -> list[tuple[ExceptionEntry, int]]:
-        """Each exception the commit adds or widens that allows a finding, with how many it allows."""
-        if not self.changes.exceptions_added:
-            return []
-        allowed = self.summary.findings.with_status(FindingStatus.ALLOWED)
+        """Each exception the commit adds or widens that allows a finding, with how many it allows.
+        The count is the engine's own: the rows that entry allowed, so its scope counts too."""
         out = []
         for entry in self.changes.exceptions_added:
-            count = sum(1 for f in allowed if f.rule == entry.rule and identity_matches(entry, f.identity))
+            count = self.summary.exceptions.allowed_by(entry.label())
             if count:
                 out.append((entry, count))
         return out

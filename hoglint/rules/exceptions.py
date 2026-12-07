@@ -188,14 +188,18 @@ def in_scope(entry: ExceptionEntry, in_test: bool) -> bool:
 
 @dataclass(frozen=False, slots=True)
 class ExceptionReport:
+    """`allows` counts, per entry index, the rows that entry allowed. A row an entry's rule and
+    match fit but its scope does not counts for the entry that allowed it, or for none."""
+
     stale: list[ExceptionEntry] = field(default_factory=list)
     expired: list[ExceptionEntry] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
+    allows: dict[int, int] = field(default_factory=dict)
 
 
 def apply_exceptions(runs: dict[str, RuleRun], exceptions: ExceptionsFile, today: datetime.date) -> ExceptionReport:
     """Marks the rows an exception allows and reports entries that are stale or past review."""
-    used: set[int] = set()
+    allows: dict[int, int] = {}
     by_rule: dict[str, list[ExceptionEntry]] = {}
     for entry in exceptions.entries:
         by_rule.setdefault(entry.rule, []).append(entry)
@@ -214,11 +218,11 @@ def apply_exceptions(runs: dict[str, RuleRun], exceptions: ExceptionsFile, today
             entry = next((e for e in matching if in_scope(e, in_test)), None)
             if entry is None:
                 continue
-            used.add(entry.index)
+            allows[entry.index] = allows.get(entry.index, 0) + 1
             table.allow(row)
-    report = ExceptionReport(problems=list(exceptions.problems))
+    report = ExceptionReport(problems=list(exceptions.problems), allows=allows)
     for entry in exceptions.entries:
-        if entry.index not in used:
+        if entry.index not in allows:
             report.stale.append(entry)
         if entry.review_by < today:
             report.expired.append(entry)

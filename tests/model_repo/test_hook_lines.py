@@ -313,6 +313,40 @@ def test_an_exception_the_commit_adds_for_a_finding_gets_a_line_that_does_not_bl
     assert (notice in text.splitlines()) == added, text
 
 
+SCOPED_EXCEPTION = """
+[[exception]]
+rule  = "core-internals"
+match = {{ "dst.symbol" = "products.catalog.backend.logic.pricing.price_for" }}
+reason = "the {scope} code needs the price until the facade has it"
+owners = ["team-devex"]
+scope = "{scope}"
+review_by = 2027-03-01
+"""
+PRICE_TEST = (
+    "posthog/test/test_price_badge.py",
+    "from products.catalog.backend.logic.pricing import price_for\n\n\n"
+    "def test_price() -> None:\n    assert price_for(1)\n",
+)
+
+
+def test_an_added_exception_counts_only_the_findings_in_its_scope(repo: Path) -> None:
+    # HEAD's prod exception allows the prod finding; the commit adds a test exception with the
+    # same match and a test that makes a finding only the test exception allows.
+    write(repo, *ONE_FINDING)
+    write(repo, "hoglint.exceptions.toml", "schema = 1\n" + SCOPED_EXCEPTION.format(scope="prod"))
+    commit(repo, "a prod finding and its exception")
+    write(repo, *PRICE_TEST)
+    write(
+        repo,
+        "hoglint.exceptions.toml",
+        "schema = 1\n" + SCOPED_EXCEPTION.format(scope="prod") + SCOPED_EXCEPTION.format(scope="test"),
+    )
+    git(repo, "add", "-A")
+    code, text = hook(repo)
+    assert (code, text.splitlines()[0]) == (0, CLEAN), text
+    assert "exception #1 (core-internals) allows 1 finding." in text, text
+
+
 def test_debt_in_a_renamed_file_does_not_block(repo: Path) -> None:
     git(repo, "mv", SHELF_COUNTS, "products/reports/backend/logic/shelf_totals.py")
     code, text = hook(repo)

@@ -385,12 +385,14 @@ def equality_from_json(data: dict[str, Any] | None) -> EqualityResult | None:
 
 @dataclass(frozen=True, slots=True)
 class ExceptionsRecord:
-    """The exception entries that matched nothing, every entry's review date, and the file's
-    problems. Whether an entry is past review depends on the day, so a reader decides it."""
+    """The exception entries that matched nothing, every entry's review date, the file's
+    problems, and how many rows each entry allowed, by label. Whether an entry is past review
+    depends on the day, so a reader decides it."""
 
     stale: tuple[str, ...] = ()
     reviews: tuple[tuple[str, str], ...] = ()  # (review_by as YYYY-MM-DD, label)
     problems: tuple[str, ...] = ()
+    allows: tuple[tuple[str, int], ...] = ()  # (label, rows the entry allowed)
 
     @staticmethod
     def of(report: ExceptionReport, exceptions: ExceptionsFile | None) -> ExceptionsRecord:
@@ -399,13 +401,23 @@ class ExceptionsRecord:
             tuple(entry.label() for entry in report.stale),
             tuple((entry.review_by.isoformat(), entry.label()) for entry in entries),
             tuple(report.problems),
+            tuple((entry.label(), report.allows[entry.index]) for entry in entries if entry.index in report.allows),
         )
+
+    def allowed_by(self, label: str) -> int:
+        """How many rows the entry with `label` allowed."""
+        return dict(self.allows).get(label, 0)
 
     def expired(self, today: datetime.date) -> list[tuple[str, str]]:
         return [(review_by, label) for review_by, label in self.reviews if review_by < today.isoformat()]
 
     def to_json(self) -> dict[str, Any]:
-        return {"stale": list(self.stale), "reviews": [list(e) for e in self.reviews], "problems": list(self.problems)}
+        return {
+            "stale": list(self.stale),
+            "reviews": [list(e) for e in self.reviews],
+            "problems": list(self.problems),
+            "allows": [list(e) for e in self.allows],
+        }
 
     @staticmethod
     def from_json(data: dict[str, Any]) -> ExceptionsRecord:
@@ -413,4 +425,5 @@ class ExceptionsRecord:
             tuple(data.get("stale", [])),
             tuple((review_by, label) for review_by, label in data.get("reviews", [])),
             tuple(data.get("problems", [])),
+            tuple((label, int(count)) for label, count in data.get("allows", [])),
         )
