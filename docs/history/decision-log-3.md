@@ -1,4 +1,4 @@
-# Engine decision log, part 3 (D48 to D70, then D100, D127 to D144 and D150 to D162)
+# Engine decision log, part 3 (D48 to D70, then D100, D127 to D144, D150 to D162 and D168)
 
 > The engine decision log of Hoglint, part 3: the public surface in the engine (D48), the packs, N2, memory and the fact cache, the reuse spikes (N7 to N9, D59 to D61), the own repo, contract surfaces (D62 to D65), the ledger and triage (D66, D67), the public record (D68) and the settled contradictions (D70), Nov 10 to Nov 11, 2026; then the published decisions of Dec 1 to Dec 7 (D100, D127 to D144, D150 to D157). The numbers between are not published.
 > Partly replaced: the current state of each topic is in `docs/design/` (start at `docs/design/README.md`); the section "The record by topic, and what compiling it showed" settles contradictions in the earlier entries.
@@ -824,10 +824,10 @@ Ten findings on how core derives the slots of a contract surface. None shows on 
 
 ## The Python twin of labels and entity selectors (Dec 7)
 
-**D157 (the architect, Dec 7). The Python twin of labels and entity selectors stays.**
+**D157 (the architect, Dec 7). The Python twin of labels and entity selectors stays.** Replaced by D168 (the owner, Dec 7).
 - Rule judgment and edge values are written once, in Rust. Module and symbol labels, entity-selector evaluation and the label glob dialect have a Python twin, which serves wording, `explain`'s sources, owners at report time and entity selection. The twin tests hold the two sides equal, and a change to these is written on both sides.
 - What prompted it: principle 5 said "a rule, label or selector change is written once, in Rust", while the Python labeler (`hoglint/labels.py`) and entity-selector evaluation (`hoglint/selectors.py` `evaluate`) still run beside their Rust twins.
-- Why: since the rule-half batch (Nov 13), 2 of 13 logic changes on the Rust side needed the Python twin (69ad047, `door`; 1c15415, `instance_write`). Finishing the retirement would cost an estimated 400 to 800 Rust lines and 2 to 4 builder days, and it would delete the labeler twin test, the only differential check on label values that is not stored output.
+- Why: since the rule-half batch (Nov 13), 2 of 13 logic changes on the Rust side needed the Python twin (69ad047, `door`; 1c15415, `instance_write`). Finishing the retirement would cost an estimated 400 to 800 Rust lines, and it would delete the labeler twin test, the only differential check on label values that is not stored output.
 - Reopen when twin edits become frequent, or when owners at report time get a native path that needs no link.
 - Considered and rejected: finish the retirement now, for the reasons above.
 - The record is in principle 5 of `AGENTS.md` and in `docs/design/05-engine.md`.
@@ -868,3 +868,16 @@ From a blind test of 36 cases of the PostHog hook (`check --index --lines`) on a
 - Decided: the text goes to stdout as before and the object `--json` prints goes to the file, with the same exit code, whatever the verdict. A file that cannot be written costs one line on stderr and never changes the exit code. `--json` with `--json-out` is a usage error; `--json-out` refuses what `--json` refuses.
 - Mine (builder): when Hoglint could not run at all, the file gets an object with one `could-not-run` problem (exit 3), over writing nothing as `--json` does, so a file an earlier run left is never read as this run's.
 - The line scope's `lines` object gains what the telemetry counts, additive in format 1: `blocking`, `by_rule`, `staged` (ledger lines and exception entries added and removed), `allowing_exceptions`, `exception_notice`, `recorded_debt` and `recorded_debt_advice`. New problem kinds: `ledger-dropped`, `could-not-run`.
+
+## Labels written once (Dec 7)
+
+**D168 (the owner, Dec 7; built by a build agent). Labels, label globs and entity selectors are written once, in Rust. Replaces D157.**
+- What prompted it: principle 5 said "a rule, label or selector change is written once, in Rust", while the Python labeler, entity-selector evaluation and the label glob dialect ran beside their Rust twins, and every label change was written on both sides.
+- Decided: every label, label-glob and entity-selector answer comes from Rust. Deleted: the Python labeler (`hoglint/labels.py` keeps the provider runner, `label_text` and `render`), the evaluation part of `hoglint/selectors.py`, the label dialect of `hoglint/globs.py`, and the twin tests. Python keeps config parsing, validation, rendering, wording, `ProviderRunner` and the layout of `explain`'s table.
+- Callers moved: conflict messages and `explain`'s sources (Rust gives each candidate's parts and source; Python words them, the same text as before); owners at report time through a link-free labeler of paths (`PathLabels`), so D12 holds; entity truths and identities for layout, coverage, levels (set groups included) and the watched covers; provider values settled in Rust, which drops the conflict cross-check in `native/rules.py`.
+- Mine (build agent): `explain` and conflict sources are computed when asked from each candidate's origin, over a stored source per cell, because memory then scales with fields times modules.
+- Mine (build agent): the `repr` of a text value stays in Python; Rust tags each part by kind, so the words stay exact.
+- Mine (build agent): every provider field is sent once any is read, over the fields a rule reads, so the conflict check spans every provider field as before.
+- Mine (build agent): owners read one module at a time, memoized, over a batch, because a batch runs providers for findings never printed.
+- Mine (build agent): entity reads use plain evaluation, over the staged one, to keep the short-circuit of the Python evaluation they replace.
+- Verified with zero delta at real size against the base and the model repository's stored tables and `explained.txt`; hand-written label tests replace the twin tests.

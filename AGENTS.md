@@ -12,7 +12,7 @@ Most ideas that look obviously right were already weighed.
 - `docs/design/README.md`: the current design, one page per topic, and how to use it.
 - `docs/design/traps.md`: ideas that look right and were turned down.
 - `docs/design/glossary.md`: the words of the code, the config and the docs that plain English does not explain.
-- `docs/history/decision-log.md` (D1 to D21), `decision-log-2.md` (D22 to D47) and `decision-log-3.md` (D48 to D70, then D100, D127 to D144 and D150 to D162): the published decisions in order; the numbers between are not published.
+- `docs/history/decision-log.md` (D1 to D21), `decision-log-2.md` (D22 to D47) and `decision-log-3.md` (D48 to D70, then D100, D127 to D144, D150 to D162 and D168): the published decisions in order; the numbers between are not published.
 - `docs/research/README.md`: the studies, spikes and second opinions behind the decisions.
 
 Read each topic page's "As it stands" block first: what is true today, in plain words, before the decisions and their history.
@@ -44,9 +44,8 @@ A change that breaks one is a design change for the owner, not a refactor.
    The engine's word for a public surface is `export`, not "facade".
 5. **One engine; a change moves no row it does not name.**
    The native engine builds the graph and judges every rule; Python words its rows and holds the rule metadata and the steps with no Rust twin.
-   Rule judgment and edge values are written once, in Rust.
-   Module and symbol labels, entity-selector evaluation and the label glob dialect have a Python twin, which serves wording, `explain`'s sources, owners at report time and entity selection.
-   The twin tests hold the two sides equal, and a change to these is written on both sides.
+   A rule, label or selector change is written once, in Rust: rule judgment, edge values, module and symbol labels, entity-selector evaluation and the label glob dialect.
+   Python asks Rust for every label answer and words it: `explain`'s sources, conflict messages, owners at report time and entity selection.
    A change to rows or words is a named delta against the model repository's stored rows, tables and messages, the stored rule runs (`tests/native/stored_rows.json`, and one generated config per rule mode in `generated_runs.jsonl`), the stored sample of `explain` (`tests/model_repo/explained.txt`), the slot table test and the real-size compare with a base.
 6. **Every run is exact.**
    Any reuse of a stored answer must equal a full run, and an oracle must prove it.

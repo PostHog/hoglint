@@ -7,9 +7,9 @@
 
 - Hoglint is a thin Python shell over one PyO3 extension; Rust extracts facts, links the graph and judges every rule.
 - Python runs the command line, config, git, ledger, run summaries, `compare` and output, and words each row the engine judged.
-- Rule judgment and edge values are written once, in Rust; labels, entity-selector evaluation and the label glob dialect have a Python twin.
-- The twin serves wording, `explain`'s sources, owners at report time and entity selection: layout files, a level's `select`, the watched covers.
-- The twin tests hold the two sides equal, and a change to labels, entity selectors or label globs is written on both sides.
+- A rule, label or selector change is written once, in Rust: rule judgment, edge values, module and symbol labels, entity-selector evaluation and the label glob dialect (D168).
+- Python asks Rust for every label answer and words it: `explain`'s sources, conflict messages, owners at report time (a link-free labeler of paths) and entity selection (layout files, a level's `select`, the watched covers).
+- Python still runs the providers (`ProviderRunner`) and hands their values over; Rust settles them.
 - The seam rule: Python hands Rust the config and the snapshot once and gets back the rows it prints.
 - There is one engine: `--engine native` stays accepted for an older base's scan, and any other engine name is refused.
 - Stored rows, tables and messages of the model repository, stored rule runs and the real-size compare stand in for a second engine.
@@ -32,12 +32,10 @@ The native engine builds the graph: core producers, name resolution, class ances
 The Python graph build that did the same is retired; `--engine native` is still accepted, because a newer `compare` passes it to an older base's scan, and any other engine name is refused.
 - **The native evaluator alone judges every rule** (Nov 13).
   The Python rule classes no longer judge a row again, at run time or on a ledger write; the ledger-write confirm (D50, D55) is gone with them.
-  Rule judgment and edge values are written once, in Rust.
-  Module and symbol labels, entity-selector evaluation and the label glob dialect have a Python twin, which serves wording, `explain`'s sources, owners at report time and entity selection.
-  The twin tests hold the two sides equal, and a change to these is written on both sides.
+  A rule, label or selector change is written once, in Rust (D168).
 - **Python words what the evaluator judged and holds the metadata** (D51, D53).
   The evaluator gives each row what its message names: the identity, the two ends' names, the edge's label and the refs the judgment read as unknown.
-  Python keeps each rule type's class (its metadata, its plan, its messages and remedies), the labeler that words a label set two ways and gives `explain` its sources, and the steps with no Rust twin: a layout rule's file and registry checks, the coverage adapter, a cycle rule's strongly connected parts, levels, stale names, the classification compare.
+  Python keeps each rule type's class (its metadata, its plan, its messages and remedies), the wording of a label set two ways and of `explain`'s sources (from the parts and sources Rust gives), and the steps with no Rust twin: a layout rule's file and registry checks, the coverage adapter, a cycle rule's strongly connected parts, levels, stale names, the classification compare.
   `explain edge:`, the couplings a rename scope keeps and `explain`'s label values come from the evaluator too.
   A graph that is not linked natively gets no rule context; hand-built test graphs are loaded into a native link first.
 - **What stands in for the comparison of the two engines:**
@@ -45,17 +43,17 @@ The Python graph build that did the same is retired; `--engine native` is still 
   - what `explain` says on the model repository, held to the run it explains (`tests/model_repo/test_explain.py`): every label it prints is the value the evaluator holds; for every rule judged per destination and every edge, the truths `explain edge:` prints give a row exactly where the run has one, and each finding's identity is what the evaluator reads again at its edge; a reach or cycle finding is a path `explain edge:` reads as selected; a small stored sample (`tests/model_repo/explained.txt`) holds the wording;
   - the stored runs of the hand-written rule cases (`tests/native/stored_rows.json`), written while both engines still agreed on them, and of one generated config per rule mode, picked by hand (`tests/native/generated_runs.jsonl`);
   - relations between sibling rules on the evaluator alone (`tests/native/test_rule_relations.py`), and the tables `tests/rules/judgment.txt`, `connectives.txt` and `missing_side.txt`, each read by a Rust test;
-  - the labeler twin (`tests/native/test_evaluator.py`): the module labels the native labeler reads equal the Python labeler's, and so do the symbol labels the evaluator reads at each edge's destination, over the fixture's config and the generated configs that differ outside `[rules]`;
+  - hand-written label tests (`tests/rules/test_labels.py`, `tests/rules/test_kinds.py`, `tests/rules/test_selectors.py`): path assigns, conflicts, namespace labels, kinds, `door`, the hand-out zones, registries, providers, set groups and selector operators with unknown values, each with its expected value written by hand;
   - the rule tests on hand-built graphs, the slot table test, the generated exactly-once test, and the producer and pack tests, which link hand-written records in the native engine and assert stored rows;
   - `bin/prove --real <snapshot> --base <rev>`: every row of the ten tables of the head against a base build at real size, the moved rows written out.
 - **What these cannot show:** a stored value holds the engine to its own earlier output, so an error the engine always had stays (the reason D7 amended kept an oracle).
   A relation holds wherever an error is the same in every sibling rule, so an atom read wrong everywhere is seen only where a stored value reads it.
 
-**The Python twin of labels and entity selectors stays** (the architect, Dec 7, D157).
-Since the rule-half batch (Nov 13), 2 of 13 logic changes on the Rust side needed the Python twin (69ad047, `door`; 1c15415, `instance_write`).
-Finishing the retirement would cost an estimated 400 to 800 Rust lines and 2 to 4 builder days.
-It would also delete the labeler twin test (`tests/native/test_evaluator.py`), the only differential check on label values that is not stored output.
-Reopen when twin edits become frequent, or when owners at report time get a native path that needs no link.
+**Labels, label globs and entity selectors are written once, in Rust** (the owner, Dec 7, D168; replaces D157).
+The Python labeler, entity-selector evaluation and the label glob dialect are deleted, and with them the labeler twin test.
+Rust settles provider values, words each label set two ways as parts and sources, gives `explain` each value with its source, and answers entity truths and identities at the entities Python names.
+Owners at report time read a link-free labeler of paths (`PathLabels`), one module at a time, so D12 holds.
+What the twin test checked now rests on hand-written label tests and the stored outputs above.
 
 **What was ported, in order.**
 Each phase landed with zero delta unless a delta is named.
@@ -112,7 +110,7 @@ Each phase landed with zero delta unless a delta is named.
 | A two-row compatibility view for pack copies | The parity tooling already names every delta | Architect, D22 | `docs/history/decision-log-2.md` |
 | Keep the Python rule classes as a second judge inside every native run (D27, D42, D50, D55) | By the record it never caught a real difference at run time or on a ledger write; it made every rule change get written twice and cost a ledger write about 5 s. The stored runs, the relations test and the judgment tables stand in for the test-time comparison | Architect, on the owner's delegation, Nov 13 | not published |
 | Delete the Python resolver at adoption (D7, original) | Ten equal tables cannot show an error that both engines share. Reversed on Nov 13: the owner retired the Python graph build, with the stored tables above in its place | Architect, D7 amended | `docs/history/decision-log-2.md` |
-| Finish the retirement of the Python twin now | 2 of 13 Rust-side logic changes since Nov 13 needed the twin; an estimated 400 to 800 Rust lines and 2 to 4 builder days; it would delete the labeler twin test, the only differential check on label values that is not stored output | Architect, Dec 7 (D157) | `docs/history/decision-log-3.md` |
+| Keep the Python twin of labels and entity selectors (D157) | Every label change was written twice, and owners at report time now have a link-free native path; replaced by D168 | Owner, Dec 7 (D168) | `docs/history/decision-log-3.md` |
 
 ## What would change the answer
 
@@ -132,4 +130,4 @@ Each phase landed with zero delta unless a delta is named.
 
 ## Sources
 
-`docs/history/decision-log.md` (D1, D2, D7 original); `docs/history/decision-log-2.md` (D7 amended, D22, D29-D31, D38, D39, D42, D47, "The PostHog pack's home"); `docs/history/decision-log-3.md` (D49, D62-D64, D157); `docs/research/native-engine-design.md`; `docs/research/engine-synthesis.md`; `docs/research/spike-n3.md`; `docs/research/data-model-2.md`; not published (the progress log; "Every pack in the wheel", Nov 17).
+`docs/history/decision-log.md` (D1, D2, D7 original); `docs/history/decision-log-2.md` (D7 amended, D22, D29-D31, D38, D39, D42, D47, "The PostHog pack's home"); `docs/history/decision-log-3.md` (D49, D62-D64, D157, D168); `docs/research/native-engine-design.md`; `docs/research/engine-synthesis.md`; `docs/research/spike-n3.md`; `docs/research/data-model-2.md`; not published (the progress log; "Every pack in the wheel", Nov 17).
