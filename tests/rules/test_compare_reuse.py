@@ -112,3 +112,79 @@ def test_a_push_after_a_pre_commit_reruns_nothing_and_prints_what_a_full_run_pri
     assert reused[0] == full[0][0] == reused_json[0] == full[1][0] == (0 if change == "clean" else 1)
     assert without_provenance(reused[1]) == without_provenance(full[0][1])
     assert json_without_provenance(reused_json[1]) == json_without_provenance(full[1][1])
+
+
+# A rule the head's policy adds: base code under the head's policy then runs in compare.
+ADDED_RULE = """
+[rules.core-reads-products]
+primitive = "entrypoint"
+kinds = ["import"]
+select = "src.tier == 'core' and dst.tier == 'product'"
+ledger = false
+"""
+
+
+@needs_extractor
+def test_a_second_push_of_a_policy_change_reruns_nothing_and_prints_what_a_full_run_prints(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    write_files(repo, FILES)
+    git_in(repo, "init", "-q")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "warm"))
+    assert hoglint_in(repo, "check", "--write-ledger", "--record-growth")[0] == 0
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "base")
+    git_in(repo, "branch", "base")
+    assert hoglint_in(repo, "check")[0] == 0
+    git_in(repo, "checkout", "-qb", "work")
+    write_files(repo, {"hoglint.toml": FILES["hoglint.toml"] + ADDED_RULE, **CHANGES["clean"]})
+    git_in(repo, "add", "-A")
+    hoglint_in(repo, "check", "--index", "--lines")
+    git_in(repo, "commit", "-qm", "policy")
+
+    runs = counting_runs(monkeypatch)
+    first = hoglint_in(repo, *COMPARE)
+    assert "evaluate" in runs, first[1]
+    runs.clear()
+    reused = hoglint_in(repo, *COMPARE)
+    reused_json = hoglint_in(repo, *COMPARE, "--json")
+    assert runs == [], reused[1]
+
+    full: list[tuple[int, str]] = []
+    for name, flags in (("cold-text", ()), ("cold-json", ("--json",))):
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / name))
+        full.append(hoglint_in(repo, *COMPARE, *flags))
+    assert runs.count("evaluate") == 2
+    assert "core-reads-products" in full[0][1]
+    assert first[0] == reused[0] == full[0][0] == reused_json[0] == full[1][0] == 1
+    assert without_provenance(first[1]) == without_provenance(reused[1]) == without_provenance(full[0][1])
+    assert json_without_provenance(reused_json[1]) == json_without_provenance(full[1][1])
+
+
+@needs_extractor
+def test_the_base_under_the_head_policy_never_stands_in_for_the_head(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A policy edit in the working tree of the base commit: the head and base code under the head's
+    policy read the same tree, and only the head's run reads the ledger and the exceptions."""
+    repo = tmp_path / "repo"
+    write_files(repo, FILES)
+    git_in(repo, "init", "-q")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "warm"))
+    assert hoglint_in(repo, "check", "--write-ledger", "--record-growth")[0] == 0
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "base")
+    git_in(repo, "branch", "base")
+    write_files(repo, {"hoglint.toml": FILES["hoglint.toml"] + ADDED_RULE})
+    compare = ("compare", "--base", "base", "--base-engine", "current")
+    runs = counting_runs(monkeypatch)
+    first = hoglint_in(repo, *compare)
+    # The head's summary, stored first, has the same tree, engine and policy: it is not read for the base.
+    assert "evaluate" in runs, first[1]
+
+    runs.clear()
+    again = hoglint_in(repo, *compare)
+    assert runs == [], again[1]
+    assert "head summary: the stored summary " in again[1]
+    assert without_provenance(first[1]) == without_provenance(again[1])

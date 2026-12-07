@@ -59,6 +59,7 @@ from hoglint.ledger.envelope import (
     Framework,
     PolicyFiles,
     policy_digest,
+    short_digest,
 )
 from hoglint.ledger.errors import RepoRootError
 from hoglint.ledger.file import (
@@ -668,6 +669,9 @@ class BaseEngine:
 BASE_ENGINE_PINNED = "pinned"
 BASE_ENGINE_CURRENT = "current"
 BASE_ENGINE_ENV = "HOGLINT_BASE_ENGINE"
+# Marks the inputs digest of compare's run of base code under the head's policy. That run reads no
+# ledger and no exceptions, so it must never stand in for a check of the same tree, nor a check for it.
+BASE_UNDER_HEAD = "base code under the head policy, with no ledger and no exceptions"
 
 
 class LockPin:
@@ -1961,16 +1965,11 @@ class Commands:
             if scans.base is None and not scans.base_failure:
                 scans.base_failure = self.base_engines.unscanned(base.engine_root(self.base_engines), base_config)
         base_head: RunResult | None = None
-        base_graph: Graph | None = None
         same_engine = scans.base is not None and scans.base.envelope.engine == scans.head.envelope.engine
         if not same_engine or not same_policy:
             # Head engine and policy on base code: the reference when no base scan exists, the
             # evidence that labels each policy change, and what tells exposed unknowns apart.
-            base_graph, base_head = self.runner.evaluate(head.config, base.checkout(), policy_root)
-            envelope = Envelope("", self.engine.id, scans.head.envelope.policy, scans.head.envelope.framework)
-            scans.base_head = ScanSummary.from_run(
-                base_head, base_graph, envelope, roots=(policy_root, base.checkout())
-            )
+            scans.base_head, base_head = self.base_head_scan(base, head, policy_root)
         if head_commit:
             touched_paths = set(self.snapshots.paths_between(base_sha, head_commit))
         else:
@@ -2048,6 +2047,25 @@ class Commands:
         summary = summary_of(run, key, renames.modules())
         self.summaries.put(summary.envelope, summary)
         return CompareHead(run.config, ledger, exceptions, files_root, summary, "", run.result)
+
+    def base_head_scan(
+        self, base: CompareBase, head: CompareHead, policy_root: Path
+    ) -> tuple[ScanSummary, RunResult | None]:
+        """Base code under the head's engine and policy, with no ledger and no exceptions: the
+        stored summary under its key, else a run of a checkout of the base, which is then stored.
+        The key is the base tree's inputs under the head's patterns, marked (BASE_UNDER_HEAD), and
+        the head's engine, policy and framework. The run's result comes back when it ran, else None."""
+        head_key = head.summary.envelope
+        inputs = self.engine.inputs(self.repo, base.tree, head.config)
+        marked = short_digest((BASE_UNDER_HEAD, inputs)) if inputs else ""
+        key = Envelope(marked, self.engine.id, head_key.policy, head_key.framework)
+        stored = self.summaries.get(key)
+        if stored is not None:
+            return stored, None
+        graph, result = self.runner.evaluate(head.config, base.checkout(), policy_root)
+        summary = ScanSummary.from_run(result, graph, key, roots=(policy_root, base.checkout()))
+        self.summaries.put(key, summary)
+        return summary, result
 
     def unwatched(
         self,
