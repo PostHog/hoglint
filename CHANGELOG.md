@@ -1,5 +1,40 @@
 # Changelog
 
+## Unreleased
+
+**`check --index --lines` blocks a staged ledger shrink for debt the staged code still has.**
+`hoglint ledger shrink` reads the working tree, not the index, so with `git add -p` a commit could
+stage the shrunk ledger, leave the code fix unstaged, and pass the hook with only a count for CI.
+Such a commit now stops with a `ledger-dropped` problem that names the cause and the two fixes:
+stage the code fix too, or unstage the ledger change.
+
+**The hook says when a commit adds an exception that allows a finding.** A new or widened entry in
+`hoglint.exceptions.toml` that allows a finding gets one line under `check --index --lines`. It
+does not block: the owners of the exceptions file review it in CI. The line tells an agent not to
+add exceptions to silence a finding.
+
+**`--json-out <path>` writes the JSON report next to the text.** `check` and `compare` print their
+text as usual and write the object that `--json` prints to the file, from the same run and with the
+same exit code, whatever the verdict. A file that cannot be written costs one line on stderr and
+never changes the exit code. When Hoglint could not run at all, the file holds a `could-not-run`
+problem. `--json` and `--json-out` together are refused. Under `--lines`, the JSON also counts what
+blocks, the new findings per rule on and off the staged lines, the ledger lines and exceptions the
+commit stages, and the exceptions it adds that allow a finding (additive, format 1).
+
+**`hoglint watched` names the files a run analyzes.** The new key `covers` lists gitignore-style
+patterns, read in order: the includes (`**/*.py`, `**/*.pyi`), then each exclusion with `!`
+(hidden paths and each `[discovery] exclude`). A reader can tell a file Hoglint never reads from a
+file no group watches. The format stays 2.
+
+**The hook's words match each case.** A block with no finding says "1 problem", not "1 other
+problem", and the guard says not to hand-edit the ledger, since a fix can be a Hoglint command. A
+staged config error is framed like every other block, with what to do. A staged file Hoglint cannot
+read, such as a link that leads nowhere, says the fault is in the file (it still exits 2). The line
+that counts what CI judges names `hoglint check --write-ledger` when everything moved with a
+rename, and says when the commit may have caused a finding off its staged lines. Debt the commit
+records itself is no longer called existing debt, and the cut debt list names the command that
+lists every row. `ledger shrink` says "1 line", not "1 lines".
+
 ## 0.3.4
 
 **`check --json` and `compare --json` print the report as one JSON object.** CI can read
