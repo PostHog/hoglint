@@ -213,10 +213,11 @@ class AttributionCheck:
         head_base_total = sum(count for (name, _), count in self.head_base.lines.items() if name == rule)
         return head_total <= head_base_total - grew
 
-    def moved(self) -> frozenset[LineKey]:
+    def moved(self, result: GrowthResult | None = None) -> frozenset[LineKey]:
         """The head lines above their base count that only changed place: their growth key did not
-        grow, or it grew as an admitted move."""
-        grew = {(item.rule, item.key) for item in self.run().code_growth}
+        grow, or it grew as an admitted move or export. `result` is this check's `run`, when the
+        caller has it."""
+        grew = {(item.rule, item.key) for item in (result or self.run()).code_growth}
         return frozenset(line for key, lines in self.grown.items() if key not in grew for line in lines)
 
     def admitted(self, key: GrowthKey) -> bool:

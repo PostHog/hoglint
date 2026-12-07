@@ -151,6 +151,15 @@ def test_adding_an_export_admits_its_old_callers_and_still_blocks_a_new_one(tmp_
     repo = committed(tmp_path, FILES)
     facade = FILES["products/billing/facade.py"] + f"from {LOGIC} import secret as secret\n"
     change(repo, {"products/billing/facade.py": facade})
+    # Before the ledger records them, the head check asks for that (`ledger-moved`), as `check`
+    # does; it does not call the admitted rows new findings.
+    code, out = compare(repo)
+    assert code == 1, out
+    assert "an export this change adds makes findings" in out
+    head_check = out[out.index("\nhoglint: ") :]
+    assert "moved, and hoglint.ledger records the old place" in head_check, out
+    assert "facade-bypass:" not in head_check, out
+    assert "moved  facade-bypass" in head_check, out
     written = hoglint(repo, "check", "--write-ledger")
     assert written.returncode == 0, written.stdout + written.stderr
     git_in(repo, "add", "-A")

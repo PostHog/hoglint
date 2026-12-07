@@ -1930,7 +1930,7 @@ class Commands:
         code = report.exit_code(scans.head.failed(), scans.head.blocks())
         if report.base_note:
             sys.stderr.write(f"{report.base_note}\n")
-        check = CheckReport(scans.head, owners, today, policy, head_view, attributed=attributed)
+        check = CheckReport(scans.head, owners, today, policy, head_view, attributed=attributed, moved=report.moved)
 
         def text() -> str:
             return (report.render_all() if view.all else report.render(code, head_view.rerun)) + check.render()

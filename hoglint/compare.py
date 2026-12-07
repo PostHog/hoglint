@@ -219,6 +219,9 @@ class CompareReport:
     policy: list[PolicyChange] = field(default_factory=list)
     new_triples: list[Triple] = field(default_factory=list)
     growth: GrowthResult = field(default_factory=GrowthResult)
+    # The head lines above the base that growth admits: the head check asks the ledger to record
+    # them (`ledger-moved`), as `check` does, never to fix them.
+    moved: frozenset[LineKey] = frozenset()
     labels: Labels = field(default_factory=dict)
     # What differs between the base scan and base code under the head's engine and policy, in the
     # words of `Envelope.causes`: the change that exposes old unknowns.
@@ -719,6 +722,7 @@ class Comparer:
         )
         try:
             report.growth = check.run()
+            report.moved = check.moved(report.growth)
         except EngineError as error:
             # head_base is the base engine's scan of the head: it cannot judge growth (exit 2).
             report.base_failure = str(error)
