@@ -13,7 +13,19 @@ from typing import Any
 import pytest
 
 from hoglint.core.config import CoreConfig
-from hoglint.core.memo import FILE, MEMO_FILL, ItemOutput, ItemRun, Items, PackMemo, TracedMap, Tracer, part_of
+from hoglint.core.harness import ProducerPlan, ProducerStep
+from hoglint.core.memo import (
+    FILE,
+    MEMO_FILL,
+    ItemOutput,
+    ItemRun,
+    Items,
+    PackMemo,
+    TracedMap,
+    TracedMemo,
+    Tracer,
+    part_of,
+)
 from hoglint.ledger.cache import FACT_STORE, MEMO, RunStores
 from hoglint.model import LANGUAGE_PYTHON, Context, Edge, EntityId, Resolution, Site
 from hoglint.native.analysis import LITE_KINDS
@@ -165,6 +177,31 @@ def test_a_store_damaged_from_outside_is_moved_aside_and_the_next_run_stores_aga
     world, outputs = check(healed, {"a": "2"})
     assert (world.ran, healed.state()) == ([], "open")
     assert [edge.surface for edge in outputs] == ["2", "2"]
+
+
+@pytest.mark.parametrize(("stored", "stats", "noted"), [(True, "", True), (False, "", False), (False, "x", True)])
+def test_a_step_whose_items_are_not_stored_notes_no_read(tmp_path: Path, stored: bool, stats: str, noted: bool) -> None:
+    memo = PackMemo(None, "policy", stats=str(tmp_path / stats) if stats else "")
+    world = World({"a": "1"}, memo.tracer)
+    step = ProducerStep("test@1", frozenset(), items=lambda: world, stored=stored)
+    with ProducerPlan.frame(step, memo.tracer, memo):
+        ProducerPlan.outputs(step, memo)
+    assert world.ran == ["a"]
+    assert ((KIND, "a") in memo.tracer.answers) == noted
+
+
+def test_a_shared_entry_made_outside_a_frame_still_hands_on_its_reads() -> None:
+    tracer = Tracer()
+    shared: TracedMemo[str, str] = TracedMemo(tracer)
+
+    def compute() -> str:
+        tracer.note(KIND, "a", "1")
+        return "1"
+
+    assert shared.get("a", compute) == "1"
+    with tracer.frame() as reads:
+        assert shared.get("a", compute) == "1"
+    assert (KIND, "a") in reads.reads
 
 
 class Folded(World):

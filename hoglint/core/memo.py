@@ -310,7 +310,8 @@ class TracedMemo[K, V]:
 
     def get(self, key: K, compute: Callable[[], V]) -> V:
         found = self.entries.get(key)
-        if found is not None:
+        # An entry computed outside any frame has no reads to hand on, so a frame computes it again.
+        if found is not None and (found[1] is not None or not self.tracer.frames):
             value, reads = found
             if reads is not None:
                 self.tracer.merge(reads)
@@ -973,7 +974,7 @@ class PackMemo:
 
     def step(self, name: str, stored: bool = True) -> StepMemo | None:
         """A step's memo. A step that is not `stored` keeps nothing, so with no stats it gets none:
-        its items run in the step's frame, where shared memos still trace their entries."""
+        its items run in no frame (`ProducerPlan.frame`)."""
         if not stored and not self.stats_path:
             return None
         stats = None
