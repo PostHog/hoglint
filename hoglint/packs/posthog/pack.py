@@ -27,6 +27,7 @@ class PosthogPack:
     name = SECTION
     allowed_keys: frozenset[str] = frozenset()
     edge_kinds = EDGE_KINDS
+    refined_kinds: frozenset[str] = frozenset()
 
     def fact_needs(self, section: Mapping[str, Any]) -> FactNeeds:
         return FACT_NEEDS
