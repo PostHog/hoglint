@@ -1,10 +1,8 @@
-//! ORM and DRF meaning of a neutral use position, the only shape code (D169). Precedence
-//! follows today's crossings scanner: `lock` and `write` beat a scalar terminal, so
-//! `select_for_update().count()` is `lock`.
+//! ORM and DRF meaning of a neutral use position, the only shape code (D169). `lock` and
+//! `write` beat a scalar terminal, so `select_for_update().count()` is `lock`.
 //!
-//! Text is split and matched as Python does it: `str.split()` whitespace, `re`'s `\w`, and
-//! `str.isidentifier`, so an unusual character gives the answer the Python shape code gave
-//! before it was deleted.
+//! Text is split and matched with Python's rules (`str.split()` whitespace, `re`'s `\w`,
+//! `str.isidentifier`), so a name with an unusual character reads the same as Python reads it.
 
 use crate::link::rules::env::last_part;
 use regex::Regex;
@@ -126,8 +124,8 @@ fn python_space(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
 }
 
-/// A use position the shape code cannot read: the use's file fails with an index error, the
-/// text the Python shape code raised there.
+/// A use position the shape code cannot read: the use's file fails with the text of Python's
+/// `IndexError` for that read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Unreadable;
 
