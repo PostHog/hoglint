@@ -266,76 +266,82 @@ pub fn required(cx: Cx, covers: &[Cover], inputs: &CoverInputs, kept: &[Vec<Kept
                 } else {
                     Role::Origin
                 };
-                for one in &kept[at as usize] {
-                    let id = one.id;
+                for records in kept[at as usize].chunk_by(|a, b| a.id == b.id) {
+                    let id = records[0].id;
                     let src = cx.src_endpoint(id);
                     cx.dst_endpoints(id, role, &mut dsts);
                     if *chain {
                         cx.dst_endpoints(id, Role::Via, &mut hops);
                         cx.dst_endpoints(id, Role::Surface, &mut named);
                     }
-                    let mut dst = &dsts[one.target as usize];
-                    if *items && dst.unresolved {
-                        cx.dst_endpoints(id, Role::Surface, &mut surfaces);
-                        if let Some(inside) = surfaces.first().filter(|end| end.at.is_some()) {
-                            dst = inside;
+                    let mut surfaces_read = false;
+                    for one in records {
+                        let mut dst = &dsts[one.target as usize];
+                        if *items && dst.unresolved {
+                            if !surfaces_read {
+                                surfaces_read = true;
+                                cx.dst_endpoints(id, Role::Surface, &mut surfaces);
+                            }
+                            if let Some(inside) = surfaces.first().filter(|end| end.at.is_some()) {
+                                dst = inside;
+                            }
                         }
-                    }
-                    if one.truth == Truth::False {
-                        match registered(cx, id, &src, dst) {
-                            Registered::List(list) => {
-                                let mut through = Through {
-                                    cx,
-                                    rest,
-                                    edge_truth: one.edge_truth,
-                                    id,
-                                    src,
-                                    at,
-                                    found: &mut found,
-                                    out: &mut out,
-                                };
-                                through.lists(list);
+                        if one.truth == Truth::False {
+                            match registered(cx, id, &src, dst) {
+                                Registered::List(list) => {
+                                    let mut through = Through {
+                                        cx,
+                                        rest,
+                                        edge_truth: one.edge_truth,
+                                        id,
+                                        src,
+                                        at,
+                                        found: &mut found,
+                                        out: &mut out,
+                                    };
+                                    through.lists(list);
+                                }
+                                // What a registration point registers from a module no group owns,
+                                // which the link cannot read, may be any product's list.
+                                Registered::Unread(module, named) => {
+                                    let row = ("unread-core-items", at, Some(module), named);
+                                    out.incomplete.push(row);
+                                }
+                                Registered::Nothing => {}
                             }
-                            // What a registration point registers from a module no group owns,
-                            // which the link cannot read, may be any product's list.
-                            Registered::Unread(module, named) => {
-                                let row = ("unread-core-items", at, Some(module), named);
-                                out.incomplete.push(row);
-                            }
-                            Registered::Nothing => {}
+                            continue;
                         }
-                        continue;
-                    }
-                    if one.truth == Truth::Unknown {
-                        out.incomplete.push(unplaced(cx, at, &src, id));
-                        continue;
-                    }
-                    if *items {
-                        match registered(cx, id, &src, dst) {
-                            Registered::List(list) => {
-                                sequence_files(cx, list, at, &mut found, &mut out);
-                            }
-                            Registered::Unread(module, named) => {
-                                out.incomplete
-                                    .push(("unread-items", at, Some(module), named));
-                            }
-                            Registered::Nothing => {}
+                        if one.truth == Truth::Unknown {
+                            out.incomplete.push(unplaced(cx, at, &src, id));
+                            continue;
                         }
-                        continue;
-                    }
-                    let endpoint = if *from_src { &src } else { dst };
-                    let mut need = Need {
-                        cx,
-                        at,
-                        id,
-                        src: &src,
-                        found: &mut found,
-                        out: &mut out,
-                    };
-                    need.endpoint(endpoint);
-                    if *chain {
-                        for hop in named.iter().chain(&hops) {
-                            need.endpoint(hop);
+                        if *items {
+                            match registered(cx, id, &src, dst) {
+                                Registered::List(list) => {
+                                    sequence_files(cx, list, at, &mut found, &mut out);
+                                }
+                                Registered::Unread(module, named) => {
+                                    out.incomplete
+                                        .push(("unread-items", at, Some(module), named));
+                                }
+                                Registered::Nothing => {}
+                            }
+                            continue;
+                        }
+                        let endpoint = if *from_src { &src } else { dst };
+                        let mut need = Need {
+                            cx,
+                            at,
+                            id,
+                            src: &src,
+                            found: &mut found,
+                            out: &mut out,
+                        };
+                        need.endpoint(endpoint);
+                        if *chain {
+                            for hop in named.iter().chain(&hops) {
+                                need.endpoint(hop);
+                            }
                         }
                     }
                 }
