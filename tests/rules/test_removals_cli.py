@@ -346,7 +346,8 @@ def test_won_ground_needs_its_record_and_keeps_it(tmp_path: Path) -> None:
 
 @needs_extractor
 def test_the_line_scope_leaves_removal_records_to_compare(tmp_path: Path) -> None:
-    # D173: the pre-commit line scope judges no removal records; `compare` does, before a push.
+    # A commit that removes a coupling owes a removal record: `check --index --lines` does not judge
+    # it, `check --index` and `compare` block until the ledger keeps it.
     repo = committed(tmp_path, FILES)
     change(repo, {"products/alerts/other.py": None})
     scoped = hoglint(repo, "check", "--index", "--lines")

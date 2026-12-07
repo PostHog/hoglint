@@ -1,6 +1,6 @@
-"""`compare --head` reuses the summaries `check` stores (D176): a pre-commit of a tree, then a push
-of the commit that holds it, runs neither the head nor the base again and checks out no commit
-(D178). The oracle: the same compare in a store that holds nothing prints the same text and JSON
+"""`compare --head` reuses the summaries `check` stores: a pre-commit of a tree, then a push
+of the commit that holds it, runs neither the head nor the base again and checks out no commit.
+The oracle: the same compare in a store that holds nothing prints the same text and JSON
 and exits the same, apart from the lines that say where each summary came from."""
 
 from __future__ import annotations
@@ -85,7 +85,7 @@ def test_a_push_after_a_pre_commit_reruns_nothing_and_prints_what_a_full_run_pri
     git_in(repo, "add", "-A")
     git_in(repo, "commit", "-qm", "base")
     git_in(repo, "branch", "base")
-    # A check of the base, as after the pre-commit of the commit before, stores its summary.
+    # A check of the base stores the base's summary.
     assert hoglint_in(repo, "check")[0] == 0
     git_in(repo, "checkout", "-qb", "work")
     write_files(repo, CHANGES[change])

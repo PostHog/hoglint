@@ -426,7 +426,8 @@ def test_compare_head_judges_the_commit_not_the_working_tree(tmp_path: Path) -> 
     git_in(repo, "checkout", "-qb", "work")
     (repo / "products/billing/logic.py").write_text("def charge():\n    return 2\n")
     git_in(repo, "commit", "-qam", "clean")
-    # The timing job's case d: an unstaged import and an untracked file blocked a clean commit.
+    # An unstaged import and an untracked file in the working tree do not change the verdict on the
+    # commit: plain compare reads them and blocks, `--head` reads the commit and passes.
     (repo / "core/api.py").write_text("from products.billing.logic import charge\n")
     (repo / "core/extra.py").write_text("from products.billing.logic import charge\n")
     assert hoglint(repo, "compare", "--base", "base").returncode == 1
