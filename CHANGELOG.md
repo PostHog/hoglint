@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.3.6
+
+**A repeat push of a policy change reads the base scan from the store.** When the head changes the
+policy or the engine, `compare` evaluates the base code under the head's engine and policy. That
+scan is now stored, keyed by the base tree's inputs, the head's engine, policy and framework, so the
+next push of the same branch reads it and checks out nothing. On the PostHog monorepo a second push
+of a policy change fell from about 34 s to under 2 s of CPU on a server; the first push costs the
+same as before. The stored scan reads no ledger and no exceptions, so it never stands in for a
+`check` of the same tree.
+
+**The edge rules share one pass.** Every judged edge rule, and every coverage rule's edge covers,
+read each edge once: its source, destinations and environment. Each rule then runs its own decision
+on that read, in the same order and with the same rows as before. On the PostHog monorepo the rule
+loop of a warm `check --index --lines` fell from about 8.6 s to 6.0 s of CPU, with about the same
+peak memory.
+
+**The link's `sequences` step reads each file once.** One memo per file serves both the file's own
+pass and the bindings it follows, for about 0.75 s less CPU on the PostHog monorepo.
+
+**A kept binding answer records its read for every reader.** A reader that got a cached
+`bound_name` answer recorded no read, so an edit to that binding could leave a stored result in
+place that depended on it.
+
 ## 0.3.5
 
 **`compare --head <rev>` judges a commit, not the working tree.** The code, the policy, the merge
