@@ -1,7 +1,20 @@
 # 3. Levels and the Isolated test skip
 
 > Design record by topic, compiled Nov 11, 2026, from the decision log and the research.
-> Current as of Nov 17, 2026.
+> Current as of Dec 2, 2026.
+
+## As it stands
+
+- A level is a named set of rules that a group passes or fails, computed from rule results, never from a stored baseline.
+- PostHog's Isolated level requires four rules, all strict: `reached-watched`, `wiring-watched`, `presentation-uses-facade` and `has-facade`.
+- Only what can make a skip miss tests blocks it: an unwatched file reached past the export, own presentation past the facade, unwatched wiring.
+- A level may say where a group claims it (`claimed_by`); a claiming group that fails the level fails `check`, which no ledger line accepts.
+- `hoglint watched` prints each group's verdict, watched files and closure and the group graph as one JSON document, stamped with the checkout it read.
+- A test selector treats any answer that is not complete as no product isolated: more tests, never fewer.
+- An incomplete result belongs to whoever caused it; a new unknown in code no product owns blocks the change that adds it.
+- Where the reading knowingly does not follow the code, it lists a limit site; `compare` shows new sites for a person and never blocks.
+- `compare` lists gaps an engine or policy change exposes in old code apart, and they block like gaps the change adds.
+- A group that stops passing a level loses its ledger line only when a person passes `--drop-levels`.
 
 Background: in the PostHog monorepo, a product on the Isolated rung skips other products' test suites when only that product changes.
 The skip is sound only if no coupling is missed.

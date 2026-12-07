@@ -1,7 +1,20 @@
 # 4. Rules: primitives, scoping, states
 
 > Design record by topic, compiled Nov 11, 2026, from the decision log and the research.
-> Current as of Dec 2, 2026.
+> Current as of Dec 4, 2026.
+
+## As it stands
+
+- A rule is a TOML table over one of ten primitives; a level is its own `[levels]` section and reads rules.
+- Selectors have no joins, recursion or aggregation; they read three values, where a field outside its domain is `none` and an unset one `unknown`.
+- A rule selects on labels (zones, tiers, roles, contexts, exports), never on a folder alone; `[conditions]` names shared selector text.
+- A rule blocks or is advisory (`report`) and keeps a ledger or not (`ledger`); a rule that is off is a commented-out table.
+- An unresolved end is a finding, a block or an incomplete item, never ignored; a failed producer makes its rules incomplete.
+- Graph rules stand in for a hand-kept dependency list: no new package cycle; infrastructure never depends on a product, foundation never on a feature.
+- Edges also cover reads past an import: a chain through a module alias, a literal loader's result, a star import, a setting-fed loader.
+- A model class that a declared hook registers, by class or by literal label, is a crossing, judged like an import of the model.
+- In PostHog's preset, `facade-bypass` and `core-internals` block with a ledger, `public-surface` keeps removal records, and one rule owns each coupling.
+- PostHog's `unjudged-imports` blocks imports from outside into a migration, history or excluded module, so none of them relays a coupling.
 
 ## Decided
 

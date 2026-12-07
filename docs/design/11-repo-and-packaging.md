@@ -1,7 +1,20 @@
 # 11. The own repo and packaging
 
 > Design record by topic, compiled Nov 11, 2026, from the decision log and the research.
-> Current as of Nov 11, 2026. Adoption in the PostHog monorepo (cutover order, CI wiring, PR plan) is not published and is not part of this page.
+> Current as of Dec 3, 2026. Adoption in the PostHog monorepo (cutover order, CI wiring, PR plan) is not published and is not part of this page.
+
+## As it stands
+
+- Hoglint has its own repo with a GitHub remote; changes land there as pull requests.
+- One abi3 wheel ships the package, the native module and the `hoglint-facts` binary; it needs Python 3.14 or newer and no Rust.
+- A consuming repo pins the wheel and keeps its root config, preset, ledger and exceptions, and no Hoglint Python.
+- PostHog's preset lives in the PostHog monorepo; the copy here is the model repository's test data.
+- A release is a version commit and a `v<version>` tag the owner pushes; CI then builds the wheels and publishes them to PyPI.
+- When the base pins another version, `compare` installs it under the cache root without dependencies and runs it under the head's interpreter.
+- A base scan with a producer failure the head lacks, or a pinned engine this run cannot scan, makes `compare` exit 2.
+- The Rust toolchain is pinned; both crates share one strict lint table, and CI runs `cargo deny`.
+- `ty` reports zero diagnostics, and CI tests Python 3.14 and 3.15.
+- Push, remote changes and publishing need the owner's explicit go.
 
 ## Decided
 

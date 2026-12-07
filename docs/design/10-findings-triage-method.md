@@ -1,7 +1,17 @@
 # 10. The findings triage: method and kinds of result
 
 > Design record by topic, compiled Nov 11, 2026, from the decision log and the research.
-> Current as of Nov 11, 2026. The triage reports are not published; shares are given here in general terms.
+> Current as of Nov 16, 2026. The triage reports are not published; shares are given here in general terms.
+
+## As it stands
+
+- Before a rule's first ledger write, its findings get a triage: the ledger must not grandfather noise.
+- Each kind of finding gets a verdict: real, noise, a tool or config defect, or a policy question for the owner.
+- A rule whose findings nobody would fix changes, and its lines go; they are never accepted as debt.
+- Policy changes that come out of a triage need the owner's approval.
+- The PostHog triage reads about a quarter of the rows as real, most of the rest as noise, about a tenth as tool defects.
+- Most tool defects it names are fixed in the engine or the preset; the rule and contract pages carry the fixed readings.
+- The triage reports and PostHog's policy answers are not published.
 
 ## Decided
 

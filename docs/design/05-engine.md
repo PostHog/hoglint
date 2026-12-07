@@ -1,7 +1,20 @@
 # 5. The engine: Rust link, Python shell, packs
 
 > Design record by topic, compiled Nov 11, 2026, from the decision log and the research.
-> Current as of Nov 16, 2026.
+> Current as of Nov 17, 2026.
+
+## As it stands
+
+- Hoglint is a thin Python shell over one PyO3 extension; Rust extracts facts, links the graph and judges every rule.
+- Python runs the command line, config, git, ledger, run summaries, `compare` and output, and words each row the engine judged.
+- Python still holds a labeler (`hoglint/labels.py`) and selector evaluation (`hoglint/selectors.py` `evaluate`) that Rust also has.
+- The labeler twin test keeps the two labelers equal, and both selector evaluators read the shared table `tests/rules/missing_side.txt`.
+- Python's selector evaluation runs where no Rust twin exists: a layout rule's file checks, a level's `select` and the watched covers.
+- The seam rule: Python hands Rust the config and the snapshot once and gets back the rows it prints.
+- There is one engine: `--engine native` stays accepted for an older base's scan, and any other engine name is refused.
+- Stored rows, tables and messages of the model repository, stored rule runs and the real-size compare stand in for a second engine.
+- Every pack ships in the wheel under `hoglint/packs/`, and a config loads one only by `extends = ["hoglint:<name>"]`; core imports none.
+- The PostHog pack, `drives` included, and most Django producers stay Python; `django.uses` runs in Rust.
 
 ## Decided (current form)
 

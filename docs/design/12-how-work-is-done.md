@@ -1,7 +1,19 @@
 # 12. How the work is done: gates, verification, reviews, lessons
 
 > Design record by topic, compiled Nov 11, 2026, from the decision log and the research.
-> Current as of Nov 16, 2026.
+> Current as of Dec 2, 2026.
+
+## As it stands
+
+- The owner decides direction, policy, targets, the repo, publishing and what the ledger promises, and can veto any other decision.
+- The architect, an AI agent, drives design and build and logs its decisions; build agents work from written briefs and never decide scope.
+- A change keeps every row of the ten parity tables and every stored message, or names each row it moves with its own script.
+- The model repository answers "does this code still give this verdict?" in about a second; it does not replace the real-size run.
+- `bin/prove` runs the build, tests, lints, `ty` at zero diagnostics, the model repository, determinism and store modes; `--real` adds the real-size compare.
+- A build agent's numbers count as verified only after the architect reruns its repros and recomputes them.
+- Finished work gets a code review and a simplification review; designs also get blind, adversarial and second-opinion reviews.
+- A proposal to change a decided design names the earlier decision, its reason, and what changed since.
+- No push, pull request, repo creation or publishing happens without the owner; parallel agents each use their own git worktree.
 
 ## Decided
 

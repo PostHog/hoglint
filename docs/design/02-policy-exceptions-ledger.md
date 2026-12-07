@@ -1,7 +1,20 @@
 # 2. Policy, exceptions and the ledger
 
 > Design record by topic, compiled Nov 11, 2026, from the decision log and the research.
-> Current as of Dec 2, 2026. D67 is decided but not built yet.
+> Current as of Dec 3, 2026.
+
+## As it stands
+
+- A repo keeps three files: `hoglint.toml` (config), `hoglint.exceptions.toml` (reviewed allowances) and `hoglint.ledger` (generated debt).
+- Facts belong in the root config only, and a policy key has one home among the repo's files; the config check enforces both.
+- Code-owner review gates every hand-written policy file; the ledger is generated, and its checks guard it.
+- The ledger holds one line per rule and identity, with a count; a scan that differs from it, a stale line included, fails.
+- Growth counts per growth key against the merge base; with the source package in the key, one product's fix pays for no other's.
+- Code growth fails unless a move, an exception, a new export or the change's own policy change admits it, listed for review.
+- A move never admits a package cycle that the base did not report.
+- A rule with `removals` and no ledger keeps removal records: a comeback of a removed coupling blocks, and a clean package stays clean.
+- Removal records and clean packages judge base code and head code under the head's engine and policy.
+- An exception names rule, match, reason, owners, scope and review date; one that matches nothing fails, and a passed date only shows.
 
 ## Decided
 

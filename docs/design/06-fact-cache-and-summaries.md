@@ -1,7 +1,20 @@
 # 6. The fact cache and stored run summaries
 
 > Design record by topic, compiled Nov 11, 2026, from the decision log and the research.
-> Current as of Nov 11, 2026; the pack memo entry as of Nov 16, 2026; the fact database's checksums and what may be copied to another machine as of Nov 25, 2026.
+> Current as of Nov 25, 2026.
+
+## As it stands
+
+- One cache root per machine serves every worktree: `hoglint` under `XDG_CACHE_HOME`, else `~/.cache/hoglint`.
+- Facts are keyed by extractor build and blob id, in one SQLite database per facts id that every worktree shares.
+- A stored body or record frame that fails its checksum, or does not decode, is a miss, and the file is extracted again.
+- A run summary is reused only on an exact key: the input set digest, engine id, policy hash and framework digest.
+- A working-tree run never writes the summary store; a staged run reads every input from the index.
+- The pack memo reuses a pack item's output when every read the item made answers the same again.
+- The prune bounds the cache root at 1 GB for stale data and never removes what a run read since yesterday.
+- Only `facts/` may be copied to another machine; `extractors/` and `engines/` hold executables and are never copied.
+- CI can publish run summaries with `hoglint summary export`; a pull request's `compare` reads the base's summary or scans the base on a miss.
+- Open for the owner: the bodies stay uncompressed and the bound stays at 1 GB.
 
 The fact cache, the run summaries and the pack memo are per machine, shared by all worktrees, under one cache root: `hoglint` under `XDG_CACHE_HOME`, which defaults to `.cache` in the home directory (D3, D10, D19).
 
