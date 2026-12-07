@@ -65,7 +65,7 @@ from hoglint.ledger.records import (
     touches,
 )
 from hoglint.ledger.removals import RemovalScan, removal_scan
-from hoglint.model import SCHEMA_VERSION, Edge, FindingStatus, Graph, LimitSite, WitnessRow
+from hoglint.model import SCHEMA_VERSION, Edge, FindingStatus, Graph, IncompleteCause, LimitSite, WitnessRow
 from hoglint.rules.engine import UNREADABLE, RunResult
 from hoglint.rules.exceptions import ExceptionsFile
 from hoglint.rules.findings import FindingTable
@@ -326,6 +326,13 @@ class ScanSummary:
     def unread(self) -> list[str]:
         """The sources the run could not read (see `UNREADABLE`): the summary is not the tree's."""
         return [item.key for item in self.incomplete if item.rule == UNREADABLE]
+
+    @property
+    def extractor_failed(self) -> bool:
+        """Whether a producer, a provider or a reader failed in the run: the cause can be outside
+        the run's inputs (memory, a full disk, a bug), so the summary may not be the tree's."""
+        items = (*self.incomplete, *self.advisory_incomplete)
+        return any(item.cause is IncompleteCause.EXTRACTOR for item in items)
 
     def obligations(self) -> dict[Obligation, list[str]]:
         out: dict[Obligation, list[str]] = {}

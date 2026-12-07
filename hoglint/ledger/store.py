@@ -18,8 +18,11 @@ hash: a reader loads only the sections it reads (a baseline reads incompletes on
 equal to a stored one is never written twice. `get` answers only the exact key, and the envelope
 inside the manifest must match it too: a corrupt or missing file, another protocol or another
 envelope is a miss, never a result. A summary of a working tree has no inputs digest and is never
-stored. The ledger never stands in for a summary: it lacks incompletes, triples, couplings and
-every finding the ledger does not count. A CI job may later publish summaries of master trees as
+stored. Nor is a summary of a run where a producer, a provider or a reader failed (an extractor
+cause): the failure can come from outside the key (memory, a full disk, a bug), so the next run
+with the same key could get another answer. `get` reads such a summary, written by an older
+engine, as a miss. The ledger never stands in for a summary: it lacks incompletes, triples,
+couplings and every finding the ledger does not count. A CI job may later publish summaries of master trees as
 `hoglint summary export` files (the whole summary in one zstd JSON file) for readers to import by
 `Envelope.key`; nothing here fetches or publishes.
 
@@ -67,6 +70,7 @@ from hoglint.ledger.envelope import NATIVE, PROTOCOL, BinaryIds, EngineError, En
 from hoglint.ledger.scan import ALL_SECTIONS, ZSTD_LEVEL, ProtocolError, ScanSummary
 
 ENVELOPE_SECTION = "envelope"
+INCOMPLETES_SECTION = "incompletes"
 SECTION_DIGEST_CHARS = 32
 MAX_BYTES = 1024**3
 MAX_AGE = datetime.timedelta(days=30)
@@ -224,7 +228,8 @@ class SummaryStore:
         return self.root / key.engine / "sections" / f"{digest}.zst"
 
     def get(self, key: Envelope, sections: frozenset[str] = ALL_SECTIONS) -> ScanSummary | None:
-        """The stored summary with exactly this key, holding `sections` and the envelope, else None."""
+        """The stored summary with exactly this key, holding `sections` and the envelope, else None.
+        The incompletes are always read: a summary with an extractor failure is a miss."""
         self.prune_once()
         if not key.inputs or self.broken:
             return None
@@ -233,10 +238,10 @@ class SummaryStore:
         try:
             manifest = orjson.loads(path.read_bytes())
             parts = {ENVELOPE_SECTION: manifest["sections"][ENVELOPE_SECTION]}
-            for name in sorted(sections - {ENVELOPE_SECTION}):
+            for name in sorted((sections | {INCOMPLETES_SECTION}) - {ENVELOPE_SECTION}):
                 parts[name] = self.read_section(key, manifest["sections"][name])
             summary = ScanSummary.from_sections(parts)
-            if summary.envelope != key:
+            if summary.envelope != key or summary.extractor_failed:
                 return None
             self.touch(path)
         except FileNotFoundError:
@@ -265,12 +270,12 @@ class SummaryStore:
 
     def put(self, key: Envelope, summary: ScanSummary) -> Path | None:
         """Stores a summary under its own envelope. A summary with no inputs digest is not stored,
-        and nor is one of a run that could not read a source: it holds less than the tree. Only
-        the sections no stored summary holds yet are written."""
+        and nor is one of a run that could not read a source, or where an extractor failed: it may
+        hold less than the tree. Only the sections no stored summary holds yet are written."""
         if summary.envelope != key:
             raise ValueError(f"a summary of {summary.envelope} cannot be stored under {key}")
         self.prune_once()
-        if not key.inputs or summary.unread or self.broken:
+        if not key.inputs or summary.unread or summary.extractor_failed or self.broken:
             return None
         self.stores.opened(SUMMARY_STORE.name)
         try:

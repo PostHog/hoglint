@@ -21,10 +21,11 @@ from hoglint.model import Edge, EntityId
 
 if TYPE_CHECKING:
     from hoglint.core.memo import PackMemo, Tracer
-    from hoglint.core.modules import FirstParty, ModuleIndex
+    from hoglint.core.modules import FirstParty
     from hoglint.core.records import RecordBodies
     from hoglint.core.sites import FileScope, Lookup
     from hoglint.core.symbols import Tables
+    from hoglint.native.build import TracedModuleIndex
     from hoglint.native.queries import Words
 
 
@@ -87,7 +88,7 @@ class PackReader(Protocol):
         """Every record's path, analyzed or not, third-party files included."""
         ...
 
-    index: ModuleIndex
+    index: TracedModuleIndex
     first_party: FirstParty
     tables: Tables
     resolver: Any  # resolve_name, resolve_dotted, resolve_value, resolve_class
@@ -233,6 +234,10 @@ class Pack(Protocol):
     name: str  # the config section it owns, e.g. "django"
     allowed_keys: frozenset[str]
     edge_kinds: frozenset[str]  # kinds of the edges only it makes (see ProducerStep); a failure marks these incomplete
+    # Kinds of the edges it refines but does not make (see ProducerStep). A failure of the whole
+    # pack marks these incomplete too: a rule that reads them would judge edges without the
+    # pack's fields, such as a settings key, and so get another answer, not an unknown.
+    refined_kinds: frozenset[str]
 
     def produce(self, section: Mapping[str, Any], reader: PackReader, sink: PackSink, root: Path) -> None: ...
 

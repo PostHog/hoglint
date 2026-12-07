@@ -280,6 +280,7 @@ Some words have two meanings; the entry names both.
   The whole output of the hand-written rule cases and of one generated config per rule mode, stored, so a change that moves a row shows up.
 - **Parity tables** (`hoglint/native/parity.py`).
   The ten normalized tables of a check (edges, symbol facts, modules, findings, levels and others) that two builds are compared on.
+  Not the old `bin/parity`, which compared Hoglint with tach and import-linter and was removed (D170).
 - **Named delta** (`AGENTS.md`).
   A change between two engine versions where every changed row is listed and explained.
 

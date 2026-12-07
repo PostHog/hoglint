@@ -10,12 +10,11 @@ from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from hoglint.core.memo import NULL_TRACER, PackMemo, TracedQuery, digest, edge_form, key_of
-from hoglint.core.modules import ModuleIndex
 from hoglint.core.records import RecordBodies
 from hoglint.core.sites import FileScope
 from hoglint.core.symbols import Tables
 from hoglint.model import Edge, EntityId
-from hoglint.native.build import NativeBuild
+from hoglint.native.build import NativeBuild, TracedModuleIndex
 from hoglint.native.queries import NativePackQueries
 from hoglint.plugins import AttributeUse, EdgeBatch
 
@@ -48,7 +47,7 @@ class BuildReader:
         self.queries = queries
         self.scopes = build.files
         self.record_paths = list(build.store.records)
-        self.index: ModuleIndex = build.index
+        self.index: TracedModuleIndex = build.index
         self.first_party = build.first_party
         self.tables: Tables = build.tables
         self.resolver = build.resolver

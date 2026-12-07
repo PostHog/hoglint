@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from core.support import Repo
 from hoglint.model import Context, Graph, Resolution
 from hoglint.rules.engine import Engine, RunResult
 from hoglint.source import GraphSource
@@ -206,7 +207,6 @@ def test_posthog_preset_seals_relations_between_packages_but_not_onto_a_third_pa
 
 def test_posthog_preset_gives_only_migration_folders_the_migration_context(tmp_path: Path) -> None:
     config = shape_config(tmp_path, "posthog")
-    globs = GraphSource.core_config(config).migration_globs
     migrations = {
         "posthog/migrations/0889_add_schema_models.py": True,
         "ee/migrations/0051_backfill.py": True,
@@ -217,7 +217,9 @@ def test_posthog_preset_gives_only_migration_folders_the_migration_context(tmp_p
         "posthog/rbac/migrations/rbac_team_migration.py": True,
         "posthog/models/team/team.py": False,
     }
-    assert {path: globs.matches(path) for path in migrations} == migrations
+    build = Repo({path: {} for path in migrations}).link(GraphSource.core_config(config)).build
+    contexts = {scope.path: Context.MIGRATION in scope.base_contexts for scope in build.files}
+    assert contexts == migrations
 
 
 # (case, edges as (kind, source module, target, contexts), public-surface identities that stay)

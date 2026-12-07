@@ -14,7 +14,6 @@ from dataclasses import dataclass, field
 from hoglint.core.analysis import AnalysisOptions, registered_needs
 from hoglint.core.catalog import core_edge_kinds, core_fact_kinds
 from hoglint.core.discovery import Discovery, Inventory
-from hoglint.core.modules import ModuleNamer
 from hoglint.facts import FactNeeds, SitePackagesFiles, site_packages
 from hoglint.native import bridge
 from hoglint.native.build import NativeBuild, NativeStore
@@ -52,8 +51,8 @@ class NativeAnalysis:
         config = self.options.config
         if config.first_party:
             return config.first_party
-        namer = ModuleNamer(config.source_roots)
-        heads = {namer.module_of(path)[0].split(".")[0] for path in inventory.files}
+        names = bridge.load().module_names(list(config.source_roots), list(inventory.files))
+        heads = {name.split(".")[0] for name in names}
         return tuple(sorted(head for head in heads if head.isidentifier()))
 
     def needs(self) -> FactNeeds:
@@ -145,7 +144,7 @@ class NativeAnalysis:
         started = time.perf_counter()
         graph = NativeGraph(link, {})
         build = NativeBuild(config, link, external, graph.core.maker, f"{native.FACTS_ID}\0{options}")
-        graph.modules = build.index.repo_modules()
+        graph.modules = build.index.repo_modules
         if snapshot.conflicts:
             graph.failed_producers[SNAPSHOT_PRODUCER] = self.conflict_failure(snapshot.conflicts)
         timings["graph"] = time.perf_counter() - started

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+**`bin/parity` and the PostHog pack's facade facts producer are gone.** The tool compared Hoglint
+with tach, import-linter, the product lint and Django's invariant test, and PostHog has none of
+their configs any more, so it could not run against a current tree. The facade facts producer
+(`hoglint.packs.posthog.facade`) and the legacy ledger script that alone ran it went with it: core
+computes the same surfaces in Rust. No config key or output of `check` changes.
+
 **`check --index --lines` blocks a staged ledger shrink for debt the staged code still has.**
 `hoglint ledger shrink` reads the working tree, not the index, so with `git add -p` a commit could
 stage the shrunk ledger, leave the code fix unstaged, and pass the hook with only a count for CI.
