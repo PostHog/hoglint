@@ -16,7 +16,7 @@ use hoglint_facts::link::{ClassFact, Link as CoreLink, LinkConfig, NewPackRow};
 use pyo3::exceptions::{PyKeyError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyList, PyString, PyTuple};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::HashMap;
 
 /// A linked snapshot, (cache hits, files extracted), each record's fact cache key, and the
@@ -230,6 +230,83 @@ impl Link {
     /// Every edge: core edges, then pack edges.
     fn edge_count(&self) -> usize {
         self.inner.edges.len()
+    }
+
+    /// Each module an edge sits in, once, in no order: a pack can site an edge in a module the
+    /// graph does not hold, such as a third-party one.
+    fn edge_modules(&self) -> Vec<String> {
+        let link = &self.inner;
+        let mut seen: FxHashSet<Sid> = FxHashSet::default();
+        for id in 0..link.edges.len() as u32 {
+            seen.insert(link.site_of(id).0);
+        }
+        seen.into_iter()
+            .map(|module| link.core.it.s(module).to_string())
+            .collect()
+    }
+
+    /// The distinct (source group, destination group, kind, context bits) of every edge whose
+    /// two ends lie in different known groups, what `group_triples` lists, in one walk with no
+    /// edge object. `sources` holds the group of each module an edge sits in (`edge_modules`),
+    /// `groups` that of each graph module; None where it is not known. A target's module is the
+    /// longest graph module that is its dotted name or prefixes it.
+    fn group_edges(
+        &self,
+        groups: HashMap<String, Option<String>>,
+        sources: HashMap<String, Option<String>>,
+    ) -> PyResult<Vec<(String, String, String, u8)>> {
+        let link = &self.inner;
+        let it = &link.core.it;
+        let edges = &link.edges;
+        let module_group = |name: &str| -> Option<Option<&str>> {
+            let mut head = name;
+            loop {
+                if let Some(group) = groups.get(head) {
+                    return Some(group.as_deref());
+                }
+                head = &head[..head.rfind('.')?];
+            }
+        };
+        let mut source_groups: FxHashMap<Sid, Option<&str>> = FxHashMap::default();
+        let mut targets: FxHashMap<(Sid, Sid), Option<&str>> = FxHashMap::default();
+        let mut found: FxHashSet<(&str, &str, Sid, u8)> = FxHashSet::default();
+        for id in 0..edges.len() as u32 {
+            let (module, _) = link.site_of(id);
+            let source = if let Some(&group) = source_groups.get(&module) {
+                group
+            } else {
+                let Some(group) = sources.get(it.s(module)) else {
+                    return Err(PyKeyError::new_err(it.s(module).to_string()));
+                };
+                source_groups.insert(module, group.as_deref());
+                group.as_deref()
+            };
+            let Some(source) = source else { continue };
+            let (kind, ctx) = (edges.kind_of(id), edges.ctx_of(id));
+            for target in edges.targets_of(id) {
+                let destination = *targets.entry((target.m, target.s)).or_insert_with(|| {
+                    let (module, symbol) = (it.s(target.m), it.s(target.s));
+                    let name = if symbol.is_empty() {
+                        module.to_string()
+                    } else {
+                        format!("{module}.{symbol}")
+                    };
+                    module_group(&name).flatten()
+                });
+                if let Some(destination) = destination.filter(|&group| group != source) {
+                    found.insert((source, destination, kind, ctx));
+                }
+            }
+        }
+        let rows = found.into_iter().map(|(source, destination, kind, ctx)| {
+            (
+                source.to_string(),
+                destination.to_string(),
+                it.s(kind).to_string(),
+                ctx,
+            )
+        });
+        Ok(rows.collect())
     }
 
     /// Paths of every record, in fact order; a path's index is its file id.

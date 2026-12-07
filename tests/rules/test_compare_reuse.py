@@ -1,0 +1,114 @@
+"""`compare --head` reuses the summaries `check` stores: a pre-commit of a tree, then a push
+of the commit that holds it, runs neither the head nor the base again and checks out no commit.
+The oracle: the same compare in a store that holds nothing prints the same text and JSON
+and exits the same, apart from the lines that say where each summary came from."""
+
+from __future__ import annotations
+
+import io
+import json
+import contextlib
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from hoglint.cli import Runner, Snapshots, main
+from hoglint.ledger.listing import WorktreeStatus
+
+from rules.test_compare import FILES, git_in, needs_extractor, write_files
+
+COMPARE = ("compare", "--base", "base", "--head", "work", "--base-engine", "current")
+# The lines and keys that say where a summary came from: the only output reuse may change.
+PROVENANCE = ("base summary: ", "head summary: ")
+
+
+def hoglint_in(repo: Path, *args: str) -> tuple[int, str]:
+    """One in-process run: its exit code, stdout and stderr."""
+    WorktreeStatus.taken.pop(repo.resolve(), None)
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = main(["--repo", str(repo), *args])
+    return code, out.getvalue() + err.getvalue()
+
+
+def counting_runs(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The tree of each run, each evaluation and each checkout of a commit, from now on."""
+    trees: list[str] = []
+    run, evaluate, commit = Runner.run, Runner.evaluate, Snapshots.commit
+
+    def counted_run(self: Runner, *args: Any, **kwargs: Any) -> Any:
+        trees.append(kwargs.get("tree", "") or "working tree")
+        return run(self, *args, **kwargs)
+
+    def counted_evaluate(self: Runner, *args: Any, **kwargs: Any) -> Any:
+        trees.append("evaluate")
+        return evaluate(self, *args, **kwargs)
+
+    def counted_commit(self: Snapshots, ref: str) -> Any:
+        trees.append(f"checkout {ref}")
+        return commit(self, ref)
+
+    monkeypatch.setattr(Runner, "run", counted_run)
+    monkeypatch.setattr(Runner, "evaluate", counted_evaluate)
+    monkeypatch.setattr(Snapshots, "commit", counted_commit)
+    return trees
+
+
+def without_provenance(text: str) -> str:
+    return "\n".join(line for line in text.splitlines() if not line.startswith(PROVENANCE))
+
+
+def json_without_provenance(text: str) -> dict[str, Any]:
+    data = json.loads(text)
+    data["base"]["source"] = ""
+    data["head"]["source"] = ""
+    return data
+
+
+CHANGES = {
+    "clean": {"products/billing/logic.py": "def charge():\n    return 2\n"},
+    "violation": {"core/api.py": "from products.billing.logic import charge\n"},
+}
+
+
+@needs_extractor
+@pytest.mark.parametrize("change", sorted(CHANGES))
+def test_a_push_after_a_pre_commit_reruns_nothing_and_prints_what_a_full_run_prints(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    repo = tmp_path / "repo"
+    write_files(repo, FILES)
+    git_in(repo, "init", "-q")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "warm"))
+    assert hoglint_in(repo, "check", "--write-ledger", "--record-growth")[0] == 0
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "base")
+    git_in(repo, "branch", "base")
+    # A check of the base stores the base's summary.
+    assert hoglint_in(repo, "check")[0] == 0
+    git_in(repo, "checkout", "-qb", "work")
+    write_files(repo, CHANGES[change])
+    git_in(repo, "add", "-A")
+    hoglint_in(repo, "check", "--index", "--lines")
+    git_in(repo, "commit", "-qm", change)
+    # An unstaged edit: `--head` reads none of it.
+    (repo / "core/api.py").write_text("import products.billing.util\n")
+
+    runs = counting_runs(monkeypatch)
+    reused = hoglint_in(repo, *COMPARE)
+    reused_json = hoglint_in(repo, *COMPARE, "--json")
+    assert runs == [], reused[1]
+    assert "head summary: the stored summary " in reused[1]
+
+    full: list[tuple[int, str]] = []
+    for name, flags in (("cold-text", ()), ("cold-json", ("--json",))):
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / name))
+        full.append(hoglint_in(repo, *COMPARE, *flags))
+    assert "head summary: " not in full[0][1]
+    # The head and the base run in each cold store; each base run reads a checkout of the base.
+    assert len([tree for tree in runs if not tree.startswith("checkout ")]) == 4
+    assert len([tree for tree in runs if tree.startswith("checkout ")]) == 2
+    assert reused[0] == full[0][0] == reused_json[0] == full[1][0] == (0 if change == "clean" else 1)
+    assert without_provenance(reused[1]) == without_provenance(full[0][1])
+    assert json_without_provenance(reused_json[1]) == json_without_provenance(full[1][1])

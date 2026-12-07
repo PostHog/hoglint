@@ -85,7 +85,7 @@ from hoglint.ledger.removals import (
     records_of,
     rows_by_target,
 )
-from hoglint.ledger.scan import Obligation, ProtocolError, ScanSummary, source_columns
+from hoglint.ledger.scan import ALL_SECTIONS, Obligation, ProtocolError, ScanSummary, source_columns
 from hoglint.ledger.store import ExtractorStore, SummaryStore, cache_root
 from hoglint.lines import (
     STAGED_CODE_CONFIG,
@@ -301,15 +301,26 @@ class Snapshots:
             return ExceptionsFile()
         return ExceptionsFile.from_text(text, config, posixpath.basename(path))
 
-    def merge_base(self, ref: str) -> str:
+    def merge_base(self, ref: str, head: str = "HEAD") -> str:
         """Asked once per run."""
-        return self.calls.get(("merge-base", ref), lambda: self.read_merge_base(ref))
+        return self.calls.get(("merge-base", ref, head), lambda: self.read_merge_base(ref, head))
 
-    def read_merge_base(self, ref: str) -> str:
+    def read_merge_base(self, ref: str, head: str) -> str:
         try:
-            return git(self.repo, "merge-base", ref, "HEAD").strip()
+            return git(self.repo, "merge-base", ref, head).strip()
         except subprocess.CalledProcessError:
             return git(self.repo, "rev-parse", ref).strip()
+
+    def commit_of(self, rev: str) -> str:
+        """The commit `rev` names; EngineError when it names none."""
+        try:
+            return git(self.repo, "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}").strip()
+        except subprocess.CalledProcessError as error:
+            raise EngineError(f"--head {rev}: not a commit in this repository") from error
+
+    def paths_between(self, ref: str, commit: str) -> list[str]:
+        """Paths `commit` changes against `ref`."""
+        return records(git(self.repo, "diff", "-z", "--name-only", ref, commit))
 
     def changed_paths(self, ref: str | None, tree: str = "") -> list[str]:
         """Paths `tree` changes against HEAD, else the working tree against `ref` or HEAD."""
@@ -391,6 +402,50 @@ class Run:
     exceptions: ExceptionsFile
     policy_root: Path | None = None
     files_root: Path | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CompareHead:
+    """The head of a comparison: its policy files, read once, and its summary. `source` says
+    where a stored summary came from; `result` is the run's, None when a stored summary stood in."""
+
+    config: Config
+    ledger: LedgerFile
+    exceptions: ExceptionsFile
+    files_root: Path
+    summary: ScanSummary
+    source: str = ""
+    result: RunResult | None = None
+
+
+class CompareBase:
+    """The base of a comparison. Its policy files and its engine lock are written alone into a
+    scratch directory, as `--head` reads the head's; the whole commit is checked out only for what
+    reads its code or an engine package inside the repo. When both summaries are stored, nothing
+    does, and the checkout and its removal cost more than the rest of the comparison."""
+
+    def __init__(self, snapshots: Snapshots, sha: str, tree: str) -> None:
+        self.snapshots = snapshots
+        self.sha = sha
+        self.tree = tree
+        self.policy, _ = snapshots.policy_of(tree)
+        self.config: Config | None = None
+        if (self.policy / CONFIG_FILE).is_file():
+            self.config = load_config(self.policy, self.policy / CONFIG_FILE, historical=True)
+            TreeFiles(TreeListing.of(snapshots.repo, tree)).write(self.policy, [self.config.engine.lock])
+        self.root: Path | None = None
+
+    def checkout(self) -> Path:
+        if self.root is None:
+            self.root = self.snapshots.commit(self.sha)
+        return self.root
+
+    def engine_root(self, engines: BaseEngines) -> Path:
+        """Where `BaseEngines` reads the base engine: an engine package inside the repo is read
+        from the checkout; any other engine reads only the lock file, which the policy holds."""
+        if engines.current or engines.package() is None:
+            return self.policy
+        return self.checkout()
 
 
 class Runner:
@@ -1053,7 +1108,7 @@ class Baselines:
             # Raised outside the handler, so the new error does not chain the first one.
             self.config_problems[(policy_root, head_tree)] = problems
             raise ConfigError(problems)
-        return summary_of(run, envelope, scope, with_triples=False)
+        return summary_of(run, envelope, scope)
 
     def evaluate_and_store(
         self,
@@ -1135,10 +1190,15 @@ class RunMemo:
         config = baseline.config
         if config.outputs:
             return None
-        key = baseline.envelope
+        return self.read(baseline.envelope, config, policy_root, self.SECTIONS)
+
+    def read(self, key: Envelope, config: Config, policy_root: Path, sections: frozenset[str]) -> ScanSummary | None:
+        """The stored summary under `key`, holding `sections`, when it stands in for a run of its
+        tree under `config` at `policy_root`: the run would read the same ledger, and no part of
+        Hoglint failed in it."""
         if not key.inputs:
             return None
-        summary = self.store.get(key, self.SECTIONS)
+        summary = self.store.get(key, sections)
         if summary is None or summary.ledger != LedgerFile.source_of(policy_root / config.ledger.file):
             return None
         return summary
@@ -1464,19 +1524,21 @@ class Commands:
         and HEAD decides that only for an unknown or a new finding it owns, a stale ledger line, or
         a staged ledger file (`StagedLines.needs_head`). Then it is computed after the staged run,
         so both graphs are held at once; else neither the attribution nor the move admission reads
-        HEAD, and the report says less off the staged lines. A rule that keeps removal records reads
-        HEAD's scan in every check, and `--write-ledger` writes what moved, so with either the
-        summary is computed before the run, as without `--lines`."""
+        HEAD, and the report says less off the staged lines. The line scope judges no removal
+        records and clean packages: `compare` does, before a push and in CI (D173). `--write-ledger`
+        writes what moved and the records owed, so with it the summary is computed before the run,
+        as without `--lines`."""
         files_root = self.runner.files_root(self.repo, tree, config)
         ledger = LedgerFile.read(policy_root / config.ledger.file)
         exceptions = ExceptionsFile.read(policy_root / config.ledger.exceptions, config)
         changes = self.staged_policy(config, view.staged, ledger, exceptions)
         # Recorded growth needs no judgment of moves.
         head = None if changed or record_growth else self.head_ledger(config)
-        removal_rules = any(rule.removals for rule in config.rules.values())
-        if removal_rules and not changed:
+        line_scope = view.staged is not None and not write_ledger
+        judge_removals = not line_scope and any(rule.removals for rule in config.rules.values())
+        if judge_removals and not changed:
             self.start_removal_reads(config, tree, base)
-        defer = view.staged is not None and not write_ledger and not removal_rules
+        defer = line_scope
         baseline = None if changed else self.baselines.prepare(policy_root, tree, index, defer)
         if baseline is not None and self.memo is not None and not write_ledger:
             stored = self.memo.lookup(baseline, policy_root)
@@ -1489,7 +1551,9 @@ class Commands:
                     moved = self.moved_lines(policy_root, head, stored, renames, index, None, tree)
                 attributed = self.baselines.attribute(baseline, stored)
                 grown = self.ledger_growth(head, ledger, moved)
-                removals = self.check_removals(policy_root, baseline.config, stored, ledger, tree, index, base)
+                removals = None
+                if judge_removals:
+                    removals = self.check_removals(policy_root, baseline.config, stored, ledger, tree, index, base)
                 return self.report(
                     stored,
                     baseline.config,
@@ -1517,12 +1581,13 @@ class Commands:
         moved: frozenset[LineKey] = frozenset()
         removals: RemovalResult | None = None
         if baseline is not None:
-            summary = summary_of(run, baseline.envelope, with_triples=False)
+            summary = summary_of(run, baseline.envelope)
             baseline = self.line_baseline(baseline, policy_root, summary, view.staged)
             if not baseline.deferred:
                 renames = self.move_renames(head, ledger, run.result.scan, config, tree)
                 moved = self.moved_lines(policy_root, head, summary, renames, index, run, tree)
-            removals = self.check_removals(policy_root, run.config, summary, ledger, tree, index, base)
+            if judge_removals:
+                removals = self.check_removals(policy_root, run.config, summary, ledger, tree, index, base)
         if write_ledger:
             if index:
                 sys.stderr.write("--write-ledger writes the working tree file, not the index\n")
@@ -1849,7 +1914,7 @@ class Commands:
         if stored is not None:
             return stored, config, self.runner.files_root(self.repo, tree, config)
         run = self.runner.run(self.repo, tree=tree)
-        summary = summary_of(run, self.engine.envelope(run, tree), with_triples=False)
+        summary = summary_of(run, self.engine.envelope(run, tree))
         self.summaries.put(summary.envelope, summary)
         return summary, run.config, run.files_root or run.root
 
@@ -1860,64 +1925,78 @@ class Commands:
 
     # ── compare ──
 
-    def compare(self, ref: str, view: View = HOOK_VIEW, current_engine: bool = False) -> int:
+    def compare(self, ref: str, view: View = HOOK_VIEW, current_engine: bool = False, head_rev: str = "") -> int:
         """`current_engine`: the base runs under this engine, not the one it pins
-        (`--base-engine current`)."""
+        (`--base-engine current`). `head_rev`: the head is that commit's tree, code and policy, as
+        `check --index` reads the index's tree; else the working tree, or HEAD's tree when the
+        working tree holds HEAD's inputs."""
         self.base_engines.current = current_engine
-        base_sha = self.snapshots.merge_base(ref)
-        base_tree = self.snapshots.tree_of(base_sha)
-        base_root = self.snapshots.commit(base_sha)
-        head_tree = self.worktree_tree(load_config(self.repo, self.repo / CONFIG_FILE))
-        head = self.runner.run(self.repo, tree=head_tree)
-        renames = self.module_renames(base_sha, head.config)
-        head_key = self.engine.envelope(head, head_tree)
-        scans = Scans(head=summary_of(head, head_key, renames.modules()))
-        self.summaries.put(scans.head.envelope, scans.head)
-        base_config = None
-        if (base_root / CONFIG_FILE).is_file():
-            base_config = load_config(base_root, base_root / CONFIG_FILE, historical=True)
+        head_commit = self.snapshots.commit_of(head_rev) if head_rev else ""
+        base_sha = self.snapshots.merge_base(ref, head_commit or "HEAD")
+        base = CompareBase(self.snapshots, base_sha, self.snapshots.tree_of(base_sha))
+        if head_commit:
+            head_tree = self.snapshots.tree_of(head_commit)
+            policy_root, _ = self.snapshots.policy_of(head_tree)
+        else:
+            policy_root = self.repo
+            head_tree = self.worktree_tree(load_config(self.repo, self.repo / CONFIG_FILE))
+        head_key, head_config = self.engine.envelope_at(policy_root, self.repo, head_tree)
+        renames = self.module_renames(base_sha, head_config, head_commit)
+        head = self.compare_head(policy_root, head_tree, head_key, head_config, renames)
+        scans = Scans(head=head.summary)
+        base_config = base.config
         base_exceptions = ExceptionsFile()
         same_policy = False
         if base_config is not None:
-            base_exceptions = ExceptionsFile.read(base_root / base_config.ledger.exceptions, base_config)
-            base_policy = policy_digest(base_config, base_exceptions.raw, base_exceptions.problems, base_root)
+            base_exceptions = ExceptionsFile.read(base.policy / base_config.ledger.exceptions, base_config)
+            base_policy = policy_digest(base_config, base_exceptions.raw, base_exceptions.problems, base.policy)
             same_policy = base_policy == scans.head.envelope.policy
             try:
                 scans.base, scans.head_base, scans.base_source = self.base_scans(
-                    base_tree, base_root, base_config, base_policy, head_tree, scans.head, same_policy
+                    base, base_config, base_policy, head_tree, scans.head, same_policy
                 )
             except EngineError as error:
                 scans.base_failure = str(error)
             scans.drop_incomplete_base()
             if scans.base is None and not scans.base_failure:
-                scans.base_failure = self.base_engines.unscanned(base_root, base_config)
+                scans.base_failure = self.base_engines.unscanned(base.engine_root(self.base_engines), base_config)
         base_head: RunResult | None = None
         base_graph: Graph | None = None
         same_engine = scans.base is not None and scans.base.envelope.engine == scans.head.envelope.engine
         if not same_engine or not same_policy:
             # Head engine and policy on base code: the reference when no base scan exists, the
             # evidence that labels each policy change, and what tells exposed unknowns apart.
-            base_graph, base_head = self.runner.evaluate(head.config, base_root, self.repo)
+            base_graph, base_head = self.runner.evaluate(head.config, base.checkout(), policy_root)
             envelope = Envelope("", self.engine.id, scans.head.envelope.policy, scans.head.envelope.framework)
-            scans.base_head = ScanSummary.from_run(base_head, base_graph, envelope, roots=(self.repo, base_root))
-        touched_paths = set(self.snapshots.changed_paths(base_sha))
-        touched = {module for module, path in head.graph.modules.items() if path in touched_paths}
-        base_files = PolicyFiles(base_config).digests(base_root) if base_config is not None else {}
+            scans.base_head = ScanSummary.from_run(
+                base_head, base_graph, envelope, roots=(policy_root, base.checkout())
+            )
+        if head_commit:
+            touched_paths = set(self.snapshots.paths_between(base_sha, head_commit))
+        else:
+            touched_paths = set(self.snapshots.changed_paths(base_sha))
+        touched = {module for module, path in head.summary.modules.items() if path in touched_paths}
+        base_files = PolicyFiles(base_config).digests(base.policy) if base_config is not None else {}
         # The base's own ledger file: a change that moves the ledger must not leave its records behind.
-        base_ledger_file = base_config.ledger.file if base_config is not None else head.config.ledger.file
-        base_ledger = LedgerFile.read(base_root / base_ledger_file)
+        if base_config is not None:
+            base_ledger = LedgerFile.read(base.policy / base_config.ledger.file)
+        else:
+            base_ledger = LedgerFile.read(base.checkout() / head.config.ledger.file)
         report: CompareReport = Comparer(
             scans,
             base_ledger,
             head.ledger,
             RawPolicy(base_config.expanded if base_config is not None else {}, base_exceptions.raw, base_files),
-            RawPolicy(head.config.expanded, head.exceptions.raw, PolicyFiles(head.config).digests(self.repo)),
+            RawPolicy(head.config.expanded, head.exceptions.raw, PolicyFiles(head.config).digests(policy_root)),
             touched,
             renames,
             frozenset(touched_paths),
         ).report()
-        report.unwatched = self.unwatched(head, head_tree, base_root, base_tree, base_head)
-        owners = ReadTimeOwners(head.config, scans.head.modules, head.files_root or head.root)
+        report.unwatched = self.unwatched(head.config, head.result, head_tree, base, base_head, policy_root)
+        report.head_source = head.source
+        owners = ReadTimeOwners(
+            PolicyFiles(head.config).anchored(policy_root, self.repo), scans.head.modules, head.files_root
+        )
         reference = scans.base_head if scans.base_head is not None else scans.base
         if scans.head.removals is not None and scans.head.removals.rules and reference is not None:
             # Base code and head code under the head's engine and policy: base_head, or the base
@@ -1936,11 +2015,12 @@ class Commands:
         today = self.runner.today or datetime.date.today()
         policy = Policy.of(head.config, CONFIG_FILE)
         attributed = Attributed(report.labels, "the base")
-        head_view = dataclasses.replace(view, rerun=f"hoglint compare --base {ref}")
-        code = report.exit_code(head.result.failed(), bool(head.result.blocking_incomplete()))
+        rerun = f"hoglint compare --base {ref}" + (f" --head {head_rev}" if head_rev else "")
+        head_view = dataclasses.replace(view, rerun=rerun)
+        code = report.exit_code(scans.head.failed(), scans.head.blocks())
         if report.base_note:
             sys.stderr.write(f"{report.base_note}\n")
-        check = CheckReport(scans.head, owners, today, policy, head_view, attributed=attributed)
+        check = CheckReport(scans.head, owners, today, policy, head_view, attributed=attributed, moved=report.moved)
 
         def text() -> str:
             return (report.render_all() if view.all else report.render(code, head_view.rerun)) + check.render()
@@ -1948,21 +2028,51 @@ class Commands:
         view.publish(lambda: report.to_json(code, check.to_json()), text)
         return code
 
+    def compare_head(
+        self, policy_root: Path, tree: str, key: Envelope, config: Config, renames: Renames
+    ) -> CompareHead:
+        """The head of a comparison: the summary a check stored for its tree when it stands in for
+        a run (`RunMemo.read`), its couplings serve the renames and it lists group edges; else a
+        run, whose summary is stored. A level a group claims needs the run's result (`unwatched`),
+        so it always runs."""
+        files_root = self.runner.files_root(self.repo, tree, config)
+        ledger = LedgerFile.read(policy_root / config.ledger.file)
+        exceptions = ExceptionsFile.read(policy_root / config.ledger.exceptions, config)
+        if self.memo is not None and claimed_level(config) is None:
+            stored = self.memo.read(key, config, policy_root, ALL_SECTIONS)
+            if stored is not None and stored.covers(renames.modules(), triples=True):
+                return CompareHead(config, ledger, exceptions, files_root, stored, f"the stored summary {key.key()}")
+        run = self.runner.run(
+            policy_root, self.repo, tree=tree, ledger=ledger, files_root=files_root, exceptions=exceptions
+        )
+        summary = summary_of(run, key, renames.modules())
+        self.summaries.put(summary.envelope, summary)
+        return CompareHead(run.config, ledger, exceptions, files_root, summary, "", run.result)
+
     def unwatched(
-        self, head: Run, head_tree: str, base_root: Path, base_tree: str, base_head: RunResult | None
+        self,
+        config: Config,
+        result: RunResult | None,
+        head_tree: str,
+        base: CompareBase,
+        base_head: RunResult | None,
+        policy_root: Path,
     ) -> list[tuple[str, str, str]]:
         """The files that stop being watched from the base to the head, both read under the head's
         policy, so the rows come from code changes: what `hoglint watched` derives at each side.
-        None without a level that a group claims."""
-        level = claimed_level(head.config)
+        None without a level that a group claims. `result` is the head's run, which a claimed
+        level needs."""
+        level = claimed_level(config)
         if level is None:
             return []
+        if result is None:
+            raise EngineError("the files a claimed level stops watching need a run of the head")
         if base_head is None:
-            _, base_head = self.runner.evaluate(head.config, base_root, self.repo)
+            _, base_head = self.runner.evaluate(config, base.checkout(), policy_root)
         head_tracked = GraphSource.listing_of(self.repo, head_tree).paths
-        base_tracked = GraphSource.listing_of(self.repo, base_tree).paths
-        before = WatchedSets(head.config, base_head, level, base_tracked).build()
-        after = WatchedSets(head.config, head.result, level, head_tracked).build()
+        base_tracked = GraphSource.listing_of(self.repo, base.tree).paths
+        before = WatchedSets(config, base_head, level, base_tracked).build()
+        after = WatchedSets(config, result, level, head_tracked).build()
         return stopped_watching(before, after, set(head_tracked))
 
     def module_renames(self, ref: str, config: Config, tree: str = "") -> Renames:
@@ -1983,8 +2093,7 @@ class Commands:
 
     def base_scans(
         self,
-        base_tree: str,
-        base_root: Path,
+        base: CompareBase,
         base_config: Config,
         base_policy: str,
         head_tree: str,
@@ -2002,15 +2111,15 @@ class Commands:
         working tree holds HEAD's inputs, and is then read from HEAD's tree. When the engine and
         the policy did not change, the head scan already is head code under the base policy.
         """
-        engine = self.base_engines.of(base_root, base_config)
+        engine = self.base_engines.of(base.engine_root(self.base_engines), base_config)
         if engine is None:
             return None, None, ""
         scope, framework = head.scope, head.envelope.framework
-        base_key = Envelope(self.engine.inputs(self.repo, base_tree, base_config), engine.id, base_policy, framework)
+        base_key = Envelope(self.engine.inputs(self.repo, base.tree, base_config), engine.id, base_policy, framework)
         found = self.summaries.get(base_key)
-        base = found if found is not None and found.covers(scope, triples=True) else None
+        base_scan = found if found is not None and found.covers(scope, triples=True) else None
         source = f"the stored summary {base_key.key()}"
-        if base is None:
+        if base_scan is None:
             if found is not None:
                 lacks = "this rename's couplings" if not found.covers(scope) else "the group edges compare lists"
                 source = f"the stored summary {base_key.key()} lacks {lacks}, so the full base scan ran"
@@ -2018,24 +2127,24 @@ class Commands:
                 missing = "no CI summary was found" if os.environ.get("CI") else "no stored summary was found"
                 source = f"{missing} for {base_key.key()}, so the full base scan ran"
             if engine.in_process:
-                run = self.runner.run(base_root, tree=base_tree, historical=True)
-                base = summary_of(run, base_key, scope)
+                run = self.runner.run(base.checkout(), tree=base.tree, historical=True)
+                base_scan = summary_of(run, base_key, scope)
             else:
-                base = self.base_engines.scan(engine, base_root, base_root, base_tree, scope)
-            self.summaries.put(base.envelope, base)
+                base_scan = self.base_engines.scan(engine, base.checkout(), base.checkout(), base.tree, scope)
+            self.summaries.put(base_scan.envelope, base_scan)
         if same_policy and engine.in_process:
-            return base, head, source
+            return base_scan, head, source
         head_inputs = self.engine.inputs(self.repo, head_tree, base_config)
         head_base_key = Envelope(head_inputs, engine.id, base_policy, framework)
         head_base = self.stored(head_base_key, scope)
         if head_base is None:
             if engine.in_process:
-                run = self.runner.run(base_root, code_root=self.repo, tree=head_tree, historical=True)
-                head_base = summary_of(run, head_base_key, scope, with_triples=False)
+                run = self.runner.run(base.checkout(), code_root=self.repo, tree=head_tree, historical=True)
+                head_base = summary_of(run, head_base_key, scope)
             else:
-                head_base = self.base_engines.scan(engine, base_root, self.repo, head_tree, scope)
+                head_base = self.base_engines.scan(engine, base.checkout(), self.repo, head_tree, scope)
             self.summaries.put(head_base.envelope, head_base)
-        return base, head_base, source
+        return base_scan, head_base, source
 
     def scan(self, code_root: Path, out: Path, tree: str, scope_file: Path | None) -> int:
         """One summary of code under this repo's policy and this engine: what a newer engine asks
@@ -2266,10 +2375,17 @@ def parser() -> argparse.ArgumentParser:
         help="pinned (the default): scan the base with the engine the base commit pins. current: scan it with this "
         f"engine, so both sides run one engine; for a replay over old commits. {BASE_ENGINE_ENV} sets the default",
     )
+    compare.add_argument(
+        "--head",
+        default="",
+        metavar="REV",
+        help="judge this commit's tree, its code and its policy, not the working tree; for a pre-push step, "
+        "where unstaged and untracked files must not change the verdict",
+    )
     add_view_arguments(compare)
     compare.set_defaults(
         handler=lambda commands, args: commands.compare(
-            args.base, view_of(args, "hoglint compare"), args.base_engine == BASE_ENGINE_CURRENT
+            args.base, view_of(args, "hoglint compare"), args.base_engine == BASE_ENGINE_CURRENT, args.head
         )
     )
     dependents = sub.add_parser(

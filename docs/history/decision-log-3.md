@@ -1,6 +1,6 @@
 # Engine decision log, part 3 (D48 to D70, then D100, D127 to D144, from D150)
 
-> The engine decision log of Hoglint, part 3: the public surface in the engine (D48), the packs, N2, memory and the fact cache, the reuse spikes (N7 to N9, D59 to D61), the own repo, contract surfaces (D62 to D65), the ledger and triage (D66, D67), the public record (D68) and the settled contradictions (D70), Nov 10 to Nov 11, 2026; then the published decisions of Dec 1 to Dec 7 (D100, D127 to D144, D150 to D157). The numbers between are not published.
+> The engine decision log of Hoglint, part 3: the public surface in the engine (D48), the packs, N2, memory and the fact cache, the reuse spikes (N7 to N9, D59 to D61), the own repo, contract surfaces (D62 to D65), the ledger and triage (D66, D67), the public record (D68) and the settled contradictions (D70), Nov 10 to Nov 11, 2026; then the published decisions of Dec 1 to Dec 7 (D100, D127 to D144, from D150). The numbers between are not published.
 > Partly replaced: the current state of each topic is in `docs/design/` (start at `docs/design/README.md`); the section "The record by topic, and what compiling it showed" settles contradictions in the earlier entries.
 
 This is part 3 of a chronological log; read the note on how to read it, and who decided, at the top of `docs/history/decision-log.md`. A decision marked "the owner" was stated by Hoglint's owner; every other decision is the architect's (an AI agent), and the owner could veto it.
@@ -893,6 +893,12 @@ From a blind test of 36 cases of the PostHog hook (`check --index --lines`) on a
 - Mine (builder): HEAD's answer is the baseline the check stored before its own run (`head_findings`), so the error path costs a lookup, and a run of HEAD's tree only when nothing is stored. The block lists only the problems HEAD lacks, under its own headline and ways ("the staged code gives the config an error that HEAD does not have"; change the code, or tell the person that the config must change).
 - Mine (builder, review fix): a run that fails is never stored, so when HEAD's tree has the error too, the baseline's run of HEAD failed and the error path ran HEAD a second time, with the first graph still held by the first error's traceback. `Baselines.evaluate` now keeps the problems of a config error per policy root and tree and raises them again, outside its handler, so HEAD runs once and its graph is not chained.
 
+**D167 (the driver's brief, Dec 7; built by a build agent). The line scope defers HEAD's summary on a store miss.**
+- What prompted it: after a pull, `Baselines.prepare` misses HEAD's summary and runs HEAD's whole tree before the staged run: 2x a warm hook on PostHog (hook speed study, Dec 7).
+- Decided (driver): a `--lines` run computes HEAD's summary only when something that can block needs it. Every reader of the baseline gets a right answer or says less: never a wrong block, never a wrong pass. Plain `check --index` keeps its behaviour.
+- Mine (builder): the questions that need HEAD are an unknown the commit owns (new or inherited), a new finding it owns (moved or not), a stale ledger line, and a staged ledger file (growth against HEAD's moves). Without them, attribution labels the unknowns `unattributed` and move admission is skipped. Off the staged lines that only changes counts and words; the JSON says so with `lines.head_skipped` and `lines.outside.unattributed_unknowns`, and `counts.old_unknowns` leaves the unattributed ones out.
+- Mine (builder): a config with a `removals = true` rule computes HEAD before the run, as before, because the removal check reads HEAD's removal rows in every check and an owed record blocks. So is `--write-ledger`, which writes what moved. PostHog has such a rule, so its hook measured the same, warm and after a pull. The model repository has none: its `exception-complete.lines` JSON, whose staged exceptions change the policy key, now shows the skipped path (122 old unknowns `unattributed`, same verdict and text). The other line-scope goldens only gain the two keys.
+
 ## Labels written once (Dec 7)
 
 **D168 (the owner, Dec 7; built by a build agent). Labels, label globs and entity selectors are written once, in Rust. Replaces D157.**
@@ -918,12 +924,6 @@ From a blind test of 36 cases of the PostHog hook (`check --index --lines`) on a
 
 Under the owner's D168 (finish every ongoing Rust port, delete Python copies that are stale or a maintenance burden). The architect wrote the brief from the twin inventory; a build agent built it.
 
-**D167 (the driver's brief, Dec 7; built by a build agent). The line scope defers HEAD's summary on a store miss.**
-- What prompted it: after a pull, `Baselines.prepare` misses HEAD's summary and runs HEAD's whole tree before the staged run: 2x a warm hook on PostHog (hook speed study, Dec 7).
-- Decided (driver): a `--lines` run computes HEAD's summary only when something that can block needs it. Every reader of the baseline gets a right answer or says less: never a wrong block, never a wrong pass. Plain `check --index` keeps its behaviour.
-- Mine (builder): the questions that need HEAD are an unknown the commit owns (new or inherited), a new finding it owns (moved or not), a stale ledger line, and a staged ledger file (growth against HEAD's moves). Without them, attribution labels the unknowns `unattributed` and move admission is skipped. Off the staged lines that only changes counts and words; the JSON says so with `lines.head_skipped` and `lines.outside.unattributed_unknowns`, and `counts.old_unknowns` leaves the unattributed ones out.
-- Mine (builder): a config with a `removals = true` rule computes HEAD before the run, as before, because the removal check reads HEAD's removal rows in every check and an owed record blocks. So is `--write-ledger`, which writes what moved. PostHog has such a rule, so its hook measured the same, warm and after a pull. The model repository has none: its `exception-complete.lines` JSON, whose staged exceptions change the policy key, now shows the skipped path (122 old unknowns `unattributed`, same verdict and text). The other line-scope goldens only gain the two keys.
-
 **D170 (the architect, Dec 7, under the owner's D168). `bin/parity`, its package, the facade facts producer and the legacy ledger script are deleted.**
 - What prompted it: PostHog master has no `tach.toml` and no `.importlinter` any more (checked Dec 7), so `bin/parity` cannot run against a current tree. Its tree (`hoglint/packs/posthog/parity/`, about 2,350 lines and 360 test lines) had no change but lint since Nov 17.
 - `hoglint/packs/posthog/facade.py` (539 lines) was a Python copy of what `src/link/surface.rs` and `src/link/rules/export.rs` compute, three weeks behind them. Its only caller was `legacy_ledger.py`, the crossings parity run, "no part of a check". Both go, with their tests and the layout helpers only they used.
@@ -944,3 +944,40 @@ Under the owner's D168 (finish every ongoing Rust port, delete Python copies tha
 - Mine (builder): the names list sits in `src/facts.rs` next to the flags, over writing it in the binding, so a new flag is listed where it is defined. This moves the facts id once: the next run extracts again.
 - Mine (builder): tests that write fact rows by hand read the flags at module level, so without a built engine those three test modules fail at collection instead of skipping; CI and gates set `HOGLINT_REQUIRE_NATIVE=1`, where a missing engine fails anyway.
 
+
+## The blocking pre-push step (Dec 7)
+
+From the timing job of Dec 7 on a pre-commit and pre-push split for PostHog. The owner decided the split; the driver wrote the brief, a build agent built it.
+
+**D173 (the owner, Dec 7). PostHog gets a blocking pre-push Hoglint step with 0.3.5 and its pin, and the removal-record check moves into it.**
+- Decided: the pre-push step runs `hoglint compare --base <merge base with origin/master> --head <pushed commit>`. The pre-commit hook (`check --index --lines`) no longer judges removal records: under `--lines` an owed record does not block, and a rule with `removals = true` no longer computes HEAD's summary. `check` without `--lines`, `check --write-ledger` and `compare` keep the check.
+- What prompted it: after a pull, the hook ran HEAD's whole tree only for the removal check (D167 left it in). Measured on PostHog: 43.9 s CPU after a pull with the check, 24.0 s with a scratch switch that skipped it, with byte-identical text and exit in all pairs; nothing measurable when warm.
+- Measured after the build, same-minute pairs against 7197b52 on PostHog: after a pull 42.6 s CPU before and 24.0 s after (wall 45.2 s and 26.6 s); warm 20.2 s and 20.0 s, inside the spread; same text and exit in all pairs.
+
+**D174 (the build agent, Dec 7). The line scope drops the removal hits with the owed records.**
+- Mine: comebacks and clean-package hits on a staged line leave the line scope too, over keeping them, because they read HEAD's removal rows as the owed records do; keeping them keeps HEAD's run after a pull. `compare` judges all three.
+- What it costs: a comeback of a `public-surface` coupling on a staged line now passes the hook and blocks at the push. `public-surface` has no ledger, so its rows never blocked a commit on their own.
+
+**D175 (the build agent, Dec 7). `compare --head <rev>` judges the commit's tree, code and policy.**
+- What prompted it: the pre-push step of D173 must judge the pushed commit. `compare` judged the working tree, so an unstaged import blocked a clean commit (timing job, case d).
+- Decided (driver): `--head <rev>` judges that commit's tree, the way `--index` judges the index's tree; without it `compare` is unchanged.
+- Mine: the policy is the commit's too (written alone into a scratch directory, as for `--index`), over the working tree's, so no uncommitted file changes the verdict. The merge base is taken against the commit, and the touched paths and renames are the commit's against the base, over HEAD's and the working tree's.
+- Tested: the case d shape passes with `--head` and fails without it; a committed violation blocks with `--head` while the working tree hides it.
+
+**D176 (the build agent, Dec 7). `compare` reuses the summaries `check` stores.**
+- What prompted it: `check` stored summaries without the group edges `compare` lists, so every `compare` scanned the base again and ran the head again, even right after a pre-commit of the same tree (66 s CPU on PostHog, timing job).
+- Decided (driver): make the summary `check` stores serve `compare` exactly, and prove that `compare`'s output is the same with and without reuse.
+- Mine: every stored summary lists its group edges, over a `compare` that reads around them, because `compare` lists new group edges and a base or head without them cannot answer that. The link walks the edges (`Link.group_edges`) with the labeler's groups of the graph modules and of the modules edges sit in (the Django pack sites one in a third-party model module): 0.29 s CPU on PostHog against 15.9 s for the Python walk (which made an object per edge), the same 9,428 edges, about 34 KB per summary. The Python walk was first kept as a twin, then deleted under D168 (no Python copy of Rust logic): no caller needs it, since every run's graph is native and a summary from another engine carries its own triples; a hand-written test on the model repository replaces the twin test.
+- Mine: `compare` takes the head from the store under the run memo's conditions (key, ledger source, no extractor failure) and when its couplings serve the renames; a level a group claims makes the head run, since its unwatched files need the run's result. The exit code reads the summary in both cases. One line says where a stored head came from, as for the base.
+- Proven on a small repo: after a pre-commit, `compare --head` runs nothing, and its text, JSON and exit equal a run in an empty store apart from the two provenance lines.
+- Measured on PostHog, the commit judged by the pre-commit hook first: `compare --head` 6.2 s CPU right after it (also for a second push and a 3-commit branch) and 25.9 s after a pull with the base not stored, against 64 s CPU for `compare` before in both states.
+
+**D177 (the build agent, Dec 7, from the record). `compare`'s head check reports the lines growth admits as moved ledger lines.**
+- What prompted it: in the timing job a `facade-bypass` row on an untouched file was an admitted export (passes, for review) in `compare`'s sections and a new finding (blocks) in `compare`'s head check; `check --index --lines` called it `ledger-moved`.
+- The record settles it: D134 admits the growth and has `check --write-ledger` record the lines without `--record-growth`; `check` judges its moved lines as `compare` judges growth and reports them as `ledger-moved` with the status `moved`, because they ask for `--write-ledger`, not a fix (D156). So the row is admitted, and the ledger must record it; it is not a new finding.
+- Decided: `compare` passes the lines its growth check admits (head lines above the base whose growth key is not code growth) to its head check. The exit code is unchanged, since the ledger still differs from the scan until `--write-ledger` runs; the head check's words and the JSON status of those rows change. Admitted moves had the same split and are fixed with it.
+
+**D178 (the build agent, Dec 7). A `compare` that reuses both summaries checks out no commit.**
+- What prompted it: the driver's brief asked to remove the 6.2 s CPU floor of a reuse `compare` on PostHog. A cProfile put it in the base checkout: 6.1 s wall in `git worktree add` and 2.5 s in its removal.
+- Mine: the base's policy files and engine lock are written alone into a scratch directory, as for `--head`, and the checkout is made only when the base's code or an engine package inside the repo is read. Runs read the same checkout as before, so no row moves.
+- Measured on PostHog, warm push case, 2 runs each: 6.3 and 6.5 s CPU before, 1.2 and 1.1 s after. An empty store gives the same text, JSON and exit; the oracle test now also checks that the reuse path checks out no commit.

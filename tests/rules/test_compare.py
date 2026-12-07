@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from hoglint.cli import ENGINE_LOCATORS, BaseEngines, EngineInstalls, LockPin
+from hoglint.cli import ENGINE_LOCATORS, BaseEngines, CompareBase, EngineInstalls, LockPin, Snapshots
 from hoglint.compare import Comparer, RawPolicy, Scans
 from hoglint.config.model import DEFAULT_INSTALL
 from hoglint.facts import find_binary
@@ -412,6 +412,39 @@ def test_cli_check_write_ledger_and_compare_on_a_real_repo(tmp_path: Path) -> No
     grown = hoglint(tmp_path, "compare", "--base", "base")
     assert grown.returncode == 1
     assert "code growth (fails) (1)" in grown.stdout
+
+
+@needs_extractor
+def test_compare_head_judges_the_commit_not_the_working_tree(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    write_files(repo, FILES)
+    git_in(repo, "init", "-q")
+    assert hoglint(repo, "check", "--write-ledger", "--record-growth").returncode == 0
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "base")
+    git_in(repo, "branch", "base")
+    git_in(repo, "checkout", "-qb", "work")
+    (repo / "products/billing/logic.py").write_text("def charge():\n    return 2\n")
+    git_in(repo, "commit", "-qam", "clean")
+    # An unstaged import and an untracked file in the working tree do not change the verdict on the
+    # commit: plain compare reads them and blocks, `--head` reads the commit and passes.
+    (repo / "core/api.py").write_text("from products.billing.logic import charge\n")
+    (repo / "core/extra.py").write_text("from products.billing.logic import charge\n")
+    assert hoglint(repo, "compare", "--base", "base").returncode == 1
+    pushed = hoglint(repo, "compare", "--base", "base", "--head", "work")
+    assert pushed.returncode == 0, pushed.stdout + pushed.stderr
+    assert "hoglint compare: the change passes." in pushed.stdout
+    # A committed violation blocks, though the working tree no longer has it.
+    git_in(repo, "add", "core/api.py")
+    git_in(repo, "commit", "-qm", "violation")
+    (repo / "core/api.py").write_text("from products.billing.facade import charge\n")
+    blocked = hoglint(repo, "compare", "--base", "base", "--head", "work")
+    assert blocked.returncode == 1, blocked.stdout + blocked.stderr
+    assert "code growth (fails)" in blocked.stdout
+    assert "hoglint compare --base base --head work" in blocked.stdout
+    missing = hoglint(repo, "compare", "--base", "base", "--head", "nowhere")
+    assert missing.returncode == 3, missing.stdout + missing.stderr
+    assert "--head nowhere: not a commit" in missing.stderr
 
 
 @needs_extractor
@@ -923,6 +956,22 @@ def test_an_installed_engine_scans_the_base_with_the_version_the_base_pins(
     pruned = hoglint(repo, "compare", "--base", "base", package_root=site)
     assert pruned.returncode == code, pruned.stdout + pruned.stderr
     assert engine_calls(log)[len(calls) :] == [["install", pin], ["engine-id", [], sys.executable]]
+
+
+def test_the_base_engine_lock_behind_a_link_gives_the_pin_it_leads_to(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    lock = 'version = 1\n\n[[package]]\nname = "hoglint"\nversion = "0.1.0"\n'
+    write_files(repo, {**FILES, "locks/uv.lock": lock})
+    (repo / "uv.lock").symlink_to("locks/uv.lock")
+    git_in(repo, "init", "-q")
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "base")
+    sha = git_in(repo, "rev-parse", "HEAD").strip()
+    snapshots = Snapshots(repo, tmp_path / "work")
+    (tmp_path / "work").mkdir()
+    base = CompareBase(snapshots, sha, snapshots.tree_of(sha))
+    assert base.config is not None
+    assert LockPin.read(base.policy / base.config.engine.lock) == "0.1.0"
 
 
 def failed_scan(reason: str) -> ScanSummary:

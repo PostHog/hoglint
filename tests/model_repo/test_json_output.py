@@ -38,7 +38,7 @@ from hoglint.ledger.removals import RemovalHit, RemovalResult, RemovalRow
 from hoglint.ledger.scan import ScanSummary
 from hoglint.lines import LineReport, StagedLines, StagedPolicy
 from hoglint.model import IncompleteCause, IncompleteKind
-from hoglint.output import dumps
+from hoglint.output import dumps, unjudged_json
 from hoglint.report import CheckReport, Policy, ReadTimeOwners, View
 from native.require import native_module
 
@@ -87,7 +87,7 @@ CHECK_KEYS = {
     "notes",
     "lines",
 }
-COMPARE_KEYS = {"format", "command", "exit_code", "verdict", "headline", "base", "sections", "counts", "check"}
+COMPARE_KEYS = {"format", "command", "exit_code", "verdict", "headline", "base", "head", "sections", "counts", "check"}
 FINDING_KEYS = {
     "rule",
     "status",
@@ -130,6 +130,7 @@ DELTA_KEYS = {"added", "removed"}
 ALLOWING_KEYS = {"exception", "rule", "allows", "widens"}
 CHECK_COUNTS = {"new", "advisory", "moved", "accepted", "old_unknowns", "advisory_unknowns"}
 BASE_KEYS = {"reference", "failure", "source", "note", "growth_skipped"}
+HEAD_KEYS = {"source"}
 SECTION_KEYS = {"title", "fails", "review", "rows", "items"}
 COMPARE_COUNTS = {
     "findings_new",
@@ -442,6 +443,14 @@ def check_check(data: dict[str, Any]) -> None:
             assert row["status"] == "accepted"
 
 
+def test_a_compare_that_judged_nothing_holds_the_keys_of_a_judged_one() -> None:
+    data = unjudged_json("compare", "config", ["the config does not read"], 2, "could not judge")
+    assert set(data) == COMPARE_KEYS
+    assert set(data["base"]) == BASE_KEYS
+    assert set(data["head"]) == HEAD_KEYS
+    check_check(data["check"])
+
+
 def test_every_output_holds_the_keys_of_format_1(outputs: dict[str, tuple[str, str]]) -> None:
     for name, (text, _) in outputs.items():
         data = json.loads(text)
@@ -454,6 +463,7 @@ def test_every_output_holds_the_keys_of_format_1(outputs: dict[str, tuple[str, s
         assert data["format"] == FORMAT
         assert data["verdict"] == VERDICTS[data["exit_code"]]
         assert set(data["base"]) == BASE_KEYS
+        assert set(data["head"]) == HEAD_KEYS
         assert set(data["sections"]) == SECTIONS, set(data["sections"]) ^ SECTIONS
         assert all(set(section) == SECTION_KEYS for section in data["sections"].values())
         assert set(data["counts"]) == COMPARE_COUNTS
@@ -623,6 +633,8 @@ def compare_lines_match(data: dict[str, Any], text: str, full: bool) -> list[str
             continue
         # Where the base scan came from differs between two runs: the first fills the store.
         if line.startswith("base summary: ") and base["source"]:
+            continue
+        if line.startswith("head summary: ") and data["head"]["source"]:
             continue
         if line.startswith("counts: ") and f"findings new {counts['findings_new']}," in line:
             continue

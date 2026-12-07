@@ -1,6 +1,6 @@
 exit 1
 hoglint compare: the change fails: 1 growth keys grew from code.
-base summary: the stored summary hoglint-summary-<key> lacks the group edges compare lists, so the full base scan ran
+base summary: the stored summary hoglint-summary-<key>
 code growth (fails) (1)
   public-surface products.inventory.backend.models.StockItem reference core: 0 -> 1
 counts: findings new 1, resolved 1; ledger lines added 0, removed 0; zero-net swaps 0; rule growth 0; new group edges 1; old unknowns 122. Show every section: hoglint compare --base base --all.
