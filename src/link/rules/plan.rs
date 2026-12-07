@@ -429,6 +429,9 @@ pub struct ExportModePlan {
 #[serde(deny_unknown_fields)]
 pub struct CoveragePlan {
     pub covers: Vec<CoverPlan>,
+    /// Python reads it on each finding (`entity_identities`), so its provider columns must be
+    /// in the plan.
+    pub identity: Vec<Vec<String>>,
 }
 
 /// A layout rule or an entity inventory: its selection and `require` are entity selectors.

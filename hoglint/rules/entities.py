@@ -270,7 +270,7 @@ class CoveragePrimitive(EntityRule):
     """Does an outside input list (a coverage adapter, such as turbo task inputs) cover every path the rule names?
 
     The schema reads its identity as an entity rule's; the evaluator finds its paths in a mode of
-    its own and never reads the identity.
+    its own, and reads the identity on each finding Python emits.
     """
 
     PRIMITIVE = MODE = "coverage"
@@ -312,7 +312,7 @@ class CoveragePrimitive(EntityRule):
         return kinds, by_edge, [part for part in parts if not cls.reads_kind_and_context(part)]
 
     def plan(self) -> dict[str, Any]:
-        """Its covers. The evaluator never reads its identity, which Python projects."""
+        """Its covers and its identity."""
         spec = self.spec
         covers = []
         for cover in spec.covers:
@@ -328,7 +328,7 @@ class CoveragePrimitive(EntityRule):
                     "endpoint": cover.endpoint,
                 }
             )
-        return {"id": spec.id, "mode": self.NATIVE_MODE, "covers": covers}
+        return {"id": spec.id, "mode": self.NATIVE_MODE, "covers": covers, "identity": identity_paths(spec.identity)}
 
     @staticmethod
     def why(cover: CoverSpec) -> str:

@@ -352,8 +352,11 @@ pub enum RuleKind {
     Cycle(Cycle),
     /// The whole check of an export rule.
     Export(ExportRule),
-    /// The paths a coverage rule needs covered.
-    Coverage(Vec<Cover>),
+    /// The paths a coverage rule needs covered, and the identity of its findings.
+    Coverage {
+        covers: Vec<Cover>,
+        identity: Vec<Ref>,
+    },
     /// A layout rule's or an entity inventory's entities.
     Entities(EntityRule),
 }
@@ -426,7 +429,7 @@ impl RuleKind {
             RuleKind::Reach(_) => "reach",
             RuleKind::Cycle(_) => "cycle",
             RuleKind::Export(_) => "export",
-            RuleKind::Coverage(_) => "coverage",
+            RuleKind::Coverage { .. } => "coverage",
             RuleKind::Entities(_) => "entities",
         }
     }
@@ -1049,13 +1052,18 @@ impl Rules {
                     slot_rules,
                 ))
             }
-            ModePlan::Coverage(found) => RuleKind::Coverage(
-                found
+            ModePlan::Coverage(found) => RuleKind::Coverage {
+                covers: found
                     .covers
                     .iter()
                     .map(|cover| Cover::new(cover, edge, entity, fields))
                     .collect::<Result<Vec<_>, String>>()?,
-            ),
+                identity: found
+                    .identity
+                    .iter()
+                    .map(|path| entity.reference(path))
+                    .collect(),
+            },
             ModePlan::Entities(found) => RuleKind::Entities(EntityRule::new(found, entity)?),
         };
         Ok(Rule {
@@ -1365,7 +1373,7 @@ impl Rules {
         mut inputs: CoverInputs,
     ) -> Result<Required, String> {
         let (id, covers) = self.rule_as(index, "coverage", |kind| match kind {
-            RuleKind::Coverage(found) => Some(found),
+            RuleKind::Coverage { covers, .. } => Some(covers),
             _ => None,
         })?;
         if inputs.len() != covers.len() {
@@ -1475,7 +1483,7 @@ impl Rule {
             RuleKind::Cycle(rule) => rule.edges.staged.parts.iter().collect(),
             RuleKind::Entities(rule) => rule.nodes(),
             RuleKind::Export(rule) => rule.nodes(),
-            RuleKind::Coverage(_) => Vec::new(),
+            RuleKind::Coverage { .. } => Vec::new(),
         }
     }
 
@@ -1507,10 +1515,11 @@ impl Rule {
         match &self.kind {
             RuleKind::Judge(_) | RuleKind::Reach(_) => {}
             RuleKind::Cycle(rule) => out.extend([rule.group.0, rule.group.1]),
-            RuleKind::Coverage(covers) => {
+            RuleKind::Coverage { covers, identity } => {
                 for cover in covers {
                     cover.refs(&mut out);
                 }
+                out.extend(identity);
             }
             RuleKind::Entities(rule) => rule.refs(&mut out),
             RuleKind::Export(rule) => rule.refs(&mut out),
