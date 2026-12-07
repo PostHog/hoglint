@@ -199,9 +199,9 @@ impl Rules {
         rule: &'a Edges,
         id: u32,
         src: Endpoint<'a>,
-        dsts: &[Endpoint<'a>],
+        no_destination: bool,
     ) {
-        if self.touch && dsts.is_empty() {
+        if self.touch && no_destination {
             parts_truth(rule.staged.src(), &Env::new(*cx, Some(id), src, src));
         }
     }

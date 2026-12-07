@@ -15,7 +15,7 @@ from hoglint.native.config import TRACE_ENV
 from hoglint.native.graph import NativeGraph
 from hoglint.native.normal import FIELDS, edge_row
 from hoglint.native.parity import Dump, finding_row
-from hoglint.native.predict import predict, write_trace_dump
+from hoglint.native.predict import TRACES, TraceDump, predict, write_trace_dump
 from rules.test_compare import git_in, write_files
 
 from native.require import native_module
@@ -325,6 +325,31 @@ select = "src.package != dst.package"
 identity = ["dst.symbol"]
 ledger = false
 """
+
+
+def test_every_registry_file_that_declares_a_shared_list_traces_its_binding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The link reads what `app.shared.ALL` holds as a declaration once and keeps it; the second
+    registry file that declares it gets the kept answer, and its trace must name the binding as the
+    first file's does."""
+    native_module()
+    registry = '\n[registries.jobs]\nloader = "app.loader.load"\nmodule = "app/{name}/jobs.py"\nattribute = "JOBS"\n'
+    files = {
+        **BASE,
+        "hoglint.toml": CONFIG + registry,
+        "app/loader.py": "def load(name):\n    pass\n",
+        "app/shared.py": "def job():\n    pass\n\n\nALL = [job]\n",
+        "app/one/__init__.py": "",
+        "app/one/jobs.py": "from app.shared import ALL\n\nJOBS = ALL\n",
+        "app/two/__init__.py": "",
+        "app/two/jobs.py": "from app.shared import ALL\n\nJOBS = ALL\n",
+    }
+    dump = TraceDump(traced_dump(tmp_path, "tree", files, monkeypatch) / TRACES)
+    alias = dump.bit("alias")
+    for path in ("app/one/jobs.py", "app/two/jobs.py"):
+        _, reads = dump.traces[path]
+        assert any(read.kinds & alias for read in reads if (read.module, read.name) == ("app.shared", "ALL")), path
 
 
 def test_an_export_module_that_stops_handing_out_a_name_moves_its_importers_rows(

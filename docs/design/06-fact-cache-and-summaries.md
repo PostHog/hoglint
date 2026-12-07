@@ -69,6 +69,7 @@ There are no checkouts.
   So its key also holds the file's content key: where the file has other content, the read is a change and the link is not asked.
   The lookup also notes the file read, so an item that looked up a site of a file with no content key is not stored.
 - A read that cannot be answered again (its file gone, a def index the file does not have, any error) is a change, and the item runs again: never a crash, never "unchanged" (architect, Nov 16).
+- A step whose items are not stored (apps, relations, get-model) runs outside the tracer's frames unless stats count its reads: no check reads what it would note (D183).
   The link answers a def index that a file does not have with an error, not a panic.
 
 **`compare` reuses the summaries `check` stores** (the driver's brief, Dec 7; D176).

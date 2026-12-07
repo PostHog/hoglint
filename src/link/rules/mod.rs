@@ -18,6 +18,7 @@ pub mod export;
 pub mod glob;
 pub mod labels;
 pub mod offers;
+pub mod pass;
 pub mod path_labels;
 pub mod plan;
 pub mod reach;
@@ -30,7 +31,7 @@ pub mod use_shape;
 pub mod value;
 
 use self::conflicts::Conflict;
-use self::coverage::{Cover, CoverInputs, Required, cover_edges, required};
+use self::coverage::{Cover, CoverInputs, Kept, Required, required};
 use self::entities::EntityRule;
 use self::env::{Cx, Endpoint, Env, Role, UNKNOWN_ATTRS};
 use self::export::{
@@ -461,6 +462,14 @@ const EXPORTED: Node = Node::Bare(Operand::Ref(Ref::Dst(EndField::Exported)));
 /// Edges per parallel task.
 const CHUNK: usize = 4096;
 
+/// What `Rules::prepare` found in one pass: per judged rule its rows, per (coverage rule, edge
+/// cover) its kept destinations.
+#[derive(Default)]
+struct Prepared {
+    rows: FxHashMap<usize, Result<Vec<Row>, String>>,
+    kept: FxHashMap<(usize, usize), Vec<Kept>>,
+}
+
 /// The tables of one run and its compiled rules.
 pub struct Rules {
     /// The graph's modules: each one's record, and each module's place.
@@ -499,6 +508,8 @@ pub struct Rules {
     tainted: FxHashSet<(usize, u32)>,
     /// The conflicts rules met while they ran.
     met: Mutex<FxHashSet<Conflict>>,
+    /// What `prepare` found, until `judge` and `coverage` take it.
+    prepared: Mutex<Prepared>,
     /// The link's edges every export rule reads, gathered for the first one.
     export_inputs: OnceLock<ExportInputs>,
     /// Every export's offers by origin, gathered for the first rule that asks for offers.
@@ -788,6 +799,7 @@ impl Rules {
             touch: false,
             tainted: FxHashSet::default(),
             met: Mutex::new(FxHashSet::default()),
+            prepared: Mutex::new(Prepared::default()),
             export_inputs: OnceLock::new(),
             offers: OnceLock::new(),
             handed,
@@ -1212,11 +1224,8 @@ impl Rules {
     /// Every destination of every candidate edge that rule `index` does not judge clean, in rule
     /// order (`Link::rule_order`); a rule with `offered` keeps the rows its offer selects.
     pub fn judge(&self, link: &mut Link, index: usize) -> Result<Vec<Row>, String> {
-        let (mut rows, offered) = self.judged(link, index, None)?;
-        if let Some(wanted) = offered {
-            rows.retain(|row| keeps(wanted, row));
-        }
-        Ok(rows)
+        self.prepared_rows(index)
+            .unwrap_or_else(|| Self::kept_rows(self.judged(link, index, None)))
     }
 
     /// (destination, offer, kept, unresolved) of each row rule `index` judges at edge `edge`
@@ -1241,96 +1250,6 @@ impl Rules {
                 (row.target, row.words.offer, kept, unresolved)
             })
             .collect())
-    }
-
-    /// The rows of rule `index` as `judge` gives them, before `offered` keeps some, and the
-    /// rule's `offered`. With `near`, only the edges of that edge's module are judged: every
-    /// input of a row's offer lies there (`uses_at_import` reads one module).
-    fn judged(
-        &self,
-        link: &mut Link,
-        index: usize,
-        near: Option<u32>,
-    ) -> Result<(Vec<Row>, Option<bool>), String> {
-        let (rule_id, rule) = self.rule_as(index, "judge", |kind| match kind {
-            RuleKind::Judge(found) => Some(found),
-            _ => None,
-        })?;
-        let edges = &rule.edges;
-        self.read_sources(link, edges);
-        let mut ids = Self::candidates(link, edges);
-        if let Some(signature) = &rule.signature {
-            ids = signature.seen(link, ids);
-        }
-        if let Some(edge) = near {
-            let module = link.module_of_edge(edge);
-            ids.retain(|&id| link.module_of_edge(id) == module);
-        }
-        let offers = if rule.offered.is_some() {
-            if self.offers.get().is_none() {
-                let inputs = self
-                    .export_inputs
-                    .get_or_init(|| ExportInputs::read(self, link));
-                let _ = self.offers.set(Offers::read(self, link, inputs));
-            }
-            self.offers.get()
-        } else {
-            None
-        };
-        let rows = self.over_candidates(link, &ids, |cx, id, dsts, out| {
-            let src = cx.src_endpoint(id);
-            cx.dst_endpoints(id, edges.role, dsts);
-            self.touch_sources(cx, edges, id, src, dsts);
-            let mut offer: Option<Option<String>> = None;
-            for (target, dst) in dsts.iter().enumerate() {
-                let mut env = Env::new(*cx, Some(id), src, *dst);
-                if let Verdict::UseShape(use_shape) = &rule.verdict {
-                    env.shape = use_shape.shape(cx, id);
-                }
-                let judgment = decide(rule, &env);
-                if judgment == Judgment::Clean {
-                    continue;
-                }
-                let identity = rule.identity.of(judgment, &env);
-                let unknown = rule.unknown_refs.text(judgment, &env);
-                let mut words = Words::of(&env, unknown);
-                if let Some(offers) = offers {
-                    words
-                        .offer
-                        .clone_from(offer.get_or_insert_with(|| offers.of(*cx, id, src)));
-                }
-                if rule.origins {
-                    words.origin = origins_of(cx, id);
-                }
-                out.push(Row {
-                    edge: id,
-                    target: target as u32,
-                    judgment,
-                    identity,
-                    src_module: src.module.unwrap_or_default(),
-                    dst_module: dst.module,
-                    words,
-                });
-            }
-        });
-        // `offered` reads the rows after `uses_at_import`, so an import row carries the offer a
-        // use judged at it handed on.
-        let rows = if rule.uses_at_import {
-            uses_at_import(link, rows)
-        } else {
-            rows
-        };
-        let rows = Self::in_rule_order(link, rule_id, edges, rows, |row| row.edge)?;
-        if !matches!(rule.verdict, Verdict::Inventory) {
-            return Ok((rows, rule.offered));
-        }
-        // An edge inventory keeps the first destination with each identity.
-        let mut seen: FxHashSet<Vec<String>> = FxHashSet::default();
-        let rows = rows
-            .into_iter()
-            .filter(|row| row.judgment != Judgment::Violation || seen.insert(row.identity.clone()))
-            .collect();
-        Ok((rows, rule.offered))
     }
 
     /// What export rule `index` reports, in order.
@@ -1370,7 +1289,7 @@ impl Rules {
         &self,
         link: &mut Link,
         index: usize,
-        mut inputs: CoverInputs,
+        inputs: CoverInputs,
     ) -> Result<Required, String> {
         let (id, covers) = self.rule_as(index, "coverage", |kind| match kind {
             RuleKind::Coverage { covers, .. } => Some(covers),
@@ -1383,12 +1302,15 @@ impl Rules {
                 inputs.len()
             ));
         }
-        for (cover, input) in covers.iter().zip(inputs.iter_mut()) {
-            if matches!(cover, Cover::Edges { .. }) {
-                *input = Some(cover_edges(link, cover));
-            }
+        let mut kept = Vec::with_capacity(covers.len());
+        for (at, cover) in covers.iter().enumerate() {
+            kept.push(if matches!(cover, Cover::Edges { .. }) {
+                self.cover_kept(link, index, at, cover)
+            } else {
+                Vec::new()
+            });
         }
-        Ok(required(Cx { link, rules: self }, covers, &inputs))
+        Ok(required(Cx { link, rules: self }, covers, &inputs, &kept))
     }
 
     /// Rule `index`'s id and what its mode reads, when `pick` finds the mode `mode` names.

@@ -982,6 +982,47 @@ From the timing job of Dec 7 on a pre-commit and pre-push split for PostHog. The
 - Mine: the base's policy files and engine lock are written alone into a scratch directory, as for `--head`, and the checkout is made only when the base's code or an engine package inside the repo is read. Runs read the same checkout as before, so no row moves.
 - Measured on PostHog, warm push case, 2 runs each: 6.3 and 6.5 s CPU before, 1.2 and 1.1 s after. An empty store gives the same text, JSON and exit; the oracle test now also checks that the reuse path checks out no commit.
 
+## The link's `sequences` step (Dec 7)
+
+From measurement M1 (`sequences` resolves 96,355 keys a run; coverage, its only reader, asks for 1,399) and the phase A brief, which asked for zero delta.
+
+**D179 (builder, Dec 7, on the phase A brief). The `sequences` step reads each file's touches once.**
+- What prompted it: M1 found that `binding_items` reads a whole file's rows (`touches`) again for each name it follows, 0.83 s on the devbox. A probe counted 2,836 such reads (nested ones and `registrable`'s included) in 2,250 distinct files, almost all of files whose own pass had already run, so a memo of those reads alone saved 0.21 s.
+- Decided: one memo per file serves the file's own pass and `binding_items`. `touches` reads every class; the pass keeps the keys `stored_key` names, the filter `touches` applied before. A file's rows sit in one vector, the memo is dropped when the step ends, and a traced run skips it so each owner's trace keeps its reads.
+- Measured on PostHog (warm `check --index --lines`, 3 same-minute pairs, CPU from the thread's schedstat): the step takes 2.18 to 2.21 s against 2.93 to 2.96 s. Peak RSS is 37 to 74 MB higher (3.10 to 3.14 GB against 3.06 GB). The whole check's CPU moves inside its spread.
+- Considered and rejected: a memo of `binding_items`' reads only (0.21 s saved, 17 MB more); a pass that takes its file's entry out of the memo (0.1 to 0.24 s saved); a vector per key, shrunk to fit (0.5 s saved, 77 to 110 MB more).
+
+**D180 (builder, Dec 7, on the phase A brief). Each reader of a kept `bound_name` answer records the binding read.**
+- What prompted it: `bound_name` reads what a name holds where it is bound once and keeps it (`declared`, `attributes`). Only the first owner recorded `alias` for it; a later owner that got the kept answer recorded nothing, though its item depends on the binding as much. The trace's own rule is that a file's trace never depends on which file asked first.
+- Decided: a kept answer records `alias` for the name in the reader's trace. A traced run only; test `test_every_registry_file_that_declares_a_shared_list_traces_its_binding`.
+
+**Not built: `sequences` on demand.** As planned it cannot be zero delta: rules run after `release_facts`, so the demand would have to be known before the release, and every list's walk adds `limit-12` sites and their wrapper files (on PostHog, 229 of 1,219 sites come only from walks of lists no registry declares). Mine (the architect): the step stays eager; reading sequences on demand comes back with the goal-directed hook's demand model, which needs the demand before the release anyway.
+
+- M1's two hazards still hold for any form of it: a key that is a root and is also reached through `bound_name` gets its items twice at the merge, and a kept answer must be traced for each reader (D180). The test that a key recomputed alone equals the eager answer needs a hook into the step; it belongs with that change and is not added.
+
+## Phase A: one shared pass over the edges (Dec 7)
+
+From the measurements M2, M4 and M6 of Dec 7. The brief asked for zero delta, measured first; a build agent built it.
+
+**D181 (the build agent, Dec 7, from M2). The judged rules share one pass over the edges.**
+- What prompted it: each of the 34 judged rules of PostHog's preset collected and sorted its own candidates and read `src_endpoint`, `dst_endpoints` and `Env::new` per edge, though none of it depends on the rule: 1.79 s of the 4.12 s native loop (M2).
+- Decided: `Rules::prepare` takes the rules a run is about to run (Python calls it once before the rule loop, with the rules that have no failed producer). It reads each edge of the union of their candidates once, its source and per role its environments, and runs each rule's `decide` and row work on it. `judge` hands back the held rows; with nothing held (`explain`, tests) it runs the same pass on one rule.
+- Why it is exact: a rule's rows still come grouped by edge in id order, so `uses_at_import`, rule order and an inventory's first identity run per rule on the same input. The conflicts a read meets go to a set, so the order of reads does not matter.
+- Mine: rules with the same kinds and contexts share one candidate list, over one copy per rule, which cost 85 MB of peak RSS on PostHog; the held rows and shared lists cost about 33 MB.
+- Measured: warm `check --index --lines` on PostHog, 3 same-minute pairs against 858df1a: rule loop 8.57 s to 7.29 s CPU, run 19.8 s to 18.5 s user CPU.
+
+**D182 (the build agent, Dec 7, from M4). A coverage rule's edge covers are read in the shared pass.**
+- What prompted it: each edge cover scanned the whole graph on its own, one edge after the other: 7 more whole-graph scans in the hook, about 2.3 s (M4).
+- Decided: the pass reads each edge cover's edges with the judged rules' and keeps only the destinations the cover goes on with (`Kept`: kept or unknown by the selection, or for `: items` dropped at a source the selection keeps). `required` keeps its ordered part and walks the kept destinations in the cover's own order, so the first cover still names each path and incomplete rows keep their order.
+- Mine: covers with the same kinds share one sorted edge list, and the cover order is built again only to sort the kept destinations, over holding two lists per cover (another 32 MB on PostHog).
+- Measured, same pairs: rule loop 8.57 s to 6.30 s CPU, run 19.8 s to 17.5 s user CPU, peak RSS 1.644 GB to 1.701 GB.
+
+**D183 (the build agent, Dec 7, from M6). The pack steps the memo does not store run outside the tracer.**
+- What prompted it: apps, relations and get-model are not stored, yet ran inside their step's tracer frame, so each read digested its answer for nothing: 0.26 s a run with stats on (M6).
+- Decided: such a step runs in no frame, unless stats count its reads. No check reads those notes: the steps keep no items, and an edge query's key names its own step.
+- Mine: a `TracedMemo` entry made outside any frame is computed again when a frame asks for it, over handing it out with no reads, so the memo hides no read if an unstored step ever fills a shared memo.
+- Measured: 3 same-minute triples, run 17.64 s to 17.44 s user CPU (spreads 17.52 to 17.81 and 17.42 to 17.48).
+
 **D184 (the build agent, Dec 7). `compare` stores its scan of base code under the head's engine and policy.**
 - What prompted it: the driver's brief for 0.3.6. On PostHog, every push of a branch that changes the policy or the engine pin took about 30 s warm: `compare` checked out the base and ran base code under the head's engine and policy, and never stored the result.
 - Decided (driver): store it under a key of everything it reads, with the store's rules, and prove the output equal to a run with an empty store and that the reuse path checks out no commit.

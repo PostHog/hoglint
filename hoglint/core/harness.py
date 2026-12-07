@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 
 from hoglint.core.memo import NULL_TRACER, ItemOutput, ItemRun, Items, Output, PackMemo, StepItems, Tracer
@@ -98,7 +99,7 @@ class ProducerStep:
 
     A step may also run as items (`items`, see hoglint/core/memo.py): its output is then what
     `run` makes, if it has a `run`, followed by its items' output. `stored` says whether the memo keeps its items:
-    a step whose items cost less to run than to check runs them, traced, every time."""
+    a step whose items cost less to run than to check runs them every time, outside the tracer's frames."""
 
     name: str
     kinds: frozenset[str]
@@ -119,7 +120,9 @@ class ProducerPlan:
     still run.
 
     A step runs inside a frame of the reader's tracer, so what it computes outside its items has
-    its reads noted too (`TracedMemo`); with a memo each item runs in a frame of its own."""
+    its reads noted too (`TracedMemo`); with a memo each item runs in a frame of its own. A step
+    whose items are not stored runs in no frame, unless the memo counts its reads (stats): no
+    check ever reads what it would note, and noting digests every answer."""
 
     def __init__(self, steps: Iterable[ProducerStep]) -> None:
         self.steps = list(steps)
@@ -138,10 +141,16 @@ class ProducerPlan:
         return output
 
     @staticmethod
+    def frame(step: ProducerStep, tracer: Tracer, memo: PackMemo | None) -> AbstractContextManager[None]:
+        if memo is not None and not step.stored and not memo.stats_path:
+            return nullcontext()
+        return tracer.step(step.name)
+
+    @staticmethod
     def run_step(step: ProducerStep, sink: PackSink, tracer: Tracer, memo: PackMemo | None) -> bool:
         """One step into the sink; False when it raised. Its output is freed on return."""
         try:
-            with tracer.step(step.name):
+            with ProducerPlan.frame(step, tracer, memo):
                 output = ProducerPlan.outputs(step, memo)
         except Exception as error:  # noqa: BLE001 - a failed producer makes its rules incomplete, never clean
             sink.fail(step.name, ProducerFailure(failure_text(error), step.kinds))

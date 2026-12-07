@@ -14,7 +14,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any, TypeVar
 
-from hoglint.config.model import Config, CoverSpec
+from hoglint.config.model import Config, CoverSpec, RuleSpec
 from hoglint.index import DECL_NAMES, MODULE_SCOPE, GraphIndex, Memo, SymbolFacts
 from hoglint.model import Edge, Finding, FindingDetail, Graph, Owners, Shown, WitnessRow, owner_module
 from hoglint.native.bridge import engine_errors, import_module
@@ -396,6 +396,13 @@ class NativeRuleContext(RuleContext):
         """`call`, one of the evaluator's calls on one rule, on `rule`'s place in the plan."""
         with engine_errors():
             return call(self.plan.index[rule.spec.id], *args)
+
+    def prepare(self, specs: list[RuleSpec]) -> None:
+        """The evaluator judges every rule over edges among `specs` in one pass over the edges
+        and holds the rows until each rule asks for them (`judged`)."""
+        index = self.plan.index
+        with engine_errors():
+            self.evaluator.prepare([index[spec.id] for spec in specs])
 
     def find_conflicts(self) -> None:
         """The evaluator labels every module before any rule runs and finds each label set two
