@@ -31,7 +31,7 @@ pub mod use_shape;
 pub mod value;
 
 use self::conflicts::Conflict;
-use self::coverage::{Cover, CoverInputs, Required, cover_edges, required};
+use self::coverage::{Cover, CoverInputs, Kept, Required, required};
 use self::entities::EntityRule;
 use self::env::{Cx, Endpoint, Env, Role, UNKNOWN_ATTRS};
 use self::export::{
@@ -462,10 +462,12 @@ const EXPORTED: Node = Node::Bare(Operand::Ref(Ref::Dst(EndField::Exported)));
 /// Edges per parallel task.
 const CHUNK: usize = 4096;
 
-/// What `Rules::prepare` found in one pass: per judged rule its rows.
+/// What `Rules::prepare` found in one pass: per judged rule its rows, per (coverage rule, edge
+/// cover) its kept destinations.
 #[derive(Default)]
 struct Prepared {
     rows: FxHashMap<usize, Result<Vec<Row>, String>>,
+    kept: FxHashMap<(usize, usize), Vec<Kept>>,
 }
 
 /// The tables of one run and its compiled rules.
@@ -506,7 +508,7 @@ pub struct Rules {
     tainted: FxHashSet<(usize, u32)>,
     /// The conflicts rules met while they ran.
     met: Mutex<FxHashSet<Conflict>>,
-    /// What `prepare` found, until `judge` takes it.
+    /// What `prepare` found, until `judge` and `coverage` take it.
     prepared: Mutex<Prepared>,
     /// The link's edges every export rule reads, gathered for the first one.
     export_inputs: OnceLock<ExportInputs>,
@@ -1287,7 +1289,7 @@ impl Rules {
         &self,
         link: &mut Link,
         index: usize,
-        mut inputs: CoverInputs,
+        inputs: CoverInputs,
     ) -> Result<Required, String> {
         let (id, covers) = self.rule_as(index, "coverage", |kind| match kind {
             RuleKind::Coverage { covers, .. } => Some(covers),
@@ -1300,12 +1302,15 @@ impl Rules {
                 inputs.len()
             ));
         }
-        for (cover, input) in covers.iter().zip(inputs.iter_mut()) {
-            if matches!(cover, Cover::Edges { .. }) {
-                *input = Some(cover_edges(link, cover));
-            }
+        let mut kept = Vec::with_capacity(covers.len());
+        for (at, cover) in covers.iter().enumerate() {
+            kept.push(if matches!(cover, Cover::Edges { .. }) {
+                self.cover_kept(link, index, at, cover)
+            } else {
+                Vec::new()
+            });
         }
-        Ok(required(Cx { link, rules: self }, covers, &inputs))
+        Ok(required(Cx { link, rules: self }, covers, &inputs, &kept))
     }
 
     /// Rule `index`'s id and what its mode reads, when `pick` finds the mode `mode` names.

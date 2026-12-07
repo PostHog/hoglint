@@ -1,10 +1,13 @@
-//! The shared pass over the edges: every edge that a judged rule reads is read once, its source
-//! and the destinations of each role it is read in, and then judged by each rule that reads it.
+//! The shared pass over the edges: every edge that a judged rule or an edge cover reads is read
+//! once, its source and the destinations of each role it is read in, and then judged by each rule
+//! and cover that reads it.
 //!
 //! A rule's rows come out as its own pass over its candidates gives them: grouped by edge in id
 //! order, an edge's destinations in order. What follows per rule (`uses_at_import`, rule order,
-//! an inventory's first identity) reads only the rule's own rows.
+//! an inventory's first identity) reads only the rule's own rows. A cover's kept destinations go
+//! back to the cover's own order, where `required` reads them one by one.
 
+use super::coverage::{Cover, Kept, cover_edges, kept_at};
 use super::env::{Cx, Endpoint, Env, Role};
 use super::offers::Offers;
 use super::{
@@ -57,12 +60,67 @@ impl<'r> Judging<'r> {
     }
 }
 
+/// The kinds an edge cover pins, None for every edge: the covers with the same kinds read the
+/// same edges.
+type CoverKey<'r> = Option<&'r [String]>;
+
+/// The edges of each cover key the covers of a pass read, in id order.
+type CoverIds<'r> = FxHashMap<CoverKey<'r>, Vec<u32>>;
+
+fn cover_key(cover: &Cover) -> CoverKey<'_> {
+    match cover {
+        Cover::Edges { kinds, .. } => kinds.as_deref(),
+        _ => None,
+    }
+}
+
+/// One edge cover of the pass and its edges in id order.
+struct Covering<'r> {
+    cover: &'r Cover,
+    ids: &'r [u32],
+}
+
+impl<'r> Covering<'r> {
+    /// The edges `cover` reads, added to `ids` in id order when no cover before it read them.
+    fn read<'c>(link: &mut Link, cover: &'c Cover, ids: &mut CoverIds<'c>) {
+        ids.entry(cover_key(cover)).or_insert_with(|| {
+            let mut edges = cover_edges(link, cover);
+            edges.sort_unstable();
+            edges
+        });
+    }
+
+    fn of(cover: &'r Cover, ids: &'r CoverIds<'r>) -> Covering<'r> {
+        let ids = ids.get(&cover_key(cover)).map_or(&[][..], Vec::as_slice);
+        Covering { cover, ids }
+    }
+
+    /// The kept destinations, found in id order, in the order of the cover's edges
+    /// (`cover_edges`); an edge's destinations keep their order.
+    fn in_order(&self, link: &mut Link, kept: Vec<Kept>) -> Vec<Kept> {
+        if kept.is_empty() {
+            return kept;
+        }
+        let mut by_edge: FxHashMap<u32, Vec<Kept>> = FxHashMap::default();
+        for one in kept {
+            by_edge.entry(one.id).or_default().push(one);
+        }
+        let mut out = Vec::new();
+        for id in cover_edges(link, self.cover) {
+            if let Some(found) = by_edge.remove(&id) {
+                out.extend(found);
+            }
+        }
+        out
+    }
+}
+
 /// One edge as the pass reads it: its source, and per role its environments, made the first time
-/// a rule of that role reads the edge.
-struct Ends<'a> {
-    cx: Cx<'a>,
-    id: u32,
-    src: Endpoint<'a>,
+/// a rule or cover of that role reads the edge.
+pub struct Ends<'a> {
+    pub cx: Cx<'a>,
+    pub id: u32,
+    pub src: Endpoint<'a>,
     envs: [Option<Vec<Env<'a>>>; 3],
 }
 
@@ -77,7 +135,7 @@ impl<'a> Ends<'a> {
     }
 
     /// The environment of each destination of the edge as `role` reads its destinations.
-    fn envs(&mut self, role: Role) -> &[Env<'a>] {
+    pub fn envs(&mut self, role: Role) -> &[Env<'a>] {
         let (cx, id, src) = (self.cx, self.id, self.src);
         self.envs[role as usize].get_or_insert_with(|| {
             let mut dsts = Vec::with_capacity(2);
@@ -89,6 +147,21 @@ impl<'a> Ends<'a> {
     }
 }
 
+/// What one pass found: per judged rule its rows, per edge cover its kept destinations.
+struct Found {
+    rows: Vec<Vec<Row>>,
+    kept: Vec<Vec<Kept>>,
+}
+
+impl Found {
+    fn new(judging: &[Judging], covers: &[Covering]) -> Found {
+        Found {
+            rows: judging.iter().map(|_| Vec::new()).collect(),
+            kept: covers.iter().map(|_| Vec::new()).collect(),
+        }
+    }
+}
+
 impl Rules {
     /// The rows of rule `index` as `judge` gives them, before `offered` keeps some, and the
     /// rule's `offered`. With `near`, only the edges of that edge's module are judged: every input
@@ -96,36 +169,57 @@ impl Rules {
     pub(super) fn judged(&self, link: &mut Link, index: usize, near: Option<u32>) -> JudgedRows {
         let mut candidates = Candidates::default();
         let picked = [self.pick(link, index, near, &mut candidates)?];
-        self.judged_with(link, &Judging::of(&picked, &candidates))
-            .pop()
+        let (mut rows, _) = self.judged_with(link, &Judging::of(&picked, &candidates), &[]);
+        rows.pop()
             .unwrap_or_else(|| Err(format!("no rule {index} in the plan")))
     }
 
-    /// Judges every rule of `indices` planned `judge` in one pass over their edges, and holds
-    /// each one's rows until `judge` asks for them: the rules a run is about to run.
+    /// Judges every rule of `indices` planned `judge`, and reads every edge cover of those planned
+    /// `coverage`, in one pass over their edges, and holds what each found until `judge` and
+    /// `coverage` ask for it: the rules a run is about to run.
     pub fn prepare(&self, link: &mut Link, indices: &[usize]) {
         let mut candidates = Candidates::default();
         let mut picked = Vec::new();
         let mut judged = Vec::new();
+        let mut cover_ids = CoverIds::default();
+        let mut covered = Vec::new();
         for &index in indices {
             let Some(rule) = self.rules.get(index) else {
                 continue;
             };
-            if !matches!(rule.kind, RuleKind::Judge(_)) {
-                continue;
-            }
-            if let Ok(found) = self.pick(link, index, None, &mut candidates) {
-                picked.push(found);
-                judged.push(index);
+            match &rule.kind {
+                RuleKind::Judge(_) => {
+                    if let Ok(found) = self.pick(link, index, None, &mut candidates) {
+                        picked.push(found);
+                        judged.push(index);
+                    }
+                }
+                RuleKind::Coverage { covers: all, .. } => {
+                    for (at, cover) in all.iter().enumerate() {
+                        if matches!(cover, Cover::Edges { .. }) {
+                            Covering::read(link, cover, &mut cover_ids);
+                            covered.push((index, at, cover));
+                        }
+                    }
+                }
+                _ => {}
             }
         }
-        let rows = self.judged_with(link, &Judging::of(&picked, &candidates));
+        let judging = Judging::of(&picked, &candidates);
+        let covers: Vec<Covering> = covered
+            .iter()
+            .map(|&(_, _, cover)| Covering::of(cover, &cover_ids))
+            .collect();
+        let (rows, kept) = self.judged_with(link, &judging, &covers);
         let mut held = self
             .prepared
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         for (index, rows) in judged.into_iter().zip(rows) {
             held.rows.insert(index, Self::kept_rows(rows));
+        }
+        for ((index, at, _), kept) in covered.into_iter().zip(kept) {
+            held.kept.insert((index, at), kept);
         }
     }
 
@@ -136,6 +230,29 @@ impl Rules {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .rows
             .remove(&index)
+    }
+
+    /// The kept destinations of edge cover `at` of coverage rule `index`, in the cover's order:
+    /// those `prepare` held, else read now.
+    pub(super) fn cover_kept(
+        &self,
+        link: &mut Link,
+        index: usize,
+        at: usize,
+        cover: &Cover,
+    ) -> Vec<Kept> {
+        let held = self
+            .prepared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .kept
+            .remove(&(index, at));
+        held.unwrap_or_else(|| {
+            let mut ids = CoverIds::default();
+            Covering::read(link, cover, &mut ids);
+            let (_, mut kept) = self.judged_with(link, &[], &[Covering::of(cover, &ids)]);
+            kept.pop().unwrap_or_default()
+        })
     }
 
     /// The rows a rule with `offered` keeps by their offer; every row for one with none.
@@ -179,15 +296,27 @@ impl Rules {
         Ok(Picked { id, rule, key, own })
     }
 
-    /// One pass over `judging`: each rule's rows, in the rule's order.
-    fn judged_with(&self, link: &mut Link, judging: &[Judging]) -> Vec<JudgedRows> {
+    /// One pass over `judging` and `covers`: each rule's rows and each cover's kept destinations,
+    /// in the order of the rule and of the cover.
+    fn judged_with(
+        &self,
+        link: &mut Link,
+        judging: &[Judging],
+        covers: &[Covering],
+    ) -> (Vec<JudgedRows>, Vec<Vec<Kept>>) {
         let offers = self.offers_for(link, judging);
-        let found = self.pass(link, judging, offers);
-        judging
+        let found = self.pass(link, judging, covers, offers);
+        let rows = judging
             .iter()
-            .zip(found)
+            .zip(found.rows)
             .map(|(one, rows)| Self::finish(link, one, rows).map(|rows| (rows, one.rule.offered)))
-            .collect()
+            .collect();
+        let kept = covers
+            .iter()
+            .zip(found.kept)
+            .map(|(one, kept)| one.in_order(link, kept))
+            .collect();
+        (rows, kept)
     }
 
     /// Every export's offers, gathered once when a rule of the pass asks for offers.
@@ -204,39 +333,57 @@ impl Rules {
         self.offers.get()
     }
 
-    /// Each rule's rows over the union of the rules' edges, in id order, chunk by chunk on the
-    /// pool.
-    fn pass(&self, link: &Link, judging: &[Judging], offers: Option<&Offers>) -> Vec<Vec<Row>> {
+    /// Each rule's rows and each cover's kept destinations over the union of their edges, in id
+    /// order, chunk by chunk on the pool.
+    fn pass(
+        &self,
+        link: &Link,
+        judging: &[Judging],
+        covers: &[Covering],
+        offers: Option<&Offers>,
+    ) -> Found {
         let mut union: Vec<u32> = judging
             .iter()
-            .flat_map(|one| one.ids.iter().copied())
+            .map(|one| one.ids)
+            .chain(covers.iter().map(|one| one.ids))
+            .flat_map(|ids| ids.iter().copied())
             .collect();
         union.sort_unstable();
         union.dedup();
         let cx = Cx { link, rules: self };
-        let chunks: Vec<Vec<Vec<Row>>> = self.pool.install(|| {
+        let chunks: Vec<Found> = self.pool.install(|| {
             union
                 .par_chunks(CHUNK)
                 .map(|chunk| {
                     let mut rule_ids: Vec<&[u32]> =
                         judging.iter().map(|one| within(one.ids, chunk)).collect();
-                    let mut rows: Vec<Vec<Row>> = judging.iter().map(|_| Vec::new()).collect();
+                    let mut cover_ids: Vec<&[u32]> =
+                        covers.iter().map(|one| within(one.ids, chunk)).collect();
+                    let mut found = Found::new(judging, covers);
                     for &id in chunk {
                         let mut ends = Ends::new(cx, id);
                         for (at, one) in judging.iter().enumerate() {
                             if next_is(&mut rule_ids[at], id) {
-                                self.judge_edge(one.rule, offers, &mut ends, &mut rows[at]);
+                                self.judge_edge(one.rule, offers, &mut ends, &mut found.rows[at]);
+                            }
+                        }
+                        for (at, one) in covers.iter().enumerate() {
+                            if next_is(&mut cover_ids[at], id) {
+                                kept_at(one.cover, &mut ends, &mut found.kept[at]);
                             }
                         }
                     }
-                    rows
+                    found
                 })
                 .collect()
         });
-        let mut out: Vec<Vec<Row>> = judging.iter().map(|_| Vec::new()).collect();
+        let mut out = Found::new(judging, covers);
         for chunk in chunks {
-            for (rows, found) in out.iter_mut().zip(chunk) {
+            for (rows, found) in out.rows.iter_mut().zip(chunk.rows) {
                 rows.extend(found);
+            }
+            for (kept, found) in out.kept.iter_mut().zip(chunk.kept) {
+                kept.extend(found);
             }
         }
         out
