@@ -1,4 +1,4 @@
-# Engine decision log, part 3 (D48 to D70, then D100, D127 to D144 and D150 to D162)
+# Engine decision log, part 3 (D48 to D70, then D100, D127 to D144, D150 to D162 and from D168)
 
 > The engine decision log of Hoglint, part 3: the public surface in the engine (D48), the packs, N2, memory and the fact cache, the reuse spikes (N7 to N9, D59 to D61), the own repo, contract surfaces (D62 to D65), the ledger and triage (D66, D67), the public record (D68) and the settled contradictions (D70), Nov 10 to Nov 11, 2026; then the published decisions of Dec 1 to Dec 7 (D100, D127 to D144, D150 to D157). The numbers between are not published.
 > Partly replaced: the current state of each topic is in `docs/design/` (start at `docs/design/README.md`); the section "The record by topic, and what compiling it showed" settles contradictions in the earlier entries.
@@ -868,3 +868,13 @@ From a blind test of 36 cases of the PostHog hook (`check --index --lines`) on a
 - Decided: the text goes to stdout as before and the object `--json` prints goes to the file, with the same exit code, whatever the verdict. A file that cannot be written costs one line on stderr and never changes the exit code. `--json` with `--json-out` is a usage error; `--json-out` refuses what `--json` refuses.
 - Mine (builder): when Hoglint could not run at all, the file gets an object with one `could-not-run` problem (exit 3), over writing nothing as `--json` does, so a file an earlier run left is never read as this run's.
 - The line scope's `lines` object gains what the telemetry counts, additive in format 1: `blocking`, `by_rule`, `staged` (ledger lines and exception entries added and removed), `allowing_exceptions`, `exception_notice`, `recorded_debt` and `recorded_debt_advice`. New problem kinds: `ledger-dropped`, `could-not-run`.
+
+## The last twins: module index, path globs, mirrored constants, and the parity tool (Dec 7)
+
+Under the owner's D168 (finish every ongoing Rust port, delete Python copies that are stale or a maintenance burden). The architect wrote the brief from the twin inventory; a build agent built it.
+
+**D170 (the architect, Dec 7, under the owner's D168). `bin/parity`, its package, the facade facts producer and the legacy ledger script are deleted.**
+- What prompted it: PostHog master has no `tach.toml` and no `.importlinter` any more (checked Dec 7), so `bin/parity` cannot run against a current tree. Its tree (`hoglint/packs/posthog/parity/`, about 2,350 lines and 360 test lines) had no change but lint since Nov 17.
+- `hoglint/packs/posthog/facade.py` (539 lines) was a Python copy of what `src/link/surface.rs` and `src/link/rules/export.rs` compute, three weeks behind them. Its only caller was `legacy_ledger.py`, the crossings parity run, "no part of a check". Both go, with their tests and the layout helpers only they used.
+- The parity tables of `hoglint/native/parity.py` (the head against a base) stay: they are the change gate, not a comparison with the old tools.
+- Considered and rejected: keep the facade producer frozen as an oracle. Nothing runs it, and an oracle three weeks behind the engine proves nothing.
