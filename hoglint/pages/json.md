@@ -84,6 +84,7 @@ The kinds:
 - `ledger-moved`: findings that moved, and the ledger records the old place.
 - `ledger-stale`: ledger lines of findings the code no longer has; `items` hold `recorded` and `scanned`.
 - `ledger-growth`: lines this change adds to the ledger; `items` hold `before` and `after`.
+- `ledger-dropped`: with `--lines`, lines the staged ledger removes or lowers while the staged code still has their findings; `items` hold `before` (HEAD's ledger), `after` (the staged ledger) and `scanned` (the staged code). Those findings sit off the staged lines, so their rows have `blocking` false; this problem blocks.
 - `level-lost`, `level-new`: a group no longer passes a level the ledger records; the ledger does not record a group that now passes.
 - `exception-stale`: an exception that matches no finding.
 - `exception-invalid`: an exception with a problem.
@@ -95,8 +96,15 @@ The kinds:
 With `check --index --lines`:
 
 - `outside`: what CI judges and the commit does not own: `findings` and `problems` (counts), and `text`, the line the text prints (`null` when both are 0).
+- `blocking`: what blocks the commit: `findings` and `problems` (counts). Both are 0 when `exit_code` is 3.
+- `by_rule`: per rule, the new findings with a place on a staged line (`staged`) and the others (`outside`).
 - `debt`: the ledger debt on changed lines, a finding row each, at its first changed place. None is cut.
 - `debt_advice`: what the text says above that debt.
+- `recorded_debt`: the `rule` and `identity` of each row of `debt` whose ledger line this commit adds itself, such as with `--record-growth`. That is new debt, which blocks as `ledger-growth`.
+- `recorded_debt_advice`: what the text says above those rows; `null` when there are none.
+- `staged`: what the commit stages against HEAD: `ledger` (`added`: lines added or raised, `removed`: lines removed or lowered) and `exceptions` (`added` and `removed`: entries whose rule, match or scope HEAD's file does not hold). 0 when the commit does not stage the file.
+- `allowing_exceptions`: each exception this commit adds or widens that allows a finding: `exception` (as the text names it), `rule`, `allows` (how many findings) and `widens` (it drops a match column of an entry HEAD has). It does not block: the owners of the exceptions file review it in CI.
+- `exception_notice`: the line the text prints for those exceptions; `null` when there are none.
 
 ## `compare --json`
 

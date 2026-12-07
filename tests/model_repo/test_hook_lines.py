@@ -22,12 +22,16 @@ from model_repo.harness import copy_tree, stub_site
 from model_repo.test_hook_output import EXCEPTION, FAILING_CLAIMS, LOADER, ONE_FINDING, SHELF_COUNTS, git, run, write
 
 PRICE_BADGE = ONE_FINDING[0]
+SHELF_FIX = "def shelves_in_report(team_id: int) -> int:\n    return 0\n"
+INVENTORY_API = "products/inventory/backend/facade/api.py"
 BAD_IMPORT = "from products.catalog.backend.logic.pricing import price_for\n"
 CLEAN_BADGE = "def badge(entry_id: int) -> str:\n    return f'{entry_id} items'\n"
 BLOCKED = "hoglint: this commit is blocked: "
 CLEAN = "hoglint: no new problems on your staged lines."
-OUTSIDE = "outside your staged lines will fail CI; run `hoglint check --index` to see them."
+OUTSIDE = "outside your staged lines will fail CI; run `hoglint check --index` to see"
+MAY_HAVE_CAUSED = "outside your staged lines will fail CI. This commit may have caused"
 NUDGE = "Existing ledger debt on a line you changed."
+PAGE = "What the hook checks and what to do: hoglint help hook."
 # A facade module with 23 accepted findings, each on its own line.
 CATALOG_API = "products/catalog/backend/facade/api.py"
 CATALOG_DEBT_LINES = (7, 12, 14, 44, 48, 52, 76, 100, 104, 108, 112, 124, 132, 136, 140, 156, 160, 164, 168)
@@ -141,7 +145,7 @@ def test_a_finding_off_the_staged_lines_of_a_touched_file_is_counted(repo: Path)
     code, text = hook(repo)
     assert code == 0, text
     assert text.splitlines()[0] == CLEAN
-    assert f"1 finding {OUTSIDE}" in text.splitlines()
+    assert f"1 finding {OUTSIDE} it." in text.splitlines()
     assert "core-internals:" not in text
 
 
@@ -198,7 +202,36 @@ def test_a_staged_file_hoglint_cannot_read_stops_the_commit(repo: Path) -> None:
     git(repo, "add", "-A")
     code, text = hook(repo)
     assert code == 2, text
+    assert text.startswith(f"{BLOCKED}1 problem.\n"), text
     assert "posthog/api/dangling.py" in text
+    assert "a link that leads nowhere" in text
+    assert "The fault is in hoglint" not in text
+    assert "valid Python" not in text
+
+
+@pytest.mark.parametrize(
+    ("change", "error"),
+    [
+        (lambda repo: edit(repo, "hoglint.toml", "[discovery]", "[bogus]\n\n[discovery]"), "bogus"),
+        (
+            lambda repo: write(repo, "hoglint.toml", (repo / "hoglint.toml").read_text() + "\n[[[not toml\n"),
+            "cannot read",
+        ),
+    ],
+    ids=["unknown-section", "not-toml"],
+)
+def test_a_staged_config_error_is_framed_like_every_block(
+    repo: Path, change: Callable[[Path], None], error: str
+) -> None:
+    change(repo)
+    git(repo, "add", "-A")
+    code, text = hook(repo)
+    assert code == 2, text
+    lines = text.splitlines()
+    assert lines[0] == f"{BLOCKED}the config has an error in a file that this commit stages.", text
+    assert error in text
+    assert "  needs a person: If you did not change the file, stop and tell the person." in lines
+    assert lines[-1] == PAGE
 
 
 def test_a_staged_error_behind_a_linked_config_stops_the_commit(repo: Path) -> None:
@@ -218,7 +251,18 @@ def test_a_break_on_lines_the_commit_does_not_change_is_counted(repo: Path) -> N
     code, text = hook(repo)
     assert code == 0, text
     assert text.splitlines()[0] == CLEAN
-    assert OUTSIDE in text.splitlines()[-1]
+    assert f" {MAY_HAVE_CAUSED} them: " in text.splitlines()[-1], text
+
+
+def test_a_finding_the_commit_causes_off_its_lines_says_the_commit_may_have_caused_it(repo: Path) -> None:
+    # The facade stops handing the name out, and a core caller that this commit does not touch now
+    # reaches past it.
+    edit(repo, INVENTORY_API, "import restock_threshold as restock_threshold\n", "import restock_threshold\n")
+    git(repo, "add", "-A")
+    code, text = hook(repo)
+    assert code == 0, text
+    assert text.splitlines()[0] == CLEAN
+    assert text.splitlines()[-1].startswith(f"1 finding {MAY_HAVE_CAUSED} it"), text
 
 
 def test_new_ledger_lines_block(repo: Path) -> None:
@@ -227,7 +271,11 @@ def test_new_ledger_lines_block(repo: Path) -> None:
     git(repo, "add", "-A")
     code, text = hook(repo)
     assert code == 1, text
+    assert text.startswith(f"{BLOCKED}1 problem.\n"), text
     assert "This change adds 1 line to hoglint.ledger, with no policy change." in text
+    assert NUDGE not in text
+    assert "Debt that this commit records in hoglint.ledger, on a line you changed." in text
+    assert "  posthog/api/price_badge.py:1: core-internals " in text
 
 
 @pytest.mark.parametrize(("staged", "expected"), [(True, 1), (False, 0)])
@@ -245,12 +293,36 @@ def test_a_problem_in_the_exceptions_file_blocks_when_the_commit_stages_it(
     assert ("needs a person: a person writes and reviews exceptions." in text) == staged
 
 
+@pytest.mark.parametrize("added", [True, False], ids=["added-by-the-commit", "already-at-head"])
+def test_an_exception_the_commit_adds_for_a_finding_gets_a_line_that_does_not_block(repo: Path, added: bool) -> None:
+    write(repo, *ONE_FINDING)
+    write(repo, "hoglint.exceptions.toml", EXCEPTION.format(reason='reason = "the badge needs the price"\n'))
+    if not added:
+        # HEAD holds the exception; the commit stages the file with another reason, which changes
+        # nothing the exception allows.
+        commit(repo, "a finding and its exception")
+        edit(repo, "hoglint.exceptions.toml", "the badge needs the price", "the facade has no price yet")
+    git(repo, "add", "-A")
+    code, text = hook(repo)
+    assert (code, text.splitlines()[0]) == (0, CLEAN), text
+    notice = (
+        "This commit adds 1 exception in hoglint.exceptions.toml: exception #0 (core-internals) allows 1 finding. "
+        "It does not block: its owners review it in CI. "
+        "An agent must not add exceptions to silence a finding; tell the person instead."
+    )
+    assert (notice in text.splitlines()) == added, text
+
+
 def test_debt_in_a_renamed_file_does_not_block(repo: Path) -> None:
     git(repo, "mv", SHELF_COUNTS, "products/reports/backend/logic/shelf_totals.py")
     code, text = hook(repo)
     assert code == 0, text
     assert text.splitlines()[0] == CLEAN
-    assert f"2 other problems {OUTSIDE}" in text.splitlines()
+    moved = (
+        "2 problems outside your staged lines will fail CI: findings moved, and hoglint.ledger records their old "
+        "place. Run `hoglint check --write-ledger`, then stage hoglint.ledger."
+    )
+    assert moved in text.splitlines(), text
     assert NUDGE not in text
 
 
@@ -259,10 +331,31 @@ def test_a_fix_that_leaves_a_stale_ledger_line_blocks_until_the_ledger_shrinks(r
     git(repo, "add", "-A")
     code, text = hook(repo)
     assert code == 1, text
+    assert text.startswith(f"{BLOCKED}1 problem.\n"), text
+    assert "Do not hand-edit hoglint.ledger, hoglint.exceptions.toml" in text
     assert "hoglint.ledger records 1 finding that the code no longer has." in text
     assert "run `hoglint ledger shrink`, then stage hoglint.ledger" in text
+    shrunk = run(repo, repo.parent / "work-shrink", lambda c: c.shrink_ledger())
+    assert shrunk.startswith("exit 0\nremoved or lowered 1 line of hoglint.ledger\n"), shrunk
+    git(repo, "add", "--", "hoglint.ledger")
+    code, text = hook(repo)
+    assert (code, text.splitlines()[0]) == (0, CLEAN), text
+
+
+def test_a_staged_ledger_shrink_for_debt_the_staged_code_still_has_blocks(repo: Path) -> None:
+    # `ledger shrink` reads the working tree: the fix stays unstaged, the shrunk ledger is staged.
+    write(repo, SHELF_COUNTS, SHELF_FIX)
     assert run(repo, repo.parent / "work-shrink", lambda c: c.shrink_ledger()).startswith("exit 0")
     git(repo, "add", "--", "hoglint.ledger")
+    code, text = hook(repo)
+    assert code == 1, text
+    assert text.startswith(f"{BLOCKED}1 problem.\n"), text
+    title = "The staged hoglint.ledger removes or lowers 1 line of a finding that the staged code still has."
+    assert title in text.splitlines(), text
+    assert "`hoglint ledger shrink` reads the working tree, not the index" in text
+    assert "git restore --staged hoglint.ledger" in text
+    assert OUTSIDE not in text
+    git(repo, "add", "--", SHELF_COUNTS)
     code, text = hook(repo)
     assert (code, text.splitlines()[0]) == (0, CLEAN), text
 
@@ -278,7 +371,7 @@ def test_a_stale_line_an_earlier_commit_left_is_counted(repo: Path) -> None:
     git(repo, "add", "-A")
     code, text = hook(repo)
     assert code == 0, text
-    assert f"1 other problem {OUTSIDE}" in text.splitlines()
+    assert f"1 problem {OUTSIDE} it." in text.splitlines()
 
 
 def test_a_config_error_the_commit_does_not_stage_lets_it_continue(repo: Path) -> None:
@@ -324,7 +417,7 @@ def test_debt_on_changed_lines_is_listed_capped_and_never_blocks(repo: Path) -> 
     at = lines.index(next(line for line in lines if line.startswith(NUDGE)))
     rows = [line for line in lines[at + 1 :] if line.startswith(f"  {CATALOG_API}:")]
     assert len(rows) == 10, text
-    assert lines[at + 11] == "  and 13 more"
+    assert lines[at + 11] == "  and 13 more: `hoglint check --index --lines --json` lists every row under `lines.debt`."
     assert "hoglint ledger shrink" in lines[at]
     assert "Never add ledger lines or exceptions to silence this." in lines[at]
     assert all("hoglint explain " in row for row in rows)

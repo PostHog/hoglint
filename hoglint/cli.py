@@ -21,13 +21,14 @@ import tomllib
 import argparse
 import datetime
 import tempfile
+import functools
 import posixpath
 import traceback
 import subprocess
 import dataclasses
 import importlib.metadata
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
@@ -86,14 +87,14 @@ from hoglint.ledger.removals import (
 )
 from hoglint.ledger.scan import Obligation, ProtocolError, ScanSummary, source_columns
 from hoglint.ledger.store import ExtractorStore, SummaryStore, cache_root
-from hoglint.lines import UNJUDGED_CONFIG, LineReport, StagedLines, caused_stale
+from hoglint.lines import STAGED_CONFIG, UNJUDGED_CONFIG, LineReport, StagedLines, StagedPolicy, staged_config_error
 from hoglint.model import Finding, FindingStatus, Graph, IncompleteCause
 from hoglint.native.bridge import engine_errors
 from hoglint.native.labels import NativeLabeler
 from hoglint.native.source import NativeGraphSource, batch_mode
 from hoglint.output import FORMAT, dumps, unjudged_json
 from hoglint.outputs.tach_map import TachMap
-from hoglint.report import HOOK_VIEW, Attributed, CheckReport, Policy, ReadTimeOwners, View
+from hoglint.report import HOOK_VIEW, Attributed, CheckReport, Policy, ReadTimeOwners, View, plural
 from hoglint.rules.base import EdgeRule
 from hoglint.rules.engine import Engine, RunResult, primitive_of
 from hoglint.rules.exceptions import ExceptionsFile
@@ -210,6 +211,14 @@ class Snapshots:
             return LedgerFile.parse(git(self.repo, "show", f"{ref}:{path}"))
         except subprocess.CalledProcessError:
             return LedgerFile(source=ABSENT)
+
+    def exceptions_at(self, ref: str, path: str, config: Config) -> ExceptionsFile:
+        """The exceptions file a commit holds, read under `config`; an empty one when it holds none."""
+        try:
+            text = git(self.repo, "show", f"{ref}:{path}")
+        except subprocess.CalledProcessError:
+            return ExceptionsFile()
+        return ExceptionsFile.from_text(text, config, posixpath.basename(path))
 
     def merge_base(self, ref: str) -> str:
         try:
@@ -923,6 +932,14 @@ class Baselines:
         self.store.put(summary.envelope, summary)
         return summary
 
+    def head_findings(self, policy_root: Path, staged: bool) -> ScanSummary:
+        """HEAD's findings and scan lines under the run's policy: only the findings section of the
+        stored summary, else `head_scan`, which runs HEAD's tree and stores it. The line scope asks
+        no more of HEAD."""
+        wanted, _ = self.engine.envelope_at(policy_root, self.repo, self.snapshots.tree_of("HEAD"))
+        stored = self.store.get(wanted, frozenset({"envelope", "findings"}))
+        return stored if stored is not None else self.head_scan(policy_root, frozenset(), staged)
+
     def attribute(self, baseline: Baseline, summary: ScanSummary) -> Attributed:
         head = summary.obligations()
         reference = head if baseline.is_self else baseline.reference
@@ -976,6 +993,17 @@ class RunMemo:
 
 
 # ── commands ──────────────────────────────────────────────────────
+
+
+def emit(view: View, text: Callable[[], str], data: Callable[[], str]) -> None:
+    """Prints a report: its JSON with `--json`, else its text."""
+    sys.stdout.write(data() if view.json else text())
+
+
+def emit_json(view: View, data: dict[str, Any]) -> None:
+    """The JSON of a run that judged nothing, whose text went to stderr: on stdout with `--json`."""
+    if view.json:
+        sys.stdout.write(dumps(data))
 
 
 class Commands:
@@ -1116,8 +1144,9 @@ class Commands:
         added = sorted(set(kept) - set(before.lines))
         ledger.write(path)
         sys.stdout.write(
-            f"wrote {len(ledger.lines)} lines to {run.config.ledger.file}: "
-            f"{len(grown)} added or raised, {len(shrunk)} removed or lowered, {len(added)} removal records added\n"
+            f"wrote {plural(len(ledger.lines), 'line')} to {run.config.ledger.file}: "
+            f"{len(grown)} added or raised, {len(shrunk)} removed or lowered, "
+            f"{plural(len(added), 'removal record')} added\n"
         )
         for change in grown:
             sys.stdout.write(f"  {'moved' if change[0] in moved else 'added'}  {change_row(change)}\n")
@@ -1126,7 +1155,7 @@ class Commands:
         if not held:
             return None
         sys.stdout.write(
-            f"kept {len(held)} level lines of {run.config.ledger.file}: the groups no longer pass the level\n"
+            f"kept {plural(len(held), 'level line')} of {run.config.ledger.file}: the groups no longer pass the level\n"
         )
         sys.stdout.write("".join(f"  {change_row(change)}\n" for change in held))
         sys.stdout.write(f"  {DROP_LEVELS_WAY_OUT}\n")
@@ -1155,11 +1184,13 @@ class Commands:
             return 0
         if removed:
             after.write(path)
-            sys.stdout.write(f"removed or lowered {len(removed)} lines of {config.ledger.file}\n")
+            sys.stdout.write(f"removed or lowered {plural(len(removed), 'line')} of {config.ledger.file}\n")
             sys.stdout.write("".join(f"  {change_row(change)}\n" for change in removed))
         if not held:
             return 0
-        sys.stdout.write(f"kept {len(held)} level lines of {config.ledger.file}: the groups no longer pass the level\n")
+        sys.stdout.write(
+            f"kept {plural(len(held), 'level line')} of {config.ledger.file}: the groups no longer pass the level\n"
+        )
         sys.stdout.write("".join(f"  {change_row(change)}\n" for change in held))
         sys.stdout.write(f"  {DROP_LEVELS_WAY_OUT}\n")
         return 1
@@ -1191,8 +1222,7 @@ class Commands:
         tree = self.snapshots.write_tree()
         if not tree:
             sys.stderr.write(f"{MERGE_CONFLICTS}\n")
-            if view.json:
-                sys.stdout.write(dumps(unjudged_json("check", "merge-conflicts", [MERGE_CONFLICTS], 2, UNDECIDED)))
+            emit_json(view, unjudged_json("check", "merge-conflicts", [MERGE_CONFLICTS], 2, UNDECIDED))
             return 2
         head = self.snapshots.tree_of("HEAD")
         try:
@@ -1211,13 +1241,13 @@ class Commands:
             if head:
                 _, _, head_config_paths = self.snapshots.config_of(head)
             if StagedLines.files(self.repo, head, tree).owns_config_error(config_paths, head_config_paths):
-                raise
+                # On stderr, where every config error prints, so stdout holds only the JSON of `--json`.
+                sys.stderr.write(staged_config_error(error.problems))
+                emit_json(view, unjudged_json("check", "config", error.problems, 2, STAGED_CONFIG))
+                return 2
             sys.stderr.write("config error:\n" + "".join(f"  {problem}\n" for problem in error.problems))
             sys.stderr.write(UNJUDGED_CONFIG + "\n")
-            if view.json:
-                sys.stdout.write(
-                    dumps(unjudged_json("check", "config", error.problems, COULD_NOT_RUN, UNJUDGED_CONFIG))
-                )
+            emit_json(view, unjudged_json("check", "config", error.problems, COULD_NOT_RUN, UNJUDGED_CONFIG))
             return COULD_NOT_RUN
 
     def check_tree(
@@ -1333,28 +1363,52 @@ class Commands:
         removals: RemovalResult | None = None,
     ) -> int:
         """Prints the check report of a summary and returns its exit code. Owners are read from
-        `files_root`, the run's own files. With the view's line scope, a stale ledger line needs
-        HEAD's scan, to tell whether the commit caused it."""
+        `files_root`, the run's own files. The line scope reads HEAD's scan only for a question
+        that needs it (a stale ledger line, a finding off the staged lines), and HEAD's ledger
+        and exceptions file only when the commit stages them."""
         owners = ReadTimeOwners(PolicyFiles(config).anchored(policy_root, self.repo), summary.modules, files_root)
         today = self.runner.today or datetime.date.today()
         policy = Policy.of(config, CONFIG_FILE)
         staged = view.staged
         if staged is not None:
-            caused = self.caused_stale(policy_root, summary, staged)
+            head_scan = None
+            if self.snapshots.tree_of("HEAD"):
+                head_scan = functools.partial(self.baselines.head_findings, policy_root, staged=True)
+            changes = self.staged_policy(policy_root, config, staged)
             scoped = LineReport(
-                summary, owners, today, policy, view, attributed, grown or [], moved, removals, staged, caused
+                summary,
+                owners,
+                today,
+                policy,
+                view,
+                attributed,
+                grown or [],
+                moved,
+                removals,
+                staged,
+                head_scan,
+                changes,
             )
-            sys.stdout.write(scoped.render_json() if view.json else scoped.render())
+            emit(view, scoped.render, scoped.render_json)
             return scoped.exit_code()
         report = CheckReport(summary, owners, today, policy, view, touched, attributed, grown, moved, removals)
-        sys.stdout.write(report.render_json() if view.json else report.render())
+        emit(view, report.render, report.render_json)
         return report.exit_code()
 
-    def caused_stale(self, policy_root: Path, summary: ScanSummary, staged: StagedLines) -> frozenset[LineKey]:
-        """The stale ledger lines the staged commit caused, judged against HEAD's scan."""
-        if not self.snapshots.tree_of("HEAD"):
-            return frozenset()
-        return caused_stale(summary, lambda: self.baselines.head_scan(policy_root, frozenset(), staged=True), staged)
+    def staged_policy(self, policy_root: Path, config: Config, staged: StagedLines) -> StagedPolicy:
+        """What the commit stages of the ledger and the exceptions file, against HEAD's. A file the
+        commit does not stage is not read, so most commits read nothing here."""
+        changes = StagedPolicy()
+        ledger = config.ledger.file
+        if ledger in staged.paths:
+            head = self.snapshots.ledger_at("HEAD", ledger)
+            changes = StagedPolicy.of_ledgers(head, LedgerFile.read(policy_root / ledger))
+        exceptions = config.ledger.exceptions
+        if exceptions in staged.paths:
+            head_exceptions = self.snapshots.exceptions_at("HEAD", exceptions, config)
+            staged_exceptions = ExceptionsFile.read(policy_root / exceptions, config)
+            changes = changes.with_exceptions(StagedPolicy.of_exceptions(head_exceptions, staged_exceptions))
+        return changes
 
     def write_outputs(self, run: Run) -> None:
         for output in run.config.outputs.values():
@@ -1629,11 +1683,11 @@ class Commands:
         if report.base_note:
             sys.stderr.write(f"{report.base_note}\n")
         check = CheckReport(scans.head, owners, today, policy, head_view, attributed=attributed)
-        if view.json:
-            sys.stdout.write(dumps(report.to_json(code, check.to_json())))
-            return code
-        sys.stdout.write(report.render_all() if view.all else report.render(code, head_view.rerun))
-        sys.stdout.write(check.render())
+
+        def text() -> str:
+            return (report.render_all() if view.all else report.render(code, head_view.rerun)) + check.render()
+
+        emit(view, text, lambda: dumps(report.to_json(code, check.to_json())))
         return code
 
     def unwatched(
@@ -2001,8 +2055,8 @@ def command(args: argparse.Namespace) -> int:
                 return args.handler(commands, args)
         except (ConfigError, RepoRootError) as error:
             sys.stderr.write("config error:\n" + "".join(f"  {problem}\n" for problem in error.problems))
-            if args.command in ("check", "compare") and args.json:
-                sys.stdout.write(dumps(unjudged_json(args.command, "config", error.problems, 2, CONFIG_ERROR)))
+            if args.command in ("check", "compare"):
+                emit_json(view_of(args, ""), unjudged_json(args.command, "config", error.problems, 2, CONFIG_ERROR))
             return 2
         finally:
             commands.snapshots.close()

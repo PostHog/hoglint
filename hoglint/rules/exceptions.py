@@ -61,11 +61,16 @@ class ExceptionsFile:
     def read(path: Path, config: Config) -> ExceptionsFile:
         if not path.is_file():
             return ExceptionsFile()
+        return ExceptionsFile.from_text(path.read_text(), config, path.name)
+
+    @staticmethod
+    def from_text(text: str, config: Config, name: str) -> ExceptionsFile:
+        """The file's entries from its text, such as the text a commit holds."""
         try:
-            data = tomllib.loads(path.read_text())
+            data = tomllib.loads(text)
         except tomllib.TOMLDecodeError as error:
-            return ExceptionsFile(problems=[f"{path.name}: {error}"])
-        return ExceptionsFile.parse(data, config, path.name)
+            return ExceptionsFile(problems=[f"{name}: {error}"])
+        return ExceptionsFile.parse(data, config, name)
 
     @staticmethod
     def parse(data: dict[str, Any], config: Config, name: str = "hoglint.exceptions.toml") -> ExceptionsFile:

@@ -662,7 +662,7 @@ def test_shrink_keeps_lost_level_lines_by_default_and_still_removes_fixed_findin
     assert lost_level.shrink_ledger() == 1
     printed = capsys.readouterr().out
     assert ledger_lines(lost_level) == LEVEL_LINES
-    assert "removed or lowered 1 lines of hoglint.ledger\n" in printed
+    assert "removed or lowered 1 line of hoglint.ledger\n" in printed
     assert "kept 2 level lines of hoglint.ledger: the groups no longer pass the level\n" in printed
     assert "  level:isolated\talerts  1 -> 0\n  level:isolated\tbilling  1 -> 0\n" in printed
     assert "`hoglint ledger shrink --drop-levels`" in printed
@@ -723,7 +723,7 @@ def test_write_ledger_keeps_lost_level_lines_by_default(
         *LEVEL_LINES,
         GHOST,
     ]
-    assert "kept 1 level lines of hoglint.ledger: the groups no longer pass the level\n" in printed
+    assert "kept 1 level line of hoglint.ledger: the groups no longer pass the level\n" in printed
     assert "  level:isolated\tghost  1 -> 0\n" in printed
     assert "`hoglint ledger shrink --drop-levels`" in printed
     assert "`hoglint check --write-ledger --drop-levels`" in printed

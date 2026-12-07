@@ -26,12 +26,17 @@ hoglint reads the staged diff against HEAD (no context lines, with renames found
 - New code that hoglint cannot judge blocks on the same terms (exit 2).
 - A file that only moved owns none of its rows: debt in a renamed file does not block.
 - A stale ledger line blocks when the commit caused it: the commit fixed accepted debt and did not shrink the ledger. Run `hoglint ledger shrink`, then stage `hoglint.ledger`.
+- A staged `hoglint.ledger` that removes or lowers a line while the staged code still has the finding blocks. `hoglint ledger shrink` reads the working tree, not the index, so this happens when the code fix stays unstaged (with `git add -p`, say). Stage the code fix too, or unstage the ledger change.
 - Ledger lines that the commit adds block. So do the removal records that the commit owes, and a problem in `hoglint.exceptions.toml` when the commit stages that file.
 - A config error blocks (exit 2) when the commit stages the config or a file that it extends. A config error in a file that the commit does not stage exits 3: hoglint did not judge the commit, the commit continues, and CI runs the full check.
 - Everything else does not block. One line counts it, because CI will fail on it. `hoglint check --index` shows it.
+  When all of it is findings that moved with a renamed file, the line says so and names the fix: run `hoglint check --write-ledger`, then stage `hoglint.ledger`.
+  When some of it is new against HEAD, the line says that the commit may have caused it: a change on a staged line can break code on a line that the commit does not change, such as a caller of a name that a facade stops exporting.
 - An advisory row on a staged line gets one line. It never blocks.
-- Ledger debt on a line that you changed is listed, at most 10 rows. It never blocks. Fix it if the repair fits the change, then run `hoglint ledger shrink` and stage `hoglint.ledger`. Do not turn the commit into a cleanup sweep. Never add ledger lines or exceptions to silence it.
-- Every row in scope is printed. Nothing is cut.
+- An exception that the commit adds or widens in `hoglint.exceptions.toml` and that allows a finding gets one line. It does not block: the owners of the exceptions file review it in CI. An agent must not add exceptions to silence a finding.
+- Ledger debt on a line that you changed is listed, at most 10 rows, then a line that names `hoglint check --index --lines --json`, which lists every row. It never blocks. Fix it if the repair fits the change, then run `hoglint ledger shrink` and stage `hoglint.ledger`. Do not turn the commit into a cleanup sweep. Never add ledger lines or exceptions to silence it.
+- Debt on a changed line whose ledger line the commit adds itself is listed apart. It is new debt, and the ledger growth blocks.
+- Every row that blocks is printed. Nothing that blocks is cut; only the debt list stops at 10 rows.
 - When `hoglint` is not on PATH, the hints name the command that ran, so that you can run them.
 
 The exit codes are the same as below. CI runs the full check without the line scope.
@@ -43,7 +48,7 @@ The exit codes are the same as below. CI runs the full check without the line sc
 | 0 | No new problem. | Continues. |
 | 1 | A new problem. The output names each problem and what to do. | Stops. |
 | 2 | hoglint cannot decide: new code that it cannot judge, a config error, or a file that it cannot read. | Stops. |
-| 3 | hoglint could not run. It prints one line. With `--lines`, also: a config error in a file that the commit does not stage, or code on a staged line that a part of hoglint failed on. | Continues. CI runs the full check. |
+| 3 | hoglint could not run. It prints one line. With `--lines`, also: a config error in a file that the commit does not stage, or code on a staged line that a part of hoglint failed on. A file that hoglint cannot read, such as a link that leads nowhere, is no such failure: it exits 2. | Continues. CI runs the full check. |
 
 ## What to do
 
@@ -52,15 +57,18 @@ The exit codes are the same as below. CI runs the full check without the line sc
 | A new finding | Do the fix that the output gives. `hoglint explain <rule>` gives more. | As the output says. |
 | No fix fits | Stop and tell the person. | Needs a person. |
 | Stale ledger lines | Run `hoglint ledger shrink`, then stage `hoglint.ledger`. The command only removes lines. It keeps a level line. | Safe. |
+| The staged ledger drops a line of a finding that the staged code still has | Stage the code fix too, or unstage the ledger change: `git restore --staged hoglint.ledger`. `hoglint ledger shrink` reads the working tree, not the index. | Safe. |
 | A group no longer passes a level that the ledger records | The group loses the level. Stop and tell the person. The person fixes the code so that the group passes again, or runs `hoglint ledger shrink --drop-levels` (or `hoglint check --write-ledger --drop-levels`). | Needs a person. |
 | Findings that moved | Run `hoglint check --write-ledger`, then stage `hoglint.ledger`. The command records the new places, refuses new debt, and keeps the level line of a group that no longer passes the level. | Safe. |
 | The commit adds ledger lines | Remove them. Fix the findings, or stop and tell the person. | Needs a person. |
 | Removal records the ledger must keep | Run `hoglint check --write-ledger`, then stage `hoglint.ledger`. It adds the records and never drops one. | Safe. |
 | A removed coupling comes back, or a clean package takes its first row | Use the export of the target. If the coupling must come back, stop and tell the person: a person writes an exception that names the whole coupling. | Needs care, or a person. |
 | A problem in `hoglint.exceptions.toml` | Stop and tell the person. A person writes and reviews exceptions. | Needs a person. |
+| The commit adds an exception that allows a finding (it does not block) | If you added it to make the check pass, remove it, and fix the finding or tell the person. | Needs a person. |
 | A product fails the level that it claims | Do the fixes that the output gives. If the claim is narrowed inputs, such as a turbo.json, and a reason names a file that they do not watch, add the file to the watched inputs. If the claim is a key, such as `isolated: true`, hoglint derives the watched files, so fix each reason in the code. To remove the claim, stop and tell the person: the product is then no longer isolated. | Safe, needs care, or needs a person. |
 | New code that hoglint cannot judge | Use a literal name. Else stop and tell the person. | Safe, or needs a person. |
-| A config error | The output names the file and the line. If you did not change the file, stop and tell the person. | Needs a person. |
+| A file that hoglint cannot read | If it is a link, point it at a file in the repository, or remove the link. If you did not add or change the file, stop and tell the person. | Needs care, or a person. |
+| A config error | The output names the file and the line. Correct the error, then stage the file. If you did not change the file, stop and tell the person. | Needs care, or a person. |
 
 ## Do not do these things to make the check pass
 
