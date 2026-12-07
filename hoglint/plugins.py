@@ -233,6 +233,10 @@ class Pack(Protocol):
     name: str  # the config section it owns, e.g. "django"
     allowed_keys: frozenset[str]
     edge_kinds: frozenset[str]  # kinds of the edges only it makes (see ProducerStep); a failure marks these incomplete
+    # Kinds of the edges it refines but does not make (see ProducerStep). A failure of the whole
+    # pack marks these incomplete too: a rule that reads them would judge edges without the
+    # pack's fields, such as a settings key, and so get another answer, not an unknown.
+    refined_kinds: frozenset[str]
 
     def produce(self, section: Mapping[str, Any], reader: PackReader, sink: PackSink, root: Path) -> None: ...
 

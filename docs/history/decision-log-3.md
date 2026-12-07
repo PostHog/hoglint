@@ -879,3 +879,9 @@ From a blind test of 36 cases of the PostHog hook (`check --index --lines`) on a
 - What prompted it: `ledger_at` read any `git show` failure as "the commit holds no ledger", so a git failure while a baseline was computed would store every ledgered finding as new under the key of the real ledger.
 - Decided: absent only when the path is not in the commit's tree; any other failure ends the run as "could not judge" (exit 3).
 - Mine (builder): the check sits in `Snapshots.text_at`, so the exceptions file read at a ref gets it too; a ref with no commit (an unborn HEAD) still reads as absent, as before.
+
+**D165 (the driver's call, Dec 7; built by a build agent). A pack that fails as a whole makes incomplete every rule that reads a kind it refines.**
+- What prompted it: in the hook speed study the `django` pack failed outside its steps, and `request-path` (kinds `import` and `dotted-path`) still ran: its selection reads `edge.setting`, which the pack writes on core `dotted-path` edges, so with no settings keys it reached through every setting and gave 61k rows instead of 1.6k.
+- Decided: a whole-pack failure marks the kinds the pack refines as well as those it makes, in the general mechanism (`failed_producers` matches a rule by the kinds it reads).
+- Mine (builder): a pack declares `refined_kinds` next to `edge_kinds` (Django: `dotted-path`, `import`), over deriving them from the plan, because a pack can fail before its plan exists (a missing policy file, a raise in `produce`); a test holds the declaration to cover every step's kinds.
+- The "labels a pack sets" of the brief are, for these rules, edge fields that refinements set: no pack sets module labels (providers and assigns do, and a failed provider already reads as unknown).
