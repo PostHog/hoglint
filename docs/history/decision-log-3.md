@@ -1,6 +1,6 @@
-# Engine decision log, part 3 (D48 to D70, then D100, D127 to D144 and D150 to D162, D167, D173 on)
+# Engine decision log, part 3 (D48 to D70, then D100, D127 to D144, D150 to D162, D167 and D173 to D177)
 
-> The engine decision log of Hoglint, part 3: the public surface in the engine (D48), the packs, N2, memory and the fact cache, the reuse spikes (N7 to N9, D59 to D61), the own repo, contract surfaces (D62 to D65), the ledger and triage (D66, D67), the public record (D68) and the settled contradictions (D70), Nov 10 to Nov 11, 2026; then the published decisions of Dec 1 to Dec 7 (D100, D127 to D144, D150 to D157). The numbers between are not published.
+> The engine decision log of Hoglint, part 3: the public surface in the engine (D48), the packs, N2, memory and the fact cache, the reuse spikes (N7 to N9, D59 to D61), the own repo, contract surfaces (D62 to D65), the ledger and triage (D66, D67), the public record (D68) and the settled contradictions (D70), Nov 10 to Nov 11, 2026; then the published decisions of Dec 1 to Dec 7 (D100, D127 to D144, D150 to D162, D167 and D173 to D177). The numbers between are not published.
 > Partly replaced: the current state of each topic is in `docs/design/` (start at `docs/design/README.md`); the section "The record by topic, and what compiling it showed" settles contradictions in the earlier entries.
 
 This is part 3 of a chronological log; read the note on how to read it, and who decided, at the top of `docs/history/decision-log.md`. A decision marked "the owner" was stated by Hoglint's owner; every other decision is the architect's (an AI agent), and the owner could veto it.
@@ -882,6 +882,7 @@ From the timing job of Dec 7 on a pre-commit and pre-push split for PostHog. The
 **D173 (the owner, Dec 7). PostHog gets a blocking pre-push Hoglint step with 0.3.5 and its pin, and the removal-record check moves into it.**
 - Decided: the pre-push step runs `hoglint compare --base <merge base with origin/master> --head <pushed commit>`. The pre-commit hook (`check --index --lines`) no longer judges removal records: under `--lines` an owed record does not block, and a rule with `removals = true` no longer computes HEAD's summary. `check` without `--lines`, `check --write-ledger` and `compare` keep the check.
 - What prompted it: after a pull, the hook ran HEAD's whole tree only for the removal check (D167 left it in). Measured on PostHog: 43.9 s CPU after a pull with the check, 24.0 s with a scratch switch that skipped it, with byte-identical text and exit in all pairs; nothing measurable when warm.
+- Measured after the build, same-minute pairs against 7197b52 on PostHog: after a pull 42.6 s CPU before and 24.0 s after (wall 45.2 s and 26.6 s); warm 20.2 s and 20.0 s, inside the spread; same text and exit in all pairs.
 
 **D174 (the build agent, Dec 7). The line scope drops the removal hits with the owed records.**
 - Mine: comebacks and clean-package hits on a staged line leave the line scope too, over keeping them, because they read HEAD's removal rows as the owed records do; keeping them keeps HEAD's run after a pull. `compare` judges all three.
@@ -899,6 +900,7 @@ From the timing job of Dec 7 on a pre-commit and pre-push split for PostHog. The
 - Mine: every stored summary lists its group edges, over a `compare` that reads around them, because `compare` lists new group edges and a base or head without them cannot answer that. The link walks the edges (`Link.group_edges`) with the labeler's groups of the graph modules and of the modules edges sit in (the Django pack sites one in a third-party model module): 0.29 s CPU on PostHog against 15.9 s for the Python walk (which made an object per edge), the same 9,428 edges, about 34 KB per summary. The Python walk stays as the twin.
 - Mine: `compare` takes the head from the store under the run memo's conditions (key, ledger source, no extractor failure) and when its couplings serve the renames; a level a group claims makes the head run, since its unwatched files need the run's result. The exit code reads the summary in both cases. One line says where a stored head came from, as for the base.
 - Proven on a small repo: after a pre-commit, `compare --head` runs nothing, and its text, JSON and exit equal a run in an empty store apart from the two provenance lines.
+- Measured on PostHog, the commit judged by the pre-commit hook first: `compare --head` 6.2 s CPU right after it (also for a second push and a 3-commit branch) and 25.9 s after a pull with the base not stored, against 64 s CPU for `compare` before in both states.
 
 **D177 (the build agent, Dec 7, from the record). `compare`'s head check reports the lines growth admits as moved ledger lines.**
 - What prompted it: in the timing job a `facade-bypass` row on an untouched file was an admitted export (passes, for review) in `compare`'s sections and a new finding (blocks) in `compare`'s head check; `check --index --lines` called it `ledger-moved`.
