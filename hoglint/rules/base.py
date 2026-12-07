@@ -200,6 +200,10 @@ class RuleContext:
     # What the native evaluator answers (`NativeRuleContext`): a rule asks its context, and words
     # what comes back.
 
+    def prepare(self, specs: list[RuleSpec]) -> None:
+        """Readies the runs of the rules about to run, so work they share is done once."""
+        raise NotImplementedError
+
     def reach_found(self, rule: ReachPrimitive) -> list[Found]:
         """What a reach rule's search finds."""
         raise NotImplementedError

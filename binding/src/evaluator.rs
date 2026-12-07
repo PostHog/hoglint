@@ -165,6 +165,13 @@ impl Rules {
             .map_err(PyValueError::new_err)
     }
 
+    /// Judges every rule among `rules` planned `judge` in one pass over the edges and holds the
+    /// rows until `judge` asks for each rule's.
+    fn prepare(&self, py: Python<'_>, rules: Vec<usize>) {
+        let mut bound = self.link.bind(py).borrow_mut();
+        self.inner.prepare(&mut bound.inner, &rules);
+    }
+
     /// Every destination of every candidate edge rule `rule` does not judge clean, in rule order,
     /// as columns (`JudgedColumns`). A judgment travels by its name (`rules.base.Judgment`).
     fn judge<'py>(&self, py: Python<'py>, rule: usize) -> PyResult<JudgedColumns<'py>> {
