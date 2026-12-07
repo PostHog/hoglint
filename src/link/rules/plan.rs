@@ -1,5 +1,7 @@
 //! The plan Python hands the evaluator (hoglint/native/plan.py): the config as data. Nothing in
 //! it is computed per module or per symbol, except the columns of fields a Python provider sets.
+//! A key the plan's types do not read is an error (`deny_unknown_fields`): a key Python spells
+//! another way would otherwise read as its default.
 
 use super::labels::Labels;
 use super::selector::Ref;
@@ -7,6 +9,7 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Plan {
     /// `len(graph.modules)`: the evaluator finds the same modules in the link.
     pub module_count: usize,
@@ -34,11 +37,11 @@ pub struct Plan {
     pub repeats: Vec<(u32, u32)>,
     /// The field of `[roles] group`, a module's package: an export offers only objects of its
     /// own module's package (`offers.rs`). None: of its own `within` root.
-    #[serde(default)]
     pub group: Option<String>,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FieldPlan {
     pub name: String,
     /// string, id, enum, set, bool, zone, ordered or int.
@@ -50,6 +53,7 @@ pub struct FieldPlan {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DomainPlan {
     pub everywhere: bool,
     pub globs: Vec<String>,
@@ -70,6 +74,7 @@ pub enum SetValue {
 }
 
 #[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SymbolMatchPlan {
     pub decorated_by: Vec<String>,
     pub subclass_of: Vec<String>,
@@ -78,6 +83,7 @@ pub struct SymbolMatchPlan {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AssignPlan {
     #[serde(rename = "match")]
     pub matches: Vec<String>,
@@ -91,6 +97,7 @@ pub struct AssignPlan {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ZonePlan {
     pub name: String,
     pub parent: String,
@@ -100,6 +107,7 @@ pub struct ZonePlan {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ZonesPlan {
     pub within: Vec<String>,
     pub default: String,
@@ -107,6 +115,7 @@ pub struct ZonesPlan {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RegistryPlan {
     pub name: String,
     pub module: String,
@@ -116,6 +125,7 @@ pub struct RegistryPlan {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ExportPlan {
     pub name: String,
     /// The export's `[shapes]` policy, by place.
@@ -130,6 +140,7 @@ pub struct ExportPlan {
 
 /// A `[shapes]` policy (`ShapePolicy`).
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ShapePlan {
     pub name: String,
     pub data: Vec<String>,
@@ -152,7 +163,7 @@ pub struct ShapePlan {
 }
 
 /// The base classes and metaclasses that make each core shape (`exports.core_shape_bases`): the
-/// Python lists are the only copy.
+/// Python lists are the only copy. Any other key is a shape, so no key is unknown.
 #[derive(Deserialize)]
 pub struct CoreBasesPlan {
     pub abc_metas: Vec<String>,
@@ -164,6 +175,7 @@ pub struct CoreBasesPlan {
 
 /// What an export rule checks (`ExportPrimitive`).
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ExportRulePlan {
     /// The exports it checks, by place, in order.
     pub exports: Vec<usize>,
@@ -185,6 +197,7 @@ pub struct ExportRulePlan {
 /// The parts of a signature rule's selection that do not read only the source, joined (None
 /// when there are none), and the endpoint it reads a row's destination by.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SlotPolicyPlan {
     pub rest: Option<NodePlan>,
     pub endpoint: String,
@@ -195,6 +208,7 @@ pub struct SlotPolicyPlan {
 
 /// One thing a coverage rule needs covered (`CoverSpec`).
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CoverPlan {
     /// The rule whose column it reads, or None for an edge or entity selection.
     pub rule: Option<String>,
@@ -212,6 +226,7 @@ pub struct CoverPlan {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct KindPlan {
     pub name: String,
     pub subclass_of: Vec<String>,
@@ -232,6 +247,7 @@ pub enum ValuePlan {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProvidedPlan {
     pub field: String,
     /// `Labeler.label_only` of each module in graph order: the label the provider gives it.
@@ -240,18 +256,21 @@ pub struct ProvidedPlan {
 
 /// A level (`LevelSpec`): the field it groups by and its `select`, both entity reads.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LevelPlan {
     pub group_by: String,
     pub select: Option<NodePlan>,
 }
 
-/// One rule of the plan: its id, and its mode with what that mode reads.
+/// One rule of the plan: its id, and its mode with what that mode reads. serde cannot refuse
+/// unknown keys next to `flatten`; the struct of the mode refuses every key it does not read.
 #[derive(Deserialize)]
 pub struct RulePlan {
     pub id: String,
     #[serde(flatten)]
     pub mode: ModePlan,
-    /// A rule over edges: its selectors by config key, as `explain edge:` names them.
+    /// A rule over edges: its selectors by config key, as `explain edge:` names them. Entity,
+    /// coverage and export rules select no edges and leave it out.
     #[serde(default)]
     pub selectors: Vec<(String, NodePlan)>,
 }
@@ -277,6 +296,7 @@ pub enum ModePlan {
 
 /// Which edges a rule over edges sees and how it selects them.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EdgesPlan {
     /// The kinds in the order the rule reads them; every kind when empty.
     pub kinds: Vec<String>,
@@ -289,6 +309,7 @@ pub struct EdgesPlan {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct JudgePlan {
     pub edges: EdgesPlan,
     pub identity: Vec<Vec<String>>,
@@ -307,15 +328,14 @@ pub struct JudgePlan {
     /// Which rows the rule keeps by their offer (`offers.rs`): with `Some(true)` only the rows
     /// an export offers, with `Some(false)` only those no export offers; each row then names its
     /// offer. None: every row, and no offers.
-    #[serde(default)]
     pub offered: Option<bool>,
     /// Whether each row names its origin, the objects its edge resolves to (`Words.origin`).
-    #[serde(default)]
     pub origins: bool,
 }
 
 /// Per selector, the paths of the refs it reads, each once, in its order.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UnknownRefsPlan {
     /// `from`, then `select`.
     pub selection: Vec<Vec<Vec<String>>>,
@@ -324,6 +344,7 @@ pub struct UnknownRefsPlan {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SignaturePlan {
     /// The destination symbols it reads as of unknown type.
     pub unknown_types: Vec<String>,
@@ -335,7 +356,7 @@ pub struct SignaturePlan {
     reason = "decoded once per rule, so its size costs nothing"
 )]
 #[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum VerdictPlan {
     /// `deny`, `allow` and `require`, all judged; with none, the selection is the finding.
     Predicates {
@@ -353,6 +374,7 @@ pub enum VerdictPlan {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ReachPlan {
     pub edges: EdgesPlan,
     pub identity: Vec<Vec<String>>,
@@ -367,6 +389,7 @@ pub struct ReachPlan {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CyclePlan {
     pub edges: EdgesPlan,
     pub identity: Vec<Vec<String>>,
@@ -377,18 +400,21 @@ pub struct CyclePlan {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ExportModePlan {
     pub identity: Vec<Vec<String>>,
     pub export: ExportRulePlan,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CoveragePlan {
     pub covers: Vec<CoverPlan>,
 }
 
 /// A layout rule or an entity inventory: its selection and `require` are entity selectors.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EntitiesRulePlan {
     pub selection: Vec<NodePlan>,
     pub require: Option<NodePlan>,
@@ -398,6 +424,7 @@ pub struct EntitiesRulePlan {
 
 /// A rule over entities (`EntityRule`).
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EntitiesPlan {
     pub on_symbol: bool,
     /// The kinds a `select` pins, sorted; None when it pins none.
@@ -408,6 +435,7 @@ pub struct EntitiesPlan {
 
 /// A use-shape rule's shapes (`UseShapePrimitive`).
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UseShapePlan {
     pub allow: Vec<String>,
     pub deny: Vec<String>,

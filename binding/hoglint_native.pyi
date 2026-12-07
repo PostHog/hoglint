@@ -153,6 +153,9 @@ class Link:
     def class_facts(self, kind: str, owner_attr: str) -> list[tuple[str, str, list[str], bool, bool, bool, str]]:
         """(owner, surface, names, frozen, called, resolved, classes) of the inherit or decorate
         edges, core and pack."""
+    def outside_bases(self) -> list[tuple[str, list[str]]]:
+        """(class, bases) of each third-party class an inherit edge reaches, read from its
+        sources, sorted by class."""
     def add_symbol_facts(self, facts: list[tuple[str, list[tuple[str, str]]]]) -> None:
         """Records the facts packs wrote for some symbols: each symbol's (key, value) pairs replace
         whatever was written for it before, as `NativeSymbols.update` does."""

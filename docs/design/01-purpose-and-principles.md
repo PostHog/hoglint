@@ -1,7 +1,20 @@
 # 1. What Hoglint is for, and its fixed principles
 
 > Design record by topic, compiled Nov 11, 2026, from the decision log and the research.
-> Current as of Nov 16, 2026.
+> Current as of Nov 13, 2026.
+
+## As it stands
+
+- Hoglint is one boundary linter for a large Python and Django monorepo; the PostHog monorepo is its case study.
+- There it is built to replace five tools: tach, the import-linter contracts, the product lint's isolation checks, the crossings scanner and Django-booting invariant tests.
+- It carries the safety of PostHog's Isolated test skip: a product may skip other products' suites only when no coupling is missed.
+- Ledger lines and exceptions decide only whether a finding blocks; they never remove an edge from the graph or its views.
+- Unknown is never clean: a parse failure, an unresolved name or an exhausted budget is a stored obligation, and an incomplete run exits 2.
+- A cache problem only costs time: keys come from the bytes read, a miss is never an error, a corrupt store is moved aside.
+- Core names no framework or company: Django and PostHog live in packs, and the engine's word for a public surface is `export`.
+- Every run is exact: a reused answer must equal a full run, and an oracle must prove it.
+- One native engine builds the graph and judges every rule, and a change names every row it moves.
+- Decided, not built: `hoglint impact`, one graph of what a change reaches, for other tools to read.
 
 ## Decided
 
@@ -51,6 +64,8 @@ It may only cost time (D28).
 - Django shapes (lock, write, DRF) moved out of core into the Django pack (review blocker 5).
 - The fact format (owner, Nov 9): neutral use positions in core, Django shapes in the pack, language-qualified ids, a schema hash in the ledger, run-local edge ids.
 - Checked in the code on Nov 9: no Django or PostHog names in the extractor or core.
+- A pack's Rust part lives under `src/link/packs/<name>/` with its binding entry; the crate outside `src/link/packs/` names no framework.
+  A pack written in Python needs no crate change; a Rust pack needs a crate change and a wheel release.
 - "Facade" is PostHog's word.
   The engine's word is `export` (D48).
 

@@ -127,7 +127,8 @@ Some words have two meanings; the entry names both.
 ## Rules and results
 
 - **Primitive** (rule key `primitive`).
-  The rule type, one of eleven: `edge`, `entrypoint`, `export`, `signature`, `use-shape`, `reach`, `cycle`, `layout`, `coverage`, `level`, `inventory`.
+  The rule type, one of ten: `edge`, `entrypoint`, `export`, `signature`, `use-shape`, `reach`, `cycle`, `layout`, `coverage`, `inventory`.
+  A level is declared apart, under `[levels.<name>]`.
 - **View** (rule key `view`; `refs`, `file-imports`, `zones`, `packages`).
   A way to group edges that a rule or an output reads; `packages` folds many edges into one row per package pair.
 - **Judgment** (`hoglint/rules/base.py` `Judgment`).

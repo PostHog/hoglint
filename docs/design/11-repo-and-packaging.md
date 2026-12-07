@@ -1,7 +1,20 @@
 # 11. The own repo and packaging
 
 > Design record by topic, compiled Nov 11, 2026, from the decision log and the research.
-> Current as of Nov 11, 2026. Adoption in the PostHog monorepo (cutover order, CI wiring, PR plan) is not published and is not part of this page.
+> Current as of Dec 3, 2026. Adoption in the PostHog monorepo (cutover order, CI wiring, PR plan) is not published and is not part of this page.
+
+## As it stands
+
+- Hoglint has its own repo with a GitHub remote; changes land there as pull requests.
+- One abi3 wheel ships the package, the native module and the `hoglint-facts` binary; it needs Python 3.14 or newer and no Rust.
+- A consuming repo pins the wheel and keeps its root config, preset, ledger and exceptions, and no Hoglint Python.
+- PostHog's preset lives in the PostHog monorepo; the copy here is the model repository's test data.
+- A release is a version commit and a `v<version>` tag the owner pushes; CI then builds the wheels and publishes them to PyPI.
+- When the base pins another version, `compare` installs it under the cache root without dependencies and runs it under the head's interpreter.
+- A base scan with a producer failure the head lacks, or a pinned engine this run cannot scan, makes `compare` exit 2.
+- The Rust toolchain is pinned; both crates share one strict lint table, and CI runs `cargo deny`.
+- `ty` reports zero diagnostics, and CI tests Python 3.14 and 3.15.
+- Pushes and pull requests happen under the owner's go; each release tag needs the owner's go.
 
 ## Decided
 
@@ -29,18 +42,24 @@
 - A base scan with a producer failure that the head scan does not have makes `compare` exit 2.
   Such a base is no reference for the head's unknowns.
 - An installed engine runs the base pin wherever it is installed, also from a virtual environment inside the checkout (fix, Dec 2).
-  Only a source checkout whose crate sits inside the repo runs the base's own sources; when the base holds no engine there but pins one, `compare` fails closed (exit 2, "base scan failed") with the reason and the remedy: run an installed engine outside the repo, as CI does, or pass `--base-engine current`.
+  Only a source checkout whose crate sits inside the repo runs the base's own sources; when the base holds no engine there but pins one, `compare` fails closed (exit 2, "base scan failed") with the reason and the remedy: run an installed engine outside the repo, as CI does, or pass `--base-engine current` (fix, Dec 3).
 
 **Packaging** (a separate crate; owner, Nov 9):
 - A prebuilt, pinned wheel.
   Developers need no Rust compiler.
-- Release wheels are built in a manylinux container, from tags only.
+- Release wheels are built in a manylinux container; only a pushed `v*` tag publishes them.
   Local builds use `--compatibility linux` (D32, "Local builds").
 - The toolchain is pinned by `rust-toolchain.toml`.
   Older cargo versions are too old for the ruff crates Hoglint uses.
 - Rust lints are one `[workspace.lints]` table for both crates (Dec 2): clippy `pedantic` with a few named allows, plus restriction lints; a lint exception in code is an `#[expect]` with a `reason`.
 - `rustfmt.toml` pins the 2024 style edition. `imports_granularity` and `group_imports` are nightly-only, so stable rustfmt ignores them and they are left out.
 - CI runs `cargo deny check` with `deny.toml` (Dec 2): known advisories fail, licenses come from an allowlist of the ones in use, duplicate versions warn, and crates come from crates.io only.
+
+**The remote and releases** (owner).
+- The repo has a GitHub remote.
+  Pushes and pull requests happen under the owner's go; each release tag needs the owner's go.
+- A release is one version commit and a `v<version>` tag on it.
+  `.github/workflows/wheels.yml` builds the wheels on main and on tags; only a pushed `v*` tag publishes them to PyPI and creates the GitHub release.
 
 ## Why
 
@@ -64,7 +83,6 @@
 
 ## Open (the owner's calls)
 
-- **Push, remote and package publishing** need the owner's explicit go.
 - **History cleanup:** some replayed commits do not build alone, carry another phase's files, or have messages with numbers later corrected.
   Squashing the build-agent rounds is not decided; the architect's view is to keep them.
 - Repo state after the move (Nov 11):

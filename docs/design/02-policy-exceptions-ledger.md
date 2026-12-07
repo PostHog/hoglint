@@ -1,7 +1,20 @@
 # 2. Policy, exceptions and the ledger
 
 > Design record by topic, compiled Nov 11, 2026, from the decision log and the research.
-> Current as of Dec 2, 2026. D67 is decided but not built yet.
+> Current as of Dec 3, 2026.
+
+## As it stands
+
+- A repo keeps three files: `hoglint.toml` (config), `hoglint.exceptions.toml` (reviewed allowances) and `hoglint.ledger` (generated debt).
+- Facts belong in the root config only, and a policy key has one home among the repo's files; the config check enforces both.
+- Code-owner review gates every hand-written policy file; the ledger is generated, and its checks guard it.
+- The ledger holds one line per rule and identity, with a count; a scan that differs from it, a stale line included, fails.
+- Growth counts per growth key against the merge base; with the source package in the key, one product's fix pays for no other's.
+- Code growth fails unless a move, an exception, a new export or the change's own policy change admits it, listed for review.
+- A move never admits a package cycle that the base did not report.
+- A rule with `removals` and no ledger keeps removal records: a comeback of a removed coupling blocks, and a clean package stays clean.
+- Removal records and clean packages judge base code and head code under the head's engine and policy.
+- An exception names rule, match, reason, owners, scope and review date; one that matches nothing fails, and a passed date only shows.
 
 ## Decided
 
@@ -65,8 +78,11 @@ The ledger must not grandfather noise.
 The architect's reading: this is met at the rules, before the first ledger write, not by weakening the ledger.
 See `10-findings-triage-method.md`.
 
-**Growth is judged per product** (owner, D67, Nov 11).
-Every rule's growth key gains the source package.
+**Growth is judged per product** (owner, D67, Nov 11; built in 1215eb6, Nov 11).
+A growth key may name a label of the line's source module that the identity does not hold, such as `src.package` beside `src.module` (`hoglint/ledger/growth.py`).
+Most growth keys of the PostHog preset, and of the model repository's copy, hold the source package.
+Both leave it out of five rules: `reverse-accessor` (`dst.symbol`), `request-path` (`dst.module`), `wiring-watched` (`subject`), `migration-database` (`edge.child`, `edge.parent`) and `temporal-placement` (`temporal_subtree`).
+Three key on the source module instead, which is finer: `facade-bypass`, `contracts-no-django` and `leaves-stay-leaves`; `product-code-at-home` keys on `package`.
 A coupling removed in one product no longer pays for a new one in another.
 Moves inside a product stay free.
 A move across products goes through move admission.
@@ -194,9 +210,6 @@ A reader reads protocols 6 and 7 too, with no removal scan.
 
 ## Open
 
-- **D67 is decided but not built.**
-  A growth key may need to name `src.package` where the identity holds `src.module` (today growth columns must be identity columns), and the preset's growth keys change.
-  Planned for the next engine phase, with the defects from the findings triage.
 - **Ledger shards per source product.**
   The second opinion: one logical ledger, stored in files per product, never per file or per team.
   The Nov 4 default was one central file.

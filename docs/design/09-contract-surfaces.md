@@ -1,7 +1,20 @@
 # 9. Contract surfaces: what an export hands out
 
 > Design record by topic, compiled Nov 11, 2026, from the decision log and the research.
-> Current as of Nov 17, 2026.
+> Current as of Dec 1, 2026.
+
+## As it stands
+
+- An export is a declared public surface with a required shape policy; PostHog calls a product's export its facade.
+- Shape is checked recursively through fields, signatures, bases and re-exports, so a denied kind such as a model fails even inside a dataclass.
+- A module hands out its `__all__`, `import x as x`, lazy names, star imports, rebinds, and every import when it has no top-level function.
+- What Hoglint cannot read as handed out is unknown, an `export-unknown` row, never clean.
+- On a contract surface every signature slot is judged, builtins included; `Any`, `object`, a bare `dict` or no annotation is unknown.
+- `Any` as a mapping's argument is an opaque payload: allowed in a parameter or a field, a finding in a return value.
+- A handed-out class's fields count wherever it is defined; aliases, `TypeVar`s and functional `TypedDict`s are judged by what they stand for.
+- `[shapes.contract]` is one policy with two reporters, `facade-signature` and `export-shape`, and each slot is reported once.
+- Which core models may cross a contract is a named list in the preset, never "any model core owns".
+- `facade-no-state` reports a write, a transaction, a row lock or a read across teams in facade code; a read by id or team passes.
 
 A PostHog facade (`products/<name>/backend/facade/`) is one export in Hoglint's terms.
 The engine's word is `export`; "facade" is a name in the PostHog preset (D48).
