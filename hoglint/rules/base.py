@@ -14,7 +14,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import StrEnum
-from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -45,7 +44,7 @@ if TYPE_CHECKING:
 from hoglint.plugins import REGISTRY
 from hoglint.rules.findings import FindingTable
 from hoglint.rules.plan import identity_paths, ref_paths, selector_tree, tree
-from hoglint.selectors import Ref, Resolver, Selector, conjuncts, render_value
+from hoglint.selectors import Selector, conjuncts
 
 PRIMITIVE_KINDS: dict[str, tuple[str, ...]] = {
     "use-shape": ("reference",),
@@ -347,16 +346,6 @@ def named_seen(edge: Edge, src: str, named: tuple[Any, ...], unresolved: bool) -
     return Seen(
         edge, Endpoint(src, src_symbol), Endpoint(dst, dst_symbol, unresolved=unresolved), label, "", tuple(identity)
     )
-
-
-@cache
-def column_ref(column: str) -> Ref:
-    return Ref(tuple(column.split(".")))
-
-
-def project(columns: tuple[str, ...], resolve: Resolver) -> tuple[str, ...]:
-    """A finding's identity: one string per column, never a line number."""
-    return tuple(render_value(resolve(column_ref(column))) for column in columns)
 
 
 # ── staged selection ─────────────────────────────────────────────

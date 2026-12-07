@@ -239,17 +239,6 @@ pub struct KindPlan {
     pub decl: String,
 }
 
-/// A label value, for a provider column: `none` where the provider sets nothing.
-#[derive(Deserialize, Clone)]
-#[serde(rename_all = "lowercase")]
-pub enum ValuePlan {
-    None,
-    Text(String),
-    Bool(bool),
-    Set(Vec<String>),
-    Zone(String),
-}
-
 /// What a Python provider gives one path for one field: the value, the text a conflict names it
 /// by (`repr`), and the provider as `explain` names it.
 #[derive(Deserialize, Clone)]

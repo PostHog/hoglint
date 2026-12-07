@@ -1,4 +1,4 @@
-//! Module labels (hoglint/labels.py `Labeler`): the values assignments and zones give each
+//! Module labels (D168): the values assignments, zones and providers give each
 //! graph module, its registry and the exports that cover its path. Each module's labels are
 //! computed once per run; a field's domain fills the modules no source labels.
 
@@ -63,7 +63,11 @@ impl Candidate {
     /// The candidate of a value a source sets on a field of `kind`, its templates filled from
     /// `captures` when it has any (a path assignment's): a set field reads a single value as a
     /// one-item set.
-    pub fn of(value: &SetValue, captures: Option<&[(String, String)]>, kind: FieldKind) -> Candidate {
+    pub fn of(
+        value: &SetValue,
+        captures: Option<&[(String, String)]>,
+        kind: FieldKind,
+    ) -> Candidate {
         let candidate = match value {
             SetValue::Text(text) => {
                 Candidate::Text(captures.map_or_else(|| text.clone(), |found| fill(text, found)))
@@ -259,7 +263,10 @@ impl Assign {
         self.sets
             .iter()
             .map(|(field, value)| {
-                (*field, Candidate::of(value, Some(captures), fields[*field].kind))
+                (
+                    *field,
+                    Candidate::of(value, Some(captures), fields[*field].kind),
+                )
             })
             .collect()
     }
@@ -350,7 +357,7 @@ impl Zones {
         at
     }
 
-    /// The path's zone and where it comes from (`Labeler.zone_candidate`): None outside every
+    /// The path's zone and where it comes from: None outside every
     /// `within`, and Err with the leaf zones' names when several match and none overrides, a
     /// conflict.
     fn of(&self, path: &str) -> Result<Option<(&str, Origin)>, Vec<String>> {
@@ -551,6 +558,10 @@ pub fn namespace_paths(paths: &[&str], modules: &[&str]) -> (Vec<(String, String
     (out, clashes.into_iter().collect())
 }
 
+/// Two sources set a label apart: what `Labels::resolve` gives instead of a label.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Apart;
+
 /// The label tables of one run: per graph module, each field's label (None where no source
 /// sets it), its registry and the exports covering its path.
 pub struct Labels {
@@ -575,8 +586,7 @@ pub struct Labels {
     /// leaf zones claim its path: config errors found before any rule runs.
     pub conflicts: Vec<(u32, Option<usize>)>,
     /// Per module, whether a provider's value disagrees with another source on one of the
-    /// module's provider-set fields: met where something reads a provider column of the module,
-    /// as `Labeler.label_provided` is.
+    /// module's provider-set fields: met where something reads a provider column of the module.
     pub provider_conflicts: Vec<bool>,
     /// The namespace directories by dotted name.
     pub namespaces: FxHashMap<Box<str>, Namespace>,
@@ -718,7 +728,7 @@ impl Labels {
         (collected, zone_conflict)
     }
 
-    /// A namespace directory's labels (`Labeler.label_namespace`): those of `path`, a file
+    /// A namespace directory's labels: those of `path`, a file
     /// directly inside it. A field two sources set apart, or that one of the module files
     /// directly inside (`inside`) reads otherwise, is unknown; nothing is recorded as a conflict.
     fn label_namespace(&mut self, path: &str, inside: &[u32]) -> Vec<Option<Cell>> {
@@ -734,7 +744,7 @@ impl Labels {
             let label = match self.resolve(at, candidates) {
                 Ok(_) if zone && zone_conflict.is_some() => Some(Cell::Unknown),
                 Ok(label) => label,
-                Err(()) => Some(Cell::Unknown),
+                Err(Apart) => Some(Cell::Unknown),
             };
             let apart = inside
                 .iter()
@@ -744,7 +754,7 @@ impl Labels {
         out
     }
 
-    /// One module's labels (`Labeler.label_module`), its registry, its exports and whether it is in
+    /// One module's labels, its registry, its exports and whether it is in
     /// a door package.
     fn label_module(&mut self, module_at: u32, path: &str, module: &str, exports: &[Export]) {
         let (collected, zone_conflict) = self.path_candidates(path);
@@ -785,7 +795,10 @@ impl Labels {
 
     /// The overriding candidates when any override, else all: the ones that must agree.
     fn pool(candidates: &[Sourced]) -> Vec<&Sourced> {
-        let overriding: Vec<&Sourced> = candidates.iter().filter(|(_, overrides, _)| *overrides).collect();
+        let overriding: Vec<&Sourced> = candidates
+            .iter()
+            .filter(|(_, overrides, _)| *overrides)
+            .collect();
         if overriding.is_empty() {
             candidates.iter().collect()
         } else {
@@ -793,9 +806,9 @@ impl Labels {
         }
     }
 
-    /// What one field's candidates decide (`Labeler.settle`): a set field unions them; otherwise
+    /// What one field's candidates decide: a set field unions them; otherwise
     /// the overriding ones win, and two that differ are a conflict (Err).
-    fn decide(&self, field: usize, candidates: &[Sourced]) -> Result<Option<Decided>, ()> {
+    fn decide(&self, field: usize, candidates: &[Sourced]) -> Result<Option<Decided>, Apart> {
         if candidates.is_empty() {
             return Ok(None);
         }
@@ -819,7 +832,7 @@ impl Labels {
             .iter()
             .any(|(candidate, _, _)| candidate.key() != pool[0].0.key())
         {
-            return Err(());
+            return Err(Apart);
         }
         Ok(Some(match (kind, &pool[0].0) {
             (FieldKind::Zone, candidate) => Decided::Zone(candidate.text()),
@@ -828,15 +841,16 @@ impl Labels {
         }))
     }
 
-    /// The label of one field from its candidates (`Labeler.resolve_candidates`), or Err where
-    /// two set it apart.
-    pub fn resolve(&mut self, field: usize, candidates: &[Sourced]) -> Result<Option<Cell>, ()> {
-        Ok(self.decide(field, candidates)?.map(|decided| match decided {
-            Decided::Set(items) => Cell::Set(items),
-            Decided::Zone(name) => Cell::Zone(self.zones.code(&name)),
-            Decided::Bool(flag) => Cell::Bool(flag),
-            Decided::Text(text) => Cell::Text(text.into()),
-        }))
+    /// The label of one field from its candidates, or `Apart` where two set it apart.
+    pub fn resolve(&mut self, field: usize, candidates: &[Sourced]) -> Result<Option<Cell>, Apart> {
+        Ok(self
+            .decide(field, candidates)?
+            .map(|decided| match decided {
+                Decided::Set(items) => Cell::Set(items),
+                Decided::Zone(name) => Cell::Zone(self.zones.code(&name)),
+                Decided::Bool(flag) => Cell::Bool(flag),
+                Decided::Text(text) => Cell::Text(text.into()),
+            }))
     }
 
     /// The config entry an origin names, as `explain` and a conflict name it; `given` is the
@@ -872,12 +886,14 @@ impl Labels {
                 let typed = match decided {
                     Decided::Set(items) => ("set", items.iter().map(ToString::to_string).collect()),
                     Decided::Zone(name) => ("zone", vec![name]),
-                    Decided::Bool(flag) => ("bool", vec![if flag { "True" } else { "False" }.into()]),
+                    Decided::Bool(flag) => {
+                        ("bool", vec![if flag { "True" } else { "False" }.into()])
+                    }
                     Decided::Text(text) => ("text", vec![text]),
                 };
                 Settled::Label(typed, source)
             }
-            Err(()) => Settled::Apart(
+            Err(Apart) => Settled::Apart(
                 Self::pool(candidates)
                     .into_iter()
                     .map(|(candidate, _, origin)| {
@@ -897,7 +913,7 @@ impl Labels {
     }
 
     /// Every candidate of a provider-set field on graph module `at` at `path`: assignments and
-    /// zones, then the provider's value (`Labeler.label_provided`).
+    /// zones, then the provider's value.
     pub fn provided_candidates(&self, field: usize, at: u32, path: &str) -> Vec<Sourced> {
         let (mut collected, _) = self.path_candidates(path);
         let mut out = std::mem::take(&mut collected[field]);
@@ -929,7 +945,9 @@ impl Labels {
             self.provided[at].clone_from(&provided.values);
             self.columns[at] = true;
         }
-        let sent: Vec<usize> = (0..self.fields.len()).filter(|&at| self.columns[at]).collect();
+        let sent: Vec<usize> = (0..self.fields.len())
+            .filter(|&at| self.columns[at])
+            .collect();
         if sent.is_empty() {
             return Ok(());
         }
@@ -939,15 +957,15 @@ impl Labels {
             for &field in &sent {
                 let mut candidates = std::mem::take(&mut collected[field]);
                 candidates.extend(self.provider_candidate(field, module));
-                let label = match self.resolve(field, &candidates) {
-                    Ok(label) => label,
-                    Err(()) => {
-                        self.provider_conflicts[module as usize] = true;
-                        None
-                    }
+                let label = self.resolve(field, &candidates).unwrap_or_else(|Apart| {
+                    self.provider_conflicts[module as usize] = true;
+                    None
+                });
+                self.labels[field][module as usize] = if self.fields[field].on_symbol {
+                    None
+                } else {
+                    label
                 };
-                self.labels[field][module as usize] =
-                    if self.fields[field].on_symbol { None } else { label };
             }
         }
         Ok(())
@@ -968,7 +986,7 @@ impl Labels {
 
 impl Rules {
     /// (field, module) of every provider-set module field on a module whose provider labels
-    /// are set two ways: reading any of them reads all of the module's (`Labeler.label_provided`).
+    /// are set two ways: reading any of them reads all of the module's.
     pub(super) fn provider_reads(&self) -> FxHashSet<(usize, u32)> {
         let labels = &self.labels;
         let mut out = FxHashSet::default();
@@ -987,7 +1005,7 @@ impl Rules {
         out
     }
 
-    /// `values` of every module field (`Labeler.compute_value`): the label, else unknown where
+    /// `values` of every module field: the label, else unknown where
     /// the provider failed, else what the domain says. A value whose domain read provider labels
     /// that are set two ways is tainted: reading it meets that conflict, since the domain is read
     /// only when the value is.
@@ -1024,7 +1042,7 @@ impl Rules {
         out
     }
 
-    /// The label symbol assignments give a symbol's field (`Labeler.label_symbol`), as a value.
+    /// The label symbol assignments give a symbol's field, as a value.
     /// Their values are fixed: a symbol assignment fills no template.
     pub fn symbol_label<'a>(
         &'a self,
@@ -1101,7 +1119,7 @@ impl Rules {
         Some(Value::text(text))
     }
 
-    /// `Labeler.symbol_matches`.
+    /// Whether a symbol assignment's `symbols` spec matches a symbol.
     pub fn symbol_matches(
         &self,
         link: &Link,
@@ -1144,7 +1162,7 @@ impl Rules {
         true
     }
 
-    /// A module field's value on every graph module (`Labeler.field_value`), for Python to read
+    /// A module field's value on every graph module, for Python to read
     /// instead of labelling each module again: the distinct values, and each module's place
     /// among them. A module whose value reads provider labels set two ways has `NO_PLACE`:
     /// Python reads that one itself, so the conflict is met where the value is read.

@@ -4,10 +4,10 @@
 
 use super::env::{Cx, EntityEnv};
 use super::glob::{Glob, fill};
+use super::labels::Typed;
 use super::plan::EntitiesRulePlan;
 use super::selector::{Compiler, Node, Ref, Resolve, evaluate};
 use super::staged::class_truth;
-use super::labels::Typed;
 use super::value::{Truth, Value, render};
 use super::{RuleKind, Rules};
 use crate::link::Link;
@@ -204,7 +204,10 @@ impl Rules {
             let group = match env.resolve(field) {
                 Value::Text(text) => ("text", vec![text.into_owned()]),
                 Value::Zone(zone) => ("zone", vec![zone.name.clone()]),
-                Value::Bool(flag) => ("bool", vec![if flag { "True" } else { "False" }.to_string()]),
+                Value::Bool(flag) => (
+                    "bool",
+                    vec![if flag { "True" } else { "False" }.to_string()],
+                ),
                 Value::Set(items) => ("set", items.iter().map(ToString::to_string).collect()),
                 Value::Unknown | Value::None => continue,
                 other => return Err(format!("a level groups by a field read as {other:?}")),

@@ -2,14 +2,14 @@
 //! with the config entry that set it (D44, D168), and entity selectors and values read at entities
 //! Python names. Python words what comes back; nothing here judges a rule.
 
+use super::Rules;
 use super::conflicts::Conflict;
 use super::env::{Cx, EntityEnv};
 use super::labels::{Candidate, Cell, Origin, Part, Settled, Sourced, Typed};
 use super::plan::{NodePlan, ProviderValuePlan, check_columns};
-use super::selector::{Compiler, Reading, Resolve, evaluate};
 use super::refs_of;
+use super::selector::{Compiler, Reading, Resolve, evaluate};
 use super::value::{Truth, Value, render};
-use super::Rules;
 use crate::link::Link;
 use crate::link::intern::Sid;
 
@@ -48,7 +48,14 @@ fn typed_value(value: &Value) -> Typed {
         Value::Text(text) => ("text", vec![text.to_string()]),
         Value::Bool(flag) => ("bool", vec![if *flag { "True" } else { "False" }.into()]),
         Value::Zone(zone) => ("zone", vec![zone.name.clone()]),
-        other => ("set", other.members().into_iter().map(|item| item.to_string()).collect()),
+        other => (
+            "set",
+            other
+                .members()
+                .into_iter()
+                .map(|item| item.to_string())
+                .collect(),
+        ),
     }
 }
 
@@ -62,19 +69,37 @@ impl Rules {
             Conflict::Module(at, field) => {
                 let (collected, _) = labels.path_candidates(self.module_path(link, *at));
                 self.apart(*field, &collected[*field])
-                    .map(|parts| ("field", self.module_name(link, *at).to_string(), field_name(*field), parts))
+                    .map(|parts| {
+                        (
+                            "field",
+                            self.module_name(link, *at).to_string(),
+                            field_name(*field),
+                            parts,
+                        )
+                    })
                     .into_iter()
                     .collect()
             }
             Conflict::Zones(at) => {
                 let path = self.module_path(link, *at);
                 let (_, leaves) = labels.path_candidates(path);
-                let parts = leaves.unwrap_or_default().iter().map(|name| name_part(name)).collect();
+                let parts = leaves
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|name| name_part(name))
+                    .collect();
                 vec![("zones", path.to_string(), String::new(), parts)]
             }
             Conflict::Kind(symbol) => {
-                let kinds = self.kind_sets.kinds_of.get(symbol).map_or(&[][..], Vec::as_slice);
-                let parts = kinds.iter().map(|&at| name_part(&self.kind_names[at])).collect();
+                let kinds = self
+                    .kind_sets
+                    .kinds_of
+                    .get(symbol)
+                    .map_or(&[][..], Vec::as_slice);
+                let parts = kinds
+                    .iter()
+                    .map(|&at| name_part(&self.kind_names[at]))
+                    .collect();
                 vec![("kind", symbol.clone(), String::new(), parts)]
             }
             Conflict::Symbol(symbol, field) => self
@@ -89,7 +114,12 @@ impl Rules {
                     .filter_map(|field| {
                         let candidates = labels.provided_candidates(field, *at, path);
                         self.apart(field, &candidates).map(|parts| {
-                            ("field", self.module_name(link, *at).to_string(), field_name(field), parts)
+                            (
+                                "field",
+                                self.module_name(link, *at).to_string(),
+                                field_name(field),
+                                parts,
+                            )
                         })
                     })
                     .collect()
@@ -106,10 +136,12 @@ impl Rules {
     }
 
     /// The candidates symbol assignments that reach a symbol give one of its fields, as they
-    /// stand: a symbol assignment fills no template (`Labeler.label_symbol`).
+    /// stand: a symbol assignment fills no template.
     fn symbol_candidates(&self, link: &Link, symbol: &str, field: usize) -> Vec<Sourced> {
         let cx = Cx { link, rules: self };
-        let path = cx.module_of_symbol(symbol).map(|(_, at)| self.module_path(link, at));
+        let path = cx
+            .module_of_symbol(symbol)
+            .map(|(_, at)| self.module_path(link, at));
         let mut out = Vec::new();
         for &place in &self.symbol_assigns {
             let assign = &self.labels.assigns[place];
@@ -124,7 +156,7 @@ impl Rules {
         out
     }
 
-    /// `explain` of a module's labels (`Labeler.explain`). `provided` holds, per field, what a
+    /// `explain` of a module's labels. `provided` holds, per field, what a
     /// Python provider gives the module's path now: `explain` reads providers whatever the plan
     /// read.
     pub fn explain_labels(
@@ -141,8 +173,14 @@ impl Rules {
         let link = &*link;
         let cx = Cx { link, rules: self };
         let at = cx.module_at(sid);
-        let namespace = if at.is_none() { labels.namespaces.get(module) } else { None };
-        let label_path = at.map(|at| self.module_path(link, at)).or(namespace.map(|found| found.path.as_str()));
+        let namespace = if at.is_none() {
+            labels.namespaces.get(module)
+        } else {
+            None
+        };
+        let label_path = at
+            .map(|at| self.module_path(link, at))
+            .or(namespace.map(|found| found.path.as_str()));
         let collected = label_path.map(|path| labels.path_candidates(path).0);
         let mut rows = Vec::new();
         for (field, spec) in labels.fields.iter().enumerate() {
@@ -151,10 +189,16 @@ impl Rules {
             }
             let labelled = match (at, namespace) {
                 (Some(_), _) => {
-                    let mut candidates = collected.as_ref().map_or_else(Vec::new, |found| found[field].clone());
+                    let mut candidates = collected
+                        .as_ref()
+                        .map_or_else(Vec::new, |found| found[field].clone());
                     let given = provided[field].as_ref().filter(|_| spec.provided);
                     if let Some(found) = given {
-                        candidates.push((Candidate::of(&found.value, None, spec.kind), false, Origin::Given));
+                        candidates.push((
+                            Candidate::of(&found.value, None, spec.kind),
+                            false,
+                            Origin::Given,
+                        ));
                     }
                     let given = given.map_or("", |found| found.source.as_str());
                     match labels.settle(field, &candidates, given) {
@@ -189,15 +233,17 @@ impl Rules {
         }
         let handout_zones = (self.zone_field.is_some() && self.handed.contains_key(&sid))
             .then(|| typed_value(&cx.handout_zones(Some(sid))));
-        let registry = at.and_then(|at| labels.registry_of[at as usize]).map(|found| {
-            let registry = &labels.registries[found as usize];
-            let lifecycle = if registry.lifecycle.is_empty() {
-                ("none", Vec::new())
-            } else {
-                ("text", vec![registry.lifecycle.clone()])
-            };
-            (registry.name.clone(), lifecycle)
-        });
+        let registry = at
+            .and_then(|at| labels.registry_of[at as usize])
+            .map(|found| {
+                let registry = &labels.registries[found as usize];
+                let lifecycle = if registry.lifecycle.is_empty() {
+                    ("none", Vec::new())
+                } else {
+                    ("text", vec![registry.lifecycle.clone()])
+                };
+                (registry.name.clone(), lifecycle)
+            });
         Ok(Explained {
             rows,
             handout_zones,
@@ -213,8 +259,25 @@ impl Rules {
             .collect()
     }
 
-    /// The truth of an entity selector (its plan tree as JSON) at each entity, read as
-    /// `Labeler.entity_resolver` reads it: builtins, and declared fields with their domains.
+    /// An entity as the evaluator's entity rules read it: its module's place, and its symbol.
+    fn entity_env<'a, 's>(
+        cx: Cx<'a>,
+        module: Option<Sid>,
+        symbol: Option<&'s str>,
+        subject: Option<&'s str>,
+    ) -> EntityEnv<'a, 's> {
+        let at = module.and_then(|module| cx.module_at(module));
+        EntityEnv {
+            cx,
+            module,
+            at,
+            symbol: symbol.filter(|symbol| !symbol.is_empty()),
+            subject,
+        }
+    }
+
+    /// The truth of an entity selector (its plan tree as JSON) at each entity: it reads builtins,
+    /// and declared fields with their domains.
     pub fn entity_truths(
         &self,
         link: &mut Link,
@@ -229,14 +292,21 @@ impl Rules {
             reading: Reading::Entity,
         }
         .node(&tree)?;
-        check_columns(&self.labels, "an entity selector given at run time", &refs_of(&node))?;
+        check_columns(
+            &self.labels,
+            "an entity selector given at run time",
+            &refs_of(&node),
+        )?;
         let modules = Self::entity_modules(link, entities);
-        let cx = Cx { link: &*link, rules: self };
+        let cx = Cx {
+            link: &*link,
+            rules: self,
+        };
         Ok(entities
             .iter()
             .zip(modules)
             .map(|((_, symbol, subject), module)| {
-                let env = self.entity_env(cx, module, symbol.as_deref(), subject.as_deref());
+                let env = Self::entity_env(cx, module, symbol.as_deref(), subject.as_deref());
                 evaluate(&node, &env)
             })
             .collect())
@@ -258,18 +328,24 @@ impl Rules {
         let fields: Vec<_> = paths.iter().map(|path| compiler.reference(path)).collect();
         check_columns(&self.labels, "an identity given at run time", &fields)?;
         let modules = Self::entity_modules(link, entities);
-        let cx = Cx { link: &*link, rules: self };
+        let cx = Cx {
+            link: &*link,
+            rules: self,
+        };
         Ok(entities
             .iter()
             .zip(modules)
             .map(|((_, symbol, subject), module)| {
-                let env = self.entity_env(cx, module, symbol.as_deref(), subject.as_deref());
-                fields.iter().map(|field| render(&env.resolve(*field))).collect()
+                let env = Self::entity_env(cx, module, symbol.as_deref(), subject.as_deref());
+                fields
+                    .iter()
+                    .map(|field| render(&env.resolve(*field)))
+                    .collect()
             })
             .collect())
     }
 
-    /// A module field's value at each named module (`Labeler.field_value`), for a module the
+    /// A module field's value at each named module, for a module the
     /// value column does not hold: a directory without `__init__.py`, or a name outside the graph.
     pub fn module_field_values(
         &self,
@@ -283,29 +359,18 @@ impl Rules {
             .iter()
             .position(|spec| spec.name == field && !spec.on_symbol)
             .ok_or_else(|| format!("no module field {field}"))?;
-        let sids: Vec<Sid> = modules.iter().map(|name| link.core.it.intern(name)).collect();
-        let cx = Cx { link: &*link, rules: self };
+        let sids: Vec<Sid> = modules
+            .iter()
+            .map(|name| link.core.it.intern(name))
+            .collect();
+        let cx = Cx {
+            link: &*link,
+            rules: self,
+        };
         Ok(sids
             .into_iter()
             .map(|sid| typed_value(&cx.field_value(field, Some(sid), cx.module_at(sid), None)))
             .collect())
-    }
-
-    fn entity_env<'a, 's>(
-        &self,
-        cx: Cx<'a>,
-        module: Option<Sid>,
-        symbol: Option<&'s str>,
-        subject: Option<&'s str>,
-    ) -> EntityEnv<'a, 's> {
-        let at = module.and_then(|module| cx.module_at(module));
-        EntityEnv {
-            cx,
-            module,
-            at,
-            symbol: symbol.filter(|symbol| !symbol.is_empty()),
-            subject,
-        }
     }
 
     /// The directories without `__init__.py` that hold graph modules: (dotted name, directory),

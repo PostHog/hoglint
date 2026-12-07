@@ -312,7 +312,7 @@ impl SymbolFacts {
             .any(|wanted| decorators.contains(&wanted.as_str()))
     }
 
-    /// Every name the kind holds (`Labeler.find_kind_members`).
+    /// Every name the kind holds.
     fn members(&self, link: &Link, kind: &KindPlan) -> FxHashSet<String> {
         let mut out: FxHashSet<String> = kind.subclass_of.iter().cloned().collect();
         let pool: Vec<&str> = if !kind.subclass_of.is_empty() {
@@ -341,7 +341,7 @@ impl SymbolFacts {
         out
     }
 
-    /// [kinds] as sets (`Labeler.kind_sets`).
+    /// [kinds] as sets.
     pub fn kind_sets(&self, link: &Link, kinds: &[KindPlan]) -> KindSets {
         let mut kinds_of: FxHashMap<String, Vec<usize>> = FxHashMap::default();
         for (at, kind) in kinds.iter().enumerate() {

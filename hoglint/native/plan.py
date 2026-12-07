@@ -152,7 +152,7 @@ class RulePlan:
         """What each provider gives every module, per provider-set field, when the plan reads any
         provider-set field (`names`); else nothing. Every such field is sent: a module whose
         provider values disagree with another source on any of them reads as a conflict where a
-        rule reads one (`Labeler.label_provided`)."""
+        rule reads one."""
         if not names:
             return []
         fields = self.config.fields

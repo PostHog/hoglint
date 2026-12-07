@@ -4,7 +4,9 @@
 //! the module's path, as the run's labels compute it (`labels.rs`).
 
 use super::field_kind;
-use super::labels::{Candidate, Cell, Field, Labels, NAMESPACE_PROBE, Origin, Sourced, Typed, namespace_paths};
+use super::labels::{
+    Apart, Candidate, Cell, Field, Labels, NAMESPACE_PROBE, Origin, Sourced, Typed, namespace_paths,
+};
 use super::plan::{LabelPlan, ProviderValuePlan};
 use rustc_hash::FxHashMap;
 
@@ -49,7 +51,7 @@ impl PathLabels {
         })
     }
 
-    /// The label of module field `field` on `module` (`Labeler.label_of`), as Python reads it:
+    /// The label of module field `field` on `module`, as Python reads it:
     /// none where no source sets it or two set it apart, unknown on a directory whose files read
     /// it apart. `provided` is what a Python provider gives the module's path for the field.
     pub fn label(
@@ -73,26 +75,37 @@ impl PathLabels {
     }
 
     /// A field's label at a graph module's path, a provider's value among its candidates.
-    fn path_label(&mut self, field: usize, path: &str, provided: Option<&ProviderValuePlan>) -> Option<Cell> {
+    fn path_label(
+        &mut self,
+        field: usize,
+        path: &str,
+        provided: Option<&ProviderValuePlan>,
+    ) -> Option<Cell> {
         let (mut collected, _) = self.labels.path_candidates(path);
         let mut candidates: Vec<Sourced> = std::mem::take(&mut collected[field]);
         let spec = &self.labels.fields[field];
         if spec.provided
             && let Some(found) = provided
         {
-            candidates.push((Candidate::of(&found.value, None, spec.kind), false, Origin::Given));
+            candidates.push((
+                Candidate::of(&found.value, None, spec.kind),
+                false,
+                Origin::Given,
+            ));
         }
         self.labels.resolve(field, &candidates).ok().flatten()
     }
 
-    /// A field's label on a directory without `__init__.py` (`Labeler.label_namespace`): that of
+    /// A field's label on a directory without `__init__.py`: that of
     /// a file directly inside it, unknown where two sources set it apart, two leaf zones claim
     /// the directory, or a module file directly inside reads it otherwise. A provider sets none.
     fn directory_label(&mut self, field: usize, module: &str) -> Option<Cell> {
         if self.labels.fields[field].provided {
             return None;
         }
-        let directories = self.directories.get_or_insert_with(|| directories_of(&self.paths));
+        let directories = self
+            .directories
+            .get_or_insert_with(|| directories_of(&self.paths));
         let found = directories.get(module)?;
         let (path, inside) = (found.path.clone(), found.inside.clone());
         let (collected, zone_conflict) = self.labels.path_candidates(&path);
@@ -100,7 +113,7 @@ impl PathLabels {
         let label = match self.labels.resolve(field, &collected[field]) {
             Ok(_) if zone && zone_conflict.is_some() => return Some(Cell::Unknown),
             Ok(label) => label,
-            Err(()) => return Some(Cell::Unknown),
+            Err(Apart) => return Some(Cell::Unknown),
         };
         for other in inside {
             let own = self.paths[&other].clone();
@@ -114,12 +127,18 @@ impl PathLabels {
 
 /// The namespace directories of the graph modules, by dotted name.
 fn directories_of(paths: &FxHashMap<String, String>) -> FxHashMap<String, Directory> {
-    let mut modules: Vec<(&str, &str)> = paths.iter().map(|(module, path)| (module.as_str(), path.as_str())).collect();
+    let mut modules: Vec<(&str, &str)> = paths
+        .iter()
+        .map(|(module, path)| (module.as_str(), path.as_str()))
+        .collect();
     modules.sort_unstable();
     let names: Vec<&str> = modules.iter().map(|(module, _)| *module).collect();
     let files: Vec<&str> = modules.iter().map(|(_, path)| *path).collect();
     let (found, _) = namespace_paths(&files, &names);
-    let mut by_directory: FxHashMap<&str, Vec<String>> = found.iter().map(|(_, directory)| (directory.as_str(), Vec::new())).collect();
+    let mut by_directory: FxHashMap<&str, Vec<String>> = found
+        .iter()
+        .map(|(_, directory)| (directory.as_str(), Vec::new()))
+        .collect();
     for (module, path) in &modules {
         let parent = path.rsplit_once('/').map_or("", |(parent, _)| parent);
         if let Some(inside) = by_directory.get_mut(parent) {

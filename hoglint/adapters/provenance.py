@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from hoglint.config.loader import read_table
-from hoglint.globs import glob_match
+from hoglint.globs import compile_glob
 from hoglint.plugins import REGISTRY
 
 
@@ -23,7 +23,7 @@ class ProvenanceFile:
     def producers(self, path: str) -> frozenset[str]:
         out = set()
         for entry in self.entries:
-            if any(glob_match(pattern, path) is not None for pattern in entry.get("outputs", [])):
+            if any(compile_glob(pattern).match(path) is not None for pattern in entry.get("outputs", [])):
                 out.add(str(entry.get("producer", "")))
         return frozenset(out)
 

@@ -8,7 +8,7 @@ use hoglint_facts::link::rules::path_labels::PathLabels as CorePathLabels;
 use hoglint_facts::link::rules::plan::ProviderValuePlan;
 use hoglint_facts::link::rules::reach::Found;
 use hoglint_facts::link::rules::sources::{ConflictWords, EntityName, ExplainedRow};
-use hoglint_facts::link::rules::value::Value;
+use hoglint_facts::link::rules::value::{Truth, Value};
 use hoglint_facts::link::rules::{EdgeOffer, NO_PLACE, Named, Rules as CoreRules, place_of};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -78,7 +78,9 @@ type ExplainedTuple2 = (Vec<ExplainedRow>, Option<Typed>, Option<(String, Typed)
 
 /// Provider values Python hands over as JSON: per field, the value or null.
 fn provided_values(text: &str) -> PyResult<Vec<Option<ProviderValuePlan>>> {
-    serde_json::from_str(text).map_err(|error| PyValueError::new_err(format!("provider values that do not parse: {error}")))
+    serde_json::from_str(text).map_err(|error| {
+        PyValueError::new_err(format!("provider values that do not parse: {error}"))
+    })
 }
 
 /// A reach finding: (what, start module, path of (edge id, destination index), verdict,
@@ -567,7 +569,7 @@ impl Rules {
             .collect()
     }
 
-    /// A module field's value on every graph module (`Labeler.field_value`): its distinct
+    /// A module field's value on every graph module: its distinct
     /// values as (type, items), and each module's place among them as little-endian u32s,
     /// 0xFFFFFFFF where reading the value meets a provider conflict (`module_values` reads it
     /// then). Types: unknown, none, text, bool (items "True" or "False"), set, zone (the zone's
@@ -586,7 +588,12 @@ impl Rules {
 
     /// A module field's value at each named module, met conflicts recorded as any read records
     /// them: for a module the value column does not answer.
-    fn module_values(&self, py: Python<'_>, field: &str, modules: Vec<String>) -> PyResult<Vec<Typed>> {
+    fn module_values(
+        &self,
+        py: Python<'_>,
+        field: &str,
+        modules: Vec<String>,
+    ) -> PyResult<Vec<Typed>> {
         let mut bound = self.link.bind(py).borrow_mut();
         self.inner
             .module_field_values(&mut bound.inner, field, &modules)
@@ -595,7 +602,12 @@ impl Rules {
 
     /// `explain` of a module's labels (`sources::Explained`). `provided` is JSON: per field, what
     /// a Python provider gives the module's path now, or null.
-    fn explain_labels(&self, py: Python<'_>, module: &str, provided: &str) -> PyResult<ExplainedTuple2> {
+    fn explain_labels(
+        &self,
+        py: Python<'_>,
+        module: &str,
+        provided: &str,
+    ) -> PyResult<ExplainedTuple2> {
         let provided = provided_values(provided)?;
         let mut bound = self.link.bind(py).borrow_mut();
         let found = self
@@ -607,13 +619,18 @@ impl Rules {
 
     /// The truth of an entity selector (its plan tree as JSON) at each (module, symbol, subject),
     /// by name ("true", "false", "unknown").
-    fn entity_truths(&self, py: Python<'_>, selector: &str, entities: Vec<EntityName>) -> PyResult<Vec<&'static str>> {
+    fn entity_truths(
+        &self,
+        py: Python<'_>,
+        selector: &str,
+        entities: Vec<EntityName>,
+    ) -> PyResult<Vec<&'static str>> {
         let mut bound = self.link.bind(py).borrow_mut();
         let found = self
             .inner
             .entity_truths(&mut bound.inner, selector, &entities)
             .map_err(PyValueError::new_err)?;
-        Ok(found.into_iter().map(|truth| truth.name()).collect())
+        Ok(found.into_iter().map(Truth::name).collect())
     }
 
     /// Each (module, symbol, subject)'s values at `paths` (entity refs), rendered as identity
@@ -661,8 +678,10 @@ impl PathLabels {
     /// The label of module field `field` on `module` as (type, items); `provided` is JSON: what
     /// a Python provider gives the module's path for the field, or null.
     fn label(&mut self, field: &str, module: &str, provided: &str) -> PyResult<Typed> {
-        let provided: Option<ProviderValuePlan> = serde_json::from_str(provided)
-            .map_err(|error| PyValueError::new_err(format!("a provider value that does not parse: {error}")))?;
+        let provided: Option<ProviderValuePlan> =
+            serde_json::from_str(provided).map_err(|error| {
+                PyValueError::new_err(format!("a provider value that does not parse: {error}"))
+            })?;
         self.inner
             .label(field, module, provided.as_ref())
             .map_err(PyValueError::new_err)

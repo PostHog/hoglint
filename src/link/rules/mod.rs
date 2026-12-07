@@ -85,7 +85,7 @@ fn longest_module(
 
 /// The longest dotted prefix of a first-party name that is a graph module or a directory without
 /// `__init__.py` (`directories`: their ids, a directory two graph modules place apart included),
-/// with the graph module's place (`Labeler.name_owner`).
+/// with the graph module's place.
 fn name_owner(
     it: &Interner,
     module_at: &FxHashMap<Sid, u32>,
@@ -468,7 +468,7 @@ pub struct Rules {
     /// endpoints' labels.
     pub endpoint_keys: FxHashSet<Sid>,
     pub labels: Labels,
-    /// `values[field][module]`: `Labeler.field_value` of each module field on each module.
+    /// `values[field][module]`: the value of each module field on each module.
     pub values: Vec<Vec<Cell>>,
     pub exports: Vec<Export>,
     /// Each export's name and `[shapes]` policy, by place.
@@ -500,7 +500,7 @@ pub struct Rules {
     export_inputs: OnceLock<ExportInputs>,
     /// Every export's offers by origin, gathered for the first rule that asks for offers.
     offers: OnceLock<Offers>,
-    /// What each export module hands out by import (`Labeler.handout_zones`).
+    /// What each export module hands out by import.
     pub handed: FxHashMap<Sid, Handed>,
     /// The ids of the directories without `__init__.py` an endpoint can name, clashes included.
     pub directory_ids: FxHashSet<Sid>,
@@ -837,7 +837,7 @@ impl Rules {
             .collect()
     }
 
-    /// What each export module hands out, read once (`Labeler.handout_zones`): the modules its
+    /// What each export module hands out, read once: the modules its
     /// run-time imports of handed names and its `rebind` edges come from. A type-only or test import hands
     /// nothing out, and a third-party name has no zone.
     fn handed(
@@ -925,7 +925,7 @@ impl Rules {
     }
 
     /// The longest dotted prefix of a handed name that is a graph module or a namespace
-    /// directory (`Labeler.handed_owner`), with the graph module's place. None when there is
+    /// directory, with the graph module's place. None when there is
     /// none, or when a directory two graph modules place apart comes first.
     fn handed_owner(
         it: &Interner,
@@ -1338,7 +1338,7 @@ impl Rules {
         Ok(Walk::new(cx, export, inputs).run())
     }
 
-    /// Every name kind `name` holds (`Labeler.kind_members`), sorted.
+    /// Every name kind `name` holds, sorted.
     pub fn kind_members(&self, name: &str) -> Result<Vec<String>, String> {
         let kind = self
             .kind_names

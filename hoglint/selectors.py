@@ -18,7 +18,6 @@ import difflib
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
-from functools import cache
 
 
 class SelectorError(ValueError):
@@ -465,39 +464,7 @@ def suggest(word: str, choices: Iterable[str]) -> str:
     return f" (did you mean {close[0]!r}?)" if close else ""
 
 
-# ── Evaluation ────────────────────────────────────────────────────
-
-Resolver = Callable[[Ref], Value]
-
-
-@cache
-def literal_value(operand: Literal | ListLiteral) -> Value:
-    if isinstance(operand, ListLiteral):
-        return Value.known(tuple(str(item) for item in operand.items))
-    if operand.value is None:
-        return NONE
-    if isinstance(operand.value, bool):
-        return Value.known(operand.value)
-    return Value.known(str(operand.value))
-
-
-def to_value(operand: Operand, resolve: Resolver) -> Value:
-    if isinstance(operand, Ref):
-        return resolve(operand)
-    return literal_value(operand)
-
-
-def members(value: Value) -> frozenset[str]:
-    """The comparable members of a known value: a set's items, a zone and its ancestors."""
-    if value.chain:
-        return frozenset(value.chain)
-    if isinstance(value.data, frozenset):
-        return value.data
-    if isinstance(value.data, tuple):
-        return frozenset(value.data)
-    if isinstance(value.data, bool):
-        return frozenset({"true" if value.data else "false"})
-    return frozenset({str(value.data)})
+# ── Rendering ─────────────────────────────────────────────────────
 
 
 def split_list(raw: str) -> list[str]:
@@ -513,122 +480,6 @@ def render_data(data: object) -> str:
     if isinstance(data, (frozenset, set, tuple, list)):
         return ",".join(sorted(str(item) for item in data)) or "-"
     return str(data)
-
-
-def render_value(value: Value) -> str:
-    """A value as one identity column: `?` unknown, `-` none."""
-    if value.state is State.UNKNOWN:
-        return "?"
-    if value.state is State.NONE:
-        return "-"
-    return render_data(value.data)
-
-
-def scalar(value: Value) -> str:
-    """A known value read as text, in its one text form: a set or a list as its identity column,
-    never `str()` of a frozenset, whose item order follows the hash seed."""
-    return render_data(value.data)
-
-
-def equals(left: Value, right: Value) -> Truth:
-    if left.is_unknown or right.is_unknown:
-        return Truth.UNKNOWN
-    if left.state is State.NONE or right.state is State.NONE:
-        return Truth.of(left.state is right.state)
-    if isinstance(left.data, (frozenset, tuple)) and isinstance(right.data, (frozenset, tuple)):
-        return Truth.of(frozenset(left.data) == frozenset(right.data))
-    if left.chain and not right.chain:
-        return Truth.of(scalar(right) in left.chain)
-    if right.chain and not left.chain:
-        return Truth.of(scalar(left) in right.chain)
-    if isinstance(left.data, frozenset):
-        return Truth.of(scalar(right) in left.data)
-    if isinstance(right.data, frozenset):
-        return Truth.of(scalar(left) in right.data)
-    return Truth.of(scalar(left) == scalar(right))
-
-
-def contained(left: Value, right: Value) -> Truth:
-    if left.is_unknown or right.is_unknown:
-        return Truth.UNKNOWN
-    if left.state is State.NONE or right.state is State.NONE:
-        return Truth.FALSE
-    return Truth.of(bool(members(left) & members(right)))
-
-
-def set_members(value: Value) -> frozenset[str]:
-    """`subset_of` reads a plain string as a comma-separated set (producer attrs carry sets so)."""
-    if value.state is State.NONE:
-        return frozenset()
-    if isinstance(value.data, str) and not value.chain:
-        return frozenset(split_list(value.data))
-    return members(value)
-
-
-def subset(left: Value, right: Value) -> Truth:
-    if left.is_unknown or right.is_unknown:
-        return Truth.UNKNOWN
-    return Truth.of(set_members(left) <= set_members(right))
-
-
-def starts(left: Value, right: Value) -> Truth:
-    if left.is_unknown or right.is_unknown:
-        return Truth.UNKNOWN
-    if left.state is State.NONE or right.state is State.NONE:
-        return Truth.FALSE
-    return Truth.of(scalar(left).startswith(scalar(right)))
-
-
-def truthy(value: Value) -> Truth:
-    if value.is_unknown:
-        return Truth.UNKNOWN
-    if value.state is State.NONE:
-        return Truth.FALSE
-    return Truth.of(bool(value.data))
-
-
-def all_of(parts: Iterable[Truth]) -> Truth:
-    result = Truth.TRUE
-    for part in parts:
-        if part is Truth.FALSE:
-            return Truth.FALSE
-        if part is Truth.UNKNOWN:
-            result = Truth.UNKNOWN
-    return result
-
-
-def any_of(parts: Iterable[Truth]) -> Truth:
-    result = Truth.FALSE
-    for part in parts:
-        if part is Truth.TRUE:
-            return Truth.TRUE
-        if part is Truth.UNKNOWN:
-            result = Truth.UNKNOWN
-    return result
-
-
-def evaluate(node: Node, resolve: Resolver) -> Truth:
-    if isinstance(node, And):
-        return all_of(evaluate(part, resolve) for part in node.parts)
-    if isinstance(node, Or):
-        return any_of(evaluate(part, resolve) for part in node.parts)
-    if isinstance(node, Not):
-        return evaluate(node.inner, resolve).negate()
-    if isinstance(node, Bare):
-        return truthy(to_value(node.operand, resolve))
-    left = to_value(node.left, resolve)
-    right = to_value(node.right, resolve)
-    if node.op == "==":
-        return equals(left, right)
-    if node.op == "!=":
-        return equals(left, right).negate()
-    if node.op == "in":
-        return contained(left, right)
-    if node.op == "not in":
-        return contained(left, right).negate()
-    if node.op == "startswith":
-        return starts(left, right)
-    return subset(left, right)
 
 
 def depth(node: Node) -> int:
@@ -778,9 +629,6 @@ class Selector:
                     raise SelectorError(f"in condition {name!r}: {error}") from None
             Validator(catalog, source).check(node)
         return Selector(source.strip(), node, tuple(parser.used))
-
-    def evaluate(self, resolve: Resolver) -> Truth:
-        return evaluate(self.node, resolve)
 
     def refs(self) -> list[Ref]:
         return refs(self.node)

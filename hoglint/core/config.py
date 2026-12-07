@@ -8,8 +8,6 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import Any
 
-from hoglint.globs import ExportPaths
-
 DEFAULT_TEST_PATHS = ("**/tests/**", "**/test/**", "**/test_*.py", "**/*_test.py", "**/conftest.py")
 DEFAULT_DYNAMIC_LOADERS = ("importlib.import_module", "builtins.__import__")
 DEFAULT_DATACLASS_DECORATORS = ("dataclasses.dataclass",)
@@ -23,6 +21,15 @@ def as_tuple(value: Any) -> tuple[str, ...]:
     if isinstance(value, str):
         return (value,)
     return tuple(str(item) for item in value)
+
+
+@dataclass(frozen=True, slots=True)
+class ExportSurface:
+    """The files an export covers, as the link reads them: its `paths`, relative to the directory
+    `within` names (`within` may capture `{name}` parts; empty means the repo root)."""
+
+    within: str
+    paths: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,8 +183,8 @@ class CoreConfig:
     path_callees: tuple[str, ...] = ()
     path_modules: tuple[str, ...] = ()
     reference_names: tuple[str, ...] = ()
-    contract_surfaces: tuple[ExportPaths, ...] = ()
-    export_surfaces: tuple[ExportPaths, ...] = ()
+    contract_surfaces: tuple[ExportSurface, ...] = ()
+    export_surfaces: tuple[ExportSurface, ...] = ()
     registries: tuple[tuple[str, str, str], ...] = ()
     include_hidden: bool = False
 
@@ -185,8 +192,8 @@ class CoreConfig:
     def from_discovery(
         cls,
         discovery: Mapping[str, Any],
-        contract_surfaces: tuple[ExportPaths, ...] = (),
-        export_surfaces: tuple[ExportPaths, ...] = (),
+        contract_surfaces: tuple[ExportSurface, ...] = (),
+        export_surfaces: tuple[ExportSurface, ...] = (),
         path_modules: tuple[str, ...] = (),
         registries: tuple[tuple[str, str, str], ...] = (),
     ) -> CoreConfig:
