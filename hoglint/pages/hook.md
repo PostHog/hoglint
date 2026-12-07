@@ -28,7 +28,7 @@ hoglint reads the staged diff against HEAD (no context lines, with renames found
 - A stale ledger line blocks when the commit caused it: the commit fixed accepted debt and did not shrink the ledger. Run `hoglint ledger shrink`, then stage `hoglint.ledger`.
 - A staged `hoglint.ledger` that removes or lowers a line while the staged code still has the finding blocks. `hoglint ledger shrink` reads the working tree, not the index, so this happens when the code fix stays unstaged (with `git add -p`, say). Stage the code fix too, or unstage the ledger change.
 - Ledger lines that the commit adds block. So do the removal records that the commit owes, and a problem in `hoglint.exceptions.toml` when the commit stages that file.
-- A config error blocks (exit 2) when the commit stages the config or a file that it extends. A config error in a file that the commit does not stage exits 3: hoglint did not judge the commit, the commit continues, and CI runs the full check.
+- A config error blocks (exit 2) when the commit stages the config or a file that it extends. It also blocks when the staged code causes it and HEAD does not have it, such as a class that matches two kinds. Any other config error exits 3: hoglint did not judge the commit, the commit continues, and CI runs the full check.
 - Everything else does not block. One line counts it, because CI will fail on it. `hoglint check --index` shows it.
   When all of it is findings that moved with a renamed file, the line says so and names the fix: run `hoglint check --write-ledger`, then stage `hoglint.ledger`.
   When some of it is new against HEAD, the line says that the commit may have caused it: a change on a staged line can break code on a line that the commit does not change, such as a caller of a name that a facade stops exporting.
@@ -48,7 +48,7 @@ The exit codes are the same as below. CI runs the full check without the line sc
 | 0 | No new problem. | Continues. |
 | 1 | A new problem. The output names each problem and what to do. | Stops. |
 | 2 | hoglint cannot decide: new code that it cannot judge, a config error, or a file that it cannot read. | Stops. |
-| 3 | hoglint could not run. It prints one line. With `--lines`, also: a config error in a file that the commit does not stage, or code on a staged line that a part of hoglint failed on. A file that hoglint cannot read, such as a link that leads nowhere, is no such failure: it exits 2. | Continues. CI runs the full check. |
+| 3 | hoglint could not run. It prints one line. With `--lines`, also: a config error that the commit does not cause (it stages no config file, and HEAD has the same error), or code on a staged line that a part of hoglint failed on. A file that hoglint cannot read, such as a link that leads nowhere, is no such failure: it exits 2. | Continues. CI runs the full check. |
 
 ## What to do
 
@@ -69,6 +69,7 @@ The exit codes are the same as below. CI runs the full check without the line sc
 | New code that hoglint cannot judge | Use a literal name. Else stop and tell the person. | Safe, or needs a person. |
 | A file that hoglint cannot read | If it is a link, point it at a file in the repository, or remove the link. If you did not add or change the file, stop and tell the person. | Needs care, or a person. |
 | A config error | The output names the file and the line. Correct the error, then stage the file. If you did not change the file, stop and tell the person. | Needs care, or a person. |
+| A config error that the staged code causes | The output names the code. Change the staged code, then stage the file. If the code must stay as it is, stop and tell the person: the config must change. | Needs care, or a person. |
 
 ## Do not do these things to make the check pass
 

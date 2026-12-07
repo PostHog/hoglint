@@ -59,6 +59,7 @@ class Flows:
     name = SECTION
     allowed_keys = frozenset()
     edge_kinds = frozenset({"reference", "uses", "exposes"})
+    refined_kinds: frozenset[str] = frozenset()
 
     def produce(self, section: Mapping[str, Any], reader: PackReader, sink: PackSink, root: Path) -> None:
         ProducerPlan(
