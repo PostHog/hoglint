@@ -72,7 +72,9 @@ class LazyModules(Mapping[str, Any]):
 
 class NativeSymbolFacts(SymbolFacts):
     """SymbolFacts from the link's inherit and decorate facts: one edge table, core and pack.
-    Facts are read from the symbol columns (`NativeSymbols.fact`), with no dict per read."""
+    Facts are read from the symbol columns (`NativeSymbols.fact`), with no dict per read. The
+    bases of the third-party classes the link read from their sources come from the link too, so
+    ancestry, and every kind read from it, is the evaluator's (src/link/rules/symbols.rs)."""
 
     def __init__(self, graph: NativeGraph) -> None:
         super().__init__(graph, [], [])
@@ -80,6 +82,8 @@ class NativeSymbolFacts(SymbolFacts):
         self.columns: NativeSymbols = symbols
         for owner, surface, names, _, called, resolved, classes in graph.link.class_facts("inherit", "class"):
             self.add_base(owner, self.base_names(surface, names, called, resolved, classes))
+        for name, found in graph.link.outside_bases():
+            self.base_map.setdefault(name, found)
         for owner, surface, names, frozen, _, _, _ in graph.link.class_facts("decorate", "decorated"):
             self.add_decorator(owner, surface, names, frozen)
 

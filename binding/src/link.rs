@@ -653,6 +653,20 @@ impl Link {
         }
     }
 
+    /// The bases of each third-party class an inherit edge reaches, read from its sources
+    /// (`Link::outside_bases`), sorted by class: the evaluator's ancestry goes on through them,
+    /// so `SymbolFacts` must too.
+    fn outside_bases(&self) -> Vec<(String, Vec<String>)> {
+        let mut out: Vec<(String, Vec<String>)> = self
+            .inner
+            .outside_bases
+            .iter()
+            .map(|(class, bases)| (class.clone(), bases.clone()))
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
     /// The number of core edges: pack edges come after them.
     fn core_count(&self) -> usize {
         self.inner.edges.rows.len()

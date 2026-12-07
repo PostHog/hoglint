@@ -233,15 +233,6 @@ class CoreConfig:
     def migration_globs(self) -> PathGlobs:
         return PathGlobs(self.migration_paths)
 
-    def surface_roots(self, path: str) -> frozenset[tuple[int, str]]:
-        """(export, root) of every contract surface that covers a path."""
-        found = ((at, surface.covered_root(path)) for at, surface in enumerate(self.contract_surfaces))
-        return frozenset((at, root) for at, root in found if root is not None)
-
-    def in_export(self, path: str) -> bool:
-        """Whether an export surface covers a path."""
-        return any(surface.covered_root(path) is not None for surface in self.export_surfaces)
-
     def watched_callee_names(self) -> tuple[str, ...]:
         """Last dotted parts of the dynamic loaders, the path callees, the patch callees and the
         registry loaders; the extractor records calls to these, so the link sees which files hand

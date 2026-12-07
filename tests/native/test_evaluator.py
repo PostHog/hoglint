@@ -21,6 +21,7 @@ from typing import Any
 
 import pytest
 
+from hoglint import facts
 from hoglint.config import CONFIG_FILE, Config, ConfigError, load_config
 from hoglint.config.model import RuleSpec
 from hoglint.config.schema import EVERY_RULE_READS, RULE_KEYS, unread_keys
@@ -30,6 +31,7 @@ from hoglint.ledger.errors import EngineError
 from hoglint.ledger.records import StoredFindings
 from hoglint.ledger.scan import group_triples, source_labels
 from hoglint.model import Context, Edge, EntityId, Graph, Resolution, Site
+from hoglint.native import analysis as native_analysis
 from hoglint.native.plan import RulePlan
 from hoglint.native.rules import NativeRuleContext
 from hoglint.native.source import NativeGraphSource
@@ -302,14 +304,14 @@ SOURCES = {
 class World:
     """The fixture repo linked once, and a context per rule config over it."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, config: str = CONFIG) -> None:
         native_module()
         self.root = root
         repo = root / "repo"
         for path, text in SOURCES.items():
             (repo / path).parent.mkdir(parents=True, exist_ok=True)
             (repo / path).write_text(text)
-        (repo / CONFIG_FILE).write_text(CONFIG)
+        (repo / CONFIG_FILE).write_text(config)
         subprocess.run(["git", "init", "-q", str(repo)], check=True)
         subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
         self.repo = repo
@@ -972,6 +974,26 @@ def test_a_plan_with_its_modules_in_another_order_stops_the_evaluator(
     native = world.context(config)
     monkeypatch.setattr(RulePlan, "modules", lambda self: list(reversed(self.graph.modules)))
     with pytest.raises(EngineError, match="modules in another order"):
+        assert native.evaluator
+
+
+@pytest.mark.parametrize(("place", "key", "misspelled"), [("plan", "group", "grup"), ("rule", "offered", "offerred")])
+def test_a_misspelled_plan_key_stops_the_evaluator(
+    world: World, monkeypatch: pytest.MonkeyPatch, place: str, key: str, misspelled: str
+) -> None:
+    """A plan key the evaluator does not read is an error, not a key read as its default: at the
+    top of the plan, and in a rule, whose keys reach the struct of its mode."""
+    native = world.context(world.config(READS_SYMBOLS))
+    data = RulePlan.data
+
+    def misspelled_data(self: RulePlan) -> dict[str, Any]:
+        found = data(self)
+        table = found if place == "plan" else found["rules"][0]
+        table[misspelled] = table.pop(key)
+        return found
+
+    monkeypatch.setattr(RulePlan, "data", misspelled_data)
+    with pytest.raises(EngineError, match=f"unknown field `{misspelled}`"):
         assert native.evaluator
 
 
@@ -1794,29 +1816,79 @@ READS_SYMBOLS = rule_table(
 )
 
 
+# The entity builtins the Python labeler answers for a symbol (`Labeler.builtin`).
+SYMBOL_BUILTINS = ("kind", "decl", "name", "path", "registry", "lifecycle", "door", "handout_zones")
+
+
+def symbol_reads(world: World, config: Config) -> list[tuple[str, str, str, str]]:
+    """(symbol, name, evaluator's value, Python labeler's value) of each symbol field and builtin
+    the evaluator reads at an edge's destination symbol (`edge_values`)."""
+    native = world.context(config)
+    python = Labeler(config, world.graph, world.repo, native.labeler.index)
+    fields = [name for name, spec in config.fields.items() if spec.on == "symbol"]
+    names = [*fields, *SYMBOL_BUILTINS]
+    columns = [["dst", "symbol"], ["dst", "module"], ["dst", "external"], *(["dst", name] for name in names)]
+    handles = [edge.handle for edge in world.graph.edges]
+    out = []
+    for read in native.evaluator.edge_values(native.plan.index["reads"], handles, columns):
+        for symbol, module, external, *values in read or []:
+            # A destination that is a module, or that does not resolve, has no symbol labels. A
+            # third-party one is answered by the endpoint alone, which has no Python twin.
+            if symbol in ("-", "?", module) or module in ("-", "?") or external != "-":
+                continue
+            for name, value in zip(names, values, strict=True):
+                if name in SYMBOL_BUILTINS:
+                    expected = python.builtin(module, symbol, name)
+                else:
+                    expected = python.field_value(module, symbol, name)[0]
+                out.append((symbol, name, value, render_value(expected)))
+    return out
+
+
 def test_the_evaluator_reads_the_symbol_labels_the_python_labeler_reads(world: World) -> None:
-    """The labeler twin for symbol fields: each one the evaluator reads at an edge's destination
-    symbol (`edge_values`) is what the Python labeler gives that symbol, over the fixture's config
-    and every generated config that differs outside `[rules]` (symbol fields set by module and by
+    """The labeler twin for symbols: each field and builtin the evaluator reads at an edge's
+    destination symbol is what the Python labeler gives that symbol, over the fixture's config and
+    every generated config that differs outside `[rules]` (symbol fields set by module and by
     `symbols = {}` assignments)."""
     bases = [CONFIG, *(base for (generator, _), base, _ in generated_configs(world) if generator == "varied")]
-    compared = 0
-    for base in bases:
-        config = world.config(READS_SYMBOLS, base)
-        native = world.context(config)
-        python = Labeler(config, world.graph, world.repo, native.labeler.index)
-        fields = [name for name, spec in config.fields.items() if spec.on == "symbol"]
-        columns = [["dst", "symbol"], ["dst", "module"], *(["dst", name] for name in fields)]
-        handles = [edge.handle for edge in world.graph.edges]
-        for read in native.evaluator.edge_values(native.plan.index["reads"], handles, columns):
-            for symbol, module, *values in read or []:
-                # A destination that is a module, or that does not resolve, has no symbol labels.
-                if symbol in ("-", "?", module) or module in ("-", "?"):
-                    continue
-                for name, value in zip(fields, values, strict=True):
-                    assert value == render_value(python.field_value(module, symbol, name)[0]), (symbol, name, base)
-                    compared += 1
-    assert compared >= 10_000
+    reads = [read for base in bases for read in symbol_reads(world, world.config(READS_SYMBOLS, base))]
+    assert [read for read in reads if read[2] != read[3]] == []
+    assert len(reads) >= 10_000
+
+
+# A first-party class whose kind, labels and domain hang on third-party bases that the run reads
+# from their sources: `core.errors.Missing` subclasses `vendor.errors.NotFound`, which subclasses
+# `vendor.errors.Failure`.
+VENDOR_SITE = {
+    "vendor/__init__.py": "",
+    "vendor/errors.py": "class Failure(Exception):\n    pass\n\n\nclass NotFound(Failure):\n    pass\n",
+}
+MISSING = "core.errors.Missing"
+VENDOR_CONFIG = (
+    CONFIG.replace("[discovery]\n", '[discovery]\nexternal = ["vendor"]\n')
+    .replace(
+        "[fields]\n", '[fields]\nhandled = { type = "bool", on = "symbol", required_on = "kind == \'failure\'" }\n'
+    )
+    .replace("[kinds]\n", '[kinds]\nfailure = { subclass_of = "vendor.errors.Failure" }\n')
+    + '\n[[assign]]\nsymbols = { subclass_of = "vendor.errors.Failure" }\nset = { silo = "cell" }\n'
+)
+
+
+def test_both_labelers_read_a_kind_through_third_party_bases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    site = tmp_path / "site-packages"
+    for path, text in VENDOR_SITE.items():
+        (site / path).parent.mkdir(parents=True, exist_ok=True)
+        (site / path).write_text(text)
+    for module in (facts, native_analysis):
+        monkeypatch.setattr(module, "site_packages", lambda: site)
+    monkeypatch.setitem(
+        SOURCES, "core/errors.py", "from vendor.errors import NotFound\n\n\nclass Missing(NotFound):\n    pass\n"
+    )
+    vendor = World(tmp_path, VENDOR_CONFIG)
+    reads = symbol_reads(vendor, vendor.config(READS_SYMBOLS, VENDOR_CONFIG))
+    assert [read for read in reads if read[2] != read[3]] == []
+    missing = {name: value for symbol, name, value, _ in reads if symbol == MISSING}
+    assert missing == {**missing, "kind": "failure", "silo": "cell", "handled": "?"}
 
 
 # A field whose domain is the door packages: the fixture's exports with `within = "products/{product}"`
