@@ -64,6 +64,8 @@ It may only cost time (D28).
 - Django shapes (lock, write, DRF) moved out of core into the Django pack (review blocker 5).
 - The fact format (owner, Nov 9): neutral use positions in core, Django shapes in the pack, language-qualified ids, a schema hash in the ledger, run-local edge ids.
 - Checked in the code on Nov 9: no Django or PostHog names in the extractor or core.
+- A pack's Rust part lives under `src/link/packs/<name>/` with its binding entry; the crate outside `src/link/packs/` names no framework.
+  A pack written in Python needs no crate change; a Rust pack needs a crate change and a wheel release.
 - "Facade" is PostHog's word.
   The engine's word is `export` (D48).
 

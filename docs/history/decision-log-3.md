@@ -1,6 +1,6 @@
-# Engine decision log, part 3 (D48 to D70, then D100, D127 to D144 and D150 to D156)
+# Engine decision log, part 3 (D48 to D70, then D100, D127 to D144 and D150 to D157)
 
-> The engine decision log of Hoglint, part 3: the public surface in the engine (D48), the packs, N2, memory and the fact cache, the reuse spikes (N7 to N9, D59 to D61), the own repo, contract surfaces (D62 to D65), the ledger and triage (D66, D67), the public record (D68) and the settled contradictions (D70), Nov 10 to Nov 11, 2026; then the published decisions of Dec 1 to Dec 4 (D100, D127 to D144, D150 to D156). The numbers between are not published.
+> The engine decision log of Hoglint, part 3: the public surface in the engine (D48), the packs, N2, memory and the fact cache, the reuse spikes (N7 to N9, D59 to D61), the own repo, contract surfaces (D62 to D65), the ledger and triage (D66, D67), the public record (D68) and the settled contradictions (D70), Nov 10 to Nov 11, 2026; then the published decisions of Dec 1 to Dec 7 (D100, D127 to D144, D150 to D157). The numbers between are not published.
 > Partly replaced: the current state of each topic is in `docs/design/` (start at `docs/design/README.md`); the section "The record by topic, and what compiling it showed" settles contradictions in the earlier entries.
 
 This is part 3 of a chronological log; read the note on how to read it, and who decided, at the top of `docs/history/decision-log.md`. A decision marked "the owner" was stated by Hoglint's owner; every other decision is the architect's (an AI agent), and the owner could veto it.
@@ -822,3 +822,12 @@ Ten findings on how core derives the slots of a contract surface. None shows on 
 - Drift: a problem holds its kind, rows, data, cause and ways once, and the text prints from them; compare's sections are one keyed list that its short view, its full view and the JSON read. A test holds each top-level line of the text views to its JSON counterpart, or to a reason in `UNMIRRORED`.
 - Considered and rejected: JSON for the hook (D155 keeps the exit code); a text parser in PostHog (the thing this replaces).
 
+## The Python twin of labels and entity selectors (Dec 7)
+
+**D157 (the architect, Dec 7). The Python twin of labels and entity selectors stays.**
+- Rule judgment and edge values are written once, in Rust. Module and symbol labels, entity-selector evaluation and the label glob dialect have a Python twin, which serves wording, `explain`'s sources, owners at report time and entity selection. The twin tests hold the two sides equal, and a change to these is written on both sides.
+- What prompted it: principle 5 said "a rule, label or selector change is written once, in Rust", while the Python labeler (`hoglint/labels.py`) and entity-selector evaluation (`hoglint/selectors.py` `evaluate`) still run beside their Rust twins.
+- Why: since the rule-half batch (Nov 13), 2 of 13 logic changes on the Rust side needed the Python twin (69ad047, `door`; 1c15415, `instance_write`). Finishing the retirement would cost an estimated 400 to 800 Rust lines and 2 to 4 builder days, and it would delete the labeler twin test, the only differential check on label values that is not stored output.
+- Reopen when twin edits become frequent, or when owners at report time get a native path that needs no link.
+- Considered and rejected: finish the retirement now, for the reasons above.
+- The record is in principle 5 of `AGENTS.md` and in `docs/design/05-engine.md`.

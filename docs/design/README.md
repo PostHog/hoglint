@@ -50,7 +50,7 @@ The page's sections then follow: what is decided now, why, what was considered a
 | `02-policy-exceptions-ledger.md` | Three files; facts in the root config, policy in presets; ledger identity, equality and growth per product; move, export and policy admission; removal records and clean packages; owners; no noise in the ledger |
 | `03-levels-and-isolated.md` | The Isolated test skip specified apart from lint acceptance; claims; the watched files and `hoglint watched`; written limits; who owns an incomplete result; levels from rules |
 | `04-rules.md` | Ten rule primitives and levels; selectors and domains; scoping by zone, tier, context and export; graph rules; reads past an import and relays; the locks as rules; rule states |
-| `05-engine.md` | A Python shell over PyO3; Rust per-row work; one engine that builds the graph and judges every rule, Python wording its rows; port order; the pack API |
+| `05-engine.md` | A Python shell over PyO3; Rust per-row work; one engine that builds the graph and judges every rule, Python wording its rows; the Python twin of labels and entity selectors; port order; the pack API |
 | `06-fact-cache-and-summaries.md` | The fact database keyed by blob; run summaries keyed by input set; the pack memo; the cache rules; cache size and bound; what may be copied to another machine |
 | `07-speed-and-memory.md` | Every measured state with date and conditions; what worked and what did not; the lessons about estimates |
 | `08-fast-hook.md` | The hook on every commit in 2-3 s; exact reuse in stages; salsa, prewarm and a fast subset mode turned down |
