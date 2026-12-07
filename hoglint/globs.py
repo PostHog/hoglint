@@ -91,6 +91,19 @@ def compile_glob(pattern: str, braces: Braces = Braces.CAPTURE) -> re.Pattern[st
     return re.compile(translate(pattern, braces) + r"\Z")
 
 
+@cache
+def guarded_glob(pattern: str) -> tuple[str, str, re.Pattern[str]]:
+    prefix, suffix = literal_ends(pattern, Braces.CAPTURE)
+    return prefix, suffix, compile_glob(pattern)
+
+
+def glob_matches(pattern: str, path: str) -> bool:
+    """Whether a capture glob matches the whole path. The literal ends turn most paths away
+    first: a regex of several `**/` backtracks through every directory of a deep path."""
+    prefix, suffix, regex = guarded_glob(pattern)
+    return path.startswith(prefix) and path.endswith(suffix) and regex.match(path) is not None
+
+
 def alternatives(text: str) -> list[str]:
     """The texts that the `{a,b}` groups of `text` spell, in order: `x/{a,b}` is `x/a`, `x/b`."""
     start = text.find("{")

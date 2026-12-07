@@ -3,8 +3,12 @@ the literal ends the ledger's inputs read. Label globs are matched in Rust (D168
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
+from hoglint.adapters.globs import GlobsAdapter
+from hoglint.adapters.provenance import ProvenanceFile
 from hoglint.globs import Braces, compile_glob, literal_ends
 
 
@@ -47,3 +51,19 @@ def test_capture_globs_match_whole_paths(pattern: str, path: str, expected: dict
 )
 def test_literal_ends(pattern: str, ends: tuple[str, str]) -> None:
     assert literal_ends(pattern, Braces.CAPTURE) == ends
+
+
+DEEP_PATHS = ["/".join(f"d{depth}" for depth in range(40)) + f"/x{index}.py" for index in range(1000)]
+
+
+def test_adapter_globs_turn_deep_paths_away_by_their_literal_ends() -> None:
+    # Unguarded, the regex of four `**/` takes seconds over these paths.
+    pattern = "**/**/**/**/generated.py"
+    provenance = ProvenanceFile([{"producer": "codegen", "outputs": [pattern]}])
+    adapter = GlobsAdapter()
+    start = time.process_time()
+    for path in DEEP_PATHS:
+        assert provenance.producers(path) == frozenset()
+        assert adapter.covered(((pattern,), ()), path) == (False, "inputs.paths")
+    assert time.process_time() - start < 0.25
+    assert provenance.producers("a/b/generated.py") == frozenset({"codegen"})
