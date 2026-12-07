@@ -5,6 +5,7 @@ import base64
 import shutil
 import hashlib
 import datetime
+import subprocess
 import dataclasses
 import multiprocessing
 from pathlib import Path
@@ -13,6 +14,7 @@ from typing import Any
 import pytest
 
 from core.support import set_modified
+from hoglint import cli as cli_module
 from hoglint.cli import Commands, Snapshots
 from hoglint.config import load_config
 from hoglint.facts import find_binary
@@ -34,7 +36,7 @@ from hoglint.ledger.envelope import (
     PolicyFiles,
     policy_digest,
 )
-from hoglint.ledger.file import LedgerFile
+from hoglint.ledger.file import ABSENT, LedgerFile
 from hoglint.ledger.inputs import SOURCE_INPUTS, InputDigests, InputPatterns, RunInputs, TreeFiles
 from hoglint.ledger.listing import TreeListing, WorktreeListing, WorktreeStatus, read_blobs
 from hoglint.ledger.obligations import Attribution, attribute, expose, rows
@@ -460,6 +462,40 @@ def test_a_producer_that_fails_once_changes_no_verdict_of_the_next_check(
     failing = False
     code, out = check(tmp_path / "flaky")
     assert (code, attribution_of(out)) == (healthy, attribution_of(healthy_out)), out
+
+
+@needs_extractor
+def test_a_ledger_git_cannot_read_ends_the_run_and_a_missing_one_reads_as_absent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    # Principle 2: an input the engine cannot read is an error, not an empty answer. HEAD's
+    # ledger read as absent would make every ledgered finding new.
+    repo = tmp_path / "repo"
+    write_files(repo, {"hoglint.toml": DYNAMIC_CONFIG, "core/__init__.py": "", "core/loader.py": LOADER})
+    git_in(repo, "init", "-q")
+    written = hoglint(repo, "check", "--write-ledger")
+    assert (repo / "hoglint.ledger").is_file(), written.stdout + written.stderr
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "one computed import and its ledger")
+    (repo / "core/__init__.py").write_text("X = 1\n")
+    git_in(repo, "add", "-A")
+    (tmp_path / "work").mkdir()
+    snapshots = Snapshots(repo, tmp_path / "work")
+    assert snapshots.ledger_at("HEAD", "no-such.ledger").source == ABSENT
+    assert snapshots.ledger_at("HEAD", "hoglint.ledger").exists
+
+    real_git = cli_module.git
+
+    def git_that_cannot_read_the_ledger(root: Path, *args: str, stdin: str | None = None) -> str:
+        if args[0] == "show" and args[-1].endswith(":hoglint.ledger"):
+            raise subprocess.CalledProcessError(128, ["git", *args], stderr="fatal: unable to read 1f2e: I/O error")
+        return real_git(root, *args, stdin=stdin)
+
+    monkeypatch.setattr(cli_module, "git", git_that_cannot_read_the_ledger)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    assert cli_module.main(["--repo", str(repo), "check", "--index"]) == 3
+    err = capfd.readouterr().err
+    assert "git cannot read hoglint.ledger" in err, err
 
 
 ENGINE_LIST = """# a test engine

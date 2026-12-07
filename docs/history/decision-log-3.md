@@ -874,3 +874,8 @@ From a blind test of 36 cases of the PostHog hook (`check --index --lines`) on a
 - Decided: `SummaryStore.put` refuses a summary with any extractor-cause item; `get` reads one as a miss (stores of older engines). A healthy PostHog run has none, so the hook stores as before.
 - Mine (builder): the guard sits in the store, over one check in each reader (`prepare`, `head_scan`, `head_findings`, `RunMemo`), so a new reader cannot miss it; `get` always reads the small incompletes section for it.
 - Mine (builder): `summary import` of a CI summary with an extractor failure imports nothing and says so on stderr; `compare` then scans the base itself, over blocking on CI's failure. A local base scan with a producer failure the head lacks still blocks (`drop_incomplete_base`).
+
+**D164 (the driver's call, Dec 7; built by a build agent). A ledger git cannot read is an error, not an absent ledger.**
+- What prompted it: `ledger_at` read any `git show` failure as "the commit holds no ledger", so a git failure while a baseline was computed would store every ledgered finding as new under the key of the real ledger.
+- Decided: absent only when the path is not in the commit's tree; any other failure ends the run as "could not judge" (exit 3).
+- Mine (builder): the check sits in `Snapshots.text_at`, so the exceptions file read at a ref gets it too; a ref with no commit (an unborn HEAD) still reads as absent, as before.

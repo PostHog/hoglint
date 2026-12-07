@@ -205,11 +205,18 @@ class Snapshots:
         self.worktrees.clear()
 
     def text_at(self, ref: str, path: str) -> str | None:
-        """The text of a file a commit holds; None when it holds none."""
-        try:
-            return git(self.repo, "show", f"{ref}:{path}")
-        except subprocess.CalledProcessError:
+        """The text of a file a commit holds; None when there is no such commit or it holds no
+        such file. Any other git failure is an EngineError: a ledger read as absent would judge
+        every finding new, and an exceptions file read as absent would allow none."""
+        tree = self.tree_of(ref)
+        if not tree:
             return None
+        try:
+            if not git(self.repo, "ls-tree", "-z", tree, "--", path):
+                return None
+            return git(self.repo, "show", f"{tree}:{path}")
+        except subprocess.CalledProcessError as error:
+            raise EngineError(f"git cannot read {path} at {ref}: {(error.stderr or '').strip()[-500:]}") from error
 
     def ledger_at(self, ref: str, path: str) -> LedgerFile:
         """The ledger file a commit holds; an absent one when it holds none."""
