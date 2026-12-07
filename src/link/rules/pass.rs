@@ -342,14 +342,21 @@ impl Rules {
         covers: &[Covering],
         offers: Option<&Offers>,
     ) -> Found {
-        let mut union: Vec<u32> = judging
+        // Rules and covers with the same kinds share one list; copy each shared list once.
+        let mut lists: Vec<&[u32]> = Vec::new();
+        for ids in judging
             .iter()
             .map(|one| one.ids)
             .chain(covers.iter().map(|one| one.ids))
-            .flat_map(|ids| ids.iter().copied())
-            .collect();
+        {
+            if !lists.iter().any(|seen| std::ptr::eq(*seen, ids)) {
+                lists.push(ids);
+            }
+        }
+        let mut union: Vec<u32> = lists.concat();
         union.sort_unstable();
         union.dedup();
+        union.shrink_to_fit();
         let cx = Cx { link, rules: self };
         let chunks: Vec<Found> = self.pool.install(|| {
             union
