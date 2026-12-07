@@ -868,3 +868,11 @@ From a blind test of 36 cases of the PostHog hook (`check --index --lines`) on a
 - Decided: the text goes to stdout as before and the object `--json` prints goes to the file, with the same exit code, whatever the verdict. A file that cannot be written costs one line on stderr and never changes the exit code. `--json` with `--json-out` is a usage error; `--json-out` refuses what `--json` refuses.
 - Mine (builder): when Hoglint could not run at all, the file gets an object with one `could-not-run` problem (exit 3), over writing nothing as `--json` does, so a file an earlier run left is never read as this run's.
 - The line scope's `lines` object gains what the telemetry counts, additive in format 1: `blocking`, `by_rule`, `staged` (ledger lines and exception entries added and removed), `allowing_exceptions`, `exception_notice`, `recorded_debt` and `recorded_debt_advice`. New problem kinds: `ledger-dropped`, `could-not-run`.
+
+## The Django shapes written once (Dec 7)
+
+**D169 (the owner, Dec 7, under D168; built by a build agent). The Django use shape and `instance_write` live in Rust only.**
+- What prompted it: the owner's D168 replaces D157: finish the Rust ports and delete the Python copies. This entry is the Django shapes' part; labels, globs and selectors are D168's.
+- Before: `hoglint/packs/django/shapes.py` (`OrmShapes`) twinned `src/link/packs/django/shapes.rs`, and its only reader re-read a file the link could not read to word its failure (`native_uses.py`). Twice since Nov 13 a change was written in both (1c15415, `instance_write`).
+- Decided: the link words the failure itself. `Staged.failed()` returns (file id, failure text), the text in Python's form (`ExceptionClass: message`), and `native_uses.py` prints it on the file's failure edge. `shapes.py` keeps only the names the link reads (`VOCABULARY`). The Python shape tests moved to the Rust tests of `shapes.rs`.
+- The failure text stays the same for every file the extractor can write: a call step without its callee, a scope that is not a def of the file, and a derived row too short to sort or of the wrong length (Python 3.14's unpacking words). Named delta, only for derived JSON no extractor writes: a field of the wrong type or a list that is not rows names serde's error after `TypeError:` or `JSONDecodeError:`, where Python named its own.

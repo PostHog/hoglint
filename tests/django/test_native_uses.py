@@ -156,7 +156,11 @@ def test_the_link_gives_every_use_its_shape_and_fails_the_files_it_cannot_read()
     assert written == INSTANCE_WRITES
 
     paths = graph.link.paths()
-    assert sorted(paths[file] for file in staged.failed()) == sorted(UNREADABLE)
+    assert sorted((paths[file], text) for file, text in staged.failed()) == [
+        ("shop/bare_call.py", "IndexError: list index out of range"),
+        ("shop/lost_scope.py", "IndexError: list index out of range"),
+        ("shop/short_row.py", "ValueError: not enough values to unpack (expected 9, got 8)"),
+    ]
     failures = NativeUses(reader, run.registry, sink).produce(run.files, USES_KINDS)
     assert sorted(edge.site.path for edge in failures) == sorted(UNREADABLE)
     assert sorted(edge.attr("error") for edge in failures) == [

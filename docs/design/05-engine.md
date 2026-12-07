@@ -57,6 +57,9 @@ Finishing the retirement would cost an estimated 400 to 800 Rust lines and 2 to 
 It would also delete the labeler twin test (`tests/native/test_evaluator.py`), the only differential check on label values that is not stored output.
 Reopen when twin edits become frequent, or when owners at report time get a native path that needs no link.
 
+**The Django use shapes live in Rust only** (the owner, Dec 7, D169, under D168).
+The link words the failure of a file it cannot read (`Staged.failed()` gives each file's text, in Python's `ExceptionClass: message` form), so the Python twin `OrmShapes` and its tests went; `hoglint/packs/django/shapes.py` keeps only the names the link reads.
+
 **What was ported, in order.**
 Each phase landed with zero delta unless a delta is named.
 
