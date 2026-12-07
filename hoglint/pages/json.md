@@ -10,6 +10,16 @@ CI and other programs read it; a person reads the text.
 - A run that judges nothing prints an object too, with empty lists: a config error (one problem of kind `config` per error) and, for `check --index`, an index with merge conflicts (one problem of kind `merge-conflicts`, exit 2). stderr still says what went wrong.
 - When hoglint could not run at all (exit 3 with one line on stderr), there is no object on stdout. A reader must handle that.
 
+## `--json-out <path>`
+
+`check` and `compare` take `--json-out <path>`: the run prints its text as usual and writes the same object that `--json` prints to the file, from the same run.
+A hook can show the text to a person and hand the object to telemetry without a second scan.
+
+- The exit code is the same as without it. The file is written whatever the verdict: a block, exit 2 and exit 3.
+- When hoglint could not run at all, where `--json` prints nothing, the file gets an object with one problem of kind `could-not-run`, exit code 3. A file that an earlier run wrote is never left for this run's.
+- When the file cannot be written, hoglint prints one line on stderr and keeps the exit code of the check.
+- It takes none of `--json`, `--rule`, `--write-ledger` and `--changed`.
+
 The object is built from the same rows and problems the text prints, so the two do not drift.
 
 ## The format
@@ -77,6 +87,7 @@ The kinds:
 
 - `config`: the config has an error.
 - `merge-conflicts`: the index holds merge conflicts, so there is no staged tree to check.
+- `could-not-run`: only in a `--json-out` file, when hoglint could not run at all; the title is the line stderr shows.
 - `unknowns`: blocking unknowns of one rule, kind and cause; `items` are the unknowns, without `blocking` and `staged` (the problem's own `blocking` says it).
 - `removal-comeback`, `removal-record`, `removal-clean`: a removed coupling comes back, a record this change adds names a coupling the code still has, a clean package takes its first row.
 - `removal-records-missing`: removal records the ledger must keep.

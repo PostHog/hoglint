@@ -995,15 +995,33 @@ class RunMemo:
 # ── commands ──────────────────────────────────────────────────────
 
 
+def write_json_out(path: Path, text: str) -> None:
+    """Writes the JSON object to the `--json-out` file. A file that cannot be written costs one
+    line on stderr and never changes the exit code: a reader of the file does not decide the verdict."""
+    try:
+        path.write_text(text)
+    except OSError as error:
+        sys.stderr.write(f"hoglint: could not write the JSON report to {path}: {error.strerror or error}\n")
+
+
 def emit(view: View, text: Callable[[], str], data: Callable[[], str]) -> None:
-    """Prints a report: its JSON with `--json`, else its text."""
-    sys.stdout.write(data() if view.json else text())
+    """Prints a report: its JSON with `--json`, else its text, and with `--json-out` also its JSON
+    to that file."""
+    if view.json:
+        sys.stdout.write(data())
+        return
+    sys.stdout.write(text())
+    if view.json_out is not None:
+        write_json_out(view.json_out, data())
 
 
 def emit_json(view: View, data: dict[str, Any]) -> None:
-    """The JSON of a run that judged nothing, whose text went to stderr: on stdout with `--json`."""
+    """The JSON of a run that judged nothing, whose text went to stderr: on stdout with `--json`,
+    to the file with `--json-out`."""
     if view.json:
         sys.stdout.write(dumps(data))
+    elif view.json_out is not None:
+        write_json_out(view.json_out, dumps(data))
 
 
 class Commands:
@@ -1858,6 +1876,13 @@ def add_view_arguments(command: argparse.ArgumentParser) -> None:
         help=f"print one JSON object (format {FORMAT}) instead of the text: the verdict, every row and problem, none "
         "cut, with the same exit code. `hoglint help json` describes its keys",
     )
+    command.add_argument(
+        "--json-out",
+        type=Path,
+        metavar="PATH",
+        help="also write the JSON object that --json prints to this file, and print the text as usual; the exit "
+        "code is the same. A file that cannot be written costs one line on stderr, never the verdict",
+    )
 
 
 def program_name() -> str:
@@ -1877,17 +1902,21 @@ def view_of(args: argparse.Namespace, rerun: str) -> View:
     if getattr(args, "index", False):
         rerun += " --index"
     program = program_name() if getattr(args, "lines", False) else "hoglint"
-    return View(rerun=rerun, all=args.all, rule=args.rule, program=program, json=args.json)
+    return View(rerun=rerun, all=args.all, rule=args.rule, program=program, json=args.json, json_out=args.json_out)
 
 
 def refuse_flag_conflicts(commands: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     """`check --lines` is the hook's mode: it reads the index and prints its own view. `--json`
-    holds every row, so it takes no `--rule`, and `check --json` judges: it writes no ledger and
-    is not the advisory `--changed`."""
+    and `--json-out` hold every row, so they take no `--rule`, and a JSON check judges: it writes
+    no ledger and is not the advisory `--changed`. `--json` prints the object where `--json-out`
+    prints the text, so a run takes one of them."""
     if args.command not in ("check", "compare"):
         return
-    if args.json and (args.rule or getattr(args, "write_ledger", False) or getattr(args, "changed", False)):
-        commands.error("--json takes none of --rule, --write-ledger and --changed")
+    if args.json and args.json_out is not None:
+        commands.error("--json and --json-out: pick one. --json-out writes the JSON to a file and prints the text")
+    as_json = args.json or args.json_out is not None
+    if as_json and (args.rule or getattr(args, "write_ledger", False) or getattr(args, "changed", False)):
+        commands.error("--json and --json-out take none of --rule, --write-ledger and --changed")
     if args.command != "check" or not args.lines:
         return
     if args.index and not (args.write_ledger or args.changed or args.all or args.rule):
@@ -2068,6 +2097,11 @@ def could_not_run(args: argparse.Namespace, reason: str, trace: str = "") -> int
     hook = args.command == "check" and getattr(args, "index", False)
     line = (HOOK_COULD_NOT_RUN if hook else COMMAND_COULD_NOT_RUN).format(reason=" ".join(reason.split()).rstrip("."))
     sys.stderr.write(line + "\n")
+    json_out = getattr(args, "json_out", None)
+    if json_out is not None:
+        # `--json` prints nothing here. The file gets an object, so a file an earlier run wrote is
+        # never read as this run's.
+        write_json_out(json_out, dumps(unjudged_json(args.command, "could-not-run", [line], COULD_NOT_RUN, line)))
     if trace and os.environ.get(TRACEBACK_ENV) == "1":
         sys.stderr.write(trace)
     return COULD_NOT_RUN

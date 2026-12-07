@@ -24,9 +24,13 @@ from typing import Any, cast
 
 import pytest
 
-from hoglint import compare as compare_module
+from hoglint import (
+    cli,
+    compare as compare_module,
+)
 from hoglint.cli import Commands, main
 from hoglint.compare import BASE_PREDATES, CompareReport
+from hoglint.ledger.envelope import EngineError
 from hoglint.ledger.growth import GrowthResult
 from hoglint.ledger.listing import WorktreeStatus
 from hoglint.ledger.records import IncompleteRecord, StoredFindings
@@ -186,6 +190,7 @@ PROBLEM_KINDS = {
     "claim-failed",
     "claim-unreadable",
     "merge-conflicts",
+    "could-not-run",
 }
 
 # The lines a text view prints at the line start that the JSON does not mirror, by why not.
@@ -687,11 +692,86 @@ def test_the_cli_prints_json_and_keeps_its_exit_code(base: Path, tmp_path: Path)
 
 
 @pytest.mark.parametrize("flags", [["--rule", "core-internals"], ["--write-ledger"], ["--changed"]])
-def test_json_refuses_a_flag_that_would_cut_or_change_it(flags: list[str], capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("json_flag", [["--json"], ["--json-out", "report.json"]], ids=["json", "json-out"])
+def test_json_refuses_a_flag_that_would_cut_or_change_it(
+    flags: list[str], json_flag: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
     with pytest.raises(SystemExit) as stopped:
-        main(["check", "--json", *flags])
+        main(["check", *json_flag, *flags])
     assert stopped.value.code == 2
     assert "--json" in capsys.readouterr().err
+
+
+def run_cli(repo: Path, *args: str) -> tuple[int, str, str]:
+    """The command line in this process: its exit code, stdout and stderr."""
+    WorktreeStatus.taken.pop(repo.resolve(), None)
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = main(["--repo", str(repo), *args])
+    return code, out.getvalue(), err.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [(one_finding, 1), (config_error, 2)],
+    ids=["one-finding", "staged-config-error"],
+)
+def test_json_out_writes_what_json_prints_and_prints_the_text(
+    base: Path, tmp_path: Path, change: Callable[[Path], None], code: int
+) -> None:
+    repo = tmp_path / "repo"
+    shutil.copytree(base, repo, symlinks=True)
+    change(repo)
+    git(repo, "add", "-A")
+    target = tmp_path / "report.json"
+    with pytest.MonkeyPatch.context() as patch, stub_site():
+        patch.setenv("XDG_CACHE_HOME", str(base.parent / "cache"))
+        printed = run_cli(repo, "check", "--index", "--lines", "--json-out", str(target))
+        as_json = run_cli(repo, "check", "--index", "--lines", "--json")
+        as_text = run_cli(repo, "check", "--index", "--lines")
+    assert (printed[0], as_json[0], as_text[0]) == (code, code, code)
+    assert target.read_text() == as_json[1]
+    assert (printed[1], printed[2]) == (as_text[1], as_text[2])
+    assert printed[1] + printed[2]
+    assert json.loads(as_json[1])["exit_code"] == code
+
+
+def test_json_out_that_cannot_be_written_keeps_the_verdict(base: Path, tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    shutil.copytree(base, repo, symlinks=True)
+    one_finding(repo)
+    git(repo, "add", "-A")
+    target = tmp_path / "no-such-directory" / "report.json"
+    with pytest.MonkeyPatch.context() as patch, stub_site():
+        patch.setenv("XDG_CACHE_HOME", str(base.parent / "cache"))
+        code, out, err = run_cli(repo, "check", "--index", "--lines", "--json-out", str(target))
+    assert code == 1
+    assert out.startswith("hoglint: this commit is blocked: 1 new finding.")
+    assert err.splitlines() == [f"hoglint: could not write the JSON report to {target}: No such file or directory"]
+
+
+def test_json_out_of_a_run_that_could_not_run_says_so(
+    base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*_: object, **__: object) -> int:
+        raise EngineError("the engine stopped")
+
+    monkeypatch.setattr(cli.Commands, "check", fail)
+    target = tmp_path / "report.json"
+    target.write_text("an earlier run's report")
+    code, out, _ = run_cli(base, "check", "--index", "--lines", "--json-out", str(target))
+    data = json.loads(target.read_text())
+    assert (code, out) == (3, "")
+    assert (data["exit_code"], data["verdict"]) == (3, "not-judged")
+    assert [(p["kind"], p["blocking"]) for p in data["problems"]] == [("could-not-run", False)]
+    check_check(data)
+
+
+def test_json_and_json_out_are_one_or_the_other(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        main(["check", "--index", "--json", "--json-out", "report.json"])
+    assert stopped.value.code == 2
+    assert "--json-out" in capsys.readouterr().err
 
 
 # ── cases the model repository's scenarios do not reach: report objects made by hand ──

@@ -221,7 +221,8 @@ class View:
     `rerun` is the command that printed it, which the output names for more rows. `program` is
     the command a reader runs for a hint. `staged` is the line scope of `check --index --lines`
     (lines.py), read once the staged tree is written. `json`: one JSON object of every row
-    instead of the text (output.py)."""
+    instead of the text (output.py). `json_out`: the text as usual, and the same object written
+    to this file."""
 
     rerun: str = "hoglint check"
     all: bool = False
@@ -229,6 +230,7 @@ class View:
     program: str = "hoglint"
     staged: StagedLines | None = None
     json: bool = False
+    json_out: Path | None = None
 
 
 # The view of a report no command line asked for: the hook's, as `check` names itself.
