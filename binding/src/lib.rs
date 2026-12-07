@@ -18,7 +18,7 @@ mod link;
 mod queries;
 mod resolver;
 
-use link::{Link, link_blobs, link_jsonl};
+use link::{Link, link_blobs, link_jsonl, module_names};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
@@ -61,6 +61,7 @@ fn hoglint_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(link_jsonl, module)?)?;
     module.add_function(wrap_pyfunction!(link_blobs, module)?)?;
     module.add_function(wrap_pyfunction!(inventory, module)?)?;
+    module.add_function(wrap_pyfunction!(module_names, module)?)?;
     module.add("FACTS_ID", hoglint_facts::FACTS_ID)?;
     module.add("NATIVE_ID", hoglint_facts::NATIVE_ID)?;
     module.add("PROTOCOL", PROTOCOL)?;

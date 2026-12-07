@@ -9,11 +9,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from hoglint.core.modules import ModuleIndex
 from hoglint.model import LANGUAGE_PYTHON, EntityId
 
 if TYPE_CHECKING:
-    from hoglint.native.build import NativeStore
+    from hoglint.native.build import NativeStore, TracedModuleIndex
 
 # Statement context flags; the extractor's `flags` module (src/facts.rs) is the source.
 TYPE_ONLY = 1
@@ -147,9 +146,9 @@ class ModuleTable:
 
 
 class Tables:
-    """Lazily built ModuleTables over a ModuleIndex; a subclass says how one is built."""
+    """Lazily built ModuleTables over the module index; a subclass says how one is built."""
 
-    def __init__(self, store: NativeStore, index: ModuleIndex) -> None:
+    def __init__(self, store: NativeStore, index: TracedModuleIndex) -> None:
         self.store = store
         self.index = index
         self.cache: dict[str, ModuleTable | None] = {}

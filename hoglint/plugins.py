@@ -21,10 +21,11 @@ from hoglint.model import Edge, EntityId
 
 if TYPE_CHECKING:
     from hoglint.core.memo import PackMemo, Tracer
-    from hoglint.core.modules import FirstParty, ModuleIndex
+    from hoglint.core.modules import FirstParty
     from hoglint.core.records import RecordBodies
     from hoglint.core.sites import FileScope, Lookup
     from hoglint.core.symbols import Tables
+    from hoglint.native.build import TracedModuleIndex
     from hoglint.native.queries import Words
 
 
@@ -87,7 +88,7 @@ class PackReader(Protocol):
         """Every record's path, analyzed or not, third-party files included."""
         ...
 
-    index: ModuleIndex
+    index: TracedModuleIndex
     first_party: FirstParty
     tables: Tables
     resolver: Any  # resolve_name, resolve_dotted, resolve_value, resolve_class

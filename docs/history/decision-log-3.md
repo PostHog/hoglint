@@ -878,3 +878,10 @@ Under the owner's D168 (finish every ongoing Rust port, delete Python copies tha
 - `hoglint/packs/posthog/facade.py` (539 lines) was a Python copy of what `src/link/surface.rs` and `src/link/rules/export.rs` compute, three weeks behind them. Its only caller was `legacy_ledger.py`, the crossings parity run, "no part of a check". Both go, with their tests and the layout helpers only they used.
 - The parity tables of `hoglint/native/parity.py` (the head against a base) stay: they are the change gate, not a comparison with the old tools.
 - Considered and rejected: keep the facade producer frozen as an oracle. Nothing runs it, and an oracle three weeks behind the engine proves nothing.
+
+**D171 (the architect's brief, Dec 7, under the owner's D168; built by a build agent). The module index and module naming have one copy, in Rust.**
+- What prompted it: `hoglint/core/modules.py` (`ModuleNamer`, `ModuleIndex`) and `src/link/paths.rs` built the same index twice on every run, with no test holding them equal. Python's copy served every pack read through `TracedModuleIndex`.
+- Decided: the binding hands out the link's index in one call (`Link.module_index`) and answers `module_exists` and `module_is_package`; `module_names` names paths where Python has no link (the first-party heads of a config that names none, the renames of a compare). `TracedModuleIndex` wraps these and holds no logic. The traced reads keep their kinds, keys and answers, so the pack memo checks the same reads.
+- Checked: the deleted Python index and the link's index answer the same on the PostHog snapshot (every module, path, stub and head, and `exists` and `is_package` for every module, directory and a made-up child of each) and on the model repository; pack memo counts on PostHog are the same before and after.
+- Mine (builder): `is_external` and `longest_module` are not exposed, over exposing every Rust method, because with the facade producer gone (D170) no pack asks them.
+- Mine (builder): `module_of` lists files in fact order, over the old sorted order, because no pack reads the whole map; `path_of` keeps the index order, which `django.apps` reads whole.
