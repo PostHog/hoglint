@@ -1,7 +1,7 @@
 # 6. The fact cache and stored run summaries
 
 > Design record by topic, compiled Nov 11, 2026, from the decision log and the research.
-> Current as of Nov 25, 2026.
+> Current as of Dec 7, 2026. D176 (`compare` reuses the summaries `check` stores) is the latest change.
 
 ## As it stands
 
@@ -14,6 +14,7 @@
 - The prune bounds the cache root at 1 GB for stale data and never removes what a run read since yesterday.
 - Only `facts/` may be copied to another machine; `extractors/` and `engines/` hold executables and are never copied.
 - CI can publish run summaries with `hoglint summary export`; a pull request's `compare` reads the base's summary or scans the base on a miss.
+- Every stored summary lists its group edges, so a summary `check` stores serves `compare` as its head or its base: a push of a tree the pre-commit hook judged runs no scan (D176).
 - Open for the owner: the bodies stay uncompressed and the bound stays at 1 GB.
 
 The fact cache, the run summaries and the pack memo are per machine, shared by all worktrees, under one cache root: `hoglint` under `XDG_CACHE_HOME`, which defaults to `.cache` in the home directory (D3, D10, D19).
@@ -67,6 +68,13 @@ There are no checkouts.
   The lookup also notes the file read, so an item that looked up a site of a file with no content key is not stored.
 - A read that cannot be answered again (its file gone, a def index the file does not have, any error) is a change, and the item runs again: never a crash, never "unchanged" (architect, Nov 16).
   The link answers a def index that a file does not have with an error, not a panic.
+
+**`compare` reuses the summaries `check` stores** (the driver's brief, Dec 7; D176).
+- What prompted it: `check` stored its summaries without group edges (`with_triples = False`), which `compare` lists, so the summary the hook left behind never served `compare`: every `compare` scanned the base again and ran the head again (timing job, Dec 7: 66 s CPU right after a pre-commit of the same tree, 36 s when only the base was stored).
+- Decided: every summary a run stores lists its group edges. `compare` takes its head from the store, as the run memo does for `check` (same key, the same ledger read, no extractor failure), when its couplings serve the change's renames; else it runs the head and stores the summary. Its exit code reads the summary, so a stored head and a run decide alike. A level a group claims needs the head's run result for the files it stops watching, so with one the head always runs.
+- Mine: the group edges are walked in the link (`Link.group_edges`), with the labeler's group of each graph module and of each module an edge sits in (a pack can site one in a third-party module), over the Python walk, because the Python walk made an `Edge` object of each of the 1.78 million edges: 15.9 s CPU on PostHog with its external packages installed, against 0.29 s for the link's walk, with the same 9,428 edges. They add about 34 KB (zstd) to a summary of about 935 KB. The Python walk stays as the twin; a test holds them equal on the model repository, with an edge sited outside the graph too.
+- Mine: `compare` says where a stored head came from in one line (`head summary: the stored summary <key>`, JSON `head.source`), as it does for the base; a run says nothing. Proven: a push right after a pre-commit runs neither the head nor the base, and prints the same text and JSON, with the same exit, as the same `compare` in an empty store, apart from those lines (`tests/rules/test_compare_reuse.py`).
+- Limit: a change with Python file renames needs the couplings of the renamed modules, which a summary `check` stores does not hold, so its head runs.
 
 **A consuming repo's main-branch CI can publish run summaries under the same key, from an existing CI job, with no new workflow** (owner, Nov 9; D14).
 A PR's `compare` then restores the merge base's summary, and runs the full base scan on a miss.

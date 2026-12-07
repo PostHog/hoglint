@@ -65,7 +65,8 @@ from hoglint.ledger.records import (
     touches,
 )
 from hoglint.ledger.removals import RemovalScan, removal_scan
-from hoglint.model import SCHEMA_VERSION, Edge, FindingStatus, Graph, LimitSite, WitnessRow
+from hoglint.model import SCHEMA_VERSION, Context, Edge, FindingStatus, Graph, IncompleteCause, LimitSite, WitnessRow
+from hoglint.native.graph import CONTEXT_SETS, NativeGraph
 from hoglint.rules.engine import UNREADABLE, RunResult
 from hoglint.rules.exceptions import ExceptionsFile
 from hoglint.rules.findings import FindingTable
@@ -315,6 +316,18 @@ class ScanSummary:
                     out.append((name, group, where, reasons))
         return out
 
+    def failed(self) -> bool:
+        """What `RunResult.failed` says of the run: a new finding of a rule that is not advisory,
+        a ledger unequal to the scan, an exception problem, or a group that fails a level it claims."""
+        violations = any(f.rule not in self.advisory for f in self.findings.with_status(FindingStatus.NEW))
+        unequal = self.equality is not None and not self.equality.equal
+        exceptions = bool(self.exceptions.stale or self.exceptions.problems)
+        return violations or unequal or exceptions or bool(self.failed_claims() or self.claim_errors)
+
+    def blocks(self) -> bool:
+        """What `RunResult.blocking_incomplete` says of the run: an unknown that blocks."""
+        return any(item.cause in (IncompleteCause.INTRODUCED, IncompleteCause.EXTRACTOR) for item in self.incomplete)
+
     def stale_findings(self) -> list[LineDiff]:
         """The ledger's stale lines of findings. A stale level line is a group that lost a level,
         which a person decides, so it is judged on its own."""
@@ -470,11 +483,27 @@ class ScanSummary:
             raise ProtocolError(f"{path} is not a well-formed summary: {error}") from error
 
 
+def context_text(contexts: Iterable[Context]) -> str:
+    return "+".join(sorted(c.value for c in contexts)) or "prod"
+
+
 def group_triples(result: RunResult, graph: Graph) -> set[Triple]:
-    """(src group, dst group, kind, context) for every edge between two known groups (`[roles] group`)."""
+    """(src group, dst group, kind, context) for every edge between two known groups (`[roles] group`).
+    A native graph walks its edges in the link, with the groups the labeler gives each graph module
+    and each module an edge sits in; `python_group_triples` is its twin."""
     group = result.config.roles.group
     if not group:
         return set()
+    if not isinstance(graph, NativeGraph):
+        return python_group_triples(result, graph, group)
+    labeler = result.labeler
+    groups = {module: labeler.known_text(module, group) for module in graph.modules}
+    sources = {module: labeler.known_text(module, group) for module in graph.link.edge_modules()}
+    rows = graph.link.group_edges(groups, sources)
+    return {(src, dst, kind, context_text(CONTEXT_SETS[bits])) for src, dst, kind, bits in rows}
+
+
+def python_group_triples(result: RunResult, graph: Graph, group: str) -> set[Triple]:
     labeler = result.labeler
     out: set[Triple] = set()
     group_of = Memo(lambda module: labeler.known_text(module, group))
@@ -482,7 +511,7 @@ def group_triples(result: RunResult, graph: Graph) -> set[Triple]:
         src = group_of(edge.site.module)
         if src is None:
             continue
-        context = "+".join(sorted(c.value for c in edge.contexts)) or "prod"
+        context = context_text(edge.contexts)
         for target in edge.targets:
             module = labeler.module_of_symbol(str(target))
             dst = group_of(module) if module is not None else None

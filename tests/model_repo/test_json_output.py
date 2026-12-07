@@ -87,7 +87,7 @@ CHECK_KEYS = {
     "notes",
     "lines",
 }
-COMPARE_KEYS = {"format", "command", "exit_code", "verdict", "headline", "base", "sections", "counts", "check"}
+COMPARE_KEYS = {"format", "command", "exit_code", "verdict", "headline", "base", "head", "sections", "counts", "check"}
 FINDING_KEYS = {
     "rule",
     "status",
@@ -623,6 +623,8 @@ def compare_lines_match(data: dict[str, Any], text: str, full: bool) -> list[str
             continue
         # Where the base scan came from differs between two runs: the first fills the store.
         if line.startswith("base summary: ") and base["source"]:
+            continue
+        if line.startswith("head summary: ") and data["head"]["source"]:
             continue
         if line.startswith("counts: ") and f"findings new {counts['findings_new']}," in line:
             continue

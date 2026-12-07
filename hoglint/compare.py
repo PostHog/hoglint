@@ -206,6 +206,8 @@ class CompareReport:
     reference: str = ""
     base_failure: str = ""
     base_source: str = ""
+    # Where the head's summary came from when a stored one stood in for the run; empty for a run.
+    head_source: str = ""
     # BASE_PREDATES when the base has no hoglint; else empty.
     base_note: str = ""
     resolved: list[LineKey] = field(default_factory=list)
@@ -409,6 +411,8 @@ class CompareReport:
             out.append(f"base scan failed (blocks): {self.base_failure}")
         if self.base_source:
             out.append(f"base summary: {self.base_source}")
+        if self.head_source:
+            out.append(f"head summary: {self.head_source}")
         if self.growth.skipped:
             out.append(f"growth check skipped: {self.growth.skipped}")
 
@@ -448,6 +452,8 @@ class CompareReport:
             out.append(f"base scan failed (blocks): {self.base_failure}")
         if self.base_source:
             out.append(f"base summary: {self.base_source}")
+        if self.head_source:
+            out.append(f"head summary: {self.head_source}")
         if self.reference:
             out.append(f"findings and new pairs are against {self.reference}")
         for key in ALL_BEFORE_GROWTH:
@@ -474,6 +480,7 @@ class CompareReport:
                 "note": self.base_note,
                 "growth_skipped": self.growth.skipped,
             },
+            "head": {"source": self.head_source},
             "sections": {key: section.to_json() for key, section in self.sections().items()},
             "counts": self.counts(),
             "check": check,
