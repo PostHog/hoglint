@@ -958,6 +958,31 @@ def test_an_installed_engine_scans_the_base_with_the_version_the_base_pins(
     assert engine_calls(log)[len(calls) :] == [["install", pin], ["engine-id", [], sys.executable]]
 
 
+def failed_scan(reason: str) -> ScanSummary:
+    failure = IncompleteRecord(
+        "public-surface", reason, reason, IncompleteCause.EXTRACTOR, (), "", IncompleteKind.PRODUCER_FAILED, "", 0
+    )
+    return ScanSummary(incomplete=[failure])
+
+
+@pytest.mark.parametrize(
+    ("head", "dropped"),
+    [
+        # the base engine missed something of this environment: no reference, compare cannot decide
+        (ScanSummary(), True),
+        # the head scan fails the same way: the base is still a reference
+        (failed_scan(FAILED_PRODUCER), False),
+    ],
+    ids=["base only", "both"],
+)
+def test_a_base_scan_with_a_producer_failure_the_head_lacks_is_no_reference(head: ScanSummary, dropped: bool) -> None:
+    scans = Scans(head=head, base=failed_scan(FAILED_PRODUCER))
+    scans.drop_incomplete_base()
+    assert (scans.base is None) is dropped
+    expected = f"the base engine could not run fully in this environment: {FAILED_PRODUCER}" if dropped else ""
+    assert scans.base_failure == expected
+
+
 @needs_extractor
 @pytest.mark.parametrize(
     ("imported", "code", "says"),
@@ -966,12 +991,8 @@ def test_an_installed_engine_scans_the_base_with_the_version_the_base_pins(
         ("as exported", 1, "base summary: the stored summary {key}"),
         # without it, compare runs the base scan and says no CI summary was found
         ("none", 1, "base summary: no CI summary was found for {key}, so the full base scan ran"),
-        # a base summary with a producer failure the head scan does not have is no reference
-        (
-            "failed producer",
-            2,
-            f"base scan failed (blocks): the base engine could not run fully in this environment: {FAILED_PRODUCER}\n",
-        ),
+        # a CI summary with a producer failure is never imported: compare scans the base itself
+        ("failed producer", 1, "base summary: no CI summary was found for {key}, so the full base scan ran"),
     ],
 )
 def test_compare_reads_a_ci_summary_by_its_key(tmp_path: Path, imported: str, code: int, says: str) -> None:
@@ -1009,7 +1030,8 @@ def test_compare_reads_a_ci_summary_by_its_key(tmp_path: Path, imported: str, co
     git_in(repo, "add", "-A")
     pr = {"XDG_CACHE_HOME": str(tmp_path / "pr-cache"), "CI": "true"}
     if imported != "none":
-        assert hoglint(repo, "summary", "import", "--file", str(published), env=pr).stdout.strip() == key
+        done = hoglint(repo, "summary", "import", "--file", str(published), env=pr)
+        assert done.stdout.strip() == ("" if imported == "failed producer" else key), done.stdout + done.stderr
     compared = hoglint(repo, "compare", "--base", "base", env=pr)
     assert compared.returncode == code, compared.stdout + compared.stderr
     assert says.format(key=key) in compared.stdout

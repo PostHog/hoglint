@@ -47,6 +47,7 @@ from compression import zstd
 
 from hoglint.config.model import RuleSpec
 from hoglint.config.schema import canonical
+from hoglint.constants import context_sets
 from hoglint.ledger.cache import write_atomic
 from hoglint.ledger.couplings import Coupling, CouplingScan
 from hoglint.ledger.envelope import PROTOCOL, Envelope, short_digest
@@ -65,7 +66,7 @@ from hoglint.ledger.records import (
 )
 from hoglint.ledger.removals import RemovalScan, removal_scan
 from hoglint.model import SCHEMA_VERSION, Context, Edge, FindingStatus, Graph, IncompleteCause, LimitSite, WitnessRow
-from hoglint.native.graph import CONTEXT_SETS, NativeGraph
+from hoglint.native.graph import NativeGraph
 from hoglint.rules.engine import UNREADABLE, RunResult
 from hoglint.rules.exceptions import ExceptionsFile
 from hoglint.rules.findings import FindingTable
@@ -339,6 +340,13 @@ class ScanSummary:
         """The sources the run could not read (see `UNREADABLE`): the summary is not the tree's."""
         return [item.key for item in self.incomplete if item.rule == UNREADABLE]
 
+    @property
+    def extractor_failed(self) -> bool:
+        """Whether a producer, a provider or a reader failed in the run: the cause can be outside
+        the run's inputs (memory, a full disk, a bug), so the summary may not be the tree's."""
+        items = (*self.incomplete, *self.advisory_incomplete)
+        return any(item.cause is IncompleteCause.EXTRACTOR for item in items)
+
     def obligations(self) -> dict[Obligation, list[str]]:
         out: dict[Obligation, list[str]] = {}
         for item in self.incomplete:
@@ -499,4 +507,5 @@ def group_triples(result: RunResult, graph: Graph) -> set[Triple]:
     groups = {module: labeler.known_text(module, group) for module in graph.modules}
     sources = {module: labeler.known_text(module, group) for module in graph.link.edge_modules()}
     rows = graph.link.group_edges(groups, sources)
-    return {(src, dst, kind, context_text(CONTEXT_SETS[bits])) for src, dst, kind, bits in rows}
+    sets = context_sets()
+    return {(src, dst, kind, context_text(sets[bits])) for src, dst, kind, bits in rows}

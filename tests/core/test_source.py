@@ -22,6 +22,7 @@ class UndeclaredPack:
     name = "undeclared"
     allowed_keys: frozenset[str] = frozenset()
     edge_kinds: frozenset[str] = frozenset()
+    refined_kinds: frozenset[str] = frozenset()
 
     def produce(self, section: Mapping[str, Any], reader: PackReader, sink: PackSink, root: Path) -> None:
         return None

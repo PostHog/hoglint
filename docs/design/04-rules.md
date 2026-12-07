@@ -216,7 +216,7 @@ Their limits, in plain words:
 The monorepo's Django test stays the authority for the migration graph; Hoglint's rule is early feedback.
 - The Django pack reads no migration of an installed third-party app, even where `[discovery] external` gives the run its sources; a dependency key into such an app makes no node and no edge.
 - A key list in a `Migration` class body that Hoglint cannot read (`dependencies += [...]`, a computed value) is an unresolved edge, and the rule reads an unresolved edge as incomplete: never silent, never a block.
-- `bin/parity` explains an edge or a crossing of the Django test that has a third-party app at either end by D117, checked per item: the app's module is no first-party module or package.
+- The old parity tool (`bin/parity`, removed Dec 7, D170) explained an edge or a crossing of the Django test that has a third-party app at either end by D117, checked per item: the app's module is no first-party module or package.
 
 Reading a package from `[discovery] external` still gives its models and the names it re-exports to every other rule.
 

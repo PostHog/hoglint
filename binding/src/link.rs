@@ -7,6 +7,7 @@ use hoglint_facts::link::intern::{Interner, Sid};
 use hoglint_facts::link::packs::Refinements;
 use hoglint_facts::link::packs::django::shapes::Vocabulary;
 use hoglint_facts::link::packs::refined::{Field, RefinedFields};
+use hoglint_facts::link::paths::ModuleNamer;
 use hoglint_facts::link::produce::NO_FILE;
 use hoglint_facts::link::resolve::{Binding, Ent, HitId};
 use hoglint_facts::link::scope::{Lookup, Res};
@@ -26,6 +27,15 @@ type Loaded = (CoreLink, (usize, usize), Vec<Option<String>>, Vec<String>);
 /// (how many fields conflict, the field, the edge id, the producer that set it or None for an
 /// attr the edge has, the value there).
 type ConflictRow = (usize, String, u32, Option<String>, String);
+
+/// The module index as `Link.module_index` hands it out: the modules with a file, the module
+/// name of each file, the stubs next to a `.py`, and the first-party heads.
+type ModuleListing = (
+    Vec<(String, String, bool, bool)>,
+    Vec<(String, String)>,
+    Vec<(String, String)>,
+    Vec<String>,
+);
 
 /// Refinements a link producer judged and has not applied, and the files it could not read.
 /// Its rows stay in Rust: Python holds one object per batch.
@@ -322,6 +332,69 @@ impl Link {
             .iter()
             .map(|s| (s.file, it.s(s.module).to_string(), s.is_package, s.base_ctx))
             .collect()
+    }
+
+    /// The module index (`hoglint_facts::link::paths::ModuleIndex`) in one call:
+    /// - (module, path, `is_package`, from site-packages) per module with a file, in index order;
+    /// - (path, module) per file with a module name, in fact order;
+    /// - (module, stub path) per module whose `.pyi` sits next to its `.py`, in index order;
+    /// - the first-party heads: the configured ones and the head of every repo file.
+    fn module_index(&self) -> ModuleListing {
+        let core = &self.inner.core;
+        let (it, index, files) = (&core.it, &core.index, &core.facts.files);
+        let path = |file: u32| files[file as usize].path.to_string();
+        let modules = index
+            .modules
+            .iter()
+            .map(|&module| {
+                let file = index.path_of[&module];
+                let site = index.site[file as usize];
+                (
+                    it.s(module).to_string(),
+                    path(file),
+                    index.package[&module],
+                    site,
+                )
+            })
+            .collect();
+        let named = index
+            .module_of_file
+            .iter()
+            .enumerate()
+            .filter_map(|(file, found)| {
+                found.map(|(module, _)| (path(file as u32), it.s(module).to_string()))
+            })
+            .collect();
+        let stubs = index
+            .modules
+            .iter()
+            .filter_map(|module| {
+                let file = *index.stub_of.get(module)?;
+                Some((it.s(*module).to_string(), path(file)))
+            })
+            .collect();
+        let mut heads: Vec<String> = index
+            .repo_heads
+            .iter()
+            .map(|&head| it.s(head).to_string())
+            .collect();
+        heads.sort_unstable();
+        (modules, named, stubs, heads)
+    }
+
+    /// Whether a module or a namespace package of this name exists (`ModuleIndex::exists`).
+    fn module_exists(&self, module: &str) -> bool {
+        let core = &self.inner.core;
+        core.it.get(module).is_some_and(|m| core.index.exists(m))
+    }
+
+    /// Whether a module is a package: a file module's `__init__`, else a namespace package
+    /// (`ModuleIndex::is_package`).
+    fn module_is_package(&self, module: &str) -> bool {
+        let core = &self.inner.core;
+        core.it
+            .get(module)
+            .is_some_and(|m| core.index.is_package(m))
     }
 
     /// The qualified name and the flags of every def of the analyzed file with this scope
@@ -937,6 +1010,15 @@ pub(crate) fn link_jsonl(
         threads,
         refined: RefinedFields::default(),
     })
+}
+
+/// The dotted module name of each path under the source roots (`ModuleNamer::module_of`), in
+/// path order, for Python with no link at hand: the first-party heads of a config that names
+/// none, and the module renames of a compare.
+#[pyfunction]
+pub(crate) fn module_names(source_roots: Vec<String>, paths: Vec<String>) -> Vec<String> {
+    let namer = ModuleNamer::new(&source_roots, FxHashMap::default());
+    paths.iter().map(|path| namer.module_of(path).0).collect()
 }
 
 fn strings(spec: &serde_json::Value, key: &str) -> Vec<String> {

@@ -165,6 +165,11 @@ The owner's words: "ok I decide for (c)": `no-new-package-cycles` never admits a
 The summary drops the 0.3.0 lock rows and keeps the removal scan and the rules with `offered = true`.
 A reader reads protocols 6 and 7 too, with no removal scan.
 
+**A ledger or exceptions file git cannot read ends the run** (driver, D164).
+A commit's ledger and exceptions file are read with `git show`; only a path the commit does not hold (`git ls-tree` lists nothing) reads as absent.
+Any other git failure is an EngineError, exit 3: an absent ledger judges every ledgered finding new, and absent exceptions allow none.
+The commit's tree id comes first, from `git rev-parse --verify --quiet`: only git's "no such ref" (exit 1, nothing on stderr, as for an unborn HEAD) reads as no commit; any other failure there is an EngineError too.
+
 ## Why
 
 - Split by direction (owner, Nov 5): the policy file stays free of exception clutter, and a review can tell a good edit from a bad one.

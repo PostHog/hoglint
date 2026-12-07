@@ -33,9 +33,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from hoglint.config.model import ExportSpec, RuleSpec
+from hoglint.constants import context_bits
 from hoglint.labels import NOT_HANDED_CONTEXTS
 from hoglint.ledger.errors import EngineError
-from hoglint.model import IncompleteKind, context_bits
+from hoglint.model import IncompleteKind
 from hoglint.rules.base import IncompleteItem, RuleContext, RuleRun, RuleType, rule_kinds
 from hoglint.rules.plan import identity_paths, selector_tree, tree
 from hoglint.selectors import Node, rest_part, source_part

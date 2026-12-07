@@ -121,6 +121,14 @@ STAGED_CONFIG_WAYS = (
     ("care", "Correct the error at the place it names, then stage the file."),
     ("person", "If you did not change the file, stop and tell the person."),
 )
+# A config error that the staged code causes: HEAD's tree under the same policy does not have it.
+STAGED_CODE_CONFIG = (
+    "hoglint: this commit is blocked: the staged code gives the config an error that HEAD does not have."
+)
+STAGED_CODE_CONFIG_WAYS = (
+    ("care", "Change the staged code at the place the error names, then stage the file."),
+    ("person", "If the code must stay as it is, stop and tell the person: the config must change."),
+)
 DROPPED_WHY = (
     "`{program} ledger shrink` reads the working tree, not the index. With `git add -p`, a commit can stage the "
     "shrunk ledger and leave the code fix unstaged, so the ledger no longer covers code the commit still has."
@@ -163,13 +171,13 @@ def places_of(finding: FindingRecord) -> list[tuple[str, int]]:
     return out
 
 
-def staged_config_error(problems: list[str]) -> str:
-    """What the line scope prints for a config error in a file the commit stages: the frame of
-    every other block, the error, what to do and the help page."""
-    ways = [f"  {SAFETY_LABELS[safety]}: {text}" for safety, text in STAGED_CONFIG_WAYS]
-    return (
-        "\n".join([STAGED_CONFIG, "config error:", *(f"  {problem}" for problem in problems), *ways, "", PAGE]) + "\n"
-    )
+def staged_config_error(
+    problems: list[str], headline: str = STAGED_CONFIG, ways: tuple[tuple[str, str], ...] = STAGED_CONFIG_WAYS
+) -> str:
+    """What the line scope prints for a config error the commit causes, in a file it stages or
+    with the code it stages: the frame of every other block, the error, what to do and the help page."""
+    listed = [f"  {SAFETY_LABELS[safety]}: {text}" for safety, text in ways]
+    return "\n".join([headline, "config error:", *(f"  {problem}" for problem in problems), *listed, "", PAGE]) + "\n"
 
 
 @dataclass(frozen=True)
