@@ -4,13 +4,19 @@ from __future__ import annotations
 
 import pytest
 
+from hoglint.constants import statement_flags
 from hoglint.core.config import CoreConfig
-from hoglint.core.symbols import FUNC, TC_ELSE, TRY, TYPE_ONLY
 from hoglint.globs import ExportPaths
 from hoglint.model import Context, Resolution
 from hoglint.outputs.tach_map import TachMap
 
 from core.support import FileFacts, build, edges_of
+
+# The extractor's statement flags, from the built engine: a missing one fails collection here.
+FUNC = statement_flags()["FUNC"]
+TC_ELSE = statement_flags()["TC_ELSE"]
+TRY = statement_flags()["TRY"]
+TYPE_ONLY = statement_flags()["TYPE_ONLY"]
 
 VIEWS = "web/views.py"
 

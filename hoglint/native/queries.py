@@ -18,14 +18,13 @@ from typing import Any
 
 import orjson
 
+from hoglint.constants import callee_fields
 from hoglint.core.records import last_name
 from hoglint.core.sites import FileScope
 from hoglint.model import LANGUAGE_PYTHON, Edge, EntityId, Graph
 from hoglint.native.build import NativeBuild
 from hoglint.plugins import AttributeUse, EdgeBatch
 
-# Where the callee text sits in a row of each call kind.
-CALLEE_FIELD = {"calls": 5, "callees": 2}
 # Up to this many files, a native rows query decodes each file's rows instead of scanning all.
 FEW_FILES = 64
 
@@ -95,7 +94,7 @@ class NativePackQueries:
         scopes: list[FileScope], kind: str, names: Collection[str]
     ) -> Iterator[tuple[FileScope, list[list]]]:
         """`calls_named` by decoding each file's rows."""
-        position = CALLEE_FIELD[kind]
+        position = callee_fields()[kind]
         for scope in scopes:
             rows = [row for row in scope.record.get(kind, ()) if last_name(row[position]) in names]
             if rows:

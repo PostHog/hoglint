@@ -13,6 +13,7 @@ from typing import Any
 
 import orjson
 
+from hoglint.constants import context_sets
 from hoglint.core.config import CoreConfig
 from hoglint.core.memo import NULL_TRACER, FileKeysMap, Traced, TracedMap, TracedQuery, Tracer
 from hoglint.core.modules import FirstParty
@@ -20,7 +21,7 @@ from hoglint.core.records import RecordBodies
 from hoglint.core.sites import MODULE_SCOPE, FileScope, Lookup
 from hoglint.core.symbols import Hit, ModuleTable, Tables, module_assigns
 from hoglint.model import Context, EntityId, Site
-from hoglint.native.graph import CONTEXT_SETS, EdgeMaker
+from hoglint.native.graph import EdgeMaker
 
 Hits = tuple[str, list[tuple[str, str]]]
 
@@ -221,7 +222,7 @@ class NativeFileScope(FileScope):
         self.module = module
         self.is_package = is_package
         self.record = record  # type: ignore[assignment]
-        self.base_contexts = CONTEXT_SETS[bits]
+        self.base_contexts = context_sets()[bits]
         self.context_sets: dict[tuple[int, bool], frozenset[Context]] = {}
 
     def touch(self) -> None:

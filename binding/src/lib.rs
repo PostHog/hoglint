@@ -22,6 +22,7 @@ use link::{Link, link_blobs, link_jsonl, module_names};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
+use std::collections::HashMap;
 
 /// The binding's call protocol. Bump it when a call's shape or meaning changes.
 const PROTOCOL: u32 = 1;
@@ -67,5 +68,13 @@ fn hoglint_native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("PROTOCOL", PROTOCOL)?;
     module.add("FACT_LAYOUT", factdb::LAYOUT)?;
     module.add("NO_PLACE", hoglint_facts::link::rules::NO_PLACE)?;
+    let flags: HashMap<&str, u32> = hoglint_facts::flags::NAMED.into_iter().collect();
+    module.add("STATEMENT_FLAGS", flags)?;
+    module.add(
+        "CONTEXT_NAMES",
+        hoglint_facts::link::scope::CONTEXT_NAMES.to_vec(),
+    )?;
+    let callees: HashMap<&str, usize> = queries::CALLEE_FIELDS.into_iter().collect();
+    module.add("CALLEE_FIELDS", callees)?;
     Ok(())
 }

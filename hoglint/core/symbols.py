@@ -9,22 +9,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from hoglint.constants import module_level_flags
 from hoglint.model import LANGUAGE_PYTHON, EntityId
 
 if TYPE_CHECKING:
     from hoglint.native.build import NativeStore, TracedModuleIndex
-
-# Statement context flags; the extractor's `flags` module (src/facts.rs) is the source.
-TYPE_ONLY = 1
-TC_ELSE = 2
-FUNC = 4
-CLASS = 8
-TRY = 16
-IF = 32
-BLOCK = 64
-
-# Module-level statements: module body plus if, try, with, loop and TYPE_CHECKING bodies.
-MODULE_LEVEL_FLAGS = TYPE_ONLY | TC_ELSE | IF | TRY | BLOCK
 
 
 def module_level(scope: int, flags: int, allowed: int) -> bool:
@@ -34,7 +23,7 @@ def module_level(scope: int, flags: int, allowed: int) -> bool:
 
 def is_module_assign(row: dict) -> bool:
     """Whether an assigns row binds module-level names: `=`, `:` or `type` at module level."""
-    return module_level(row["s"], row.get("f", 0), MODULE_LEVEL_FLAGS) and row["op"] in ("=", ":", "type")
+    return module_level(row["s"], row.get("f", 0), module_level_flags()) and row["op"] in ("=", ":", "type")
 
 
 def module_assigns(record: Mapping[str, Any] | None) -> dict[str, dict]:
