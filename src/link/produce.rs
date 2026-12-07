@@ -4422,7 +4422,13 @@ impl<'p> Producers<'p> {
             Reading::Declaration => &self.declared,
             Reading::List => &self.attributes,
         };
-        if stored.contains_key(&key) || !seen.insert(target) {
+        if stored.contains_key(&key) {
+            // The reader's item depends on the binding as much as the first reader's did, and a
+            // file's trace never depends on which file asked first.
+            self.core.rec.read(Kind::Alias, target.m, target.s);
+            return true;
+        }
+        if !seen.insert(target) {
             return true;
         }
         let Some(items) = self.binding_items(target, reading, seen) else {
