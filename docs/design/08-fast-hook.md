@@ -3,6 +3,19 @@
 > Design record by topic, compiled Nov 11, 2026, from the decision log and the research.
 > Current as of Dec 7, 2026. D162 (`--json-out`, the hook's JSON for telemetry from the same run) is the latest change.
 
+## As it stands
+
+- The pre-commit hook runs `hoglint check --index --lines` and reads its exit code; there is no hook command and no adapter.
+- A new finding blocks only when its place is on a staged added or edited line, or in a new file.
+- Also blocking: a stale ledger line the commit causes, ledger growth, owed removal records, and a staged ledger that drops a line for debt the staged code still has.
+- A staged exception that allows a finding does not block; the hook prints a notice, and the exception's owners review it in CI.
+- Everything else is counted in one line for CI, and accepted debt on a changed line is listed but never blocks.
+- Exit 0 and 3 let the commit through, 1 and 2 stop it; an unstaged config error or an extractor fault exits 3.
+- `--json` prints one versioned object with every row; `--json-out` writes the same object to a file next to the text.
+- Reuse is exact and on Hoglint's own store: a hook run reuses HEAD's stored summary and the pack memo.
+- Not built: stored rule rows, whose keys cost more than the judging they skip, and the partial link.
+- The target is not met: a warm hook on the PostHog monorepo took about 10 s on a loaded laptop on Dec 7.
+
 ## Decided
 
 **The bar** (owner, Nov 11): the design targets a pre-commit hook that runs on every commit in 2 to 3 s.
