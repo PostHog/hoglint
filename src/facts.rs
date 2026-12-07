@@ -6,8 +6,7 @@ use crate::value::{Keyword, Value};
 use serde::Serialize;
 use serde::ser::{SerializeSeq, Serializer};
 
-/// Statement context flags. The Python side (`hoglint/core/symbols.py`) parses these constants
-/// in a test.
+/// Statement context flags. Python reads them through the binding (`STATEMENT_FLAGS`).
 pub mod flags {
     /// Body of `if TYPE_CHECKING:`.
     pub const TYPE_ONLY: u32 = 1;
@@ -21,6 +20,16 @@ pub mod flags {
     pub const IF: u32 = 32;
     /// With, for and while bodies, their else, and match cases.
     pub const BLOCK: u32 = 64;
+    /// Every flag by its name, as the binding hands them to Python.
+    pub const NAMED: [(&str, u32); 7] = [
+        ("TYPE_ONLY", TYPE_ONLY),
+        ("TC_ELSE", TC_ELSE),
+        ("FUNC", FUNC),
+        ("CLASS", CLASS),
+        ("TRY", TRY),
+        ("IF", IF),
+        ("BLOCK", BLOCK),
+    ];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

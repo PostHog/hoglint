@@ -900,3 +900,27 @@ From a blind test of 36 cases of the PostHog hook (`check --index --lines`) on a
 - Before: `hoglint/packs/django/shapes.py` (`OrmShapes`) twinned `src/link/packs/django/shapes.rs`, and its only reader re-read a file the link could not read to word its failure (`native_uses.py`). Twice since Nov 13 a change was written in both (1c15415, `instance_write`).
 - Decided: the link words the failure itself. `Staged.failed()` returns (file id, failure text), the text in Python's form (`ExceptionClass: message`), and `native_uses.py` prints it on the file's failure edge. `shapes.py` keeps only the names the link reads (`VOCABULARY`). The Python shape tests moved to the Rust tests of `shapes.rs`.
 - The failure text stays the same for every file the extractor can write: a call step without its callee, a scope that is not a def of the file, and a derived row too short to sort or of the wrong length (Python 3.14's unpacking words). Named delta, only for derived JSON no extractor writes: a field of the wrong type or a list that is not rows names serde's error after `TypeError:` or `JSONDecodeError:`, where Python named its own.
+
+## The last twins: module index, path globs, mirrored constants, and the parity tool (Dec 7)
+
+Under the owner's D168 (finish every ongoing Rust port, delete Python copies that are stale or a maintenance burden). The architect wrote the brief from the twin inventory; a build agent built it.
+
+**D170 (the architect, Dec 7, under the owner's D168). `bin/parity`, its package, the facade facts producer and the legacy ledger script are deleted.**
+- What prompted it: PostHog master has no `tach.toml` and no `.importlinter` any more (checked Dec 7), so `bin/parity` cannot run against a current tree. Its tree (`hoglint/packs/posthog/parity/`, about 2,350 lines and 360 test lines) had no change but lint since Nov 17.
+- `hoglint/packs/posthog/facade.py` (539 lines) was a Python copy of what `src/link/surface.rs` and `src/link/rules/export.rs` compute, three weeks behind them. Its only caller was `legacy_ledger.py`, the crossings parity run, "no part of a check". Both go, with their tests and the layout helpers only they used.
+- The parity tables of `hoglint/native/parity.py` (the head against a base) stay: they are the change gate, not a comparison with the old tools.
+- Considered and rejected: keep the facade producer frozen as an oracle. Nothing runs it, and an oracle three weeks behind the engine proves nothing.
+
+**D171 (the architect's brief, Dec 7, under the owner's D168; built by a build agent). The module index and module naming have one copy, in Rust.**
+- What prompted it: `hoglint/core/modules.py` (`ModuleNamer`, `ModuleIndex`) and `src/link/paths.rs` built the same index twice on every run, with no test holding them equal. Python's copy served every pack read through `TracedModuleIndex`.
+- Decided: the binding hands out the link's index in one call (`Link.module_index`) and answers `module_exists` and `module_is_package`; `module_names` names paths where Python has no link (the first-party heads of a config that names none, the renames of a compare). `TracedModuleIndex` wraps these and holds no logic. The traced reads keep their kinds, keys and answers, so the pack memo checks the same reads.
+- Checked: the deleted Python index and the link's index answer the same on the PostHog snapshot (every module, path, stub and head, and `exists` and `is_package` for every module, directory and a made-up child of each) and on the model repository; pack memo counts on PostHog are the same before and after.
+- Mine (builder): `is_external` and `longest_module` are not exposed, over exposing every Rust method, because with the facade producer gone (D170) no pack asks them.
+- Mine (builder): `module_of` lists files in fact order, over the old sorted order, because no pack reads the whole map; `path_of` keeps the index order, which `django.apps` reads whole.
+
+**D172 (the architect's brief, Dec 7, under the owner's D168; built by a build agent). The statement flags, the context bits and the callee fields are read from the binding.**
+- What prompted it: they were written in both languages (`src/facts.rs` and `hoglint/core/symbols.py`, `src/link/scope.rs` and `hoglint/model.py`, `binding/src/queries.rs` and `hoglint/native/queries.py`), and only the flags had a test that parsed the Rust file.
+- Decided: the binding exports `STATEMENT_FLAGS`, `CONTEXT_NAMES` (bit i is context i) and `CALLEE_FIELDS`; `hoglint/constants.py` reads each on first use (outside `hoglint.native`, so the rule classes still import no native shell). `model.py` keeps the `Context` names and no bits.
+- Mine (builder): read on first use over at import, because `model.py` and `core/sites.py` load before any run can stop with exit 3; reading at import would turn a missing native module into a traceback.
+- Mine (builder): the names list sits in `src/facts.rs` next to the flags, over writing it in the binding, so a new flag is listed where it is defined. This moves the facts id once: the next run extracts again.
+- Mine (builder): tests that write fact rows by hand read the flags at module level, so without a built engine those three test modules fail at collection instead of skipping; CI and gates set `HOGLINT_REQUIRE_NATIVE=1`, where a missing engine fails anyway.
