@@ -26,7 +26,7 @@ from hoglint.config import CONFIG_FILE, Config, ConfigError, load_config
 from hoglint.config.model import RuleSpec
 from hoglint.config.schema import EVERY_RULE_READS, RULE_KEYS, unread_keys
 from hoglint.core.harness import Output, ProducerPlan, ProducerStep
-from hoglint.labels import Labeler
+from hoglint.labels import render
 from hoglint.ledger.errors import EngineError
 from hoglint.ledger.records import StoredFindings
 from hoglint.ledger.scan import group_triples, source_labels
@@ -39,7 +39,7 @@ from hoglint.plugins import REGISTRY, PackReader, PackSink, Refinement
 from hoglint.rules.base import subjects_of
 from hoglint.rules.engine import RULE_TYPES, Engine, primitive_of
 from hoglint.rules.exports import ExportPrimitive, SlotRule
-from hoglint.selectors import NONE, UNKNOWN, Selector, render_value
+from hoglint.selectors import Selector
 
 from native.require import native_module
 
@@ -59,6 +59,7 @@ class Flows:
     name = SECTION
     allowed_keys = frozenset()
     edge_kinds = frozenset({"reference", "uses", "exposes"})
+    refined_kinds: frozenset[str] = frozenset()
 
     def produce(self, section: Mapping[str, Any], reader: PackReader, sink: PackSink, root: Path) -> None:
         ProducerPlan(
@@ -327,8 +328,7 @@ class World:
         return load_config(self.repo, path)
 
     def context(self, config: Config) -> NativeRuleContext:
-        labeler: Labeler = Engine(config, self.graph, self.repo).labeler
-        labeler.find_conflicts()
+        labeler = Engine(config, self.graph, self.repo).labeler
         return NativeRuleContext(config, self.graph, labeler, self.repo)
 
     def rows(self, config: Config, name: str) -> list[tuple[Any, ...]]:
@@ -962,7 +962,7 @@ def test_a_provider_field_read_without_its_column_stops_the_evaluator(
 ) -> None:
     config = world.config(rule_table("teams", TEAM_CYCLE), PROVIDED)
     native = world.context(config)
-    monkeypatch.setattr(RulePlan, "provided", lambda self, names: ([], []))
+    monkeypatch.setattr(RulePlan, "provided", lambda self, names: [])
     with pytest.raises(EngineError, match="field team, which a provider sets"):
         assert native.evaluator
 
@@ -1778,7 +1778,7 @@ def test_a_sampled_generated_config_gives_its_stored_run(world: World) -> None:
 
 
 # A field whose domain reads a provider field that a provider and an assignment set apart on
-# `core/**`: reading it there meets that conflict, as the Python labeler meets it.
+# `core/**`: reading it there meets that conflict.
 DOMAIN_READS_A_CONFLICT = CONFIG.replace(
     "[fields]\n",
     '[fields]\nlead = { type = "string" }\nreview = { type = "string", required_on = "lead == \'someone\'" }\n',
@@ -1788,19 +1788,70 @@ DOMAIN_READS_A_CONFLICT = CONFIG.replace(
 )
 
 
-@pytest.mark.parametrize("base", [CONFIG, DOMAIN_READS_A_CONFLICT], ids=["fixture", "domain-reads-a-conflict"])
-def test_the_native_labeler_reads_what_the_python_labeler_reads(world: World, base: str) -> None:
-    config = world.config("", base)
-    native = world.context(config)
+@pytest.mark.parametrize(
+    ("module", "field", "expected"),
+    [
+        ("core.a", "package", "core"),
+        ("core.a", "tier", "core"),
+        ("core.a", "owners", "team-core, team-devex"),
+        # outside `within` a zone is a known none; outside its domain a field is too
+        ("core.a", "zone", "none"),
+        ("core.a", "stage", "none"),
+        ("core.legacy", "stage", "proto"),
+        ("core.tests.test_a", "testcode", "True"),
+        ("core.a", "testcode", "none"),
+        ("packages.leaf", "package", "leaf"),
+        ("packages.leaf", "tier", "leaf"),
+        ("products.billing.backend.models", "owners", "team-billing"),
+        ("products.billing.backend.facade.contracts", "zone", "contracts  (inside facade, backend)"),
+        ("products.billing.backend.facade.api", "zone", "facade  (inside backend)"),
+        # two leaf zones match: the one marked `override` wins
+        ("products.billing.backend.shared", "zone", "special"),
+        # a product file no zone names gets the default private zone
+        ("products.alerts.jobs", "zone", "internal"),
+        # a product whose directory is not ASCII
+        ("products.é.backend.models", "package", "é"),
+        ("products.é.backend.models", "zone", "models  (inside backend)"),
+        # a directory without `__init__.py` reads what the files directly inside it read
+        (NAMESPACE, "zone", "backend"),
+        (NAMESPACE, "package", "alerts"),
+    ],
+)
+def test_module_labels_of_the_fixture(world: World, module: str, field: str, expected: str) -> None:
+    native = world.context(world.config(""))
     native.find_conflicts()
-    python = Labeler(config, world.graph, world.repo, native.labeler.index)
-    names = [name for name, spec in config.fields.items() if spec.on == "module"]
-    for module in world.graph.modules:
-        for name in names:
-            assert native.labeler.field_value(module, None, name)[0] == python.field_value(module, None, name)[0]
-        for name in ("registry", "lifecycle"):
-            assert native.labeler.builtin(module, None, name) == python.builtin(module, None, name)
-    assert sorted(native.labeler.conflicts) == sorted(python.conflicts)
+    assert render(native.labeler.field_value(module, field)) == expected
+
+
+@pytest.mark.parametrize(
+    ("module", "expected"),
+    [
+        # an export module hands out `notify`, whose module is in facade, inside backend
+        ("products.alerts.backend.facade", ("backend,facade", "-", "-", "true")),
+        ("products.billing.backend.routes", ("-", "routes", "setup", "true")),
+        # outside every export's `within`: no door
+        ("core.a", ("-", "-", "-", "false")),
+        (NAMESPACE, ("-", "-", "-", "true")),
+    ],
+)
+def test_the_entity_builtins_of_a_module(world: World, module: str, expected: tuple[str, ...]) -> None:
+    native = world.context(world.config(""))
+    columns = ("handout_zones", "registry", "lifecycle", "door")
+    assert native.labeler.entity_identities(columns, [(module, None, None)]) == [expected]
+
+
+def test_a_domain_that_reads_a_provider_conflict_meets_it(world: World) -> None:
+    """`review`'s domain reads `lead`, which CODEOWNERS and an assignment set apart on `core/**`:
+    a rule that reads `review` stops the run on that conflict, worded with both sources."""
+    config = world.config(rule_table("reviewed", {**EDGE, "deny": "src.review == 'x'"}), DOMAIN_READS_A_CONFLICT)
+    with pytest.raises(ConfigError) as raised:
+        Engine(config, world.graph, world.repo).evaluate()
+    source = world.root / "config" / CONFIG_FILE
+    # the provider gives a set to a text field: its value is named by its `repr`
+    assert (
+        f"core.a: field 'lead' set differently by 'someone' from [[assign]] core/**  ({source}); "
+        "frozenset({'@team-core'}) from provider codeowners (codeowners)"
+    ) in str(raised.value)
 
 
 # An edge rule that sees every edge at its origin, so the evaluator reads each destination symbol.
@@ -1816,44 +1867,50 @@ READS_SYMBOLS = rule_table(
 )
 
 
-# The entity builtins the Python labeler answers for a symbol (`Labeler.builtin`).
+# The entity builtins a symbol reads besides its fields.
 SYMBOL_BUILTINS = ("kind", "decl", "name", "path", "registry", "lifecycle", "door", "handout_zones")
 
 
-def symbol_reads(world: World, config: Config) -> list[tuple[str, str, str, str]]:
-    """(symbol, name, evaluator's value, Python labeler's value) of each symbol field and builtin
-    the evaluator reads at an edge's destination symbol (`edge_values`)."""
+def symbol_reads(world: World, config: Config) -> dict[str, dict[str, str]]:
+    """symbol -> {name: value} of each symbol field and builtin the evaluator reads at an edge's
+    destination symbol (`edge_values`), for first-party destinations that are symbols."""
     native = world.context(config)
-    python = Labeler(config, world.graph, world.repo, native.labeler.index)
     fields = [name for name, spec in config.fields.items() if spec.on == "symbol"]
     names = [*fields, *SYMBOL_BUILTINS]
     columns = [["dst", "symbol"], ["dst", "module"], ["dst", "external"], *(["dst", name] for name in names)]
     handles = [edge.handle for edge in world.graph.edges]
-    out = []
+    out: dict[str, dict[str, str]] = {}
     for read in native.evaluator.edge_values(native.plan.index["reads"], handles, columns):
         for symbol, module, external, *values in read or []:
-            # A destination that is a module, or that does not resolve, has no symbol labels. A
-            # third-party one is answered by the endpoint alone, which has no Python twin.
             if symbol in ("-", "?", module) or module in ("-", "?") or external != "-":
                 continue
-            for name, value in zip(names, values, strict=True):
-                if name in SYMBOL_BUILTINS:
-                    expected = python.builtin(module, symbol, name)
-                else:
-                    expected = python.field_value(module, symbol, name)[0]
-                out.append((symbol, name, value, render_value(expected)))
+            out[symbol] = dict(zip(names, values, strict=True))
     return out
 
 
-def test_the_evaluator_reads_the_symbol_labels_the_python_labeler_reads(world: World) -> None:
-    """The labeler twin for symbols: each field and builtin the evaluator reads at an edge's
-    destination symbol is what the Python labeler gives that symbol, over the fixture's config and
-    every generated config that differs outside `[rules]` (symbol fields set by module and by
-    `symbols = {}` assignments)."""
-    bases = [CONFIG, *(base for (generator, _), base, _ in generated_configs(world) if generator == "varied")]
-    reads = [read for base in bases for read in symbol_reads(world, world.config(READS_SYMBOLS, base))]
-    assert [read for read in reads if read[2] != read[3]] == []
-    assert len(reads) >= 10_000
+def test_the_evaluator_reads_the_labels_of_each_destination_symbol(world: World) -> None:
+    """Symbol fields and builtins at a destination symbol, by hand: a model's kind and the silo
+    its decorator sets, a required field nothing sets, a class whose base did not resolve, a
+    class an export hands out, and a registry's module."""
+    reads = symbol_reads(world, world.config(READS_SYMBOLS))
+    assert reads["products.billing.backend.models.Invoice"] == {
+        # a pack's symbol fact sets it
+        "database": "billing",
+        "silo": "cell",
+        "kind": "model",
+        "decl": "class",
+        "name": "Invoice",
+        "path": "products/billing/backend/models.py",
+        "registry": "-",
+        "lifecycle": "-",
+        "door": "true",
+        "handout_zones": "-",
+    }
+    # its base did not resolve: its kind is unknown, and nothing sets its fields
+    loose = reads["products.billing.backend.models.Loose"]
+    assert (loose["kind"], loose["database"], loose["silo"]) == ("?", "-", "-")
+    notify = reads["products.alerts.backend.facade.api.notify"]
+    assert (notify["kind"], notify["decl"], notify["door"]) == ("-", "function", "true")
 
 
 # A first-party class whose kind, labels and domain hang on third-party bases that the run reads
@@ -1874,7 +1931,7 @@ VENDOR_CONFIG = (
 )
 
 
-def test_both_labelers_read_a_kind_through_third_party_bases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_kind_is_read_through_third_party_bases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     site = tmp_path / "site-packages"
     for path, text in VENDOR_SITE.items():
         (site / path).parent.mkdir(parents=True, exist_ok=True)
@@ -1885,10 +1942,8 @@ def test_both_labelers_read_a_kind_through_third_party_bases(tmp_path: Path, mon
         SOURCES, "core/errors.py", "from vendor.errors import NotFound\n\n\nclass Missing(NotFound):\n    pass\n"
     )
     vendor = World(tmp_path, VENDOR_CONFIG)
-    reads = symbol_reads(vendor, vendor.config(READS_SYMBOLS, VENDOR_CONFIG))
-    assert [read for read in reads if read[2] != read[3]] == []
-    missing = {name: value for symbol, name, value, _ in reads if symbol == MISSING}
-    assert missing == {**missing, "kind": "failure", "silo": "cell", "handled": "?"}
+    missing = symbol_reads(vendor, vendor.config(READS_SYMBOLS, VENDOR_CONFIG))[MISSING]
+    assert (missing["kind"], missing["silo"], missing["handled"]) == ("failure", "cell", "?")
 
 
 # A field whose domain is the door packages: the fixture's exports with `within = "products/{product}"`
@@ -1898,17 +1953,14 @@ DOORWAY = '[fields]\ndoorway = { type = "string", required_on = "door == true" }
 DOOR_DOMAIN = CONFIG.replace("[fields]\n", DOORWAY) + LOADER_EXPORT
 
 
-def test_a_domain_reads_door_from_the_exports_within_in_both_labelers(world: World) -> None:
+def test_a_domain_reads_door_from_the_exports_within(world: World) -> None:
     config = world.config("", DOOR_DOMAIN)
     native = world.context(config)
     native.find_conflicts()
-    python = Labeler(config, world.graph, world.repo, native.labeler.index)
     for module, path in world.graph.modules.items():
         # `products/__init__.py` is in no product's directory.
         inside = path.startswith("core/") or (path.startswith("products/") and path != "products/__init__.py")
-        expected = UNKNOWN if inside else NONE
-        assert native.labeler.field_value(module, None, "doorway")[0] == expected, module
-        assert python.field_value(module, None, "doorway")[0] == expected, module
+        assert render(native.labeler.field_value(module, "doorway")) == ("unknown" if inside else "none"), module
 
 
 COVERED = rule_table("named", {**EDGE, "kinds": ["import", "uses"], "deny": "dst.package != src.package"}) + rule_table(

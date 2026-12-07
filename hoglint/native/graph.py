@@ -15,14 +15,11 @@ from array import array
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from typing import Any, SupportsIndex, overload
 
+from hoglint.constants import context_bits, context_sets
 from hoglint.index import GraphIndex
-from hoglint.model import CONTEXT_BITS, LANGUAGE_PYTHON, Edge, EntityId, Graph, HandOut, Resolution, Site, context_bits
+from hoglint.model import LANGUAGE_PYTHON, Edge, EntityId, Graph, HandOut, Resolution, Site
 from hoglint.plugins import ProducerFailure, Refinements, conflict_text
 
-CONTEXT_SETS = tuple(
-    frozenset(context for bit, context in enumerate(CONTEXT_BITS) if mask & (1 << bit))
-    for mask in range(1 << len(CONTEXT_BITS))
-)
 RESOLUTIONS = {resolution.value: resolution for resolution in Resolution}
 BATCH = 65536
 # The link's symbol kinds by code (`Link.symbol_columns`).
@@ -67,7 +64,7 @@ class EdgeMaker:
             surface,
             tuple(self.entity(m, s) for m, s in targets),
             RESOLUTIONS[res],
-            CONTEXT_SETS[bits],
+            context_sets()[bits],
             producer,
             tuple(self.entity(m, s) for m, s in via),
             use,

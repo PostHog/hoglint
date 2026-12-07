@@ -7,6 +7,7 @@ use hoglint_facts::link::intern::{Interner, Sid};
 use hoglint_facts::link::packs::Refinements;
 use hoglint_facts::link::packs::django::shapes::Vocabulary;
 use hoglint_facts::link::packs::refined::{Field, RefinedFields};
+use hoglint_facts::link::paths::ModuleNamer;
 use hoglint_facts::link::produce::NO_FILE;
 use hoglint_facts::link::resolve::{Binding, Ent, HitId};
 use hoglint_facts::link::scope::{Lookup, Res};
@@ -15,7 +16,7 @@ use hoglint_facts::link::{ClassFact, Link as CoreLink, LinkConfig, NewPackRow};
 use pyo3::exceptions::{PyKeyError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyList, PyString, PyTuple};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::HashMap;
 
 /// A linked snapshot, (cache hits, files extracted), each record's fact cache key, and the
@@ -27,12 +28,21 @@ type Loaded = (CoreLink, (usize, usize), Vec<Option<String>>, Vec<String>);
 /// attr the edge has, the value there).
 type ConflictRow = (usize, String, u32, Option<String>, String);
 
+/// The module index as `Link.module_index` hands it out: the modules with a file, the module
+/// name of each file, the stubs next to a `.py`, and the first-party heads.
+type ModuleListing = (
+    Vec<(String, String, bool, bool)>,
+    Vec<(String, String)>,
+    Vec<(String, String)>,
+    Vec<String>,
+);
+
 /// Refinements a link producer judged and has not applied, and the files it could not read.
 /// Its rows stay in Rust: Python holds one object per batch.
 #[pyclass(module = "hoglint_native", unsendable)]
 pub(crate) struct Staged {
     pub(crate) refinements: Refinements,
-    pub(crate) failed: Vec<u32>,
+    pub(crate) failed: Vec<(u32, String)>,
 }
 
 #[pymethods]
@@ -41,8 +51,9 @@ impl Staged {
         self.refinements.len()
     }
 
-    /// The file ids whose uses the producer could not read, in the producer's order.
-    fn failed(&self) -> Vec<u32> {
+    /// The files whose uses the producer could not read, in the producer's order, as (file id,
+    /// failure text): the text names the error as Python would, `ExceptionClass: message`.
+    fn failed(&self) -> Vec<(u32, String)> {
         self.failed.clone()
     }
 }
@@ -221,6 +232,83 @@ impl Link {
         self.inner.edges.len()
     }
 
+    /// Each module an edge sits in, once, in no order: a pack can site an edge in a module the
+    /// graph does not hold, such as a third-party one.
+    fn edge_modules(&self) -> Vec<String> {
+        let link = &self.inner;
+        let mut seen: FxHashSet<Sid> = FxHashSet::default();
+        for id in 0..link.edges.len() as u32 {
+            seen.insert(link.site_of(id).0);
+        }
+        seen.into_iter()
+            .map(|module| link.core.it.s(module).to_string())
+            .collect()
+    }
+
+    /// The distinct (source group, destination group, kind, context bits) of every edge whose
+    /// two ends lie in different known groups, what `group_triples` lists, in one walk with no
+    /// edge object. `sources` holds the group of each module an edge sits in (`edge_modules`),
+    /// `groups` that of each graph module; None where it is not known. A target's module is the
+    /// longest graph module that is its dotted name or prefixes it.
+    fn group_edges(
+        &self,
+        groups: HashMap<String, Option<String>>,
+        sources: HashMap<String, Option<String>>,
+    ) -> PyResult<Vec<(String, String, String, u8)>> {
+        let link = &self.inner;
+        let it = &link.core.it;
+        let edges = &link.edges;
+        let module_group = |name: &str| -> Option<Option<&str>> {
+            let mut head = name;
+            loop {
+                if let Some(group) = groups.get(head) {
+                    return Some(group.as_deref());
+                }
+                head = &head[..head.rfind('.')?];
+            }
+        };
+        let mut source_groups: FxHashMap<Sid, Option<&str>> = FxHashMap::default();
+        let mut targets: FxHashMap<(Sid, Sid), Option<&str>> = FxHashMap::default();
+        let mut found: FxHashSet<(&str, &str, Sid, u8)> = FxHashSet::default();
+        for id in 0..edges.len() as u32 {
+            let (module, _) = link.site_of(id);
+            let source = if let Some(&group) = source_groups.get(&module) {
+                group
+            } else {
+                let Some(group) = sources.get(it.s(module)) else {
+                    return Err(PyKeyError::new_err(it.s(module).to_string()));
+                };
+                source_groups.insert(module, group.as_deref());
+                group.as_deref()
+            };
+            let Some(source) = source else { continue };
+            let (kind, ctx) = (edges.kind_of(id), edges.ctx_of(id));
+            for target in edges.targets_of(id) {
+                let destination = *targets.entry((target.m, target.s)).or_insert_with(|| {
+                    let (module, symbol) = (it.s(target.m), it.s(target.s));
+                    let name = if symbol.is_empty() {
+                        module.to_string()
+                    } else {
+                        format!("{module}.{symbol}")
+                    };
+                    module_group(&name).flatten()
+                });
+                if let Some(destination) = destination.filter(|&group| group != source) {
+                    found.insert((source, destination, kind, ctx));
+                }
+            }
+        }
+        let rows = found.into_iter().map(|(source, destination, kind, ctx)| {
+            (
+                source.to_string(),
+                destination.to_string(),
+                it.s(kind).to_string(),
+                ctx,
+            )
+        });
+        Ok(rows.collect())
+    }
+
     /// Paths of every record, in fact order; a path's index is its file id.
     fn paths(&self) -> Vec<String> {
         self.inner
@@ -245,6 +333,69 @@ impl Link {
             .iter()
             .map(|s| (s.file, it.s(s.module).to_string(), s.is_package, s.base_ctx))
             .collect()
+    }
+
+    /// The module index (`hoglint_facts::link::paths::ModuleIndex`) in one call:
+    /// - (module, path, `is_package`, from site-packages) per module with a file, in index order;
+    /// - (path, module) per file with a module name, in fact order;
+    /// - (module, stub path) per module whose `.pyi` sits next to its `.py`, in index order;
+    /// - the first-party heads: the configured ones and the head of every repo file.
+    fn module_index(&self) -> ModuleListing {
+        let core = &self.inner.core;
+        let (it, index, files) = (&core.it, &core.index, &core.facts.files);
+        let path = |file: u32| files[file as usize].path.to_string();
+        let modules = index
+            .modules
+            .iter()
+            .map(|&module| {
+                let file = index.path_of[&module];
+                let site = index.site[file as usize];
+                (
+                    it.s(module).to_string(),
+                    path(file),
+                    index.package[&module],
+                    site,
+                )
+            })
+            .collect();
+        let named = index
+            .module_of_file
+            .iter()
+            .enumerate()
+            .filter_map(|(file, found)| {
+                found.map(|(module, _)| (path(file as u32), it.s(module).to_string()))
+            })
+            .collect();
+        let stubs = index
+            .modules
+            .iter()
+            .filter_map(|module| {
+                let file = *index.stub_of.get(module)?;
+                Some((it.s(*module).to_string(), path(file)))
+            })
+            .collect();
+        let mut heads: Vec<String> = index
+            .repo_heads
+            .iter()
+            .map(|&head| it.s(head).to_string())
+            .collect();
+        heads.sort_unstable();
+        (modules, named, stubs, heads)
+    }
+
+    /// Whether a module or a namespace package of this name exists (`ModuleIndex::exists`).
+    fn module_exists(&self, module: &str) -> bool {
+        let core = &self.inner.core;
+        core.it.get(module).is_some_and(|m| core.index.exists(m))
+    }
+
+    /// Whether a module is a package: a file module's `__init__`, else a namespace package
+    /// (`ModuleIndex::is_package`).
+    fn module_is_package(&self, module: &str) -> bool {
+        let core = &self.inner.core;
+        core.it
+            .get(module)
+            .is_some_and(|m| core.index.is_package(m))
     }
 
     /// The qualified name and the flags of every def of the analyzed file with this scope
@@ -544,7 +695,8 @@ impl Link {
     /// Judges the `django.uses@1` refinements of the analyzed files `files` (file ids, in the
     /// producer's order) onto `models` in the link (`hoglint/packs/django/native_uses.py`), with no
     /// Python object per use, reading the shape code's names from `vocabulary` (the tables of
-    /// hoglint/packs/django/shapes.py by name). Nothing is applied: `refine_staged` applies them.
+    /// hoglint/packs/django/shapes.py by name). Nothing is applied: `refine_staged` applies them;
+    /// `Staged.failed` words the files it could not read.
     fn django_uses(
         &mut self,
         files: Vec<u32>,
@@ -860,6 +1012,15 @@ pub(crate) fn link_jsonl(
         threads,
         refined: RefinedFields::default(),
     })
+}
+
+/// The dotted module name of each path under the source roots (`ModuleNamer::module_of`), in
+/// path order, for Python with no link at hand: the first-party heads of a config that names
+/// none, and the module renames of a compare.
+#[pyfunction]
+pub(crate) fn module_names(source_roots: Vec<String>, paths: Vec<String>) -> Vec<String> {
+    let namer = ModuleNamer::new(&source_roots, FxHashMap::default());
+    paths.iter().map(|path| namer.module_of(path).0).collect()
 }
 
 fn strings(spec: &serde_json::Value, key: &str) -> Vec<String> {

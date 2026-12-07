@@ -2,11 +2,13 @@
 
 use crate::link::Link;
 use crate::{ids_bytes, ids_from};
-use hoglint_facts::link::rules::conflicts::Conflict;
 use hoglint_facts::link::rules::export::ExportRow;
-use hoglint_facts::link::rules::labels::Cell;
+use hoglint_facts::link::rules::labels::Typed;
+use hoglint_facts::link::rules::path_labels::PathLabels as CorePathLabels;
+use hoglint_facts::link::rules::plan::ProviderValuePlan;
 use hoglint_facts::link::rules::reach::Found;
-use hoglint_facts::link::rules::value::Value;
+use hoglint_facts::link::rules::sources::{ConflictWords, EntityName, ExplainedRow};
+use hoglint_facts::link::rules::value::{Truth, Value};
 use hoglint_facts::link::rules::{EdgeOffer, NO_PLACE, Named, Rules as CoreRules, place_of};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -70,10 +72,16 @@ type NamedTuple = (
     String,
 );
 
-/// A label set two ways: (what, entity, field). What: "module" (a module's field), "zones" (leaf
-/// zones that claim a module's path), "kind" (a name two kinds hold), "symbol" (a symbol's field),
-/// "provided" (a module's provider labels). The field is empty where it names none.
-type ConflictTuple = (&'static str, String, String);
+/// What `explain` shows of a module's labels: (field rows, handout zones or None, (registry,
+/// lifecycle) or None). See `sources::Explained`.
+type ExplainedTuple2 = (Vec<ExplainedRow>, Option<Typed>, Option<(String, Typed)>);
+
+/// Provider values Python hands over as JSON: per field, the value or null.
+fn provided_values(text: &str) -> PyResult<Vec<Option<ProviderValuePlan>>> {
+    serde_json::from_str(text).map_err(|error| {
+        PyValueError::new_err(format!("provider values that do not parse: {error}"))
+    })
+}
 
 /// A reach finding: (what, start module, path of (edge id, destination index), verdict,
 /// `NamedTuple` of its last hop seen from the start, or None for "start"). What: "start" (path
@@ -98,7 +106,7 @@ fn named_tuple(it: &hoglint_facts::link::intern::Interner, named: Named) -> Name
 }
 
 /// A module field's column: its distinct values as (type, items), and each module's place.
-type ValueColumn<'py> = (Vec<(&'static str, Vec<String>)>, Bound<'py, PyBytes>);
+type ValueColumn<'py> = (Vec<Typed>, Bound<'py, PyBytes>);
 
 /// An export rule's report, as data the rule's Python class words. A finding: ("finding",
 /// symbol, module, label, trail, witness edge, ledgerable, unknown, identity, subject). A symbol
@@ -123,24 +131,6 @@ type ExportTuple = (
 pub(crate) struct Rules {
     link: Py<Link>,
     inner: CoreRules,
-}
-
-impl Rules {
-    fn conflict_tuple(
-        &self,
-        link: &hoglint_facts::link::Link,
-        conflict: Conflict,
-    ) -> ConflictTuple {
-        let module = |at: u32| self.inner.module_name(link, at).to_string();
-        let field = |at: usize| self.inner.labels.fields[at].name.clone();
-        match conflict {
-            Conflict::Module(at, name) => ("module", module(at), field(name)),
-            Conflict::Zones(at) => ("zones", module(at), String::new()),
-            Conflict::Kind(symbol) => ("kind", symbol, String::new()),
-            Conflict::Symbol(symbol, name) => ("symbol", symbol, field(name)),
-            Conflict::Provided(at) => ("provided", module(at), String::new()),
-        }
-    }
 }
 
 #[pymethods]
@@ -504,9 +494,9 @@ impl Rules {
             .map_err(PyValueError::new_err)
     }
 
-    /// The groups level `level` (its place in the plan) judges: its group field on every graph
-    /// module where it is known and its `select` is true, sorted.
-    fn level_groups(&self, py: Python<'_>, level: usize) -> PyResult<Vec<String>> {
+    /// The groups level `level` (its place in the plan) judges: the distinct known values of its
+    /// group field on the graph modules where its `select` is true, as (type, items).
+    fn level_groups(&self, py: Python<'_>, level: usize) -> PyResult<Vec<Typed>> {
         let bound = self.link.bind(py).borrow();
         self.inner
             .level_groups(&bound.inner, level)
@@ -557,55 +547,143 @@ impl Rules {
         Ok(ids_bytes(py, &ids))
     }
 
-    /// Every label `Labeler.find_conflicts` finds set two ways on this graph, for the Python
-    /// labeler to word.
-    fn conflicts(&self, py: Python<'_>) -> Vec<ConflictTuple> {
+    /// Every label set two ways on this graph that is a conflict whatever the rules read, worded
+    /// as `sources::ConflictWords`.
+    fn conflicts(&self, py: Python<'_>) -> Vec<ConflictWords> {
         let bound = self.link.bind(py).borrow();
         let found = self.inner.conflicts(&bound.inner);
         found
-            .into_iter()
-            .map(|conflict| self.conflict_tuple(&bound.inner, conflict))
+            .iter()
+            .flat_map(|conflict| self.inner.conflict_words(&bound.inner, conflict))
             .collect()
     }
 
-    /// The labels set two ways that the rules met while they ran: those met only where a rule
-    /// reads them.
-    fn met(&self, py: Python<'_>) -> Vec<ConflictTuple> {
+    /// The labels set two ways that the rules met while they ran: those met only where something
+    /// reads them, worded as `conflicts` words them.
+    fn met(&self, py: Python<'_>) -> Vec<ConflictWords> {
         let bound = self.link.bind(py).borrow();
         self.inner
             .met()
-            .into_iter()
-            .map(|conflict| self.conflict_tuple(&bound.inner, conflict))
+            .iter()
+            .flat_map(|conflict| self.inner.conflict_words(&bound.inner, conflict))
             .collect()
     }
 
-    /// A module field's value on every graph module (`Labeler.field_value`): its distinct
+    /// A module field's value on every graph module: its distinct
     /// values as (type, items), and each module's place among them as little-endian u32s,
-    /// 0xFFFFFFFF where Python must read the value itself (it meets a provider conflict).
-    /// Types: unknown, none, text, bool (items "True" or "False"), set, zone (the zone's name).
+    /// 0xFFFFFFFF where reading the value meets a provider conflict (`module_values` reads it
+    /// then). Types: unknown, none, text, bool (items "True" or "False"), set, zone (the zone's
+    /// name).
     fn values<'py>(&self, py: Python<'py>, field: &str) -> PyResult<ValueColumn<'py>> {
         let (distinct, codes) = self
             .inner
             .value_column(field)
             .map_err(PyValueError::new_err)?;
-        let zones = &self.inner.labels.zones.infos;
         let typed = distinct
             .into_iter()
-            .map(|cell| match cell {
-                Cell::Unknown => ("unknown", Vec::new()),
-                Cell::None => ("none", Vec::new()),
-                Cell::Text(text) => ("text", vec![text.to_string()]),
-                Cell::Bool(flag) => ("bool", vec![if *flag { "True" } else { "False" }.into()]),
-                Cell::Set(items) => ("set", items.iter().map(ToString::to_string).collect()),
-                Cell::Zone(code) => ("zone", vec![zones[*code as usize].name.clone()]),
-            })
+            .map(|cell| self.inner.labels.typed(cell))
             .collect();
         Ok((typed, ids_bytes(py, &codes)))
+    }
+
+    /// A module field's value at each named module, met conflicts recorded as any read records
+    /// them: for a module the value column does not answer.
+    fn module_values(
+        &self,
+        py: Python<'_>,
+        field: &str,
+        modules: Vec<String>,
+    ) -> PyResult<Vec<Typed>> {
+        let mut bound = self.link.bind(py).borrow_mut();
+        self.inner
+            .module_field_values(&mut bound.inner, field, &modules)
+            .map_err(PyValueError::new_err)
+    }
+
+    /// `explain` of a module's labels (`sources::Explained`). `provided` is JSON: per field, what
+    /// a Python provider gives the module's path now, or null.
+    fn explain_labels(
+        &self,
+        py: Python<'_>,
+        module: &str,
+        provided: &str,
+    ) -> PyResult<ExplainedTuple2> {
+        let provided = provided_values(provided)?;
+        let mut bound = self.link.bind(py).borrow_mut();
+        let found = self
+            .inner
+            .explain_labels(&mut bound.inner, module, &provided)
+            .map_err(PyValueError::new_err)?;
+        Ok((found.rows, found.handout_zones, found.registry))
+    }
+
+    /// The truth of an entity selector (its plan tree as JSON) at each (module, symbol, subject),
+    /// by name ("true", "false", "unknown").
+    fn entity_truths(
+        &self,
+        py: Python<'_>,
+        selector: &str,
+        entities: Vec<EntityName>,
+    ) -> PyResult<Vec<&'static str>> {
+        let mut bound = self.link.bind(py).borrow_mut();
+        let found = self
+            .inner
+            .entity_truths(&mut bound.inner, selector, &entities)
+            .map_err(PyValueError::new_err)?;
+        Ok(found.into_iter().map(Truth::name).collect())
+    }
+
+    /// Each (module, symbol, subject)'s values at `paths` (entity refs), rendered as identity
+    /// columns.
+    fn entity_identities(
+        &self,
+        py: Python<'_>,
+        paths: Vec<Vec<String>>,
+        entities: Vec<EntityName>,
+    ) -> PyResult<Vec<Vec<String>>> {
+        let mut bound = self.link.bind(py).borrow_mut();
+        self.inner
+            .entity_identities(&mut bound.inner, &paths, &entities)
+            .map_err(PyValueError::new_err)
+    }
+
+    /// The directories without `__init__.py` that hold graph modules: (dotted name, directory).
+    fn namespace_directories(&self) -> Vec<(String, String)> {
+        self.inner.namespace_directories()
     }
 
     /// Each graph module's registry, by its place in the plan's registries, as little-endian
     /// u32s; 0xFFFFFFFF where no registry holds the module.
     fn registries<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
         ids_bytes(py, &self.inner.registry_column())
+    }
+}
+
+/// Labels of paths with no link: owners at report time (`path_labels`).
+#[pyclass(module = "hoglint_native", unsendable)]
+pub(crate) struct PathLabels {
+    inner: CorePathLabels,
+}
+
+#[pymethods]
+impl PathLabels {
+    /// Reads the label plan (JSON: fields, assigns, zones) over the graph's modules and their
+    /// paths; no module is labelled until it is asked for.
+    #[new]
+    fn new(plan: &str, modules: Vec<String>, paths: Vec<String>) -> PyResult<PathLabels> {
+        let inner = CorePathLabels::new(plan, modules, paths).map_err(PyValueError::new_err)?;
+        Ok(PathLabels { inner })
+    }
+
+    /// The label of module field `field` on `module` as (type, items); `provided` is JSON: what
+    /// a Python provider gives the module's path for the field, or null.
+    fn label(&mut self, field: &str, module: &str, provided: &str) -> PyResult<Typed> {
+        let provided: Option<ProviderValuePlan> =
+            serde_json::from_str(provided).map_err(|error| {
+                PyValueError::new_err(format!("a provider value that does not parse: {error}"))
+            })?;
+        self.inner
+            .label(field, module, provided.as_ref())
+            .map_err(PyValueError::new_err)
     }
 }

@@ -1,18 +1,21 @@
 # 8. The fast hook: the reuse plan, its stages, and three roads turned down
 
 > Design record by topic, compiled Nov 11, 2026, from the decision log and the research.
-> Current as of Dec 7, 2026. D162 (`--json-out`, the hook's JSON for telemetry from the same run) is the latest change.
+> Current as of Dec 7, 2026. D173 (the line scope leaves removal records to `compare`, run before a push) is the latest change.
 
 ## As it stands
 
 - The pre-commit hook runs `hoglint check --index --lines` and reads its exit code; there is no hook command and no adapter.
 - A new finding blocks only when its place is on a staged added or edited line, or in a new file.
-- Also blocking: a stale ledger line the commit causes, ledger growth, owed removal records, and a staged ledger that drops a line for debt the staged code still has.
+- Also blocking: a stale ledger line the commit causes, ledger growth, and a staged ledger that drops a line for debt the staged code still has.
+- Removal records and clean packages are not judged in the line scope: `compare` judges them, and PostHog runs it before a push and in CI (D173).
+- `compare --head <rev>` judges that commit's tree, code and policy, as `--index` judges the index's tree; files not in the commit do not change the verdict (D175).
 - A staged exception that allows a finding does not block; the hook prints a notice, and the exception's owners review it in CI.
 - Everything else is counted in one line for CI, and accepted debt on a changed line is listed but never blocks.
-- Exit 0 and 3 let the commit through, 1 and 2 stop it; an unstaged config error or an extractor fault exits 3.
+- Exit 0 and 3 let the commit through, 1 and 2 stop it; a config error the commit does not cause or an extractor fault exits 3.
 - `--json` prints one versioned object with every row; `--json-out` writes the same object to a file next to the text.
 - Reuse is exact and on Hoglint's own store: a hook run reuses HEAD's stored summary and the pack memo.
+- On a store miss (the first commit after a pull), the line scope runs HEAD's tree only when what the commit owns needs it (D167).
 - Not built: stored rule rows, whose keys cost more than the judging they skip, and the partial link.
 - The target is not met: a warm hook on the PostHog monorepo took about 10 s on a loaded laptop on Dec 7.
 
@@ -58,10 +61,10 @@ It may check a subset (the staged files and everything related) if the lint qual
 **The line scope: `check --index --lines`, not a hook command** (owner, Dec 4; D155).
 The owner picked shape 3b of the hook-shape review: no dedicated hook command and no JSON adapter; Hoglint gets a line scope on `check`, and PostHog's hook becomes an exit-code check that calls Hoglint directly.
 - The diff: `git diff-tree -r -M -z --raw -p -U0 --inter-hunk-context=0` of HEAD's tree against the tree the scan read (the index written once), so the scan and the diff read one snapshot. Paths come from the NUL-separated records, hunks from the patch in the same order. Plumbing reads no porcelain diff config.
-- What blocks: a new finding of a blocking rule, a removal hit or a blocking unknown with a place (any witness, or the shown site) on an added or edited line or in a new file; a finding with no place when its module's file is new; a stale ledger line the commit caused; a ledger line the staged ledger removes or lowers while the staged code still has the finding (D158); ledger growth; the removal records the commit owes; header problems when the ledger is staged; exception problems when the exceptions file is staged; a config error in the config or its `extends` chain when the commit stages one of them.
+- What blocks: a new finding of a blocking rule, a removal hit (until D173) or a blocking unknown with a place (any witness, or the shown site) on an added or edited line or in a new file; a finding with no place when its module's file is new; a stale ledger line the commit caused; a ledger line the staged ledger removes or lowers while the staged code still has the finding (D158); ledger growth; the removal records the commit owes (until D173); header problems when the ledger is staged; exception problems when the exceptions file is staged; a config error in the config or its `extends` chain when the commit stages one of them; a config error the staged code causes that HEAD's tree does not have under the same policy (D166).
 - A stale line is caused by the commit when HEAD's scan, under the run's policy, counts more of it than the run does, and no HEAD witness of it sits in a file the commit renames (a move asks for `--write-ledger`, and CI judges it). HEAD's scan is read only when the run has a stale line, mostly from the summary store.
 - What does not block: everything else (findings off the staged lines, moved findings, lost and new level lines, failed claims, stale lines the commit did not cause). One line counts them: "N findings outside your staged lines will fail CI; run `hoglint check --index` to see them". When all of them moved, the line names `hoglint check --write-ledger`; when one is new against HEAD, it says the commit may have caused it (D160).
-- Exit codes stay the hook's: 0 continue, 1 and 2 stop, 3 continue. A config error in a file the commit does not stage exits 3, and so does a commit whose only owned problem is code a part of Hoglint failed on (the extractor cause): Hoglint could not judge it, CI does. A staged file Hoglint cannot read (a link that leads nowhere) carries the extractor cause too, but the fault is in the file, so it exits 2 (D160).
+- Exit codes stay the hook's: 0 continue, 1 and 2 stop, 3 continue. A config error the commit does not cause (no staged config file, and HEAD's tree has it too) exits 3, and so does a commit whose only owned problem is code a part of Hoglint failed on (the extractor cause): Hoglint could not judge it, CI does. A staged file Hoglint cannot read (a link that leads nowhere) carries the extractor cause too, but the fault is in the file, so it exits 2 (D160).
 - Never blocking: one line per advisory row on a staged line, one line for the exceptions the commit adds or widens that allow a finding (D159), and the accepted debt on changed lines (one row per finding at its first changed place, at most 10, then "and N more" with the command that lists every row), with the words: fix it if the repair fits the change, no cleanup sweep, `hoglint ledger shrink` after a fix, never a ledger line or an exception to silence it. A finding with no line is left out of that list. Debt whose ledger line the commit adds itself is listed apart, as debt the commit records (D160).
 - Every row that blocks is printed; nothing that blocks is cut. Only the debt list stops at 10 rows. The hints name the command that ran when `hoglint` is not on PATH.
 - A stored summary serves the line scope as it serves the hook: witnesses, lines and equality are in its findings section, so the output equals a live run's.
@@ -72,10 +75,32 @@ The owner picked shape 3b of the hook-shape review: no dedicated hook command an
 - Words: "1 problem", not "1 other problem", when no finding blocks; "Do not hand-edit" the ledger, since a fix can be a Hoglint command; a staged config error in the frame of every other block; a file Hoglint cannot read says the fault is in the file; the line that counts what CI judges names the safe fix for moves and warns when a row is new against HEAD; debt the commit records itself is not called existing debt; the debt cap names the command that lists every row (D160).
 - HEAD's scan is read only for a stale ledger line (as before) or a finding off the staged lines, and then only its findings section. Measured on the model repository (same-minute pairs, a warm store, a commit with one finding off its staged lines): reading the whole summary as the stale-line check did cost about 0.02 s wall and 0.016 s CPU; the findings section alone is inside the spread. Not measured at real size.
 
+**HEAD's summary on a store miss** (the driver's brief, Dec 7; D167).
+- Decided: `check --index --lines` defers HEAD's summary when the store misses it. It is computed only when what the commit owns needs it: an unknown or a new finding on a staged line or in a new file, a stale ledger line, or a staged ledger file (`StagedLines.needs_head`). A rule with `removals = true`, and `--write-ledger`, compute it before the run as before. Plain `check --index` is unchanged.
+- Without it the run judges the same and says less off the staged lines: the unknowns there stay `unattributed` and are not counted, a finding there that only moved counts as a finding, and the line never says the commit may have caused something. `lines.head_skipped` and `lines.outside.unattributed_unknowns` say so in the JSON.
+- Why: only what the commit owns blocks, and HEAD decides only those questions. After a pull, HEAD's run doubled the hook (study of Dec 7).
+- Measured on PostHog (Dec 7, same-minute pairs): no change, warm or after a pull (334 G both). Its preset's crossings rule keeps removal records, and the removal check reads HEAD's removal rows: a record the commit owes blocks, so skipping HEAD there would be a wrong pass. The after-pull doubling stays until the removal check gets HEAD's rows another way, such as a summary of HEAD published by CI (D14).
+- Considered and rejected: skipping HEAD also for the removal check (a wrong pass on an owed record); freeing the staged graph before a late HEAD run (the run is still read after it, by moves and outputs).
+- Replaced in part by D173: the line scope no longer runs the removal check, so a rule with `removals = true` no longer computes HEAD before the run.
+
+**Removal records move to the pre-push step** (owner, Dec 7; D173).
+- Decided (owner): PostHog gets a blocking pre-push step with 0.3.5 and its pin, `hoglint compare --base <merge base> --head <pushed commit>`. The removal-record check moves out of the pre-commit hook into that step.
+- In the line scope, the removal check does not run: no owed record, no comeback and no clean-package hit blocks or counts there, and a rule with `removals = true` no longer computes HEAD's summary. `check` without `--lines`, `check --write-ledger` and `compare` keep the check.
+- Mine (D174): the comebacks and clean-package hits leave with the owed records, over keeping them in the line scope, because both read HEAD's removal rows too, so keeping them keeps HEAD's run after a pull. `public-surface`, PostHog's one rule with `removals`, has no ledger, so its rows never blocked a commit on their own.
+- Why: the removal check was the only reader of HEAD on a store miss that the commit's own lines do not decide (D167). After a pull it doubled the hook on PostHog: 43.9 s CPU with it and 24.0 s with a scratch switch that skipped it, with the same text and exit in every pair (timing job, Dec 7). A record is owed by the change as a whole, so the push, which judges the change, is its natural place.
+- Measured on PostHog (master and a tree one day older, `--base-engine current`, a one-line staged change, 3 pairs per state, base 7197b52 against this change in the same minutes, load 4 to 5): after a pull 42.6 s CPU and 45.2 s wall before, 24.0 s and 26.6 s after; warm 20.2 s and 20.0 s CPU, inside the spread. Text and exit equal in all six pairs; max RSS about 1.6 GB either way.
+- What it costs: a commit that removes a coupling of `public-surface` and leaves the ledger alone now passes the hook; the pre-push step and CI block it with the fix (`hoglint check --write-ledger --base <ref>`).
+
+**`compare --head <rev>`: the pre-push step judges the pushed commit** (the driver's brief, Dec 7; D175).
+- The pre-push step runs `compare --base <merge base> --head <pushed commit>` (D173). Without `--head`, `compare` judged the working tree: an unstaged import blocked a clean commit in the timing job (case d), and an unstaged fix could pass a commit that still has the violation.
+- Decided: with `--head`, the head is the commit's tree. Its code is read by blob id and its policy (config, `extends` chain, ledger, exceptions, data files) is written alone into a scratch directory, as `check --index` does for the index. The merge base is taken against that commit, and the touched paths and renames are the commit's against the base. Without `--head`, `compare` is unchanged: CI checks out the head.
+- Mine: the policy comes from the commit too, over the working tree's, because a pushed ledger or exception is what CI will judge; a policy read from the working tree would make the verdict depend on uncommitted files again.
+- The rerun hints name `--head`. `check --write-ledger`, the fix for owed removal records, still writes the working tree's ledger: run it with the pushed commit checked out.
+
 **Known limits of the line scope** (named, not fixed):
 - `git commit --amend`: the hook compares with HEAD, which is the commit being replaced. A finding a `--no-verify` commit added survives an amend with only the count of what CI judges. CI catches it.
 - Debt in a renamed file is never nudged when the commit edits its line: its rows are moved, not accepted.
-- A config error in a file the commit does not stage exits 3, so a real new finding on a staged line goes through with no mention. CI judges it.
+- A config error the commit does not cause exits 3, so a real new finding on a staged line goes through with no mention. CI judges it.
 
 **JSON output for CI: `check --json` and `compare --json`** (owner, Dec 4; D156).
 The hook reads the exit code (D155); CI still needs every row of `compare` and of the head's check to write annotations and a summary, and PostHog's CI step parsed the text by its headings and wording.

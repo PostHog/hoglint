@@ -1,7 +1,7 @@
 # 2. Policy, exceptions and the ledger
 
 > Design record by topic, compiled Nov 11, 2026, from the decision log and the research.
-> Current as of Dec 3, 2026.
+> Current as of Dec 7, 2026. D177 (`compare`'s head check asks the ledger to record what growth admits) is the latest change.
 
 ## As it stands
 
@@ -11,6 +11,7 @@
 - The ledger holds one line per rule and identity, with a count; a scan that differs from it, a stale line included, fails.
 - Growth counts per growth key against the merge base; with the source package in the key, one product's fix pays for no other's.
 - Code growth fails unless a move, an exception, a new export or the change's own policy change admits it, listed for review.
+- A line growth admits still needs its ledger line: `check` and `compare`'s head check both call it `ledger-moved`, fixed by `check --write-ledger`, never a new finding.
 - A move never admits a package cycle that the base did not report.
 - A rule with `removals` and no ledger keeps removal records: a comeback of a removed coupling blocks, and a clean package stays clean.
 - Removal records and clean packages judge base code and head code under the head's engine and policy.
@@ -140,6 +141,11 @@ Growth of a rule with `offered = true` passes, listed for review, when no witnes
 A new caller sits in a touched file, so it fails.
 `check --write-ledger` records the admitted lines without `--record-growth`.
 
+**An admitted line is a moved ledger line in both parts of `compare`** (the driver's brief, Dec 7; D177).
+- What prompted it: in the timing job, a `facade-bypass` row in a file the change did not touch was "old couplings an export this change adds makes findings" (passes, for review) in `compare`'s sections, and a new finding that blocks in `compare`'s own head check. The pre-commit hook called it `ledger-moved`.
+- The record: D134 admits that growth and has `check --write-ledger` record the lines without `--record-growth`; `check` judges its moves "as compare judges growth" and reports each such line as `ledger-moved`, whose status is `moved`, not `new`, because it asks for `--write-ledger`, not for a fix (D156).
+- Decided: `compare` hands its head check the lines its growth check admits (every head line above the base whose growth key is not code growth), so the head check reports them as `check` does: a `ledger-moved` problem with the safe fix. The head check still fails until the ledger records them (the ledger then differs from the scan), so the exit code does not change; only the words and the JSON status of those rows do. Admitted moves had the same split and get the same fix.
+
 **Move admission stays as it is; a product file moved into core is an admitted move** (architect, Dec 2; D135).
 0.3.0's lock D admitted a move only when the base row was core.
 Ordinary move admission counts every edge a rule's kinds and contexts read, reported or not, so a product file moved into core is admitted for `core-internals` and listed under "admitted moves (review)".
@@ -158,6 +164,11 @@ The owner's words: "ok I decide for (c)": `no-new-package-cycles` never admits a
 **Summary protocol 8** (D132).
 The summary drops the 0.3.0 lock rows and keeps the removal scan and the rules with `offered = true`.
 A reader reads protocols 6 and 7 too, with no removal scan.
+
+**A ledger or exceptions file git cannot read ends the run** (driver, D164).
+A commit's ledger and exceptions file are read with `git show`; only a path the commit does not hold (`git ls-tree` lists nothing) reads as absent.
+Any other git failure is an EngineError, exit 3: an absent ledger judges every ledgered finding new, and absent exceptions allow none.
+The commit's tree id comes first, from `git rev-parse --verify --quiet`: only git's "no such ref" (exit 1, nothing on stderr, as for an unborn HEAD) reads as no commit; any other failure there is an EngineError too.
 
 ## Why
 

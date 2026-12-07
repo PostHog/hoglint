@@ -1,10 +1,8 @@
-//! ORM and DRF meaning of a neutral use position: hoglint/packs/django/shapes.py, rule for
-//! rule. Precedence follows the Python code: `lock` and `write` beat a scalar terminal, so
-//! `select_for_update().count()` is `lock`.
+//! ORM and DRF meaning of a neutral use position, the only shape code (D169). `lock` and
+//! `write` beat a scalar terminal, so `select_for_update().count()` is `lock`.
 //!
-//! Text is split and matched as Python does it: `str.split()` whitespace, `re`'s `\w`, and
-//! `str.isidentifier`, so an unusual character gives the same answer here as in shapes.py, which
-//! reads a failed file again to word its failure.
+//! Text is split and matched with Python's rules (`str.split()` whitespace, `re`'s `\w`,
+//! `str.isidentifier`), so a name with an unusual character reads the same as Python reads it.
 
 use crate::link::rules::env::last_part;
 use regex::Regex;
@@ -15,7 +13,7 @@ const ESCAPE_WRAPPERS: &[&str] = &["await", "ifexp:body", "ifexp:else", "star"];
 const INSTANCE_SHAPES: &[&str] = &["instance-single", "instance-many"];
 
 /// The Django names the shape code reads: the tables of hoglint/packs/django/shapes.py, which
-/// Python hands over with each run of the producer, so this code and shapes.py read one list.
+/// Python hands over with each run of the producer.
 pub struct Vocabulary {
     pub managers: Vec<String>,
     pub scalar_terminals: Vec<String>,
@@ -126,7 +124,8 @@ fn python_space(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
 }
 
-/// A use position the shape code cannot read: Python raises there, and the use's file fails.
+/// A use position the shape code cannot read: the use's file fails with the text of Python's
+/// `IndexError` for that read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Unreadable;
 
@@ -377,7 +376,7 @@ impl Vocabulary {
         Shape::with("other", format!("Attribute:{head}"))
     }
 
-    /// The shape of one use position: `OrmShapes.classify`.
+    /// The shape of one use position.
     pub fn classify(&self, position: &UsePosition) -> Result<Shape, Unreadable> {
         if self.in_annotation(position) {
             return Ok(Shape::of("annotation"));
@@ -440,7 +439,7 @@ impl Vocabulary {
     }
 
     /// The shape of a manager chain held in a local and used again (`qs = ...; qs.update()`):
-    /// `OrmShapes.refine`. Some only when a later use makes it stronger (lock or write); `later`
+    /// Some only when a later use makes it stronger (lock or write); `later`
     /// holds the method names of each later use.
     pub fn refine(&self, source: &UsePosition, later: &[&[String]]) -> Option<Shape> {
         let (methods, _) = source.methods();
@@ -457,7 +456,7 @@ impl Vocabulary {
 
     /// The methods of `instance_writes` called on the value of a use, sorted and joined by commas:
     /// in its own chain (`M.objects.get().save()`, `M(...).save()`) or by a later use of the
-    /// local it is assigned to (`obj = ...; obj.save()`): `OrmShapes.instance_write`. `later`
+    /// local it is assigned to (`obj = ...; obj.save()`). `later`
     /// holds the method names of each later use.
     pub fn instance_write(&self, source: &UsePosition, later: &[&[String]]) -> Option<String> {
         let (methods, rest) = source.methods();
@@ -490,10 +489,10 @@ mod tests {
         Vocabulary {
             managers: names(&["objects"]),
             scalar_terminals: names(&["count"]),
-            single_terminals: names(&["get"]),
+            single_terminals: names(&["get", "first"]),
             meta_managers: names(&["default_manager"]),
             meta_class_attrs: names(&["model"]),
-            write_methods: names(&["update"]),
+            write_methods: names(&["update", "delete"]),
             instance_writes: names(&["save"]),
             subquery_calls: names(&["Exists"]),
             value_methods: names(&["values", "values_list"]),
@@ -513,7 +512,7 @@ mod tests {
     }
 
     #[test]
-    fn classifies_as_the_python_shape_code_does() {
+    fn classifies_a_use_position() {
         let cases = [
             (".objects.select_for_update().count()", "expr", "lock"),
             (".objects.filter().count()", "return", "scalar-chain(count)"),
@@ -558,6 +557,25 @@ mod tests {
                 "assign:row",
                 "instance-many(filter)",
             ),
+            (".objects.filter().first()", "assign:x", "instance-single"),
+            ("", "arg:1:isinstance", "isinstance"),
+            ("()", "assign:obj", "construct"),
+            (
+                ".objects.values().order_by().distinct()",
+                "assign:rows",
+                "scalar-chain(values)",
+            ),
+            ("", "kw:sender:post_save.connect", "sender"),
+            ("", "bin:| annassign:Target", "annotation"),
+            ("", "typealias:Target", "annotation"),
+            ("", "bin:+ assign:total", "other(BinOp)"),
+            ("", "elt:tuple slice assign:Cache", "in-collection"),
+            (
+                ".objects.filter()[].values",
+                "assign:rows",
+                "instance-many(filter)",
+            ),
+            (".objects.select_for_update()[].values()", "expr", "lock"),
         ];
         for (chain, up, expected) in cases {
             assert_eq!(
@@ -567,6 +585,42 @@ mod tests {
             );
         }
         assert_eq!(shape("", "arg:0"), Err(Unreadable));
+    }
+
+    #[test]
+    fn refine_sees_writes_through_a_local() {
+        let refined = |source: &str, later: &[&str]| {
+            let later: Vec<Vec<String>> = later
+                .iter()
+                .map(|chain| {
+                    let position = UsePosition::of(chain, "expr");
+                    position
+                        .methods()
+                        .0
+                        .into_iter()
+                        .map(str::to_string)
+                        .collect()
+                })
+                .collect();
+            let later: Vec<&[String]> = later.iter().map(Vec::as_slice).collect();
+            vocabulary()
+                .refine(&UsePosition::of(source, "assign:qs"), &later)
+                .map(|shape| shape.text())
+        };
+        assert_eq!(
+            refined(".objects.filter()", &[".update()"]),
+            Some("write(update)".to_string())
+        );
+        assert_eq!(
+            refined(".objects.filter()", &[".select_for_update().first()"]),
+            Some("lock".to_string())
+        );
+        assert_eq!(
+            refined(".objects.get()", &[".delete()"]),
+            Some("write(delete)".to_string())
+        );
+        assert_eq!(refined(".objects.filter()", &[".count()"]), None);
+        assert_eq!(refined("()", &[".delete()"]), None);
     }
 
     #[test]

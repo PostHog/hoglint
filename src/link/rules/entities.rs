@@ -4,6 +4,7 @@
 
 use super::env::{Cx, EntityEnv};
 use super::glob::{Glob, fill};
+use super::labels::Typed;
 use super::plan::EntitiesRulePlan;
 use super::selector::{Compiler, Node, Ref, Resolve, evaluate};
 use super::staged::class_truth;
@@ -11,7 +12,7 @@ use super::value::{Truth, Value, render};
 use super::{RuleKind, Rules};
 use crate::link::Link;
 use crate::link::intern::Sid;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeSet;
 
 /// A rule over entities: a layout rule or an entity inventory.
@@ -186,22 +187,28 @@ impl Rules {
         Ok(out)
     }
 
-    /// `LevelEvaluator.groups`: the text of level `index`'s group field on every graph module
-    /// where it is known and the level's `select` is true, sorted.
-    pub fn level_groups(&self, link: &Link, index: usize) -> Result<Vec<String>, String> {
+    /// `LevelEvaluator.groups`: the distinct known values of level `index`'s group field on the
+    /// graph modules where the level's `select` is true, in the order first read. Python names
+    /// each group by its value's text.
+    pub fn level_groups(&self, link: &Link, index: usize) -> Result<Vec<Typed>, String> {
         let level = self
             .levels
             .get(index)
             .ok_or_else(|| format!("no level {index} in the plan"))?;
         let (field, select) = (level.field, level.select.as_ref());
         let cx = Cx { link, rules: self };
-        let mut out: Vec<String> = Vec::new();
+        let mut out: Vec<Typed> = Vec::new();
+        let mut seen: FxHashSet<Typed> = FxHashSet::default();
         for (at, module) in self.modules.iter().enumerate() {
             let env = EntityEnv::of(cx, Some((*module, at as u32)), None, None);
             let group = match env.resolve(field) {
-                Value::Text(text) => text.into_owned(),
-                Value::Zone(zone) => zone.name.clone(),
-                Value::Bool(flag) => if flag { "True" } else { "False" }.to_string(),
+                Value::Text(text) => ("text", vec![text.into_owned()]),
+                Value::Zone(zone) => ("zone", vec![zone.name.clone()]),
+                Value::Bool(flag) => (
+                    "bool",
+                    vec![if flag { "True" } else { "False" }.to_string()],
+                ),
+                Value::Set(items) => ("set", items.iter().map(ToString::to_string).collect()),
                 Value::Unknown | Value::None => continue,
                 other => return Err(format!("a level groups by a field read as {other:?}")),
             };
@@ -210,10 +217,10 @@ impl Rules {
             {
                 continue;
             }
-            out.push(group);
+            if seen.insert(group.clone()) {
+                out.push(group);
+            }
         }
-        out.sort();
-        out.dedup();
         Ok(out)
     }
 

@@ -1,6 +1,6 @@
 exit 1
 hoglint compare: the change fails: 55 growth keys grew from code.
-base summary: the stored summary hoglint-summary-<key> lacks the group edges compare lists, so the full base scan ran
+base summary: the stored summary hoglint-summary-<key>
 code growth (fails) (55)
   core-internals products.catalog.backend.logic.exporters.LocalTarget import core : 0 -> 1
   core-internals products.catalog.backend.logic.pricing.entries import core : 0 -> 1

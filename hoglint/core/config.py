@@ -8,8 +8,6 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import Any
 
-from hoglint.globs import ExportPaths
-
 DEFAULT_TEST_PATHS = ("**/tests/**", "**/test/**", "**/test_*.py", "**/*_test.py", "**/conftest.py")
 DEFAULT_DYNAMIC_LOADERS = ("importlib.import_module", "builtins.__import__")
 DEFAULT_DATACLASS_DECORATORS = ("dataclasses.dataclass",)
@@ -23,6 +21,15 @@ def as_tuple(value: Any) -> tuple[str, ...]:
     if isinstance(value, str):
         return (value,)
     return tuple(str(item) for item in value)
+
+
+@dataclass(frozen=True, slots=True)
+class ExportSurface:
+    """The files an export covers, as the link reads them: its `paths`, relative to the directory
+    `within` names (`within` may capture `{name}` parts; empty means the repo root)."""
+
+    within: str
+    paths: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,6 +47,8 @@ class PathGlobs:
     A pattern without a slash matches one path component at any depth. A pattern with a slash is
     anchored at the repo root. `*` stays inside one component, `**` spans any number of them.
     A pattern matches a path when it matches the path itself or one of its parent directories.
+    Discovery matches `excludes` here, since Rust has no discovery pass; the link matches
+    `test_paths` and `migration_paths` for the path contexts (src/link/paths.rs).
     """
 
     @staticmethod
@@ -176,8 +185,8 @@ class CoreConfig:
     path_callees: tuple[str, ...] = ()
     path_modules: tuple[str, ...] = ()
     reference_names: tuple[str, ...] = ()
-    contract_surfaces: tuple[ExportPaths, ...] = ()
-    export_surfaces: tuple[ExportPaths, ...] = ()
+    contract_surfaces: tuple[ExportSurface, ...] = ()
+    export_surfaces: tuple[ExportSurface, ...] = ()
     registries: tuple[tuple[str, str, str], ...] = ()
     include_hidden: bool = False
 
@@ -185,8 +194,8 @@ class CoreConfig:
     def from_discovery(
         cls,
         discovery: Mapping[str, Any],
-        contract_surfaces: tuple[ExportPaths, ...] = (),
-        export_surfaces: tuple[ExportPaths, ...] = (),
+        contract_surfaces: tuple[ExportSurface, ...] = (),
+        export_surfaces: tuple[ExportSurface, ...] = (),
         path_modules: tuple[str, ...] = (),
         registries: tuple[tuple[str, str, str], ...] = (),
     ) -> CoreConfig:
@@ -226,14 +235,6 @@ class CoreConfig:
     @cached_property
     def exclude_globs(self) -> PathGlobs:
         return PathGlobs(self.excludes)
-
-    @cached_property
-    def test_globs(self) -> PathGlobs:
-        return PathGlobs(self.test_paths)
-
-    @cached_property
-    def migration_globs(self) -> PathGlobs:
-        return PathGlobs(self.migration_paths)
 
     def watched_callee_names(self) -> tuple[str, ...]:
         """Last dotted parts of the dynamic loaders, the path callees, the patch callees and the

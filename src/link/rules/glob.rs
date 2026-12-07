@@ -1,9 +1,9 @@
-//! Label globs (hoglint/globs.py `compile_label_glob`): `**/` spans directories, `**` spans
-//! anything, `*` and `?` stay inside one segment, and `{name}` captures one segment. A name
-//! that repeats must match the same text again.
+//! Label globs: `**/` spans directories, `**` spans anything, `*` and `?` stay inside one
+//! segment, and `{name}` captures one segment. A name that repeats must match the same text
+//! again. Every label glob is matched here (D168).
 //!
-//! The matcher backtracks in the order Python's `re` tries the same regex, greedy first, so a
-//! path gets the same captures here as in the Python labeler, which still matches label globs.
+//! The matcher backtracks greedy first, in the order Python's `re` tries the same regex, so a
+//! path gets the captures the coverage globs (hoglint/globs.py `compile_glob`) give it too.
 
 /// One piece of a glob.
 #[derive(Clone, PartialEq, Eq, Debug)]

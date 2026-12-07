@@ -38,7 +38,7 @@ from hoglint.ledger.removals import RemovalHit, RemovalResult, RemovalRow
 from hoglint.ledger.scan import ScanSummary
 from hoglint.lines import LineReport, StagedLines, StagedPolicy
 from hoglint.model import IncompleteCause, IncompleteKind
-from hoglint.output import dumps
+from hoglint.output import dumps, unjudged_json
 from hoglint.report import CheckReport, Policy, ReadTimeOwners, View
 from native.require import native_module
 
@@ -87,7 +87,7 @@ CHECK_KEYS = {
     "notes",
     "lines",
 }
-COMPARE_KEYS = {"format", "command", "exit_code", "verdict", "headline", "base", "sections", "counts", "check"}
+COMPARE_KEYS = {"format", "command", "exit_code", "verdict", "headline", "base", "head", "sections", "counts", "check"}
 FINDING_KEYS = {
     "rule",
     "status",
@@ -120,8 +120,9 @@ LINES_KEYS = {
     "staged",
     "allowing_exceptions",
     "exception_notice",
+    "head_skipped",
 }
-OUTSIDE_KEYS = {"findings", "problems", "text"}
+OUTSIDE_KEYS = {"findings", "problems", "text", "unattributed_unknowns"}
 BLOCKING_KEYS = {"findings", "problems"}
 BY_RULE_KEYS = {"staged", "outside"}
 STAGED_KEYS = {"ledger", "exceptions"}
@@ -129,6 +130,7 @@ DELTA_KEYS = {"added", "removed"}
 ALLOWING_KEYS = {"exception", "rule", "allows", "widens"}
 CHECK_COUNTS = {"new", "advisory", "moved", "accepted", "old_unknowns", "advisory_unknowns"}
 BASE_KEYS = {"reference", "failure", "source", "note", "growth_skipped"}
+HEAD_KEYS = {"source"}
 SECTION_KEYS = {"title", "fails", "review", "rows", "items"}
 COMPARE_COUNTS = {
     "findings_new",
@@ -346,9 +348,17 @@ def outputs(base: Path) -> dict[str, tuple[str, str]]:
 OLD_UNKNOWNS = "the inherited unknowns of clean.check.json"
 
 
+def old_cause(check: dict[str, Any]) -> str:
+    """The cause the old unknowns carry: `inherited`, or `unattributed` in a line-scope run that
+    skipped HEAD's summary (`lines.head_skipped`)."""
+    lines = check.get("lines")
+    return "unattributed" if lines is not None and lines["head_skipped"] else "inherited"
+
+
 def old_unknowns(check: dict[str, Any]) -> list[tuple[str, str, str]]:
-    """(rule, key, reason) of each inherited unknown, sorted."""
-    return sorted((i["rule"], i["key"], i["reason"]) for i in check["unknowns"] if i["cause"] == "inherited")
+    """(rule, key, reason) of each old unknown, sorted."""
+    cause = old_cause(check)
+    return sorted((i["rule"], i["key"], i["reason"]) for i in check["unknowns"] if i["cause"] == cause)
 
 
 def golden_form(name: str, text: str, held: list[tuple[str, str, str]]) -> str:
@@ -360,7 +370,8 @@ def golden_form(name: str, text: str, held: list[tuple[str, str, str]]) -> str:
     check = data["check"] if data["command"] == "compare" else data
     if check["unknowns"]:
         assert old_unknowns(check) == held, name
-        check["unknowns"] = [OLD_UNKNOWNS, *(item for item in check["unknowns"] if item["cause"] != "inherited")]
+        cause = old_cause(check)
+        check["unknowns"] = [OLD_UNKNOWNS, *(item for item in check["unknowns"] if item["cause"] != cause)]
     if data["command"] == "compare":
         inherited = data["sections"]["incomplete_inherited"]
         assert sorted((i["rule"], i["key"], i["reason"]) for i in inherited["items"]) == held, name
@@ -432,6 +443,14 @@ def check_check(data: dict[str, Any]) -> None:
             assert row["status"] == "accepted"
 
 
+def test_a_compare_that_judged_nothing_holds_the_keys_of_a_judged_one() -> None:
+    data = unjudged_json("compare", "config", ["the config does not read"], 2, "could not judge")
+    assert set(data) == COMPARE_KEYS
+    assert set(data["base"]) == BASE_KEYS
+    assert set(data["head"]) == HEAD_KEYS
+    check_check(data["check"])
+
+
 def test_every_output_holds_the_keys_of_format_1(outputs: dict[str, tuple[str, str]]) -> None:
     for name, (text, _) in outputs.items():
         data = json.loads(text)
@@ -444,6 +463,7 @@ def test_every_output_holds_the_keys_of_format_1(outputs: dict[str, tuple[str, s
         assert data["format"] == FORMAT
         assert data["verdict"] == VERDICTS[data["exit_code"]]
         assert set(data["base"]) == BASE_KEYS
+        assert set(data["head"]) == HEAD_KEYS
         assert set(data["sections"]) == SECTIONS, set(data["sections"]) ^ SECTIONS
         assert all(set(section) == SECTION_KEYS for section in data["sections"].values())
         assert set(data["counts"]) == COMPARE_COUNTS
@@ -613,6 +633,8 @@ def compare_lines_match(data: dict[str, Any], text: str, full: bool) -> list[str
             continue
         # Where the base scan came from differs between two runs: the first fills the store.
         if line.startswith("base summary: ") and base["source"]:
+            continue
+        if line.startswith("head summary: ") and data["head"]["source"]:
             continue
         if line.startswith("counts: ") and f"findings new {counts['findings_new']}," in line:
             continue

@@ -24,11 +24,9 @@ pub struct Plan {
     pub shapes: Vec<ShapePlan>,
     pub core_bases: CoreBasesPlan,
     pub kinds: Vec<KindPlan>,
-    /// Per provider-set field a rule or a domain reads: its label on each module.
+    /// Per provider-set field, what its provider gives each module, when a rule or a domain reads
+    /// any provider-set field (D54); else empty.
     pub provided: Vec<ProvidedPlan>,
-    /// The modules, by place, whose provider labels disagree with another source: a conflict
-    /// wherever something reads a provided column of the module (`Labeler.label_provided`).
-    pub provider_conflicts: Vec<u32>,
     /// Fields whose provider failed: outside the graph's modules they read as unknown.
     pub failed: Vec<String>,
     pub rules: Vec<RulePlan>,
@@ -94,6 +92,8 @@ pub struct AssignPlan {
     #[serde(rename = "override")]
     pub overrides: bool,
     pub symbols: Option<SymbolMatchPlan>,
+    /// The config entry as `explain` and a conflict name it (`Assignment.label`).
+    pub source: String,
 }
 
 #[derive(Deserialize)]
@@ -104,6 +104,8 @@ pub struct ZonePlan {
     pub paths: Vec<String>,
     #[serde(rename = "override")]
     pub overrides: bool,
+    /// The zone's entry as `explain` names it.
+    pub source: String,
 }
 
 #[derive(Deserialize)]
@@ -111,6 +113,8 @@ pub struct ZonePlan {
 pub struct ZonesPlan {
     pub within: Vec<String>,
     pub default: String,
+    /// Per `within`, how `explain` names the default zone under it.
+    pub default_sources: Vec<String>,
     pub zones: Vec<ZonePlan>,
 }
 
@@ -235,23 +239,38 @@ pub struct KindPlan {
     pub decl: String,
 }
 
-/// A label value, for a provider column: `none` where the provider sets nothing.
+/// What a Python provider gives one path for one field: the value, the text a conflict names it
+/// by (`repr`), and the provider as `explain` names it.
 #[derive(Deserialize, Clone)]
-#[serde(rename_all = "lowercase")]
-pub enum ValuePlan {
-    None,
-    Text(String),
-    Bool(bool),
-    Set(Vec<String>),
-    Zone(String),
+#[serde(deny_unknown_fields)]
+pub struct ProviderValuePlan {
+    pub value: SetValue,
+    pub repr: String,
+    pub source: String,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProvidedPlan {
     pub field: String,
-    /// `Labeler.label_only` of each module in graph order: the label the provider gives it.
-    pub labels: Vec<ValuePlan>,
+    /// What the provider gives each module, in graph order; None where it gives nothing.
+    pub values: Vec<Option<ProviderValuePlan>>,
+}
+
+/// What the labels of paths read, with no link: owners at report time (`labels::PathLabels`).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LabelPlan {
+    pub fields: Vec<FieldPlan>,
+    pub assigns: Vec<AssignPlan>,
+    pub zones: ZonesPlan,
+}
+
+impl LabelPlan {
+    pub fn parse(text: &str) -> Result<LabelPlan, String> {
+        serde_json::from_str(text)
+            .map_err(|error| format!("a label plan that does not parse: {error}"))
+    }
 }
 
 /// A level (`LevelSpec`): the field it groups by and its `select`, both entity reads.
@@ -410,6 +429,9 @@ pub struct ExportModePlan {
 #[serde(deny_unknown_fields)]
 pub struct CoveragePlan {
     pub covers: Vec<CoverPlan>,
+    /// Python reads it on each finding (`entity_identities`), so its provider columns must be
+    /// in the plan.
+    pub identity: Vec<Vec<String>>,
 }
 
 /// A layout rule or an entity inventory: its selection and `require` are entity selectors.

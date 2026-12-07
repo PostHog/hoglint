@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from hoglint.core.symbols import FUNC, IF, TC_ELSE, TRY, TYPE_ONLY, Binding, Hit
+from hoglint.constants import statement_flags
+from hoglint.core.symbols import Binding, Hit
 from hoglint.model import Context, Site
 
 MODULE_SCOPE = "<module>"
@@ -59,14 +60,15 @@ class FileScope:
         found = self.context_sets.get(key)
         if found is not None:
             return found
+        bit = statement_flags()
         extra: set[Context] = set()
-        if flags & TYPE_ONLY:
+        if flags & bit["TYPE_ONLY"]:
             extra.add(Context.TYPE_ONLY)
-        if flags & TC_ELSE:
+        if flags & bit["TC_ELSE"]:
             extra.add(Context.TYPE_CHECKING_ELSE)
-        if flags & FUNC or key[1]:
+        if flags & bit["FUNC"] or key[1]:
             extra.add(Context.FUNCTION_LOCAL)
-        if flags & (TRY | IF):
+        if flags & (bit["TRY"] | bit["IF"]):
             extra.add(Context.CONDITIONAL)
         found = self.base_contexts | extra if extra else self.base_contexts
         self.context_sets[key] = found

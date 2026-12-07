@@ -4,12 +4,11 @@ from pathlib import Path
 
 import pytest
 
-from hoglint.config.model import KindSpec
-from hoglint.index import GraphIndex, SymbolFacts
-from hoglint.labels import Labeler
-from hoglint.model import Resolution
+from hoglint.config import Config
+from hoglint.index import GraphIndex
+from hoglint.model import Graph, Resolution
+from hoglint.native.labels import NativeLabeler
 from hoglint.rules.engine import Engine
-from hoglint.selectors import NONE, UNKNOWN, Truth, Value
 
 from rules.support import GraphBuilder, config_from, native_graph
 
@@ -71,52 +70,58 @@ def graph_builder() -> GraphBuilder:
     return builder
 
 
-def spec_truth(facts: SymbolFacts, spec: KindSpec, symbol: str) -> Truth:
-    if spec.subclass_of and symbol in spec.subclass_of:
-        return Truth.TRUE
-    if not facts.has(symbol):
-        return Truth.UNKNOWN
-    if spec.abstract is False and facts.get(symbol, "abstract") == "true":
-        return Truth.FALSE
-    if spec.decl and facts.decl(symbol) != spec.decl:
-        return Truth.FALSE
-    if spec.decorated_by and not set(spec.decorated_by) & set(facts.decorators(symbol)):
-        return Truth.FALSE
-    if spec.subclass_of:
-        ancestors, complete = facts.ancestors(symbol)
-        if set(spec.subclass_of) & ancestors:
-            return Truth.TRUE
-        return Truth.FALSE if complete else Truth.UNKNOWN
-    return Truth.TRUE
+def labels_of(config: Config, graph: Graph, root: Path) -> NativeLabeler:
+    engine = Engine(config, native_graph(graph), root)
+    engine.rule_context().find_conflicts()
+    return engine.labeler
 
 
-def classify(labeler: Labeler, symbol: str, first_party: bool) -> tuple[Value, str]:
-    """The kind found by testing every [kinds] spec against the symbol alone."""
-    truths = {spec.name: spec_truth(labeler.facts, spec, symbol) for spec in labeler.config.kinds.values()}
-    matched = [name for name, truth in truths.items() if truth is Truth.TRUE]
-    if len(matched) > 1:
-        return UNKNOWN, "conflicting kinds"
-    if matched:
-        return Value.known(matched[0]), f"kinds.{matched[0]}"
-    if Truth.UNKNOWN in truths.values() and (first_party or labeler.facts.has(symbol)):
-        return UNKNOWN, "no facts for this symbol, or a base did not resolve"
-    return NONE, "no kind matches"
+@pytest.mark.parametrize(
+    ("module", "symbol", "kind"),
+    [
+        ("app.models", "app.models.Team", "model"),
+        # abstract: `abstract = false` turns it away
+        ("app.models", "app.models.Base", "-"),
+        # a subclass of a first-party base: a hand-built graph has empty files, so the base's own
+        # bases are not read and the kind cannot be told (a run over sources reads them)
+        ("app.models", "app.models.Child", "?"),
+        # a base that did not resolve: whether it is a model cannot be told
+        ("app.models", "app.models.Mystery", "?"),
+        ("app.models", "app.models.Deep", "?"),
+        # two kinds match: a conflict, read as unknown
+        ("app.models", "app.models.Both", "?"),
+        ("app.models", "app.models.Cell", "?"),
+        # abstract turns `model` away before its unknown base is read
+        ("app.models", "app.models.AbstractMystery", "-"),
+        # the decorator decides, whatever the unknown base
+        ("app.models", "app.models.MysteryCell", "cell"),
+        ("app.views", "app.views.handle", "handler"),
+        ("app.views", "app.views.plain", "-"),
+        # a name without facts has an unknown kind: an entity is first-party
+        ("app.models", "app.models.Ghost", "?"),
+        (None, "elsewhere.Thing", "?"),
+        # a base a spec names is of that kind itself
+        (None, MODEL, "model"),
+        (None, MANAGER, "manager"),
+    ],
+)
+def test_the_kind_of_each_symbol(tmp_path: Path, module: str | None, symbol: str, kind: str) -> None:
+    labels = labels_of(config_from(tmp_path, CONFIG), graph_builder().graph, tmp_path)
+    assert labels.entity_identities(("kind",), [(module, symbol, None)]) == [(kind,)]
 
 
-NAMES_WITHOUT_FACTS = ("app.models.Ghost", "elsewhere.Thing", MODEL, MANAGER)
-
-
-def test_kind_sets_answer_like_classifying_each_symbol(tmp_path: Path) -> None:
-    graph = graph_builder().graph
-    labeler = Labeler(config_from(tmp_path, CONFIG), graph, tmp_path)
-
-    names = [*graph.symbols, *NAMES_WITHOUT_FACTS]
-    for name in names:
-        for first_party in (True, False):
-            assert labeler.kind(name, first_party) == classify(labeler, name, first_party), (name, first_party)
-    conflicts = {name for name in names if classify(labeler, name, True)[1] == "conflicting kinds"}
-    assert conflicts == {"app.models.Both", "app.models.Cell"}
-    assert {line.partition(":")[0] for line in labeler.find_conflicts()} == conflicts
+def test_a_symbol_two_kinds_match_is_a_conflict(tmp_path: Path) -> None:
+    labels = labels_of(config_from(tmp_path, CONFIG), graph_builder().graph, tmp_path)
+    assert sorted(labels.conflicts) == [
+        "app.models.Both: matches kinds model, manager",
+        "app.models.Cell: matches kinds model, cell",
+    ]
+    assert labels.kind_members(labels.config.kinds["model"]) == {
+        "app.models.Both",
+        "app.models.Cell",
+        "app.models.Team",
+        MODEL,
+    }
 
 
 LAYOUT = """

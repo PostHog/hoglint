@@ -121,8 +121,7 @@ def evaluator_of(run: Run) -> Any:
     """The native evaluator that judged the run."""
     labeler = run.result.labeler
     assert isinstance(labeler, NativeLabeler)
-    assert labeler.evaluator is not None
-    return labeler.evaluator
+    return labeler.answers()
 
 
 def held_words(kind: str, items: list[str], chain: tuple[str, ...] = ()) -> str:

@@ -7,7 +7,7 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
-from hoglint.core.symbols import CLASS, FUNC
+from hoglint.constants import statement_flags
 
 NO_CONST = object()  # const_of() of a value that is not a plain constant
 CONST_MARKERS = frozenset({"float", "complex", "bytes", "...", "int", "longstr", "badstr"})
@@ -121,7 +121,8 @@ class RecordBodies:
         if idx == -1:
             return 0
         d = self.defs[idx]
-        return d.get("f", 0) | (CLASS if d["k"] == "class" else FUNC)
+        bit = statement_flags()
+        return d.get("f", 0) | (bit["CLASS"] if d["k"] == "class" else bit["FUNC"])
 
     def build(self) -> None:
         self.assigns_by = {}

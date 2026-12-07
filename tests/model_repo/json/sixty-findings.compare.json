@@ -4,7 +4,7 @@
     "growth_skipped": "",
     "note": "",
     "reference": "base code under the base policy",
-    "source": "the stored summary hoglint-summary-<key> lacks the group edges compare lists, so the full base scan ran"
+    "source": "the stored summary hoglint-summary-<key>"
   },
   "check": {
     "advisory_unknowns": [
@@ -3307,6 +3307,9 @@
   },
   "exit_code": 1,
   "format": 1,
+  "head": {
+    "source": ""
+  },
   "headline": "hoglint compare: the change fails: 55 growth keys grew from code.",
   "sections": {
     "admitted_exports": {

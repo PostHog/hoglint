@@ -277,11 +277,23 @@ class RecordingCommands(Commands):
         moved: Any = frozenset(),
         removals: Any = None,
         changes: Any = None,
+        head_skipped: bool = False,
     ) -> int:
         self.reported = summary
         self.against = attributed.against if attributed is not None else ""
         return super().report(
-            summary, config, policy_root, files_root, touched, attributed, grown, view, moved, removals, changes
+            summary,
+            config,
+            policy_root,
+            files_root,
+            touched,
+            attributed,
+            grown,
+            view,
+            moved,
+            removals,
+            changes,
+            head_skipped,
         )
 
     def reuse(self) -> dict[str, Any]:

@@ -1,6 +1,6 @@
-# Engine decision log, part 3 (D48 to D70, then D100, D127 to D144, D150 to D162 and D178 to D180)
+# Engine decision log, part 3 (D48 to D70, then D100, D127 to D144, from D150)
 
-> The engine decision log of Hoglint, part 3: the public surface in the engine (D48), the packs, N2, memory and the fact cache, the reuse spikes (N7 to N9, D59 to D61), the own repo, contract surfaces (D62 to D65), the ledger and triage (D66, D67), the public record (D68) and the settled contradictions (D70), Nov 10 to Nov 11, 2026; then the published decisions of Dec 1 to Dec 7 (D100, D127 to D144, D150 to D157). The numbers between are not published.
+> The engine decision log of Hoglint, part 3: the public surface in the engine (D48), the packs, N2, memory and the fact cache, the reuse spikes (N7 to N9, D59 to D61), the own repo, contract surfaces (D62 to D65), the ledger and triage (D66, D67), the public record (D68) and the settled contradictions (D70), Nov 10 to Nov 11, 2026; then the published decisions of Dec 1 to Dec 7 (D100, D127 to D144, from D150). The numbers between are not published.
 > Partly replaced: the current state of each topic is in `docs/design/` (start at `docs/design/README.md`); the section "The record by topic, and what compiling it showed" settles contradictions in the earlier entries.
 
 This is part 3 of a chronological log; read the note on how to read it, and who decided, at the top of `docs/history/decision-log.md`. A decision marked "the owner" was stated by Hoglint's owner; every other decision is the architect's (an AI agent), and the owner could veto it.
@@ -824,10 +824,10 @@ Ten findings on how core derives the slots of a contract surface. None shows on 
 
 ## The Python twin of labels and entity selectors (Dec 7)
 
-**D157 (the architect, Dec 7). The Python twin of labels and entity selectors stays.**
+**D157 (the architect, Dec 7). The Python twin of labels and entity selectors stays.** Replaced by D168 (the owner, Dec 7).
 - Rule judgment and edge values are written once, in Rust. Module and symbol labels, entity-selector evaluation and the label glob dialect have a Python twin, which serves wording, `explain`'s sources, owners at report time and entity selection. The twin tests hold the two sides equal, and a change to these is written on both sides.
 - What prompted it: principle 5 said "a rule, label or selector change is written once, in Rust", while the Python labeler (`hoglint/labels.py`) and entity-selector evaluation (`hoglint/selectors.py` `evaluate`) still run beside their Rust twins.
-- Why: since the rule-half batch (Nov 13), 2 of 13 logic changes on the Rust side needed the Python twin (69ad047, `door`; 1c15415, `instance_write`). Finishing the retirement would cost an estimated 400 to 800 Rust lines and 2 to 4 builder days, and it would delete the labeler twin test, the only differential check on label values that is not stored output.
+- Why: since the rule-half batch (Nov 13), 2 of 13 logic changes on the Rust side needed the Python twin (69ad047, `door`; 1c15415, `instance_write`). Finishing the retirement would cost an estimated 400 to 800 Rust lines, and it would delete the labeler twin test, the only differential check on label values that is not stored output.
 - Reopen when twin edits become frequent, or when owners at report time get a native path that needs no link.
 - Considered and rejected: finish the retirement now, for the reasons above.
 - The record is in principle 5 of `AGENTS.md` and in `docs/design/05-engine.md`.
@@ -869,23 +869,133 @@ From a blind test of 36 cases of the PostHog hook (`check --index --lines`) on a
 - Mine (builder): when Hoglint could not run at all, the file gets an object with one `could-not-run` problem (exit 3), over writing nothing as `--json` does, so a file an earlier run left is never read as this run's.
 - The line scope's `lines` object gains what the telemetry counts, additive in format 1: `blocking`, `by_rule`, `staged` (ledger lines and exception entries added and removed), `allowing_exceptions`, `exception_notice`, `recorded_debt` and `recorded_debt_advice`. New problem kinds: `ledger-dropped`, `could-not-run`.
 
+**D163 (the driver's call, Dec 7; built by a build agent). A run with an extractor failure is never stored in the summary store.**
+- What prompted it: the hook speed study's timing wrapper made the `django` and `posthog` packs fail; the HEAD summary of that run (63k findings, 61k new) was stored under the key of a healthy run, and plain `check` on that cache exited 2 with +0.6 GB until the cache was dropped. The key holds the bytes read, not whether a producer failed.
+- Decided: `SummaryStore.put` refuses a summary with any extractor-cause item; `get` reads one as a miss (stores of older engines). A healthy PostHog run has none, so the hook stores as before.
+- Mine (builder): the guard sits in the store, over one check in each reader (`prepare`, `head_scan`, `head_findings`, `RunMemo`), so a new reader cannot miss it; `get` always reads the small incompletes section for it.
+- Mine (builder): `summary import` of a CI summary with an extractor failure imports nothing and says so on stderr; `compare` then scans the base itself, over blocking on CI's failure. A local base scan with a producer failure the head lacks still blocks (`drop_incomplete_base`).
+
+**D164 (the driver's call, Dec 7; built by a build agent). A ledger git cannot read is an error, not an absent ledger.**
+- What prompted it: `ledger_at` read any `git show` failure as "the commit holds no ledger", so a git failure while a baseline was computed would store every ledgered finding as new under the key of the real ledger.
+- Decided: absent only when the path is not in the commit's tree; any other failure ends the run as "could not judge" (exit 3).
+- Mine (builder): the check sits in `Snapshots.text_at`, so the exceptions file read at a ref gets it too; a ref with no commit (an unborn HEAD) still reads as absent, as before.
+- Mine (builder, review fix): `Snapshots.tree_of` read any `rev-parse` failure as "no such commit", so a commit git could not read still gave an absent ledger. Now only exit 1 with an empty stderr is "no commit"; the check sits in `tree_of`, so every caller gets it.
+
+**D165 (the driver's call, Dec 7; built by a build agent). A pack that fails as a whole makes incomplete every rule that reads a kind it refines.**
+- What prompted it: in the hook speed study the `django` pack failed outside its steps, and `request-path` (kinds `import` and `dotted-path`) still ran: its selection reads `edge.setting`, which the pack writes on core `dotted-path` edges, so with no settings keys it reached through every setting and gave 61k rows instead of 1.6k.
+- Decided: a whole-pack failure marks the kinds the pack refines as well as those it makes, in the general mechanism (`failed_producers` matches a rule by the kinds it reads).
+- Mine (builder): a pack declares `refined_kinds` next to `edge_kinds` (Django: `dotted-path`, `import`), over deriving them from the plan, because a pack can fail before its plan exists (a missing policy file, a raise in `produce`); a test holds the declaration to cover every step's kinds.
+- The "labels a pack sets" of the brief are, for these rules, edge fields that refinements set: no pack sets module labels (providers and assigns do, and a failed provider already reads as unknown).
+
+**D166 (the driver's call, Dec 7; built by a build agent). A config error the staged code causes blocks the commit.**
+- What prompted it: a staged class that subclasses a Manager and a QuerySet makes the code match two kinds, a config error; `--lines` reported it as "an error that this commit does not stage" and let the commit through, though the commit caused it.
+- Decided: with `--lines`, a config error that no staged config file explains blocks (exit 2) when HEAD's tree under the same policy does not give it; the problems HEAD gives too keep exit 3.
+- Mine (builder): HEAD's answer is the baseline the check stored before its own run (`head_findings`), so the error path costs a lookup, and a run of HEAD's tree only when nothing is stored. The block lists only the problems HEAD lacks, under its own headline and ways ("the staged code gives the config an error that HEAD does not have"; change the code, or tell the person that the config must change).
+- Mine (builder, review fix): a run that fails is never stored, so when HEAD's tree has the error too, the baseline's run of HEAD failed and the error path ran HEAD a second time, with the first graph still held by the first error's traceback. `Baselines.evaluate` now keeps the problems of a config error per policy root and tree and raises them again, outside its handler, so HEAD runs once and its graph is not chained.
+
+**D167 (the driver's brief, Dec 7; built by a build agent). The line scope defers HEAD's summary on a store miss.**
+- What prompted it: after a pull, `Baselines.prepare` misses HEAD's summary and runs HEAD's whole tree before the staged run: 2x a warm hook on PostHog (hook speed study, Dec 7).
+- Decided (driver): a `--lines` run computes HEAD's summary only when something that can block needs it. Every reader of the baseline gets a right answer or says less: never a wrong block, never a wrong pass. Plain `check --index` keeps its behaviour.
+- Mine (builder): the questions that need HEAD are an unknown the commit owns (new or inherited), a new finding it owns (moved or not), a stale ledger line, and a staged ledger file (growth against HEAD's moves). Without them, attribution labels the unknowns `unattributed` and move admission is skipped. Off the staged lines that only changes counts and words; the JSON says so with `lines.head_skipped` and `lines.outside.unattributed_unknowns`, and `counts.old_unknowns` leaves the unattributed ones out.
+- Mine (builder): a config with a `removals = true` rule computes HEAD before the run, as before, because the removal check reads HEAD's removal rows in every check and an owed record blocks. So is `--write-ledger`, which writes what moved. PostHog has such a rule, so its hook measured the same, warm and after a pull. The model repository has none: its `exception-complete.lines` JSON, whose staged exceptions change the policy key, now shows the skipped path (122 old unknowns `unattributed`, same verdict and text). The other line-scope goldens only gain the two keys.
+
+## Labels written once (Dec 7)
+
+**D168 (the owner, Dec 7; built by a build agent). Labels, label globs and entity selectors are written once, in Rust. Replaces D157.**
+- What prompted it: principle 5 said "a rule, label or selector change is written once, in Rust", while the Python labeler, entity-selector evaluation and the label glob dialect ran beside their Rust twins, and every label change was written on both sides.
+- Decided: every label, label-glob and entity-selector answer comes from Rust. Deleted: the Python labeler (`hoglint/labels.py` keeps the provider runner, `label_text` and `render`), the evaluation part of `hoglint/selectors.py`, the label dialect of `hoglint/globs.py`, and the twin tests. Python keeps config parsing, validation, rendering, wording, `ProviderRunner` and the layout of `explain`'s table.
+- Callers moved: conflict messages and `explain`'s sources (Rust gives each candidate's parts and source; Python words them, the same text as before); owners at report time through a link-free labeler of paths (`PathLabels`), so D12 holds; entity truths and identities for layout, coverage, levels (set groups included) and the watched covers; provider values settled in Rust, which drops the conflict cross-check in `native/rules.py`.
+- Mine (build agent): `explain` and conflict sources are computed when asked from each candidate's origin, over a stored source per cell, because memory then scales with fields times modules.
+- Mine (build agent): the `repr` of a text value stays in Python; Rust tags each part by kind, so the words stay exact.
+- Mine (build agent): every provider field is sent once any is read, over the fields a rule reads, so the conflict check spans every provider field as before.
+- Mine (build agent): owners read one module at a time, memoized, over a batch, because a batch runs providers for findings never printed.
+- Mine (build agent): entity reads use plain evaluation, over the staged one, to keep the short-circuit of the Python evaluation they replace.
+- Verified with zero delta at real size against the base and the model repository's stored tables and `explained.txt`; hand-written label tests replace the twin tests.
+
+## The Django shapes written once (Dec 7)
+
+**D169 (the owner, Dec 7, under D168; built by a build agent). The Django use shape and `instance_write` live in Rust only.**
+- What prompted it: the owner's D168 replaces D157: finish the Rust ports and delete the Python copies. This entry is the Django shapes' part; labels, globs and selectors are D168's.
+- Before: `hoglint/packs/django/shapes.py` (`OrmShapes`) twinned `src/link/packs/django/shapes.rs`, and its only reader re-read a file the link could not read to word its failure (`native_uses.py`). Twice since Nov 13 a change was written in both (1c15415, `instance_write`).
+- Decided: the link words the failure itself. `Staged.failed()` returns (file id, failure text), the text in Python's form (`ExceptionClass: message`), and `native_uses.py` prints it on the file's failure edge. `shapes.py` keeps only the names the link reads (`VOCABULARY`). The Python shape tests moved to the Rust tests of `shapes.rs`.
+- The failure text stays the same for every file the extractor can write: a call step without its callee, a scope that is not a def of the file, and a derived row too short to sort or of the wrong length (Python 3.14's unpacking words). Named delta, only for derived JSON no extractor writes: a field of the wrong type or a list that is not rows names serde's error after `TypeError:` or `JSONDecodeError:`, where Python named its own.
+
+## The last twins: module index, path globs, mirrored constants, and the parity tool (Dec 7)
+
+Under the owner's D168 (finish every ongoing Rust port, delete Python copies that are stale or a maintenance burden). The architect wrote the brief from the twin inventory; a build agent built it.
+
+**D170 (the architect, Dec 7, under the owner's D168). `bin/parity`, its package, the facade facts producer and the legacy ledger script are deleted.**
+- What prompted it: PostHog master has no `tach.toml` and no `.importlinter` any more (checked Dec 7), so `bin/parity` cannot run against a current tree. Its tree (`hoglint/packs/posthog/parity/`, about 2,350 lines and 360 test lines) had no change but lint since Nov 17.
+- `hoglint/packs/posthog/facade.py` (539 lines) was a Python copy of what `src/link/surface.rs` and `src/link/rules/export.rs` compute, three weeks behind them. Its only caller was `legacy_ledger.py`, the crossings parity run, "no part of a check". Both go, with their tests and the layout helpers only they used.
+- The parity tables of `hoglint/native/parity.py` (the head against a base) stay: they are the change gate, not a comparison with the old tools.
+- Considered and rejected: keep the facade producer frozen as an oracle. Nothing runs it, and an oracle three weeks behind the engine proves nothing.
+
+**D171 (the architect's brief, Dec 7, under the owner's D168; built by a build agent). The module index and module naming have one copy, in Rust.**
+- What prompted it: `hoglint/core/modules.py` (`ModuleNamer`, `ModuleIndex`) and `src/link/paths.rs` built the same index twice on every run, with no test holding them equal. Python's copy served every pack read through `TracedModuleIndex`.
+- Decided: the binding hands out the link's index in one call (`Link.module_index`) and answers `module_exists` and `module_is_package`; `module_names` names paths where Python has no link (the first-party heads of a config that names none, the renames of a compare). `TracedModuleIndex` wraps these and holds no logic. The traced reads keep their kinds, keys and answers, so the pack memo checks the same reads.
+- Checked: the deleted Python index and the link's index answer the same on the PostHog snapshot (every module, path, stub and head, and `exists` and `is_package` for every module, directory and a made-up child of each) and on the model repository; pack memo counts on PostHog are the same before and after.
+- Mine (builder): `is_external` and `longest_module` are not exposed, over exposing every Rust method, because with the facade producer gone (D170) no pack asks them.
+- Mine (builder): `module_of` lists files in fact order, over the old sorted order, because no pack reads the whole map; `path_of` keeps the index order, which `django.apps` reads whole.
+
+**D172 (the architect's brief, Dec 7, under the owner's D168; built by a build agent). The statement flags, the context bits and the callee fields are read from the binding.**
+- What prompted it: they were written in both languages (`src/facts.rs` and `hoglint/core/symbols.py`, `src/link/scope.rs` and `hoglint/model.py`, `binding/src/queries.rs` and `hoglint/native/queries.py`), and only the flags had a test that parsed the Rust file.
+- Decided: the binding exports `STATEMENT_FLAGS`, `CONTEXT_NAMES` (bit i is context i) and `CALLEE_FIELDS`; `hoglint/constants.py` reads each on first use (outside `hoglint.native`, so the rule classes still import no native shell). `model.py` keeps the `Context` names and no bits.
+- Mine (builder): read on first use over at import, because `model.py` and `core/sites.py` load before any run can stop with exit 3; reading at import would turn a missing native module into a traceback.
+- Mine (builder): the names list sits in `src/facts.rs` next to the flags, over writing it in the binding, so a new flag is listed where it is defined. This moves the facts id once: the next run extracts again.
+- Mine (builder): tests that write fact rows by hand read the flags at module level, so without a built engine those three test modules fail at collection instead of skipping; CI and gates set `HOGLINT_REQUIRE_NATIVE=1`, where a missing engine fails anyway.
+
+
+## The blocking pre-push step (Dec 7)
+
+From the timing job of Dec 7 on a pre-commit and pre-push split for PostHog. The owner decided the split; the driver wrote the brief, a build agent built it.
+
+**D173 (the owner, Dec 7). PostHog gets a blocking pre-push Hoglint step with 0.3.5 and its pin, and the removal-record check moves into it.**
+- Decided: the pre-push step runs `hoglint compare --base <merge base with origin/master> --head <pushed commit>`. The pre-commit hook (`check --index --lines`) no longer judges removal records: under `--lines` an owed record does not block, and a rule with `removals = true` no longer computes HEAD's summary. `check` without `--lines`, `check --write-ledger` and `compare` keep the check.
+- What prompted it: after a pull, the hook ran HEAD's whole tree only for the removal check (D167 left it in). Measured on PostHog: 43.9 s CPU after a pull with the check, 24.0 s with a scratch switch that skipped it, with byte-identical text and exit in all pairs; nothing measurable when warm.
+- Measured after the build, same-minute pairs against 7197b52 on PostHog: after a pull 42.6 s CPU before and 24.0 s after (wall 45.2 s and 26.6 s); warm 20.2 s and 20.0 s, inside the spread; same text and exit in all pairs.
+
+**D174 (the build agent, Dec 7). The line scope drops the removal hits with the owed records.**
+- Mine: comebacks and clean-package hits on a staged line leave the line scope too, over keeping them, because they read HEAD's removal rows as the owed records do; keeping them keeps HEAD's run after a pull. `compare` judges all three.
+- What it costs: a comeback of a `public-surface` coupling on a staged line now passes the hook and blocks at the push. `public-surface` has no ledger, so its rows never blocked a commit on their own.
+
+**D175 (the build agent, Dec 7). `compare --head <rev>` judges the commit's tree, code and policy.**
+- What prompted it: the pre-push step of D173 must judge the pushed commit. `compare` judged the working tree, so an unstaged import blocked a clean commit (timing job, case d).
+- Decided (driver): `--head <rev>` judges that commit's tree, the way `--index` judges the index's tree; without it `compare` is unchanged.
+- Mine: the policy is the commit's too (written alone into a scratch directory, as for `--index`), over the working tree's, so no uncommitted file changes the verdict. The merge base is taken against the commit, and the touched paths and renames are the commit's against the base, over HEAD's and the working tree's.
+- Tested: the case d shape passes with `--head` and fails without it; a committed violation blocks with `--head` while the working tree hides it.
+
+**D176 (the build agent, Dec 7). `compare` reuses the summaries `check` stores.**
+- What prompted it: `check` stored summaries without the group edges `compare` lists, so every `compare` scanned the base again and ran the head again, even right after a pre-commit of the same tree (66 s CPU on PostHog, timing job).
+- Decided (driver): make the summary `check` stores serve `compare` exactly, and prove that `compare`'s output is the same with and without reuse.
+- Mine: every stored summary lists its group edges, over a `compare` that reads around them, because `compare` lists new group edges and a base or head without them cannot answer that. The link walks the edges (`Link.group_edges`) with the labeler's groups of the graph modules and of the modules edges sit in (the Django pack sites one in a third-party model module): 0.29 s CPU on PostHog against 15.9 s for the Python walk (which made an object per edge), the same 9,428 edges, about 34 KB per summary. The Python walk was first kept as a twin, then deleted under D168 (no Python copy of Rust logic): no caller needs it, since every run's graph is native and a summary from another engine carries its own triples; a hand-written test on the model repository replaces the twin test.
+- Mine: `compare` takes the head from the store under the run memo's conditions (key, ledger source, no extractor failure) and when its couplings serve the renames; a level a group claims makes the head run, since its unwatched files need the run's result. The exit code reads the summary in both cases. One line says where a stored head came from, as for the base.
+- Proven on a small repo: after a pre-commit, `compare --head` runs nothing, and its text, JSON and exit equal a run in an empty store apart from the two provenance lines.
+- Measured on PostHog, the commit judged by the pre-commit hook first: `compare --head` 6.2 s CPU right after it (also for a second push and a 3-commit branch) and 25.9 s after a pull with the base not stored, against 64 s CPU for `compare` before in both states.
+
+**D177 (the build agent, Dec 7, from the record). `compare`'s head check reports the lines growth admits as moved ledger lines.**
+- What prompted it: in the timing job a `facade-bypass` row on an untouched file was an admitted export (passes, for review) in `compare`'s sections and a new finding (blocks) in `compare`'s head check; `check --index --lines` called it `ledger-moved`.
+- The record settles it: D134 admits the growth and has `check --write-ledger` record the lines without `--record-growth`; `check` judges its moved lines as `compare` judges growth and reports them as `ledger-moved` with the status `moved`, because they ask for `--write-ledger`, not a fix (D156). So the row is admitted, and the ledger must record it; it is not a new finding.
+- Decided: `compare` passes the lines its growth check admits (head lines above the base whose growth key is not code growth) to its head check. The exit code is unchanged, since the ledger still differs from the scan until `--write-ledger` runs; the head check's words and the JSON status of those rows change. Admitted moves had the same split and are fixed with it.
+
+**D178 (the build agent, Dec 7). A `compare` that reuses both summaries checks out no commit.**
+- What prompted it: the driver's brief asked to remove the 6.2 s CPU floor of a reuse `compare` on PostHog. A cProfile put it in the base checkout: 6.1 s wall in `git worktree add` and 2.5 s in its removal.
+- Mine: the base's policy files and engine lock are written alone into a scratch directory, as for `--head`, and the checkout is made only when the base's code or an engine package inside the repo is read. Runs read the same checkout as before, so no row moves.
+- Measured on PostHog, warm push case, 2 runs each: 6.3 and 6.5 s CPU before, 1.2 and 1.1 s after. An empty store gives the same text, JSON and exit; the oracle test now also checks that the reuse path checks out no commit.
+
 ## The link's `sequences` step (Dec 7)
 
 From measurement M1 (`sequences` resolves 96,355 keys a run; coverage, its only reader, asks for 1,399) and the phase A brief, which asked for zero delta.
 
-**D178 (builder, Dec 7, on the phase A brief). The `sequences` step reads each file's touches once.**
+**D179 (builder, Dec 7, on the phase A brief). The `sequences` step reads each file's touches once.**
 - What prompted it: M1 found that `binding_items` reads a whole file's rows (`touches`) again for each name it follows, 0.83 s on the devbox. A probe counted 2,836 such reads (nested ones and `registrable`'s included) in 2,250 distinct files, almost all of files whose own pass had already run, so a memo of those reads alone saved 0.21 s.
 - Decided: one memo per file serves the file's own pass and `binding_items`. `touches` reads every class; the pass keeps the keys `stored_key` names, the filter `touches` applied before. A file's rows sit in one vector, the memo is dropped when the step ends, and a traced run skips it so each owner's trace keeps its reads.
 - Measured on PostHog (warm `check --index --lines`, 3 same-minute pairs, CPU from the thread's schedstat): the step takes 2.18 to 2.21 s against 2.93 to 2.96 s. Peak RSS is 37 to 74 MB higher (3.10 to 3.14 GB against 3.06 GB). The whole check's CPU moves inside its spread.
 - Considered and rejected: a memo of `binding_items`' reads only (0.21 s saved, 17 MB more); a pass that takes its file's entry out of the memo (0.1 to 0.24 s saved); a vector per key, shrunk to fit (0.5 s saved, 77 to 110 MB more).
 
-**D179 (builder, Dec 7, on the phase A brief). Each reader of a kept `bound_name` answer records the binding read.**
+**D180 (builder, Dec 7, on the phase A brief). Each reader of a kept `bound_name` answer records the binding read.**
 - What prompted it: `bound_name` reads what a name holds where it is bound once and keeps it (`declared`, `attributes`). Only the first owner recorded `alias` for it; a later owner that got the kept answer recorded nothing, though its item depends on the binding as much. The trace's own rule is that a file's trace never depends on which file asked first.
 - Decided: a kept answer records `alias` for the name in the reader's trace. A traced run only; test `test_every_registry_file_that_declares_a_shared_list_traces_its_binding`.
 
-**D180 (builder, Dec 7; open for the owner). `sequences` on demand is not built: as planned it cannot be zero delta.**
-- The plan (M1): compute what a name holds only for the keys a reader asks for, and `touches` only for their files.
-- Found, 1: the rules run after `release_facts` (D23), so coverage asks for its keys when no fact row is left to read them. The keys must be known before the release, and the link does not know the rule plan: an `: items` cover can ask for any key an edge names; a `registered` cover asks for each registry module's attribute and the lists under it.
-- Found, 2: a walk has outputs besides its list. `chain_items` calls `decorated_item`, which adds a `limit-12` site and its wrappers' files (`limit_sites`, `item_wrappers`) for each decorated item of every list the reading reads (limit 12 "as built", `docs/design/03-levels-and-isolated.md`). A probe on PostHog: of 1,219 `limit-12` sites, 229 are reached only by walks of lists that are not registry declarations, such as core's worker lists under `posthog/temporal/ai`. A step driven by registries drops them from the run's limits, `compare`'s new limits and the watched files.
-- For the owner: (a) `limit-12` sites only for the lists a reader asks for, a named delta (229 fewer on PostHog), with a link config key that says whether a coverage rule reads `: items`; with none, only registry lists and the lists under them are read (up to about 1.4 s more of the step, an estimate); (b) a `limit-12` site for every decorated item under a registering decorator, read from the defs whether a list holds it or not, another named delta, then the lists on demand; (c) the step stays eager.
+**Not built: `sequences` on demand.** As planned it cannot be zero delta: rules run after `release_facts`, so the demand would have to be known before the release, and every list's walk adds `limit-12` sites and their wrapper files (on PostHog, 229 of 1,219 sites come only from walks of lists no registry declares). Mine (the architect): the step stays eager; reading sequences on demand comes back with the goal-directed hook's demand model, which needs the demand before the release anyway.
+
 - M1's two hazards still hold for any form of it: a key that is a root and is also reached through `bound_name` gets its items twice at the merge, and a kept answer must be traced for each reader (D179). The test that a key recomputed alone equals the eager answer needs a hook into the step; it belongs with that change and is not added.

@@ -151,6 +151,15 @@ def test_adding_an_export_admits_its_old_callers_and_still_blocks_a_new_one(tmp_
     repo = committed(tmp_path, FILES)
     facade = FILES["products/billing/facade.py"] + f"from {LOGIC} import secret as secret\n"
     change(repo, {"products/billing/facade.py": facade})
+    # Before the ledger records them, the head check asks for that (`ledger-moved`), as `check`
+    # does; it does not call the admitted rows new findings.
+    code, out = compare(repo)
+    assert code == 1, out
+    assert "an export this change adds makes findings" in out
+    head_check = out[out.index("\nhoglint: ") :]
+    assert "moved, and hoglint.ledger records the old place" in head_check, out
+    assert "facade-bypass:" not in head_check, out
+    assert "moved  facade-bypass" in head_check, out
     written = hoglint(repo, "check", "--write-ledger")
     assert written.returncode == 0, written.stdout + written.stderr
     git_in(repo, "add", "-A")
@@ -333,6 +342,21 @@ def test_won_ground_needs_its_record_and_keeps_it(tmp_path: Path) -> None:
     (repo / "products/alerts/other.py").unlink()
     hoglint(repo, "ledger", "shrink")
     assert RECORD in (repo / "hoglint.ledger").read_text()
+
+
+@needs_extractor
+def test_the_line_scope_leaves_removal_records_to_compare(tmp_path: Path) -> None:
+    # A commit that removes a coupling owes a removal record: `check --index --lines` does not judge
+    # it, `check --index` and `compare` block until the ledger keeps it.
+    repo = committed(tmp_path, FILES)
+    change(repo, {"products/alerts/other.py": None})
+    scoped = hoglint(repo, "check", "--index", "--lines")
+    assert scoped.returncode == 0, scoped.stdout + scoped.stderr
+    assert "removal record" not in scoped.stdout
+    assert hoglint(repo, "check", "--index").returncode == 1
+    code, out = compare(repo)
+    assert code == 1, out
+    assert "removal records the ledger must keep" in out
 
 
 def won(tmp_path: Path, files: dict[str, str] | None = None) -> Path:

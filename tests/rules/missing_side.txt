@@ -1,5 +1,4 @@
-# How a selector reads a side that has no value. Both engines read this table:
-# tests/rules/test_selectors.py (Python) and src/link/rules/selector.rs (Rust).
+# How a selector reads a side that has no value. src/link/rules/selector.rs reads this table.
 #
 # Columns: operator, left operand, right operand, truth, truth under `not`.
 # Operands:

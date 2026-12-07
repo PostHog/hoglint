@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import sys
 import json
 import base64
 import shutil
 import hashlib
 import datetime
+import subprocess
 import dataclasses
 import multiprocessing
 from pathlib import Path
@@ -13,6 +15,7 @@ from typing import Any
 import pytest
 
 from core.support import set_modified
+from hoglint import cli as cli_module
 from hoglint.cli import Commands, Snapshots
 from hoglint.config import load_config
 from hoglint.facts import find_binary
@@ -34,15 +37,17 @@ from hoglint.ledger.envelope import (
     PolicyFiles,
     policy_digest,
 )
-from hoglint.ledger.file import LedgerFile
+from hoglint.ledger.file import ABSENT, LedgerFile
 from hoglint.ledger.inputs import SOURCE_INPUTS, InputDigests, InputPatterns, RunInputs, TreeFiles
-from hoglint.ledger.listing import TreeListing, WorktreeListing, WorktreeStatus, read_blobs
+from hoglint.ledger.listing import BlobReader, TreeListing, WorktreeListing, WorktreeStatus, read_blobs
 from hoglint.ledger.obligations import Attribution, attribute, expose, rows
 from hoglint.ledger.records import IncompleteRecord, ShownRecord, StoredFindings
 from hoglint.ledger.scan import ProtocolError, ScanSummary
 from hoglint.ledger.store import CacheRoot, SummaryStore
 from hoglint.model import FindingStatus, IncompleteCause, IncompleteKind
+from hoglint.native.source import NativeGraphSource
 from hoglint.packs.posthog.owners import OWNERS_YAML
+from hoglint.plugins import ProducerFailure
 from hoglint.report import View
 from hoglint.rules.engine import Engine
 from hoglint.rules.exceptions import ExceptionsFile
@@ -139,6 +144,27 @@ def test_a_stored_summary_serves_only_its_exact_envelope(
         path.write_text(content)
     found = store.get(asked)
     assert (found is not None and found.covers(scope) and found.obligations() == {DYNAMIC: ["f1"]}) is hit
+
+
+def test_a_summary_with_an_extractor_failure_is_never_stored_and_reads_as_a_miss(tmp_path: Path) -> None:
+    failed = IncompleteRecord(
+        "dynamic-imports",
+        "producer flaky@1 failed",
+        "producer flaky@1 failed: MemoryError",
+        IncompleteCause.EXTRACTOR,
+        (),
+        "",
+        IncompleteKind.PRODUCER_FAILED,
+        "",
+        0,
+    )
+    summary = ScanSummary(envelope=STORED, incomplete=[failed])
+    store = SummaryStore(tmp_path)
+    assert store.put(STORED, summary) is None
+    # A store written by an older engine, which stored such summaries, is read as a miss.
+    store.write(STORED, summary)
+    assert store.get(STORED) is None
+    assert store.get(STORED, frozenset({"envelope", "findings"})) is None
 
 
 @pytest.mark.parametrize(
@@ -385,6 +411,130 @@ def test_a_cache_that_cannot_be_used_warns_once_and_changes_no_verdict(
     printed = capfd.readouterr()
     assert printed.out == expected
     assert printed.err.count("cannot use the cache") == 1, printed.err
+
+
+def attribution_of(out: str) -> str:
+    """The counts of `check`'s attribution line, without where its baseline came from."""
+    line = next(line for line in out.splitlines() if line.startswith("unknowns attributed against"))
+    return line.rpartition("): ")[2]
+
+
+@needs_extractor
+def test_a_producer_that_fails_once_changes_no_verdict_of_the_next_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    # Principle 3: a cache problem is never a wrong answer. A producer can fail for a reason that
+    # is not in the run's inputs (memory, a full disk, a bug in a wrapper), and the first check
+    # says so honestly. The next check, with nothing failing, must judge as a check with a clean
+    # cache does: the staged commit adds no unknown, so it passes.
+    repo = tmp_path / "repo"
+    write_files(repo, {"hoglint.toml": DYNAMIC_CONFIG, "core/__init__.py": "", "core/loader.py": LOADER})
+    git_in(repo, "init", "-q")
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "one computed import")
+    (repo / "core/__init__.py").write_text("X = 1\n")
+    git_in(repo, "add", "-A")
+    build_fresh = NativeGraphSource.build_fresh
+    failing = False
+
+    def build_with_a_transient_failure(self: NativeGraphSource, *args: Any, **kwargs: Any) -> Any:
+        graph = build_fresh(self, *args, **kwargs)
+        if failing:
+            failure = ProducerFailure("MemoryError: a failure that is not in the inputs", frozenset({"dynamic-import"}))
+            graph.failed_producers["flaky@1"] = failure
+        return graph
+
+    monkeypatch.setattr(NativeGraphSource, "build_fresh", build_with_a_transient_failure)
+
+    def check(cache: Path) -> tuple[int, str]:
+        monkeypatch.setenv("XDG_CACHE_HOME", str(cache))
+        (tmp_path / "work").mkdir(exist_ok=True)
+        commands = Commands(repo, tmp_path / "work")
+        try:
+            code = commands.check(True, False, False, view=View("hoglint check --index", all=True))
+        finally:
+            commands.snapshots.close()
+        return code, capfd.readouterr().out
+
+    healthy, healthy_out = check(tmp_path / "healthy")
+    assert (healthy, attribution_of(healthy_out)) == (0, "0 introduced, 0 ambiguous, 1 inherited"), healthy_out
+    failing = True
+    check(tmp_path / "flaky")
+    failing = False
+    code, out = check(tmp_path / "flaky")
+    assert (code, attribution_of(out)) == (healthy, attribution_of(healthy_out)), out
+
+
+@needs_extractor
+def test_a_ledger_git_cannot_read_ends_the_run_and_a_missing_one_reads_as_absent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    # Principle 2: an input the engine cannot read is an error, not an empty answer. HEAD's
+    # ledger read as absent would make every ledgered finding new.
+    repo = tmp_path / "repo"
+    write_files(repo, {"hoglint.toml": DYNAMIC_CONFIG, "core/__init__.py": "", "core/loader.py": LOADER})
+    git_in(repo, "init", "-q")
+    written = hoglint(repo, "check", "--write-ledger")
+    assert (repo / "hoglint.ledger").is_file(), written.stdout + written.stderr
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "one computed import and its ledger")
+    (repo / "core/__init__.py").write_text("X = 1\n")
+    git_in(repo, "add", "-A")
+    (tmp_path / "work").mkdir()
+    snapshots = Snapshots(repo, tmp_path / "work")
+    assert snapshots.ledger_at("HEAD", "no-such.ledger").source == ABSENT
+    assert snapshots.ledger_at("HEAD", "hoglint.ledger").exists
+
+    real_git = cli_module.git
+
+    def git_that_cannot_read_the_ledger(root: Path, *args: str, stdin: str | None = None) -> str:
+        if args[0] == "show" and args[-1].endswith(":hoglint.ledger"):
+            raise subprocess.CalledProcessError(128, ["git", *args], stderr="fatal: unable to read 1f2e: I/O error")
+        return real_git(root, *args, stdin=stdin)
+
+    monkeypatch.setattr(cli_module, "git", git_that_cannot_read_the_ledger)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    assert cli_module.main(["--repo", str(repo), "check", "--index"]) == 3
+    err = capfd.readouterr().err
+    assert "git cannot read hoglint.ledger" in err, err
+
+
+@needs_extractor
+def test_a_commit_git_cannot_read_ends_the_run_and_an_unborn_head_reads_as_absent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    # Principle 2: a commit git cannot read is unknown, not "no such commit", which would read
+    # HEAD's ledger as absent. Only git's own "no such ref" (exit 1, nothing on stderr) is absent.
+    repo = tmp_path / "repo"
+    write_files(repo, {"hoglint.toml": DYNAMIC_CONFIG, "core/__init__.py": "", "core/loader.py": LOADER})
+    git_in(repo, "init", "-q")
+    (tmp_path / "work").mkdir()
+    unborn = Snapshots(repo, tmp_path / "work")
+    assert unborn.tree_of("HEAD") == ""
+    assert unborn.ledger_at("HEAD", "hoglint.ledger").source == ABSENT
+    assert unborn.tree_of("no-such-base") == ""
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    git_in(repo, "add", "-A")
+    assert cli_module.main(["--repo", str(repo), "check", "--index"]) != 3, capfd.readouterr().err
+
+    hoglint(repo, "check", "--write-ledger")
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "one computed import and its ledger")
+    (repo / "core/__init__.py").write_text("X = 1\n")
+    git_in(repo, "add", "-A")
+    real_git = cli_module.git
+
+    def git_that_cannot_read_head(root: Path, *args: str, stdin: str | None = None) -> str:
+        if args[:2] == ("rev-parse", "--verify") and args[-1] == "HEAD^{tree}":
+            stderr = "fatal: loose object 2e98 (stored in .git/objects/2e/98) is corrupt"
+            raise subprocess.CalledProcessError(128, ["git", *args], stderr=stderr)
+        return real_git(root, *args, stdin=stdin)
+
+    monkeypatch.setattr(cli_module, "git", git_that_cannot_read_head)
+    capfd.readouterr()
+    assert cli_module.main(["--repo", str(repo), "check", "--index"]) == 3
+    err = capfd.readouterr().err
+    assert "git cannot read the commit HEAD: fatal: loose object 2e98" in err, err
 
 
 ENGINE_LIST = """# a test engine
@@ -1148,3 +1298,20 @@ def test_a_blob_git_does_not_have_is_an_engine_error_that_names_the_path(tmp_pat
     lost = "1" * 40  # a partial clone or a pruned object
     with pytest.raises(EngineError, match=f"git has no object {lost} for b.py"):
         read_blobs(tmp_path, {"a.py": present, "b.py": lost})
+
+
+@pytest.mark.parametrize(
+    "answer",
+    ["{oid} blob 10\nabc", "{oid} blob 3\nabc"],
+    ids=["the payload is short", "the newline after it is missing"],
+)
+def test_a_blob_cut_off_by_a_dying_cat_file_is_an_error_not_a_shorter_file(tmp_path: Path, answer: str) -> None:
+    oid = "2" * 40
+    reader = BlobReader(tmp_path)
+    reader.command = [
+        sys.executable,
+        "-c",
+        f"import sys; sys.stdin.readline(); sys.stdout.write({answer.format(oid=oid)!r}); sys.exit(1)",
+    ]
+    with pytest.raises(subprocess.CalledProcessError):
+        reader.read({"a.py": oid})
