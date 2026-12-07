@@ -6,15 +6,17 @@ one line, and the debt on the changed lines is listed without blocking."""
 from __future__ import annotations
 
 import io
+import json
 import shutil
 import contextlib
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from hoglint import cli
-from hoglint.cli import main
+from hoglint.cli import Baselines, main
 from hoglint.ledger.listing import WorktreeStatus
 from native.require import native_module
 
@@ -51,6 +53,9 @@ def base(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
         assert run(repo, root / "work", lambda c: c.check(False, True, False, True)).startswith("exit 0")
         git(repo, "add", "-A")
         git(repo, "commit", "-qm", "base")
+        # A check of HEAD's own tree stores HEAD's summary, as the hook of the commit before does,
+        # so a line-scope run finds its baseline in the store.
+        assert run(repo, root / "work", lambda c: c.check(True, False, False)).startswith("exit 0")
         yield repo
 
 
@@ -72,6 +77,19 @@ def hook(repo: Path, *flags: str) -> tuple[int, str]:
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         code = main(["--repo", str(repo), "check", "--index", "--lines", *flags])
     return code, out.getvalue() + err.getvalue()
+
+
+def counting_evaluations(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Each run of HEAD's tree that a baseline makes, by the tree, from now on."""
+    trees: list[str] = []
+    evaluate = Baselines.evaluate
+
+    def counted(self: Baselines, policy_root: Path, ledger_path: str, head_tree: str, *args: Any, **kwargs: Any) -> Any:
+        trees.append(head_tree)
+        return evaluate(self, policy_root, ledger_path, head_tree, *args, **kwargs)
+
+    monkeypatch.setattr(Baselines, "evaluate", counted)
+    return trees
 
 
 def commit(repo: Path, message: str) -> None:
@@ -477,3 +495,92 @@ def test_lines_takes_no_other_mode(repo: Path, flags: tuple[str, ...]) -> None:
     with pytest.raises(SystemExit) as raised:
         hook(repo, *flags)
     assert raised.value.code == 2
+
+
+# ── HEAD's summary on a store miss ──
+
+TOTALS = "products/inventory/backend/logic/totals.py"
+
+
+def lines_json(repo: Path) -> dict[str, Any]:
+    _, text = hook(repo, "--json")
+    return json.loads(text)["lines"]
+
+
+def new_head(repo: Path, name: str) -> None:
+    """A commit whose tree no other test makes, as after a pull: the module's store, which every
+    test shares, has no summary of it."""
+    write(repo, TOTALS, f"def total(items: list[int]) -> int:\n    return 0  # {name}\n")
+    commit(repo, f"a new HEAD for {name}")
+
+
+def test_a_store_miss_with_nothing_staged_that_needs_head_does_not_run_heads_tree(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    new_head(repo, "nothing-needs-head")
+    edit(repo, TOTALS, "return 0", "return len(items)")
+    git(repo, "add", "-A")
+    evaluations = counting_evaluations(monkeypatch)
+    skipped = hook(repo)
+    assert (skipped[0], skipped[1].splitlines()[0]) == (0, CLEAN), skipped[1]
+    data = lines_json(repo)
+    assert evaluations == []
+    assert data["head_skipped"] is True
+    assert data["outside"]["unattributed_unknowns"] > 0
+    # `check --index` computes HEAD's summary and stores it; the line scope then reads it, and
+    # prints what it printed without it.
+    assert main(["--repo", str(repo), "check", "--index"]) == 0
+    assert len(evaluations) == 1
+    assert hook(repo) == skipped
+    data = lines_json(repo)
+    assert (data["head_skipped"], data["outside"]["unattributed_unknowns"]) == (False, 0)
+    assert len(evaluations) == 1
+
+
+def test_a_store_miss_says_less_off_the_staged_lines_and_judges_the_same(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The change of `test_a_finding_the_commit_causes_off_its_lines_says_the_commit_may_have_caused_it`
+    # on a new HEAD: without HEAD's summary the line counts the finding, and does not say the
+    # commit may have caused it. CI judges it.
+    new_head(repo, "says-less")
+    edit(repo, INVENTORY_API, "import restock_threshold as restock_threshold\n", "import restock_threshold\n")
+    git(repo, "add", "-A")
+    evaluations = counting_evaluations(monkeypatch)
+    code, text = hook(repo)
+    assert evaluations == []
+    assert (code, text.splitlines()[0]) == (0, CLEAN), text
+    assert text.splitlines()[-1] == f"1 finding {OUTSIDE} it.", text
+    assert lines_json(repo)["head_skipped"] is True
+    assert evaluations == []
+
+
+@pytest.mark.parametrize(
+    ("change", "expected_code", "expected_text"),
+    [
+        (lambda repo: write(repo, "posthog/api/plugin_loader.py", LOADER), 2, "posthog/api/plugin_loader.py:"),
+        (
+            lambda repo: git(repo, "rm", "-q", SHELF_COUNTS),
+            1,
+            "hoglint.ledger records 1 finding that the code no longer has.",
+        ),
+    ],
+    ids=["unknown-on-a-staged-line", "stale-ledger-line"],
+)
+def test_a_store_miss_runs_heads_tree_when_what_the_commit_owns_needs_it(
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    change: Callable[[Path], None],
+    expected_code: int,
+    expected_text: str,
+) -> None:
+    new_head(repo, f"needs-head-{expected_code}")
+    change(repo)
+    git(repo, "add", "-A")
+    evaluations = counting_evaluations(monkeypatch)
+    code, text = hook(repo)
+    assert len(evaluations) == 1
+    assert code == expected_code, text
+    assert expected_text in text
+    assert lines_json(repo)["head_skipped"] is False
+    assert len(evaluations) == 1

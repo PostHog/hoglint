@@ -858,7 +858,9 @@ class Baseline:
     working tree that holds HEAD's inputs. A run of the working tree itself has none, so it is
     never stored and never read from the store. `reference` is None when the run itself is the baseline (`is_self`) or
     when there is no commit to compare with. `config` is the run's policy, as the key read it. `ref` names the commit
-    `against` describes, without where its scan came from."""
+    `against` describes, without where its scan came from. `deferred`: HEAD's summary is not in the
+    store and was not computed yet (`Baselines.resolve` computes it, under the key `head`); until
+    then the run's unknowns are unattributed."""
 
     envelope: Envelope
     against: str
@@ -867,6 +869,8 @@ class Baseline:
     is_self: bool = False
     staged: bool = False
     ref: str = "HEAD"
+    deferred: bool = False
+    head: Envelope | None = None
 
 
 class Baselines:
@@ -884,9 +888,11 @@ class Baselines:
         self.engine = engine
         self.store = store
 
-    def prepare(self, policy_root: Path, tree: str, staged: bool) -> Baseline:
+    def prepare(self, policy_root: Path, tree: str, staged: bool, defer: bool = False) -> Baseline:
         """`tree` is the tree the run reads: a staged run's, written from the index, or HEAD's for
-        a working tree that holds HEAD's inputs; empty for a run of the working tree itself."""
+        a working tree that holds HEAD's inputs; empty for a run of the working tree itself. With
+        `defer`, a summary the store misses is not computed here but by `resolve`, when the run
+        turns out to need it."""
         head_tree = self.snapshots.tree_of("HEAD")
         wanted, config = self.engine.envelope_at(policy_root, self.repo, head_tree)
         own = dataclasses.replace(wanted, inputs=self.engine.inputs(self.repo, tree, config))
@@ -900,13 +906,24 @@ class Baselines:
         if own.inputs == wanted.inputs:
             this_run = f"HEAD (tree {short}, this run)"
             return Baseline(own, this_run, config, is_self=True, staged=staged)
-        summary = self.evaluate(policy_root, config.ledger.file, head_tree, wanted, staged)
+        deferred = Baseline(
+            own, f"HEAD (tree {short}, not computed)", config, staged=staged, deferred=True, head=wanted
+        )
+        return deferred if defer else self.resolve(deferred, policy_root)
+
+    def resolve(self, baseline: Baseline, policy_root: Path) -> Baseline:
+        """A deferred baseline with HEAD's summary computed by one run of HEAD's tree and stored;
+        any other baseline as it is."""
+        if not baseline.deferred or baseline.head is None:
+            return baseline
+        head_tree = self.snapshots.tree_of("HEAD")
+        summary = self.evaluate(policy_root, baseline.config.ledger.file, head_tree, baseline.head, baseline.staged)
         # The baseline's graph sits in reference cycles (a rule's findings hold the rule), and a
         # native run turns the cyclic collector off, so only a collection frees it before the run.
         gc.collect()
         self.store.put(summary.envelope, summary)
-        computed = f"HEAD (tree {short}, computed and stored)"
-        return Baseline(own, computed, config, summary.obligations(), staged=staged)
+        computed = f"HEAD (tree {head_tree[:12]}, computed and stored)"
+        return dataclasses.replace(baseline, against=computed, reference=summary.obligations(), deferred=False)
 
     def evaluate(
         self,
@@ -1298,20 +1315,33 @@ class Commands:
         base: str,
     ) -> int:
         """`check` of `tree` under the policy at `policy_root`, whose ledger and exceptions file are
-        read once here: for a run of the index, they are the staged ones."""
+        read once here: for a run of the index, they are the staged ones.
+
+        The line scope defers HEAD's summary on a store miss: only what the commit owns can block,
+        and HEAD decides that only for an unknown or a new finding it owns, a stale ledger line, or
+        a staged ledger file (`StagedLines.needs_head`). Then it is computed after the staged run,
+        so both graphs are held at once; else neither the attribution nor the move admission reads
+        HEAD, and the report says less off the staged lines. A rule that keeps removal records reads
+        HEAD's scan in every check, and `--write-ledger` writes what moved, so with either the
+        summary is computed before the run, as without `--lines`."""
         files_root = self.runner.files_root(self.repo, tree, config)
         ledger = LedgerFile.read(policy_root / config.ledger.file)
         exceptions = ExceptionsFile.read(policy_root / config.ledger.exceptions, config)
         changes = self.staged_policy(config, view.staged, ledger, exceptions)
         # Recorded growth needs no judgment of moves.
         head = None if changed or record_growth else self.head_ledger(config)
-        baseline = None if changed else self.baselines.prepare(policy_root, tree, index)
+        removal_rules = any(rule.removals for rule in config.rules.values())
+        defer = view.staged is not None and not write_ledger and not removal_rules
+        baseline = None if changed else self.baselines.prepare(policy_root, tree, index, defer)
         if baseline is not None and self.memo is not None and not write_ledger:
             stored = self.memo.lookup(baseline, policy_root)
             renames = None if stored is None else self.move_renames(head, ledger, stored.lines, config, tree)
             # A stored summary stands in without its couplings (`RunMemo.SECTIONS`), so a rename runs live.
             if stored is not None and (renames is None or not renames.head_to_base):
-                moved = self.moved_lines(policy_root, head, stored, renames, index, None, tree)
+                baseline = self.line_baseline(baseline, policy_root, stored, view.staged)
+                moved = frozenset()
+                if not baseline.deferred:
+                    moved = self.moved_lines(policy_root, head, stored, renames, index, None, tree)
                 attributed = self.baselines.attribute(baseline, stored)
                 grown = self.ledger_growth(head, ledger, moved)
                 removals = self.check_removals(policy_root, baseline.config, stored, ledger, tree, index, base)
@@ -1327,6 +1357,7 @@ class Commands:
                     moved,
                     removals,
                     changes,
+                    baseline.deferred,
                 )
         run = self.runner.run(
             policy_root,
@@ -1342,8 +1373,10 @@ class Commands:
         removals: RemovalResult | None = None
         if baseline is not None:
             summary = summary_of(run, baseline.envelope, with_triples=False)
-            renames = self.move_renames(head, ledger, run.result.scan, config, tree)
-            moved = self.moved_lines(policy_root, head, summary, renames, index, run, tree)
+            baseline = self.line_baseline(baseline, policy_root, summary, view.staged)
+            if not baseline.deferred:
+                renames = self.move_renames(head, ledger, run.result.scan, config, tree)
+                moved = self.moved_lines(policy_root, head, summary, renames, index, run, tree)
             removals = self.check_removals(policy_root, run.config, summary, ledger, tree, index, base)
         if write_ledger:
             if index:
@@ -1366,8 +1399,28 @@ class Commands:
         attributed = self.baselines.attribute(baseline, summary)
         grown = [] if write_ledger else self.ledger_growth(head, ledger, moved)
         return self.report(
-            summary, run.config, policy_root, files_root, None, attributed, grown, view, moved, removals, changes
+            summary,
+            run.config,
+            policy_root,
+            files_root,
+            None,
+            attributed,
+            grown,
+            view,
+            moved,
+            removals,
+            changes,
+            baseline.deferred,
         )
+
+    def line_baseline(
+        self, baseline: Baseline, policy_root: Path, summary: ScanSummary, staged: StagedLines | None
+    ) -> Baseline:
+        """A deferred baseline, computed when what the line scope's commit owns needs HEAD's
+        summary (`StagedLines.needs_head`); else as it is."""
+        if baseline.deferred and staged is not None and staged.needs_head(summary, baseline.config.ledger.file):
+            return self.baselines.resolve(baseline, policy_root)
+        return baseline
 
     def check_removals(
         self,
@@ -1417,11 +1470,13 @@ class Commands:
         moved: frozenset[LineKey] = frozenset(),
         removals: RemovalResult | None = None,
         changes: StagedPolicy | None = None,
+        head_skipped: bool = False,
     ) -> int:
         """Prints the check report of a summary and returns its exit code. Owners are read from
         `files_root`, the run's own files. The line scope reads HEAD's scan only for a question
-        that needs it (a stale ledger line, a finding off the staged lines); `changes` is what the
-        commit stages of the ledger and the exceptions file."""
+        that needs it (a stale ledger line, a finding off the staged lines), and never when the run
+        skipped HEAD's summary (`head_skipped`); `changes` is what the commit stages of the ledger
+        and the exceptions file."""
         owners = ReadTimeOwners(PolicyFiles(config).anchored(policy_root, self.repo), summary.modules, files_root)
         today = self.runner.today or datetime.date.today()
         policy = Policy.of(config, CONFIG_FILE)
@@ -1440,6 +1495,7 @@ class Commands:
                 staged,
                 lambda: self.baselines.head_findings(policy_root, staged=True),
                 changes or StagedPolicy(),
+                head_skipped,
             )
             view.publish(scoped.to_json, scoped.render)
             return scoped.exit_code()

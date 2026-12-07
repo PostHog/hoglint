@@ -34,6 +34,7 @@ from hoglint.ledger.file import (
     shrunk_lines,
 )
 from hoglint.ledger.listing import SOURCE_SUFFIXES, TreeListing, git_bytes
+from hoglint.ledger.obligations import Attribution
 from hoglint.ledger.records import FindingRecord, IncompleteRecord
 from hoglint.ledger.removals import RemovalHit, RemovalResult
 from hoglint.ledger.scan import ScanSummary
@@ -151,6 +152,15 @@ def pathspec_chunks(pairs: list[tuple[str, str]]) -> Iterator[list[str]]:
 
 def place_of(path: str, line: int) -> str:
     return f"{path}:{line}"
+
+
+def places_of(finding: FindingRecord) -> list[tuple[str, int]]:
+    """(path, line) of each place of a finding: its witnesses, then where it is shown."""
+    out = [(witness.path, witness.line) for witness in finding.witnesses if witness.path]
+    shown = finding.shown
+    if shown is not None and shown.path:
+        out.append((shown.path, shown.line))
+    return out
 
 
 def staged_config_error(problems: list[str]) -> str:
@@ -339,6 +349,45 @@ class StagedLines:
         changed its mode is not."""
         return path in self.new_files or bool(self.added.get(path))
 
+    def module_is_new(self, modules: Iterable[str], paths: dict[str, str]) -> bool:
+        """Whether the file of any of `modules` is new; `paths` maps a module to its file."""
+        return any(paths.get(module, "") in self.new_files for module in modules)
+
+    def owns_unknown(self, item: IncompleteRecord, paths: dict[str, str]) -> bool:
+        """An unknown is the commit's when its place is on a staged line, or, with no place, when
+        its module's file is new; a file hoglint cannot read is the commit's when it changes it."""
+        if item.kind == IncompleteKind.UNREADABLE:
+            # The record names the file it cannot read only in its key.
+            return self.changes_file(item.key)
+        if item.path:
+            return self.on_line(item.path, item.line)
+        return self.module_is_new(item.subjects, paths)
+
+    def owns_finding(self, finding: FindingRecord, paths: dict[str, str]) -> bool:
+        """A finding is the commit's when any of its places is on a staged line, or, with no
+        place, when its module's file is new; `paths` maps a module to its file."""
+        places = places_of(finding)
+        if places:
+            return any(self.on_line(path, line) for path, line in places)
+        return self.module_is_new(finding.subjects, paths)
+
+    def needs_head(self, summary: ScanSummary, ledger: str) -> bool:
+        """Whether a line-scope run of `summary` needs HEAD's summary to decide what blocks: an
+        unknown the commit owns, which only HEAD's obligations call new or inherited; a new finding
+        it owns, which may only have moved; a stale ledger line, which blocks only when HEAD counts
+        more of it; or the staged `ledger` file, whose growth is judged against HEAD's moves. What
+        else HEAD decides does not block, so a run without it says less and judges the same."""
+        if ledger in self.paths or summary.stale_findings():
+            return True
+        if any(
+            self.owns_finding(finding, summary.modules) for finding in summary.findings.with_status(FindingStatus.NEW)
+        ):
+            return True
+        return any(
+            item.cause is IncompleteCause.INHERITED and self.owns_unknown(item, summary.modules)
+            for item in summary.incomplete
+        )
+
     def owns_config_error(self, config_paths: Iterable[str], head_config_paths: Iterable[str]) -> bool:
         """A config error is the commit's when it stages a file of the config's `extends` chain:
         one its own tree names, or one HEAD's names (a deleted preset)."""
@@ -371,7 +420,10 @@ class LineReport(CheckReport):
     with no cut; the debt on changed lines stops at `DEBT_SHOWN` rows. `head_scan` reads HEAD's
     scan under the run's policy, None when there is no HEAD; it is read at most once, and only for
     a stale ledger line or a finding outside the staged lines. `changes` is what the commit stages
-    of the ledger and the exceptions file."""
+    of the ledger and the exceptions file. `head_skipped`: the run did not compute HEAD's summary,
+    since nothing it owns needed it (`StagedLines.needs_head`), so the unknowns off the staged lines
+    stay unattributed and are not counted, a finding off them that only moved counts as a finding,
+    and none is called caused; the JSON says so."""
 
     def __init__(
         self,
@@ -387,45 +439,35 @@ class LineReport(CheckReport):
         staged: StagedLines,
         head_scan: Callable[[], ScanSummary | None],
         changes: StagedPolicy,
+        head_skipped: bool = False,
     ) -> None:
         super().__init__(summary, owners, today, policy, view, None, attributed, grown, moved, removals)
         self.show_all = True
         self.staged = staged
         self.head_scan = head_scan
         self.changes = changes
+        self.head_skipped = head_skipped
 
     # ── scope ──
 
     def module_is_new(self, modules: Iterable[str]) -> bool:
-        return any(self.summary.modules.get(module, "") in self.staged.new_files for module in modules)
+        return self.staged.module_is_new(modules, self.summary.modules)
 
     def places(self, finding: FindingRecord) -> list[tuple[str, int]]:
-        """(path, line) of each place of a finding: its witnesses, then where it is shown."""
-        out = [(witness.path, witness.line) for witness in finding.witnesses if witness.path]
-        shown = finding.shown
-        if shown is not None and shown.path:
-            out.append((shown.path, shown.line))
-        return out
+        return places_of(finding)
 
     def owns(self, finding: FindingRecord) -> bool:
-        """A finding is the commit's when any of its places is on a staged line, or, with no
-        place, when its module's file is new."""
-        places = self.places(finding)
-        if places:
-            return any(self.staged.on_line(path, line) for path, line in places)
-        return self.module_is_new(finding.subjects)
+        return self.staged.owns_finding(finding, self.summary.modules)
 
     def owns_unknown(self, item: IncompleteRecord) -> bool:
-        if item.kind == IncompleteKind.UNREADABLE:
-            # The record names the file it cannot read only in its key.
-            return self.staged.changes_file(item.key)
-        if item.path:
-            return self.staged.on_line(item.path, item.line)
-        return self.module_is_new(item.subjects)
+        return self.staged.owns_unknown(item, self.summary.modules)
 
     @cached_property
     def head(self) -> ScanSummary | None:
-        """HEAD's scan, read on the first question that needs it; it can be a full run of HEAD's tree."""
+        """HEAD's scan, read on the first question that needs it; it can be a full run of HEAD's
+        tree. None when the run skipped HEAD (`head_skipped`): only the wording asks then."""
+        if self.head_skipped:
+            return None
         return self.head_scan()
 
     @cached_property
@@ -761,6 +803,20 @@ class LineReport(CheckReport):
     def unknown_staged(self, item: IncompleteRecord) -> bool | None:
         return self.owns_unknown(item)
 
+    def unattributed_outside(self) -> int:
+        """The unknowns off the staged lines that no baseline labels, so no count above holds them."""
+        return sum(
+            1
+            for item, cause in self.unknowns()
+            if cause == Attribution.UNATTRIBUTED.value and not self.owns_unknown(item)
+        )
+
+    def counts(self) -> tuple[int, int, int]:
+        """`CheckReport.counts`, where an unknown no baseline labels is not counted as old."""
+        advisory, old_unknowns, accepted = super().counts()
+        unattributed = sum(1 for cause in self.causes() if cause == Attribution.UNATTRIBUTED.value)
+        return advisory, old_unknowns - unattributed if self.head_skipped else old_unknowns, accepted
+
     def json_problems(self) -> list[tuple[Problem, bool]]:
         owned, others = self.problems_split
         return [*((problem, self.judged) for problem in owned), *((problem, False) for problem in others)]
@@ -769,7 +825,9 @@ class LineReport(CheckReport):
         """What the line scope adds: the counts of what blocks and of what CI judges, the new
         findings per rule, on and off the staged lines, the debt on changed lines (each row at its
         first changed place, none cut), what the commit stages of the ledger and the exceptions
-        file, and the exceptions it adds that allow a finding."""
+        file, and the exceptions it adds that allow a finding. `head_skipped` says the run did not
+        compute HEAD's summary; `outside.unattributed_unknowns` counts the unknowns off the staged
+        lines that `outside` therefore leaves out."""
         findings = self.findings
         owned, others = self.problems_split
         debt = []
@@ -791,7 +849,9 @@ class LineReport(CheckReport):
                 "findings": len(findings.outside),
                 "problems": len(others),
                 "text": text[0] if text else None,
+                "unattributed_unknowns": self.unattributed_outside(),
             },
+            "head_skipped": self.head_skipped,
             "blocking": {"findings": len(findings.blocking), "problems": len(owned) if self.judged else 0},
             "by_rule": by_rule,
             "debt": debt,

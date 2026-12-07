@@ -1,7 +1,7 @@
 # 8. The fast hook: the reuse plan, its stages, and three roads turned down
 
 > Design record by topic, compiled Nov 11, 2026, from the decision log and the research.
-> Current as of Dec 7, 2026. D162 (`--json-out`, the hook's JSON for telemetry from the same run) is the latest change.
+> Current as of Dec 7, 2026. D163 (the line scope defers HEAD's summary on a store miss) is the latest change.
 
 ## As it stands
 
@@ -13,6 +13,7 @@
 - Exit 0 and 3 let the commit through, 1 and 2 stop it; an unstaged config error or an extractor fault exits 3.
 - `--json` prints one versioned object with every row; `--json-out` writes the same object to a file next to the text.
 - Reuse is exact and on Hoglint's own store: a hook run reuses HEAD's stored summary and the pack memo.
+- On a store miss (the first commit after a pull), the line scope runs HEAD's tree only when what the commit owns needs it, or a rule keeps removal records (D163).
 - Not built: stored rule rows, whose keys cost more than the judging they skip, and the partial link.
 - The target is not met: a warm hook on the PostHog monorepo took about 10 s on a loaded laptop on Dec 7.
 
@@ -71,6 +72,13 @@ The owner picked shape 3b of the hook-shape review: no dedicated hook command an
 - An exception the commit adds or widens in the exceptions file that allows a finding gets one line that does not block. Its owners review it in CI (CODEOWNERS), as decided for D155. The JSON carries the same fact for telemetry (D159).
 - Words: "1 problem", not "1 other problem", when no finding blocks; "Do not hand-edit" the ledger, since a fix can be a Hoglint command; a staged config error in the frame of every other block; a file Hoglint cannot read says the fault is in the file; the line that counts what CI judges names the safe fix for moves and warns when a row is new against HEAD; debt the commit records itself is not called existing debt; the debt cap names the command that lists every row (D160).
 - HEAD's scan is read only for a stale ledger line (as before) or a finding off the staged lines, and then only its findings section. Measured on the model repository (same-minute pairs, a warm store, a commit with one finding off its staged lines): reading the whole summary as the stale-line check did cost about 0.02 s wall and 0.016 s CPU; the findings section alone is inside the spread. Not measured at real size.
+
+**HEAD's summary on a store miss** (the driver's brief, Dec 7; D163).
+- Decided: `check --index --lines` defers HEAD's summary when the store misses it. It is computed only when what the commit owns needs it: an unknown or a new finding on a staged line or in a new file, a stale ledger line, or a staged ledger file (`StagedLines.needs_head`). A rule with `removals = true`, and `--write-ledger`, compute it before the run as before. Plain `check --index` is unchanged.
+- Without it the run judges the same and says less off the staged lines: the unknowns there stay `unattributed` and are not counted, a finding there that only moved counts as a finding, and the line never says the commit may have caused something. `lines.head_skipped` and `lines.outside.unattributed_unknowns` say so in the JSON.
+- Why: only what the commit owns blocks, and HEAD decides only those questions. After a pull, HEAD's run doubled the hook (study of Dec 7).
+- Measured on PostHog (Dec 7, same-minute pairs): no change, warm or after a pull (334 G both). Its preset's crossings rule keeps removal records, and the removal check reads HEAD's removal rows: a record the commit owes blocks, so skipping HEAD there would be a wrong pass. The after-pull doubling stays until the removal check gets HEAD's rows another way, such as a summary of HEAD published by CI (D14).
+- Considered and rejected: skipping HEAD also for the removal check (a wrong pass on an owed record); freeing the staged graph before a late HEAD run (the run is still read after it, by moves and outputs).
 
 **Known limits of the line scope** (named, not fixed):
 - `git commit --amend`: the hook compares with HEAD, which is the commit being replaced. A finding a `--no-verify` commit added survives an amend with only the count of what CI judges. CI catches it.
