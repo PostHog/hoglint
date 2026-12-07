@@ -266,7 +266,7 @@ Considered and rejected: blocking every group and the answer for any such unknow
 **`compare` names exposed gaps apart.**
 `compare` labels a gap by base code under the base engine and policy.
 A gap that base code also has under the head's engine and policy is `exposed`: a change to the engine or the policy made the reading reach old code.
-`compare` scans base code under the head's engine and policy when either differs from the base's, an engine bump alone too.
+`compare` scans base code under the head's engine and policy when either differs from the base's, an engine bump alone too. It stores that scan, so a repeat push reads it (D184).
 `compare` lists exposed gaps in their own section, with the change that exposes them (scanner, policy or environment).
 An exposed gap blocks like a gap the PR introduced.
 Whether it should merge as an inherited gap of the product's owners instead is the owner's call; nothing builds that.
