@@ -753,6 +753,29 @@ def test_a_failed_producer_makes_the_answer_incomplete(tmp_path: Path, monkeypat
     assert any("planted" in problem for problem in answer["problems"])
 
 
+READER = "posthog/api/shelf_labels.py"
+BROKEN = {
+    "syntax_error": b"from products.shelf.backend.logic.labels import label_for\ndef broken(:\n    pass\n",
+    "decode_error": b"from products.shelf.backend.logic.labels import label_for\nNAME = '\xe9'\n",
+}
+
+
+@pytest.mark.parametrize("status", sorted(BROKEN))
+def test_a_file_hoglint_cannot_parse_makes_the_answer_incomplete(status: str, tmp_path: Path) -> None:
+    """The reader of `LE03` reaches `shelf`'s labels module past the export. When the reader does not
+    parse or decode, its import is unknown, so the watched sets may be too small: the answer is
+    incomplete, never `shelf` passing with `labels.py` left out."""
+    repo = tmp_path / "repo"
+    copy_tree(repo)
+    (repo / READER).write_bytes(BROKEN[status])
+    lay_derived(repo)
+    answer, _ = watched(repo, tmp_path / "run")
+    assert not answer["complete"]
+    unread = [p for p in answer["problems"] if p.startswith(f"source:unreadable: {READER} could not be parsed")]
+    assert len(unread) == 1, answer["problems"]
+    assert f"({status}, line 2" in unread[0]
+
+
 def test_turbo_claims_and_inputs_read_the_same_way(tmp_path: Path) -> None:
     """The preset as it is: the narrowed turbo.json claims, and the coverage rules with inputs
     record the same paths."""

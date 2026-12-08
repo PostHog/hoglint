@@ -53,6 +53,7 @@ There are no checkouts.
   A working-tree snapshot is the index's blobs plus what `git status` reports; nothing else on disk is an input.
 - A symlink inside the tree is read as its target (D41).
   An unreadable source always blocks, and a summary that holds one is never stored (D32 amended).
+  Unreadable means the engine has no facts of it: a file it cannot read, or one that does not decode or parse (D-NEXT, Dec 8). `[discovery] exclude` keeps a file broken on purpose out.
 - Plugins declare the distributions they import.
   The framework digest covers the `.py` RECORD rows of those distributions on an intact install.
   Native extensions, package data and transitive imports are not covered.

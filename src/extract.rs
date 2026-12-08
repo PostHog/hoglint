@@ -9,7 +9,7 @@ use crate::facts::{
 };
 use crate::loops::Sequences;
 use crate::self_attrs::self_attrs;
-use crate::source::{LineIndex, parse_py314, source_text};
+use crate::source::{LineIndex, first_syntax_error, parse_py314, source_text};
 use crate::value::{Encoder, Keyword, MAX_HEADER_NODES, Value, keyword_name};
 use crate::walker::{Counts, TypedDictClass, Walk, Walker, module_bindings};
 use ruff_python_ast::{self as ast, Expr, Parameters};
@@ -20,28 +20,24 @@ use std::collections::HashSet;
 /// rejects gets a status.
 pub fn extract(raw: &[u8], sha256: String, config: &ExtractConfig) -> FileRecord {
     let bytes = raw.len();
-    let failed = |status: Status| FileRecord {
-        sha256: sha256.clone(),
-        bytes,
-        status,
-        facts: Facts::default(),
-    };
     let text = match source_text(raw) {
         Ok(text) => text,
-        Err(status) => return failed(status),
+        Err(failure) => return FileRecord::failed(sha256, bytes, failure.status, failure.error),
     };
     let parsed = parse_py314(&text, Mode::Module);
-    if parsed.has_syntax_errors() {
-        return failed(Status::SyntaxError);
+    if let Some(error) = first_syntax_error(&parsed, &text) {
+        return FileRecord::failed(sha256, bytes, Status::SyntaxError, error);
     }
     let Some(module) = parsed.syntax().as_module() else {
-        return failed(Status::SyntaxError);
+        let error = "the parser read no module".to_string();
+        return FileRecord::failed(sha256, bytes, Status::SyntaxError, error);
     };
     let facts = FileFacts::new(&text, config).collect(&module.body);
     FileRecord {
         sha256,
         bytes,
         status: Status::Ok,
+        error: String::new(),
         facts,
     }
 }

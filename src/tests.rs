@@ -649,17 +649,32 @@ fn lite_kinds_get_their_own_cfg() {
 }
 
 #[test]
-fn files_cpython_rejects_get_a_status_and_no_facts() {
-    let cases: [(&[u8], Status); 3] = [
-        (b"def broken(:\n    pass\n", Status::SyntaxError),
-        (b"NAME = \"\xff\"\n", Status::DecodeError),
-        (b"x = 1\0\n", Status::SyntaxError),
+fn files_cpython_rejects_get_a_status_words_and_no_facts() {
+    let cases: [(&[u8], Status, &str); 3] = [
+        (
+            b"import os\ndef broken(:\n    pass\n",
+            Status::SyntaxError,
+            "line 2, column 12: Expected a parameter or the end of the parameter list",
+        ),
+        (
+            b"x = 1\nNAME = \"\xff\"\n",
+            Status::DecodeError,
+            "line 2: byte 0xff is not UTF-8",
+        ),
+        (b"x = 1\0\n", Status::SyntaxError, "line 1: a null byte"),
     ];
-    for (raw, status) in cases {
+    for (raw, status, error) in cases {
         let record = record(raw);
-        assert_eq!(record.status, status);
-        assert!(record.facts.defs.is_empty() && record.facts.assigns.is_empty());
+        assert_eq!((record.status, record.error.as_str()), (status, error));
+        assert!(record.facts.imports.is_empty() && record.facts.assigns.is_empty());
+        let line = record_line(&record, "cfg", "f.py").unwrap();
+        assert!(line.contains(&format!(
+            "\"error\":{}",
+            serde_json::to_string(error).unwrap()
+        )));
     }
+    let line = record_line(&record(b"x = 1\n"), "cfg", "f.py").unwrap();
+    assert!(!line.contains("\"error\""));
 }
 
 #[test]
