@@ -525,6 +525,32 @@ def test_the_cache_prune_keeps_or_removes_an_install_whole_by_its_last_use(
     assert not [p for p in tmp_path.rglob("*") if p.name.startswith(".removing-")]
 
 
+def test_a_unit_that_cannot_be_moved_aside_is_not_counted_as_pruned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The install is the least recently used, but its rename fails: its bytes stay, so the prune
+    # goes on to `b` and ends within the size bound.
+    files = {**INSTALL, "a": (1, 60), "b": (2, 60)}
+    for name, (age_days, size) in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x" * size)
+        set_modified(path, NOW - age_days * DAY)
+    Unit.mark_used(tmp_path / "engines/0.2.4")
+    set_modified(tmp_path / "engines/0.2.4" / LAST_USED, NOW - 3 * DAY)
+    for directory in (tmp_path / "engines/0.2.4/hoglint", tmp_path / "engines/0.2.4", tmp_path / "engines"):
+        set_modified(directory, NOW - 300 * DAY)
+
+    def refuse(self: Path, target: Path) -> Path:
+        raise PermissionError(f"cannot move {self}")
+
+    monkeypatch.setattr(Path, "rename", refuse)
+    assert Unit(tmp_path / "engines/0.2.4", NOW, 80).remove() is False
+    CacheRoot(tmp_path, max_bytes=150).prune(now=NOW)
+    left = sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*") if p.is_file())
+    assert [name for name in left if not name.endswith(LAST_USED)] == sorted(["a", *INSTALL])
+
+
 def test_a_used_engine_install_and_extractor_are_marked(tmp_path: Path) -> None:
     engines = EngineInstalls(tmp_path, tmp_path, tmp_path / "engines")
     kept = tmp_path / "engines" / "0.1.0"

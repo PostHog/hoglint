@@ -181,20 +181,23 @@ class Unit:
                     out.append(unit)
         return out
 
-    def remove(self) -> None:
+    def remove(self) -> bool:
         """Moves the unit aside in one rename, then deletes it, so its path holds a whole unit
-        or none: a reader never finds part of one. A unit that cannot be moved stays."""
+        or none: a reader never finds part of one. A unit that cannot be moved stays. True when
+        its bytes are gone; False when it stays, or when part of it is left aside for the next
+        prune, so the caller never counts bytes that are still on disk."""
         if not self.path.is_dir():
             self.path.unlink(missing_ok=True)
-            return
+            return True
         aside = self.path
         if not self.path.name.startswith(REMOVING):
             aside = self.path.with_name(f"{REMOVING}{self.path.name}-{os.getpid()}-{time.monotonic_ns()}")
             try:
                 self.path.rename(aside)
             except OSError:
-                return
+                return False
         shutil.rmtree(aside, ignore_errors=True)
+        return not aside.exists()
 
 
 class CacheRoot:
@@ -241,7 +244,8 @@ class CacheRoot:
     def prune(self, now: float | None = None) -> None:
         """Deletes the files and units (`Unit`) older than the age bound, then the least recently
         used until the root is within the size bound, then the empty directories made before the
-        age bound. A unit counts its whole size, and goes whole. The marks stay."""
+        age bound. A unit counts its whole size, and goes whole; one that cannot be removed counts
+        on, so the prune goes on to the next. The marks stay."""
         cutoff = (now or time.time()) - self.max_age.total_seconds()
         skipped = (*self.listed.pruned_apart(), *WHOLE_UNITS)
         walk = Walk.of(self.root, skipped=tuple(self.root / directory for directory in skipped))
@@ -261,8 +265,9 @@ class CacheRoot:
         for entry in sorted(kept, key=lambda entry: entry.last_used):
             if total <= self.max_bytes:
                 break
-            entry.remove()
-            total -= entry.size
+            # A unit that stays still takes its bytes: the next entry goes in its place.
+            if entry.remove():
+                total -= entry.size
         walk.remove_empty_directories(cutoff)
 
 
