@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import json
 import contextlib
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +20,7 @@ from hoglint.ledger.listing import WorktreeStatus
 from hoglint.model import Edge, Resolution
 from native.require import native_module
 
-from model_repo.harness import copy_tree, stub_site
+from model_repo.harness import PRESET_IN_TREE, copy_tree, stub_site
 from model_repo.test_watched import lay_derived
 
 LOGIC = "class Thing:\n    pass\n\n\ndef run():\n    return 1\n"
@@ -137,9 +138,9 @@ SHAPES: dict[str, tuple[dict[str, str], str]] = {
 TABLE = 'R = {"a": "text"}\nTARGET = "products.ch_const.backend.logic.run"\nsession = object()\n'
 
 
-def lay(repo: Path) -> None:
+def lay(repo: Path, shapes: dict[str, tuple[dict[str, str], str]]) -> None:
     files = {f"{CORE}/__init__.py": "", f"{CORE}/table.py": TABLE}
-    for p, (own, reader) in SHAPES.items():
+    for p, (own, reader) in shapes.items():
         for path, text in {**SKELETON, **own}.items():
             files[f"products/{p}/{path}"] = text.replace("{p}", p)
         files[f"{CORE}/{p}.py"] = reader.replace("{p}", p)
@@ -149,15 +150,23 @@ def lay(repo: Path) -> None:
         target.write_text(text)
 
 
-@pytest.fixture(scope="module")
-def channels(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, Any], list[Edge]]:
-    """The `watched` answer and the run's edges."""
+def answer_of(
+    work: Path, shapes: dict[str, tuple[dict[str, str], str]], preset: str = ""
+) -> tuple[dict[str, Any], list[Edge]]:
+    """The `watched` answer and the run's edges, with `preset` appended to the preset in the tree
+    and the level's `requires` rewritten when it holds a `requires` line."""
     native_module()
-    work = tmp_path_factory.mktemp("channels")
     repo = work / "repo"
     copy_tree(repo)
-    lay(repo)
+    lay(repo, shapes)
     lay_derived(repo)
+    if preset:
+        path = repo / PRESET_IN_TREE
+        text = path.read_text()
+        requires = next(line for line in preset.splitlines() if line.startswith("requires"))
+        text = text.replace(ISOLATED_REQUIRES, requires, 1)
+        path.write_text(text + "\n" + preset.split(requires, maxsplit=1)[0])
+        subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
     WorktreeStatus.taken.pop(repo.resolve(), None)
     (work / "run").mkdir()
     commands = Commands(repo, work / "run")
@@ -169,6 +178,11 @@ def channels(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, Any], 
     finally:
         commands.snapshots.close()
     return json.loads(out.getvalue()), edges
+
+
+@pytest.fixture(scope="module")
+def channels(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, Any], list[Edge]]:
+    return answer_of(tmp_path_factory.mktemp("channels"), SHAPES)
 
 
 def unresolved_loads(edges: list[Edge], p: str) -> list[Edge]:
@@ -237,3 +251,54 @@ def test_the_runtime_branch_of_type_checking_is_in_the_closure(channels: tuple[d
     closure = answer["groups"]["ch_tc"]["closure"]
     assert "products/ch_tc/backend/runtime.py" in closure
     assert "products/ch_tc/backend/logic.py" not in closure
+
+
+# 2c: an unresolved dynamic import inside a product that passes. The preset in this repository
+# leaves `dynamic-imports` out of the level, so the product passes with the loaded file in no
+# closure. The fix is the PostHog preset's (the architect's): the level requires a rule that reads
+# the same unknowns outside tests, so a product whose own code loads by a computed name fails and
+# one whose only such load sits in its own tests, which run on every change to it, keeps its skip.
+ISOLATED_REQUIRES = 'requires     = ["reached-watched", "wiring-watched", "presentation-uses-facade", "has-facade"]'
+REACHED_DYNAMIC_IMPORTS = """[rules.isolated-dynamic-imports]
+primitive     = "edge"
+doc           = "A computed import in a product's own code, outside its tests: the product cannot tell which files it runs."
+why           = "The Isolated skip is sound only when every file a product's code runs is known."
+kinds         = ["dynamic-import"]
+contexts      = { exclude = ["test"] }
+from          = "src.registry_loader == none"
+deny          = "false"
+on_unresolved = "incomplete"
+ledger        = false
+requires     = ["reached-watched", "wiring-watched", "presentation-uses-facade", "has-facade", "isolated-dynamic-imports"]
+"""
+LOADS_BY_NAME = (
+    "import importlib\n\nfrom products.{p}.backend.facade.contracts import Info\n\n\n"
+    "def info(team_id: int) -> Info:\n    return Info(team_id=team_id)\n\n\n"
+    'def load(kind):\n    return importlib.import_module("products.{p}.backend.dyn." + kind)\n'
+)
+DYNAMIC: dict[str, tuple[dict[str, str], str]] = {
+    "ch_dyn": (
+        {"backend/facade/api.py": LOADS_BY_NAME, "backend/dyn/__init__.py": "", "backend/dyn/small.py": LOGIC},
+        "from products.{p}.backend.facade.api import load\n\n\ndef read():\n    return load\n",
+    ),
+    "ch_dynt": (
+        {
+            "backend/tests/__init__.py": "",
+            "backend/tests/test_load.py": "import importlib\n\n\ndef test_load(n):\n    importlib.import_module(n)\n",
+        },
+        "from products.{p}.backend.facade.api import info\n\n\ndef read():\n    return info\n",
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("preset", "passes"),
+    [("", {"ch_dyn": True, "ch_dynt": True}), (REACHED_DYNAMIC_IMPORTS, {"ch_dyn": False, "ch_dynt": True})],
+)
+def test_a_dynamic_import_in_a_products_own_code_costs_the_skip_only_through_the_preset(
+    tmp_path: Path, preset: str, passes: dict[str, bool]
+) -> None:
+    answer, _ = answer_of(tmp_path, DYNAMIC, preset)
+    groups = answer["groups"]
+    assert {p: groups[p]["passes"] for p in DYNAMIC} == passes, {p: groups[p]["reasons"] for p in DYNAMIC}
+    assert "products/ch_dyn/backend/dyn/small.py" not in groups["ch_dyn"]["closure"]
