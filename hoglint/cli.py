@@ -2,10 +2,11 @@
 
 Exit codes: 0 clean, 1 violations (new findings, a ledger that is not equal to the scan, code
 growth, a stale exception), 2 blocking incompleteness (a failed producer, an incomplete result
-the change introduced or cannot tell from an old one, a base engine that cannot run) or a config
+the change introduced or cannot tell from an old one, a base that pins no engine) or a config
 error, 3 hoglint could not run (a missing or stale native module or extractor, an engine error,
-a crash or a Rust panic), with one line on stderr. An incomplete result never hides violations:
-both are printed.
+a crash or a Rust panic), with one line on stderr. `compare` whose base engine cannot install,
+start or answer exits 3 too, with its full output: it did not judge the change. An incomplete
+result never hides violations: both are printed.
 """
 
 from __future__ import annotations
@@ -850,8 +851,8 @@ class BaseEngines:
     own Python sources with an extractor built from the base's own extractor sources. An installed
     engine, even one in a virtual environment inside the repo, runs the version the base pins in
     its lock file (D15), installed by `EngineInstalls`.
-    An engine that cannot run as pinned is an EngineError, which compare reports as incomplete
-    (exit 2)."""
+    An engine that cannot run as pinned is an EngineError, which compare reports with its full
+    output as a change it did not judge (exit 3)."""
 
     def __init__(self, repo: Path, work_dir: Path, local: LocalEngine, extractors: ExtractorStore) -> None:
         self.repo = repo
@@ -951,21 +952,19 @@ class BaseEngines:
         return BaseEngine(engine_id, (sys.executable, "-m", "hoglint"), env)
 
     def unscanned(self, base_root: Path, config: Config) -> str:
-        """Why `of` found no engine for a base that has a config, so compare cannot decide (exit
-        2). A base that pins no version has an unknown engine, which is never a skip: it pins one,
-        or `--base-engine current` scans it with this engine. Only a source checkout inside the
-        repo gets here with a pin: it looks for its own package in the base, while an installed
-        engine runs the pin."""
-        try:
-            version = LockPin.read(base_root / config.engine.lock)
-        except EngineError as error:
-            return str(error)
+        """Why `of` found no engine for a base that has a config. A base that pins no version has
+        an unknown engine, which is never a skip, so compare cannot decide (exit 2): it pins one,
+        or `--base-engine current` scans it with this engine. A pin this run cannot read, or one a
+        source checkout inside the repo cannot find in the base (it looks for its own package
+        there, while an installed engine runs the pin), is a base engine that cannot run: an
+        EngineError, so compare did not judge the change (exit 3)."""
+        version = LockPin.read(base_root / config.engine.lock)
         if version is None:
             return (
                 f"the base has {CONFIG_FILE} but pins no {DISTRIBUTION} in {config.engine.lock}, so its engine is "
                 f"unknown. Pin {DISTRIBUTION} there, or pass --base-engine current to scan the base with this engine."
             )
-        return (
+        raise EngineError(
             f"the base pins {DISTRIBUTION} {version} in {config.engine.lock}, but this {DISTRIBUTION} is a source "
             f"checkout at {self.package()} in the repo, and the base holds no engine there. Run hoglint from an "
             f"installed engine outside the repo, as CI does, or pass --base-engine current to scan the base with this engine."
@@ -1997,11 +1996,11 @@ class Commands:
                 scans.base, scans.head_base, scans.base_source = self.base_scans(
                     base, base_config, base_policy, head_tree, scans.head, same_policy
                 )
+                if scans.base is None:
+                    scans.base_failure = self.base_engines.unscanned(base.engine_root(self.base_engines), base_config)
             except EngineError as error:
-                scans.base_failure = str(error)
+                scans.fail_base_engine(str(error))
             scans.drop_incomplete_base()
-            if scans.base is None and not scans.base_failure:
-                scans.base_failure = self.base_engines.unscanned(base.engine_root(self.base_engines), base_config)
         base_head: RunResult | None = None
         same_engine = scans.base is not None and scans.base.envelope.engine == scans.head.envelope.engine
         if not same_engine or not same_policy:

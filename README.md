@@ -50,8 +50,8 @@ A preset holds policy only (fields, assignments, zones, exports, rules, levels a
 |---|---|
 | 0 | Clean. |
 | 1 | Violations: new findings, code growth, a ledger that is not equal to the scan, or a stale exception. |
-| 2 | Hoglint cannot decide: new code that it cannot judge, a base engine that cannot run fully, or a config error. |
-| 3 | Hoglint could not run. It prints one line that says why. |
+| 2 | Hoglint cannot decide: new code that it cannot judge, a base that pins no Hoglint, or a config error. |
+| 3 | Hoglint could not run. It prints one line that says why. For `compare`, also a base engine that cannot install, start or answer: the change was not judged, and the full output says why. |
 
 ## The pre-commit hook
 

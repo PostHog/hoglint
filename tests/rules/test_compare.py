@@ -92,7 +92,7 @@ def test_growth_by_attribution_and_move_admission(
 
 def test_a_witness_coupling_the_head_scan_did_not_count_makes_compare_undecided() -> None:
     """A witness under a key neither scan counted would pass as existed (0 >= 0). Compare reports
-    the base engine's scan of the head as failed (exit 2) and admits nothing."""
+    the base engine's scan of the head as failed (exit 3: not judged) and admits nothing."""
     moved = (INVOICE, "alerts.util", "write")
     head_base = scan({moved: 1})
     head_base.witnesses = {(RULE, moved): [coupling((INVOICE, "alerts.util", "annotation"))]}
@@ -102,7 +102,7 @@ def test_a_witness_coupling_the_head_scan_did_not_count_makes_compare_undecided(
     report = Comparer(scans, ledger, ledger, policy, policy, set(), Renames(MOVED)).report()
     assert report.growth.admitted_moves == []
     assert "did not count it" in report.base_failure
-    assert report.exit_code(head_failed=False) == 2
+    assert report.exit_code(head_failed=False) == 3
 
 
 # Growth by (target, consumer's package, shape): the package is derived from the consumer module.
@@ -610,7 +610,7 @@ UNPINNED = (
     "unknown. Pin hoglint there, or pass --base-engine current to scan the base with this engine."
 )
 UNSCANNED = (
-    "base scan failed (blocks): the base pins hoglint 0.1.0 in uv.lock, but this hoglint is a source checkout "
+    "base engine could not run (not judged): the base pins hoglint 0.1.0 in uv.lock, but this hoglint is a source checkout "
     "at tools/hoglint/hoglint in the repo, and the base holds no engine there. Run hoglint from an installed "
     "engine outside the repo, as CI does, or pass --base-engine current to scan the base with this engine."
 )
@@ -625,11 +625,11 @@ UNSCANNED = (
         ("absent", 0, "growth check skipped: the base commit predates hoglint", PREDATES),
         # the base has a config but no engine and pins none: its engine is unknown, never a skip
         ("unpinned", 2, "growth check skipped: the base engine could not run", UNPINNED),
-        # the base pins an engine this source checkout cannot find there: a local result could pass
-        # where CI blocks, so compare cannot decide
-        ("pinned", 2, "growth check skipped: the base engine could not run", UNSCANNED),
-        # the base engine exists but cannot run: incomplete, never a skip
-        ("broken", 2, "base scan failed (blocks): the base engine failed", ""),
+        # the base pins an engine this source checkout cannot find there: a base engine that
+        # cannot run, so compare did not judge the change
+        ("pinned", 3, "growth check skipped: the base engine could not run", UNSCANNED),
+        # the base engine exists but cannot run: not judged, never a skip
+        ("broken", 3, "base engine could not run (not judged): the base engine failed", ""),
     ],
 )
 def test_compare_tells_a_base_without_engine_from_a_base_engine_that_fails(
@@ -676,9 +676,11 @@ def test_compare_tells_a_base_without_engine_from_a_base_engine_that_fails(
     assert data["headline"] == compared.stdout.splitlines()[0]
     assert bool(data["base"]["failure"]) == (base_engine != "absent")
     assert data["base"]["note"] == (reason if base_engine == "absent" else "")
+    assert data["verdict"] == {2: "undecided", 3: "not-judged"}.get(code, "pass")
     if base_engine in ("pinned", "unpinned"):
         assert reason in compared.stdout
-        assert "the base scan failed" in compared.stdout.splitlines()[0]
+        failed = "the base scan failed" if code == 2 else "was not judged: the base engine could not run"
+        assert failed in compared.stdout.splitlines()[0]
         assert "predates hoglint" not in compared.stdout + compared.stderr
         return
     if base_engine == "absent":
@@ -922,13 +924,13 @@ def test_compare_installs_the_pinned_engine_and_runs_it_under_this_interpreter(
         ("0.1.0", False, True, 1, "code growth (fails) (1)", ["install", "engine-id", "scan", "scan"]),
         # no pin: the base's engine is unknown, so compare cannot decide
         (None, False, False, 2, UNPINNED, []),
-        # an engine that prints no summary is a base engine that failed
+        # an engine that prints no summary is a base engine that failed: not judged
         (
             "0.1.0",
             True,
             False,
-            2,
-            "base scan failed (blocks): the base engine failed (exit 0)",
+            3,
+            "base engine could not run (not judged): the base engine failed (exit 0)",
             ["install", "engine-id", "scan"],
         ),
     ],
@@ -1052,7 +1054,7 @@ def failed_scan(reason: str) -> ScanSummary:
 @pytest.mark.parametrize(
     ("head", "dropped"),
     [
-        # the base engine missed something of this environment: no reference, compare cannot decide
+        # the base engine missed something of this environment: no reference, not judged
         (ScanSummary(), True),
         # the head scan fails the same way: the base is still a reference
         (failed_scan(FAILED_PRODUCER), False),
@@ -1065,6 +1067,7 @@ def test_a_base_scan_with_a_producer_failure_the_head_lacks_is_no_reference(head
     assert (scans.base is None) is dropped
     expected = f"the base engine could not run fully in this environment: {FAILED_PRODUCER}" if dropped else ""
     assert scans.base_failure == expected
+    assert scans.base_not_judged is dropped
 
 
 @needs_extractor
