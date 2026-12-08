@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from hoglint.cli import ENGINE_LOCATORS, BaseEngines, CompareBase, EngineInstalls, LockPin, Snapshots
-from hoglint.compare import Comparer, RawPolicy, Scans
+from hoglint.compare import Comparer, CompareReport, RawPolicy, Scans
 from hoglint.config.model import DEFAULT_INSTALL
 from hoglint.facts import find_binary
 from hoglint.ledger.envelope import NATIVE, EngineError, EngineSources, Envelope
@@ -193,6 +193,18 @@ def test_growth_the_changes_own_policy_change_drops_passes_for_review(
     )
     result = AttributionCheck(base, head_base, head_scan, Renames({})).run()
     assert (len(result.code_growth), len(result.policy_allowed)) == (code, policy_allowed)
+
+
+def test_review_rows_report_the_base_debt_and_the_head_debt() -> None:
+    """A policy change allows `core.b`: head_base (head code, base policy) holds 1 more, the head
+    (head code, head policy) none. The key (rule target, edge kind) holds `core.a` too, so the row
+    says what the base and the head report, 1 -> 1, never the head_base stage 1 -> 2 (PR #41
+    review round 1, item 6). The shrink row the same: 1 at the base, 1 at the head, not 2 -> 1."""
+    base = scan({(INVOICE, "core.a", "write"): 1})
+    head_base = scan({(INVOICE, "core.a", "write"): 1, (INVOICE, "core.b", "write"): 1})
+    head = scan({(INVOICE, "core.a", "write"): 1}, Envelope(policy="new"))
+    rows = CompareReport(growth=AttributionCheck(base, head_base, head, Renames({})).run()).review_rows()
+    assert [(row["why"], row["from"], row["to"]) for row in rows] == [("policy", 1, 1), ("shrink", 1, 1)]
 
 
 CYCLE = "no-new-package-cycles"

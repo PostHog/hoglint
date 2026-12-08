@@ -141,7 +141,7 @@ On a config error, `sections`, `counts` and `review` are empty, `review_required
 |---|---|
 | `rule` | The rule. |
 | `key` | The growth key's columns. |
-| `from`, `to` | The debt on the key at the base and at the head. |
+| `from`, `to` | The debt on the key at the base and at the head: `from` is the base scan's (base code under the base policy), `to` the head scan's (head code under the head policy). When the change's own policy change allows the growth, `to` can be lower than `from`. |
 | `why` | Why it passed: `move` (an admitted move), `retarget` (a target renamed or split on the target side), `export` (old couplings an export the change adds makes findings), `exception` (a new exception allows it), `policy` (the change's own policy change allows it) or `shrink` (debt the new scanner, policy or environment no longer sees). |
 
 The same rows are in the sections `admitted_moves`, `admitted_retargets`, `admitted_exports`, `excepted_growth`, `policy_allowed_growth` and `shrink`. The review sections `policy_changes` and `new_limit_sites` are not growth; they count for `review_required` and keep their own rows.

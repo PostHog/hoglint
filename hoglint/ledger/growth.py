@@ -99,6 +99,11 @@ class GrowthResult:
     policy_allowed: list[GrowthItem] = field(default_factory=list)
     shrink: list[GrowthItem] = field(default_factory=list)
     shrink_causes: list[str] = field(default_factory=list)
+    # The head scan's debt (head code, head policy) on each key growth admits for review, and the
+    # base scan's (base code, base policy) on each shrink key: the ends a person reviews, where
+    # `before` and `after` are the stages the check compared.
+    head_debt: dict[GrowthKey, int] = field(default_factory=dict)
+    base_debt: dict[GrowthKey, int] = field(default_factory=dict)
     skipped: str = ""
 
     @property
@@ -266,7 +271,28 @@ class AttributionCheck:
         result.rule_growth, result.shrink = self.engine_and_policy_change()
         if result.shrink:
             result.shrink_causes = self.head_base.envelope.causes(self.head.envelope)
+        self.review_ends(result)
         return result
+
+    def review_ends(self, result: GrowthResult) -> None:
+        """The base debt and the head debt of each key a person reviews (`GrowthResult.head_debt`,
+        `base_debt`). Growth keys are the base policy's, so the head lines are keyed as head_base
+        keys them; shrink keys are the head policy's, so the base lines are keyed by those."""
+        reviewed = [
+            *result.admitted_moves,
+            *result.retargets,
+            *result.admitted_exports,
+            *result.excepted,
+            *result.policy_allowed,
+        ]
+        if reviewed:
+            head_sums = self.head_sums_under_base_keys()
+            result.head_debt = {(item.rule, item.key): head_sums.get((item.rule, item.key), 0) for item in reviewed}
+        if result.shrink:
+            base_sums = sums(self.base.lines, self.head.growth, self.base.labels)
+            result.base_debt = {
+                (item.rule, item.key): base_sums.get((item.rule, item.key), 0) for item in result.shrink
+            }
 
     def head_sums_if_only_policy_changed(self) -> dict[GrowthKey, int] | None:
         """The head scan's debt per growth key of head_base, when only the policy differs between
@@ -274,6 +300,11 @@ class AttributionCheck:
         before, after = self.head_base.envelope, self.head.envelope
         if before.policy == after.policy or before.engine != after.engine or before.framework != after.framework:
             return None
+        return self.head_sums_under_base_keys()
+
+    def head_sums_under_base_keys(self) -> dict[GrowthKey, int]:
+        """The head scan's debt per growth key as head_base keys it: the base growth columns, and
+        head_base's module labels (the head's for a module head_base has no line from)."""
         labels = {
             name: {**self.head.labels.get(name, {}), **self.head_base.labels.get(name, {})}
             for name in set(self.head.labels) | set(self.head_base.labels)

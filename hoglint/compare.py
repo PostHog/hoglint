@@ -473,8 +473,8 @@ class CompareReport:
 
     def review_rows(self) -> list[dict[str, Any]]:
         """The growth that passes only because a person reviews it, as one list for CI to surface:
-        `rule`, `key`, `from` and `to` (the debt on the key at the base and at the head) and `why`
-        it passed."""
+        `rule`, `key`, `from` and `to` (the base scan's debt on the key, base code under the base
+        policy, and the head scan's, head code under the head policy) and `why` it passed."""
         growth = self.growth
         reasons = (
             ("move", growth.admitted_moves),
@@ -482,13 +482,29 @@ class CompareReport:
             ("export", growth.admitted_exports),
             ("exception", growth.excepted),
             ("policy", growth.policy_allowed),
-            ("shrink", growth.shrink),
         )
-        return [
-            {"rule": item.rule, "key": list(item.key), "from": item.before, "to": item.after, "why": why}
+        rows = [
+            {
+                "rule": item.rule,
+                "key": list(item.key),
+                "from": item.before,
+                "to": growth.head_debt.get((item.rule, item.key), 0),
+                "why": why,
+            }
             for why, items in reasons
             for item in items
         ]
+        rows += [
+            {
+                "rule": item.rule,
+                "key": list(item.key),
+                "from": growth.base_debt.get((item.rule, item.key), 0),
+                "to": item.after,
+                "why": "shrink",
+            }
+            for item in growth.shrink
+        ]
+        return rows
 
     def to_json(self, code: int, check: dict[str, Any]) -> dict[str, Any]:
         """The report as format 1 of the JSON contract, every section whole, with the head's
