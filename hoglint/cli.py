@@ -44,7 +44,7 @@ from hoglint.config.model import PYTHON_SLOT, TARGET_SLOT, VERSION_SLOT, RuleSpe
 from hoglint.config.schema import as_tuple
 from hoglint.facts import find_binary
 from hoglint.index import GraphIndex, index_of
-from hoglint.ledger.cache import RunStores
+from hoglint.ledger.cache import ENGINES, RunStores
 from hoglint.ledger.couplings import CouplingScan
 from hoglint.ledger.envelope import (
     ENGINE,
@@ -89,7 +89,7 @@ from hoglint.ledger.removals import (
     rows_by_target,
 )
 from hoglint.ledger.scan import ALL_SECTIONS, Obligation, ProtocolError, ScanSummary, source_columns
-from hoglint.ledger.store import ExtractorStore, SummaryStore, cache_root
+from hoglint.ledger.store import ExtractorStore, SummaryStore, Unit, cache_root
 from hoglint.lines import (
     STAGED_CODE_CONFIG,
     STAGED_CODE_CONFIG_WAYS,
@@ -756,7 +756,6 @@ class Version(argparse.Action):
 
 
 # The directory under the cache root that holds the engines base commits pin, one per version.
-ENGINES = "engines"
 
 
 class EngineInstalls:
@@ -766,9 +765,10 @@ class EngineInstalls:
     (`hoglint.facts.site_packages`) as the head engine does. In an environment of its own it would
     miss them, fail its producers, and make the head's unknowns look introduced.
 
-    A kept install is used only when every file its RECORD lists is there at its size: the cache
-    root's prune deletes files one by one. A cache that cannot hold an install only costs a fresh
-    install in the run's work directory."""
+    A kept install is used only when every file its RECORD lists is there at its size. The cache
+    root's prune removes an install whole, by its last use (`Unit`), which each use marks: its
+    files keep the old times the wheel gave them. A cache that cannot hold an install only costs a
+    fresh install in the run's work directory."""
 
     def __init__(self, repo: Path, work_dir: Path, root: Path | None = None) -> None:
         self.repo = repo
@@ -823,6 +823,7 @@ class EngineInstalls:
         kept = self.root / version
         if self.whole(kept, version):
             shutil.rmtree(fresh, ignore_errors=True)
+            Unit.mark_used(kept)
             return kept
         try:
             if kept.exists():
@@ -830,12 +831,14 @@ class EngineInstalls:
             fresh.rename(kept)
         except OSError:
             return fresh
+        Unit.mark_used(kept)
         return kept
 
     def target(self, version: str, template: str) -> Path:
         """The directory that holds `version`: the kept install when it is whole, else a fresh one."""
         kept = self.root / version
         if self.whole(kept, version):
+            Unit.mark_used(kept)
             return kept
         try:
             self.root.mkdir(parents=True, exist_ok=True)

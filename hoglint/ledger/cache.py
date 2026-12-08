@@ -45,6 +45,7 @@ INPUTS = "inputs"
 PACKS = "packs"
 ANSWERS = "answers"
 EXTRACTORS = "extractors"
+ENGINES = "engines"
 OFF_SWITCH = "HOGLINT_NO_ANSWER_CACHE"
 # Set to 1, the link records what each file's edges read from other files (`Link.write_traces`).
 TRACE_ENV = "HOGLINT_LINK_TRACE"

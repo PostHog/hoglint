@@ -16,7 +16,7 @@ import pytest
 
 from core.support import set_modified
 from hoglint import cli as cli_module
-from hoglint.cli import Commands, Snapshots
+from hoglint.cli import Commands, EngineInstalls, Snapshots
 from hoglint.config import load_config
 from hoglint.facts import find_binary
 from hoglint.labels import ProviderRunner
@@ -43,7 +43,7 @@ from hoglint.ledger.listing import BlobReader, TreeListing, WorktreeListing, Wor
 from hoglint.ledger.obligations import Attribution, attribute, expose, rows
 from hoglint.ledger.records import IncompleteRecord, ShownRecord, StoredFindings
 from hoglint.ledger.scan import ProtocolError, ScanSummary
-from hoglint.ledger.store import CacheRoot, SummaryStore
+from hoglint.ledger.store import LAST_USED, CacheRoot, SummaryStore, Unit
 from hoglint.model import FindingStatus, IncompleteCause, IncompleteKind
 from hoglint.native.source import NativeGraphSource
 from hoglint.packs.posthog.owners import OWNERS_YAML
@@ -480,6 +480,57 @@ def test_the_cache_root_stays_within_its_age_and_size(tmp_path: Path, files: dic
         set_modified(path, NOW - age_days * DAY)
     CacheRoot(tmp_path, max_bytes=150).prune(now=NOW)
     assert sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*") if p.is_file()) == kept
+
+
+# An engine install as uv leaves it: its files keep the old times of the wheel.
+INSTALL = {"engines/0.2.4/hoglint/a.py": (300, 40), "engines/0.2.4/hoglint/b.py": (300, 40)}
+EXTRACTOR = {"extractors/n1/hoglint-facts": (300, 40)}
+
+
+@pytest.mark.parametrize(
+    ("files", "used", "kept"),
+    [
+        # used yesterday: kept whole, though every file of it is older than the age bound
+        ({**INSTALL, "a": (1, 10)}, {"engines/0.2.4": 1}, ["a", *INSTALL]),
+        # last used past the age bound: removed whole, its directory too
+        ({**INSTALL, "a": (1, 10)}, {"engines/0.2.4": 31}, ["a"]),
+        # over the size bound, the least recently used goes first: the install, never part of it
+        ({**INSTALL, "a": (1, 60), "b": (2, 60)}, {"engines/0.2.4": 3}, ["a", "b"]),
+        # a loose file used before the install goes first, and the install stays whole
+        ({**INSTALL, "a": (1, 60), "b": (5, 60)}, {"engines/0.2.4": 3}, ["a", *INSTALL]),
+        # an extractor is a unit too
+        ({**EXTRACTOR, "a": (1, 10)}, {"extractors/n1": 2}, ["a", *EXTRACTOR]),
+        ({**EXTRACTOR, "a": (1, 10)}, {"extractors/n1": 40}, ["a"]),
+        # a unit never marked was last used when its directory was made
+        ({**INSTALL, "a": (1, 10)}, {}, ["a"]),
+    ],
+    ids=["used", "unused", "size-unit-first", "size-loose-first", "extractor-used", "extractor-unused", "unmarked"],
+)
+def test_the_cache_prune_keeps_or_removes_an_install_whole_by_its_last_use(
+    tmp_path: Path, files: dict, used: dict[str, int], kept: list[str]
+) -> None:
+    for name, (age_days, size) in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x" * size)
+        set_modified(path, NOW - age_days * DAY)
+    for unit, age_days in used.items():
+        Unit.mark_used(tmp_path / unit)
+        set_modified(tmp_path / unit / LAST_USED, NOW - age_days * DAY)
+    for directory in sorted({p for p in tmp_path.rglob("*") if p.is_dir()}, key=lambda p: -len(p.parts)):
+        set_modified(directory, NOW - 300 * DAY)
+    CacheRoot(tmp_path, max_bytes=150).prune(now=NOW)
+    left = sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*") if p.is_file())
+    assert [name for name in left if not name.endswith(LAST_USED)] == sorted(kept)
+    assert not [p for p in tmp_path.rglob("*") if p.name.startswith(".removing-")]
+
+
+def test_a_used_engine_install_and_extractor_are_marked(tmp_path: Path) -> None:
+    engines = EngineInstalls(tmp_path, tmp_path, tmp_path / "engines")
+    kept = tmp_path / "engines" / "0.1.0"
+    write_files(kept, {"hoglint/a.py": "x", "hoglint-0.1.0.dist-info/RECORD": "hoglint/a.py,,1\n"})
+    assert engines.target("0.1.0", "unused") == kept
+    assert (kept / LAST_USED).is_file()
 
 
 PRUNERS = 6
