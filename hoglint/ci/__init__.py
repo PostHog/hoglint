@@ -4,5 +4,5 @@
 request changes, a step summary and a readable log. `facts` carries the fact databases from one CI
 run to another: `stage` copies them out, `install` checks an untrusted archive of them and moves
 them into the cache root. Downloading, uploading and deciding which run may write or read an
-archive stay with the workflow.
+archive stay with the workflow. `hoglint help ci` is the page.
 """

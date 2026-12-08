@@ -15,7 +15,7 @@ GITHUB = "github"
 
 
 def add_ci_parser(sub: argparse._SubParsersAction) -> None:
-    ci = sub.add_parser("ci", help="CI steps around a check: report its JSON, carry the fact databases")
+    ci = sub.add_parser("ci", help="CI steps around a check: report its JSON, carry the fact databases; see `help ci`")
     actions = ci.add_subparsers(dest="ci_command", required=True)
     report = actions.add_parser(
         "report",

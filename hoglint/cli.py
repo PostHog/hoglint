@@ -2528,9 +2528,10 @@ def parser() -> argparse.ArgumentParser:
     )
     page = sub.add_parser(
         "help",
-        help="print a page: hook, what the pre-commit hook checks and what to do; json, the keys of `--json`",
+        help="print a page: hook, what the pre-commit hook checks and what to do; json, the keys of `--json`; "
+        "ci, the `hoglint ci` commands for a CI workflow",
     )
-    page.add_argument("topic", choices=("hook", "json"))
+    page.add_argument("topic", choices=("hook", "json", "ci"))
     ledger = sub.add_parser(
         "ledger", help="shrink: remove stale ledger lines; it never adds a line, and keeps level lines"
     )
