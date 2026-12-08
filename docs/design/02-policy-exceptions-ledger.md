@@ -155,13 +155,13 @@ A new caller sits in a touched file, so it fails.
 
 **A target renamed or split on the target side is a retarget, admitted for review** (builder, Dec 8, on the Dec 8 review, finding 5a; D202).
 - What prompted it: move admission maps whole-file git renames only. With `dst.symbol` in a growth key (about 20 PostHog rules), renaming `charge` to `charge_card` and fixing its importers failed `compare` for every importer, and `check --write-ledger` asked for a person.
-- Decided: a grown line of a rule whose identity holds `dst.symbol` is a retarget when all of these hold:
+- Decided: a grown line of a rule whose identity holds `dst.symbol` and `src.module` is a retarget when all of these hold:
   - its target is a core symbol (def, async def, class) of the head code, and the base code has no core symbol of that name (after git's module renames);
   - the same source module lost lines of the same rule, with the same other identity columns (edge kind, shape label and so on), on core symbols of the base code that the head code no longer has;
   - the old and the new target sit in modules with the same parent module (one package directory), after git's module renames;
   - the lines the source module gained on new targets, per rule, other columns and directory, are no more than the lines it lost there; a group passes whole or not at all.
 - A rename, a rename that keeps the old name as an alias (`charge = charge_card` is no core symbol), a split whose importers use one half, a split whose importer used the old symbol at least as often as it uses the halves, and a symbol moved to a sibling module all pass, listed under `admitted_retargets`. `check --write-ledger` records them without `--record-growth`, as it does moves.
-- Still code growth: a target that existed in the base code; a new target in another package directory; a gone target of another source module paying for this one's import (an unrelated deletion in the same change); more uses than before; an old target that is still there; a constant or other name that is no core symbol, on either side; another edge kind or shape; a target in a top-level module; a rename together with a move to another directory.
+- Still code growth: a target that existed in the base code; a new target in another package directory; a gone target of another source module paying for this one's import (an unrelated deletion in the same change); more uses than before; an old target that is still there; a constant or other name that is no core symbol, on either side; any line of a rule whose identity has no `src.module`; another edge kind or shape; a target in a top-level module; a rename together with a move to another directory.
 - The core symbols come from this engine's core graph of the base tree and the head tree (`build_core`), built only when a grown line's source module lost a line beside it, so a plain new import costs no extra graph.
 - Written limit: a package directory is the parent module, not a `package` label; a config that assigns two packages inside one directory lets a retarget cross between them, listed for review.
 

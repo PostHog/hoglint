@@ -23,19 +23,25 @@ CHARGE, CARD, BANK = "billing.logic.charge", "billing.logic.charge_card", "billi
 ALERTS, CRM = "alerts.logic", "crm.x"
 
 
-def scan(lines: dict[tuple[str, str, str], int]) -> ScanSummary:
-    """Lines of a rule whose identity is (target, source module, edge kind), grown by target."""
+def scan(lines: dict[tuple[str, ...], int]) -> ScanSummary:
+    """Lines of a rule whose identity is (target, source module, edge kind), or the columns a test
+    names, grown by target."""
     summary = ScanSummary(schema=1, lines={(RULE, key): n for key, n in lines.items()}, growth={RULE: (0,)})
     summary.findings = StoredFindings.of([finding(key) for key in summary.lines])
     return summary
 
 
 def judge(
-    base: dict, head: dict, base_names: set[str], head_names: set[str], renames: dict[str, str] | None = None
+    base: dict,
+    head: dict,
+    base_names: set[str],
+    head_names: set[str],
+    renames: dict[str, str] | None = None,
+    identity: tuple[str, ...] = IDENTITY,
 ) -> tuple[int, int]:
     """(code growth keys, retarget keys) of the change from `base` to `head`."""
     symbols = (CoreSymbols(frozenset(base_names), MODULES), CoreSymbols(frozenset(head_names), MODULES))
-    retargets = Retargets({RULE: IDENTITY}, lambda: symbols)
+    retargets = Retargets({RULE: identity}, lambda: symbols)
     head_scan = scan(head)
     result = AttributionCheck(scan(base), head_scan, head_scan, Renames(renames or {}), None, retargets).run()
     return len(result.code_growth), len(result.retargets)
@@ -173,6 +179,23 @@ def test_a_new_crossing_never_passes_as_a_retarget(
     code, retargets = judge(base, head, base_names, head_names, renames)
     assert code >= 1
     assert retargets == 0
+
+
+@pytest.mark.parametrize(
+    ("identity", "lost", "gained"),
+    [
+        (("dst.symbol",), (CHARGE,), (CARD,)),
+        (("dst.symbol", "edge.kind"), (CHARGE, "import"), (CARD, "import")),
+    ],
+    ids=["target alone", "target and edge kind"],
+)
+def test_a_line_with_no_source_module_never_passes_as_a_retarget(
+    identity: tuple[str, ...], lost: tuple[str, ...], gained: tuple[str, ...]
+) -> None:
+    """`crm.x` used `charge`, which is deleted; `alerts.logic` takes up the new `charge_card`. With no
+    source module in the identity the two lines cannot be told apart by importer, so the deletion
+    must not pay for the new use (PR #41 review round 1, item 1)."""
+    assert judge({lost: 1}, {gained: 1}, {CHARGE}, {CARD}, identity=identity) == (1, 0)
 
 
 def test_the_symbols_are_built_only_when_a_grown_line_has_a_lost_line_beside_it() -> None:

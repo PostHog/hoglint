@@ -46,7 +46,9 @@ relabel or an identity change keeps the rule's total and still fails.
 
 Retarget admission: code growth passes, listed for a person's review, when the code a source module
 names was renamed or split on the target side. It reads the lines of rules whose identity holds
-`dst.symbol`. A grown line is a retarget when its target is a core symbol (def, async def, class) of
+`dst.symbol` and `src.module`: a line with no source module cannot show that the lines it gained and
+the lines it lost are the same importer's, and the witnesses that would name it are cut to the
+renamed modules, so such a rule's growth fails as code growth. A grown line is a retarget when its target is a core symbol (def, async def, class) of
 the head code that the base code does not have, and the same source module lost lines, under the same
 rule and the same other identity columns, to core symbols of the base code that the head code no
 longer has. Old and new target sit in modules of one package directory (the same parent module,
@@ -180,12 +182,15 @@ class CoreSymbols:
 
 class Retargets:
     """What retarget admission reads: each ledgered rule's identity columns under the base policy,
-    and the core symbols of base code and of head code, which `symbols` builds when first asked."""
+    and the core symbols of base code and of head code, which `symbols` builds when first asked.
+    Only a rule whose identity holds both the target and the source module is read."""
 
     def __init__(
         self, identities: dict[str, tuple[str, ...]], symbols: Callable[[], tuple[CoreSymbols, CoreSymbols]]
     ) -> None:
-        self.identities = {rule: names for rule, names in identities.items() if DST_SYMBOL in names}
+        self.identities = {
+            rule: names for rule, names in identities.items() if DST_SYMBOL in names and SRC_MODULE in names
+        }
         self.build = symbols
         self.built: tuple[CoreSymbols, CoreSymbols] | None = None
 
