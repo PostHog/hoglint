@@ -659,3 +659,11 @@ def test_a_claim_adapter_file_outside_the_repo_is_a_config_error(tmp_path: Path)
     with pytest.raises(ConfigError) as error:
         config_from(tmp_path, BASE, {"preset.toml": PRESET + claim})
     assert "levels.isolated.claimed_by.file: '../product.yaml' is outside the repo" in str(error.value)
+
+
+@pytest.mark.parametrize("name", ["kind", "label", "shape"])
+def test_an_edge_attribute_named_like_an_edge_field_is_a_config_error(tmp_path: Path, name: str) -> None:
+    # `edge.kind` and `edge.label` read the edge's own fields, so such an attribute is never read
+    with pytest.raises(ConfigError) as error:
+        config_from(tmp_path, BASE + f"\n[vocabulary]\nedge_attributes = ['{name}']\n", {"preset.toml": PRESET})
+    assert f"vocabulary.edge_attributes: {name!r} is a field of the edge itself" in str(error.value)

@@ -699,6 +699,13 @@ class SchemaBuilder:
         self.check_keys("vocabulary", vocabulary, VOCABULARY_KEYS)
         self.edge_kinds = self.read_vocabulary_names(vocabulary, "edge_kinds", CORE_EDGE_KINDS)
         self.edge_attributes = self.read_vocabulary_names(vocabulary, "edge_attributes", CORE_EDGE_ATTRIBUTES)
+        for name in self.edge_attributes:
+            if name in EDGE_FIELDS or name == "kind":
+                self.fail(
+                    "vocabulary.edge_attributes",
+                    f"{name!r} is a field of the edge itself, so `edge.{name}` could never read the attribute; "
+                    "give the attribute another name at its producer",
+                )
         self.use_shapes = self.read_vocabulary_names(vocabulary, "use_shapes", CORE_USES)
         views = vocabulary.get("views", {})
         if not isinstance(views, dict):

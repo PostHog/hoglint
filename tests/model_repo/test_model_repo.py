@@ -66,12 +66,15 @@ def test_every_message_is_the_stored_one(checked: Dumps) -> None:
 
 def test_every_edge_attribute_the_link_and_the_packs_emit_is_declared(checked: Dumps) -> None:
     """A selector may read only a declared `edge.<name>`, so a name a producer emits and no
-    `[vocabulary] edge_attributes` declares could not be read: the declaration must not drift."""
+    `[vocabulary] edge_attributes` declares could not be read: the declaration must not drift.
+    An attribute named like a field of the edge itself (`kind`, `label`, ...) could never be read
+    either, since `edge.<name>` reads the field: no producer emits one."""
     attrs = FIELDS.index("attrs")
     emitted = {name for row in read_lines(checked.out / "edges.jsonl") for name, _ in row[attrs]}
     config = load_config(checked.repo)
     assert len(emitted) > 50
-    assert emitted - set(config.edge_attributes) - {*EDGE_FIELDS, "kind"} == set()
+    assert emitted & {*EDGE_FIELDS, "kind"} == set()
+    assert emitted - set(config.edge_attributes) == set()
 
 
 def wanted_case(wanted: WantedRow) -> object:
