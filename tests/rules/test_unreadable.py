@@ -5,9 +5,14 @@ Unknown is never clean: the run exits 2, the hook blocks a commit that stages su
 
 from __future__ import annotations
 
+import sys
+import json
+import subprocess
 from pathlib import Path
 
 import pytest
+
+from hoglint.facts import find_binary
 
 from rules.test_compare import FILES, git_in, hoglint, needs_extractor, write_files
 
@@ -67,6 +72,28 @@ def test_the_hook_blocks_a_staged_file_too_deep_to_walk(tmp_path: Path) -> None:
     assert hook.returncode == 2, hook.stdout + hook.stderr
     reason = "products/alerts/views.py nests too deep to walk (line 1: nests deeper than 1000 levels)"
     assert reason in hook.stdout
+
+
+@needs_extractor
+@pytest.mark.skipif(sys.platform != "linux", reason="ulimit -v bounds the address space on Linux only")
+def test_a_deep_file_with_a_long_comment_is_unreadable_under_an_address_space_limit(tmp_path: Path) -> None:
+    """Round 1 of PR #40: the stack to drop a too-deep tree was sized by the file's bytes, so a 4 MiB
+    comment asked for a stack over 2 GiB; under a 1 GiB address space the extractor panicked and
+    exited 101 with no record. Comments add bytes but no depth."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "deep.py").write_bytes(b"x = a" + b".b" * 1_100 + b"\n#" + b"c" * (4 << 20) + b"\n")
+    limited = 'ulimit -v 1048576 && exec "$0" "$@"'
+    run = subprocess.run(
+        ["sh", "-c", limited, str(find_binary()), str(repo), "-", "--jobs", "1"],
+        input="deep.py\n",
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert run.returncode in (0, 2), run.stderr
+    record = json.loads(run.stdout)
+    assert (record["status"], record["error"]) == ("too_deep", "line 1: nests deeper than 1000 levels")
 
 
 @needs_extractor

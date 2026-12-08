@@ -29,9 +29,44 @@ pub(crate) const MAX_DEPTH: u32 = 1000;
 /// that `MAX_DEPTH` lets through on it in a debug build, whose frames are the largest.
 pub(crate) const WALK_STACK: usize = 32 << 20;
 
-/// Stack per source byte to drop a tree of unknown depth: a tree is never deeper than its text is
-/// long, and dropping a node takes far less than this.
-const DROP_STACK_PER_BYTE: usize = 512;
+/// Stack per token to drop a tree deeper than `MAX_DEPTH`: a tree is never deeper than it has
+/// tokens, and dropping takes at most 140 bytes per token in a debug build (`f(` calls, 100,000
+/// deep), so this leaves room for shapes not measured.
+const DROP_STACK_PER_TOKEN: usize = 512;
+
+/// The most stack a drop asks for, so no input asks for a stack in proportion to its size.
+const DROP_STACK_MAX: usize = 256 << 20;
+
+/// Drops a tree deeper than `MAX_DEPTH`. Dropping recurses as deep as the tree, so it runs on a
+/// thread with a stack sized by the tree's tokens; comments and blank lines add bytes but no depth,
+/// so they do not count. A tree that would need more than `DROP_STACK_MAX`, or whose thread cannot
+/// start (an address-space limit, say), is leaked: memory a pathological file holds until the
+/// process ends, never a crash.
+fn drop_deep(parsed: Parsed<Mod>) {
+    let tokens = (parsed.tokens().iter())
+        .filter(|token| !token.kind().is_trivia())
+        .count();
+    let stack = DROP_STACK_PER_TOKEN.saturating_mul(tokens).max(1 << 20);
+    if stack > DROP_STACK_MAX {
+        std::mem::forget(parsed);
+        return;
+    }
+    // The tree goes over a channel, so a thread that does not start never drops it here.
+    let (send, receive) = std::sync::mpsc::channel::<Parsed<Mod>>();
+    let dropper = std::thread::Builder::new()
+        .name("hoglint-drop".to_owned())
+        .stack_size(stack)
+        .spawn(move || drop(receive.recv()));
+    match dropper {
+        Ok(dropper) => {
+            // The receiver lives until the tree arrives, so the send cannot fail; a drop does not
+            // panic.
+            let _ = send.send(parsed);
+            let _ = dropper.join();
+        }
+        Err(_) => std::mem::forget(parsed),
+    }
+}
 
 /// Parses with the newest grammar the pinned parser knows, Python 3.15: it takes all 3.14 syntax
 /// (the one removal ruff gates on, parenthesized keyword argument names, went in 3.8) plus PEP 810
@@ -57,9 +92,7 @@ pub(crate) fn parse_source(text: &str, mode: Mode) -> Result<Parsed<Mod>, Failur
         return Ok(parsed);
     };
     if deep.is_some() {
-        // Dropping a tree recurses as deep as the tree; give that its own stack.
-        let stack = DROP_STACK_PER_BYTE.saturating_mul(text.len()).max(1 << 20);
-        stacker::grow(stack, move || drop(parsed));
+        drop_deep(parsed);
     }
     Err(failure)
 }
