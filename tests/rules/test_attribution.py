@@ -919,7 +919,7 @@ def test_query_groups_by_the_package_label_of_the_source_module(tmp_path: Path) 
     found = hoglint(repo, "query", "--by", "package", "--json").stdout
     assert found.endswith("}\n")
     assert found.count("\n") == 1
-    assert json.loads(found) == {"by": "package", "groups": groups}
+    assert json.loads(found) == {"format": 1, "command": "query", "by": "package", "groups": groups}
     text = hoglint(repo, "query", "--by", "package").stdout
     assert "reports  2  (accepted:public-surface 1, advisory:billing-logic-uses 1)\n" in text
 
