@@ -40,5 +40,5 @@ wiring-watched: products/catalog/turbo.json does not watch products/catalog/back
 wiring-watched: products/catalog/turbo.json does not watch products/catalog/backend/digests/__init__.py: Django settings name this module
 wiring-watched: products/catalog/turbo.json does not watch products/catalog/backend/digests/tasks.py: the task autodiscovery of Celery imports this module
 
-Not shown: 41 more findings, 62 advisory rows, 7 advisory unknowns, 122 old unknowns, 272 old findings in the ledger. Show every row: hoglint check --index --all. Show one rule: hoglint check --index --rule <rule>.
+Not shown: 41 more findings, 62 advisory rows, 7 advisory unknowns, 188 old unknowns, 272 old findings in the ledger. Show every row: hoglint check --index --all. Show one rule: hoglint check --index --rule <rule>.
 What the hook checks and what to do: hoglint help hook.

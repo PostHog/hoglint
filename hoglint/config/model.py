@@ -45,6 +45,8 @@ class Assignment:
     except_paths: tuple[str, ...] = ()
     symbols: SymbolMatch | None = None
     source: str = ""
+    # False: a path or glob of it may match no file on purpose; else that is a stale name.
+    expected: bool = True
 
     def label(self) -> str:
         what = ", ".join(self.match) if self.match else "symbols"
@@ -58,6 +60,10 @@ class ZoneSpec:
     paths: tuple[str, ...] = ()
     override: bool = False
     source: str = ""
+    expected: bool = True  # False: a glob of it may match no file on purpose
+
+    def label(self) -> str:
+        return f"[zones.{self.name}]  ({self.source})"
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,6 +134,7 @@ class ExportSpec:
     subclass_of: tuple[str, ...] = ()
     symbols: tuple[str, ...] = ()  # only these symbols, not their subclasses
     source: str = ""
+    expected: bool = True  # False: a glob of `paths` may match no file on purpose
 
     def label(self) -> str:
         return f"[exports.{self.name}]  ({self.source})"

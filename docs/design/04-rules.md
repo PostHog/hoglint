@@ -202,6 +202,13 @@ A test reads every attribute the model repository's edges carry and fails on one
 - Why: a name no edge carries reads none on every edge, so a typo (`edge.resolutoin`) made a rule or a watched cover a no-op that exits 0. `src.` and `dst.` were closed already.
 - Considered and rejected: declaring each attribute's type and values (an enum would catch `edge.how == 'conect'` too). Attribute values come from code, and many are free text; names are the typo that empties a rule.
 
+**A policy glob that matches no file is a stale name** (builder, D-NEXT, Dec 8, on the Dec 8 review).
+Each glob of an `[[assign]]` (`match` and `except_paths`), of an export's `paths` (read inside its `within`) and of a zone's `paths` (inside `[zones] within`) must match a graph module's path; one that matches none is an incomplete item of `config:stale-name`, `<glob> is named by <entry> but matches no file`.
+The native labels match the globs (`unmatched_globs`), in the one glob dialect.
+`expected = false` on the entry says a path of it may match nothing on purpose, and turns the check off for that entry, literal paths included.
+- Why: `git mv app/sources app/connectors` left `app/sources/{vendor}/**` matching nothing; the rules that read its labels judged nothing and the run passed with exit 0. Only literal paths were checked.
+- Considered and rejected: `expected = true` as an opt-in, as `[kinds]` has it. A guard each entry must ask for is missing where nobody thought of it; a rename is the common case, and an entry empty on purpose is rare and says so.
+
 **A prefetched model is a model crossing** (Nov 16).
 `prefetch` is no allowed shape of the PostHog preset's `model-crossings`: the rows a `Prefetch(..., queryset=Model.objects...)` loads are instances of the model on the consumer's objects, and the old crossings scanner counts them.
 No decision had allowed the shape.

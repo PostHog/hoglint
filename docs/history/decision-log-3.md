@@ -1044,3 +1044,9 @@ From finding 4 of the Dec 8 review. A typo in policy fails loudly.
 - Mine: names only, no types or values; and the drift test reads the attributes the model repository's edges carry, over parsing the emit sites in Rust and Python. It catches an attribute only where the model repository exercises its producer; the rest are declared by reading the emit sites once.
 - Found while reading: a relation's `kind` attribute and a registered hook's `label` attribute are shadowed by the edge's own `kind` and `label`, so no selector can read them. Not changed.
 
+**D-NEXT (builder, Dec 8, on the Dec 8 review). A policy glob that matches no file is a stale name; `expected = false` opts an entry out.**
+- What prompted it: `config:stale-name` checked literal paths only. A renamed folder left an `[[assign]] match = "app/sources/{vendor}/**"` matching nothing, the rules on its field selected nothing, and the run passed.
+- Decided: every glob of `[[assign]]` (`match`, `except_paths`), of an export's `paths` and of a zone's `paths` that matches no graph module's path is a `config:stale-name` item. Rust answers which (`Rules::unmatched_globs`), so the glob dialect stays in one place; Python words the items. `expected = false` on an `[[assign]]`, `[exports.<name>]` or `[zones.<name>]` turns the check off for that entry.
+- Mine: extend `config:stale-name` rather than give `[[assign]]` the `[kinds]` guard (`expected = true`, opt-in, making the reading rules incomplete). The literal-path check already lived there for the same entries, and a guard nobody asks for catches nothing; the word `expected` keeps its meaning across sections with the default flipped. Export and zone globs are in because they select files for rules the same way.
+- Not checked: an `except`/`only` capture filter that leaves an assignment with no file, and `[fields] required_on` globs.
+

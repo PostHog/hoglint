@@ -217,8 +217,10 @@ UNREAD_ACCEPTED: dict[str, frozenset[str]] = {"edge": frozenset(PRODUCER_OPTION_
 DEFAULT_UNKNOWN_TYPES = ("typing.Any", "builtins.dict", "typing.Dict", "builtins.object")
 
 FIELD_KEYS = frozenset({"type", "values", "single", "on", "required_on", "doc"})
-ASSIGN_KEYS = frozenset({"match", "set", "override", "except", "only", "except_paths", "symbols", "doc", "__source__"})
-ZONE_KEYS = frozenset({"parent", "paths", "override", "doc"})
+ASSIGN_KEYS = frozenset(
+    {"match", "set", "override", "except", "only", "except_paths", "symbols", "expected", "doc", "__source__"}
+)
+ZONE_KEYS = frozenset({"parent", "paths", "override", "expected", "doc"})
 KIND_KEYS = frozenset({"subclass_of", "decorated_by", "abstract", "decl", "expected", "doc"})
 SHAPE_KEYS = frozenset(
     {
@@ -251,7 +253,7 @@ RENAMED_RULE_KEYS: dict[str, dict[str, str]] = {
 RENAMED_ENGINE_KEYS = {
     "runner": "`install`, which installs the version into {target}: the base engine runs under this interpreter",
 }
-EXPORT_KEYS = frozenset({"within", "paths", "audience", "shape", "subclass_of", "symbols", "doc"})
+EXPORT_KEYS = frozenset({"within", "paths", "audience", "shape", "subclass_of", "symbols", "expected", "doc"})
 REGISTRY_KEYS = frozenset({"loader", "module", "attribute", "shape", "lifecycle", "doc"})
 LEVEL_KEYS = frozenset({"doc", "group_by", "select", "requires", "strict", "within_group", "claimed_by", "watch_zones"})
 LEDGER_KEYS = frozenset({"file", "exceptions"})
@@ -823,7 +825,12 @@ class SchemaBuilder:
                 self.fail(key, f"parent {parent!r} is not a zone{suggest(parent, self.zone_names)}")
             specs.append(
                 ZoneSpec(
-                    name, parent, as_tuple(table.get("paths")), bool(table.get("override", False)), self.source(key)
+                    name,
+                    parent,
+                    as_tuple(table.get("paths")),
+                    bool(table.get("override", False)),
+                    self.source(key),
+                    bool(table.get("expected", True)),
                 )
             )
         table = ZoneTable(as_tuple(zones_raw.get("within")), str(zones_raw.get("default", "internal")), tuple(specs))
@@ -945,6 +952,7 @@ class SchemaBuilder:
                 subclass_of,
                 symbols,
                 self.source(key),
+                bool(table.get("expected", True)),
             )
         if len(out) > MAX_EXPORTS:
             first_over = list(out)[MAX_EXPORTS]
@@ -1057,6 +1065,7 @@ class SchemaBuilder:
                     as_tuple(table.get("except_paths")),
                     symbols,
                     str(table.get("__source__", "")),
+                    bool(table.get("expected", True)),
                 )
             )
         return tuple(out)

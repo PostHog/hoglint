@@ -105,7 +105,7 @@
     "counts": {
       "ambiguous": 0,
       "introduced": 0,
-      "unattributed": 122
+      "unattributed": 188
     }
   },
   "command": "check",
@@ -828,7 +828,7 @@
       "findings": 0,
       "problems": 0,
       "text": null,
-      "unattributed_unknowns": 122
+      "unattributed_unknowns": 188
     },
     "recorded_debt": [],
     "recorded_debt_advice": null,

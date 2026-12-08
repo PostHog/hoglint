@@ -682,8 +682,12 @@ def test_couplings_carry_the_shape_the_rule_judges(tmp_path: Path) -> None:
     ]
 
 
+# The shared config over a tree of `core/` alone: its product globs match no file there on purpose.
+CORE_ONLY_CONFIG = CONFIG.replace(
+    'match = "products/{product}/**"\n', 'match = "products/{product}/**"\nexpected = false\n'
+).replace('paths = ["facade.py"]\n', 'paths = ["facade.py"]\nexpected = false\n')
 DYNAMIC_CONFIG = (
-    CONFIG
+    CORE_ONLY_CONFIG
     + """
 [rules.dynamic-imports]
 primitive = "edge"
@@ -726,7 +730,7 @@ def test_staged_check_blocks_only_what_it_introduced_against_head_and_chains_its
 # A literal path and a symbol the config writes out in full: a change that makes one name nothing
 # leaves a config:stale-name item with no file behind it. Moving the file also loses the symbol.
 NAMED_CONFIG = (
-    CONFIG
+    CORE_ONLY_CONFIG
     + """
 [fields.seed]
 type = "bool"
@@ -742,14 +746,26 @@ set = { seed = true }
 [[assign]]
 symbols = { names = ["core.seed.Gate"] }
 set = { gate = true }
+
+[[assign]]
+match = "core/sources/{vendor}/**"
+set = { seed = true }
 """
 )
-SEEDED = {"hoglint.toml": NAMED_CONFIG, "core/__init__.py": "", "core/seed.py": "class Gate:\n    pass\n"}
+CLIENT = "core/sources/stripe/client.py"
+SEEDED = {
+    "hoglint.toml": NAMED_CONFIG,
+    "core/__init__.py": "",
+    "core/seed.py": "class Gate:\n    pass\n",
+    CLIENT: "X = 1\n",
+}
 # (the child's edits, None deleting a file; the stored summary's count of new items)
 STALE_CHANGES = {
     "the named file is deleted": ({"core/seed.py": None}, "2 introduced"),
     "the named file is moved": ({"core/seed.py": None, "core/moved.py": SEEDED["core/seed.py"]}, "2 introduced"),
     "the named symbol is renamed": ({"core/seed.py": "class Door:\n    pass\n"}, "1 introduced"),
+    # `git mv core/sources core/connectors`: the glob matches no file, and the labels it set reach nothing
+    "the globbed folder is moved": ({CLIENT: None, "core/connectors/stripe/client.py": SEEDED[CLIENT]}, "1 introduced"),
 }
 
 
@@ -759,6 +775,7 @@ def make_stale(repo: Path, change: str) -> None:
         if text is None:
             (repo / path).unlink()
         else:
+            (repo / path).parent.mkdir(parents=True, exist_ok=True)
             (repo / path).write_text(text)
     git_in(repo, "add", "-A")
 

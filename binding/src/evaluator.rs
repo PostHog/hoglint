@@ -510,6 +510,12 @@ impl Rules {
             .map_err(PyValueError::new_err)
     }
 
+    /// The policy path globs that match no graph module's path: (list, entry, glob) places.
+    fn unmatched_globs(&self, py: Python<'_>) -> Vec<(&'static str, usize, usize)> {
+        let bound = self.link.bind(py).borrow();
+        self.inner.unmatched_globs(&bound.inner)
+    }
+
     /// Every name a kind holds, sorted.
     fn kind_members(&self, name: &str) -> PyResult<Vec<String>> {
         self.inner.kind_members(name).map_err(PyValueError::new_err)
