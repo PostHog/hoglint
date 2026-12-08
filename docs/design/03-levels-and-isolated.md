@@ -8,7 +8,7 @@
 - A level is a named set of rules that a group passes or fails, computed from rule results, never from a stored baseline.
 - PostHog's Isolated level requires four rules, all strict: `reached-watched`, `wiring-watched`, `presentation-uses-facade` and `has-facade`.
 - Only what can make a skip miss tests blocks it: an unwatched file reached past the export, own presentation past the facade, unwatched wiring.
-- An exception allows a finding for lint only: an allowed finding of a strict rule, or an unknown one, still fails the level (D-NEXT, Dec 8).
+- An exception allows a finding for lint only: an allowed finding of a strict rule, or an unknown one, still fails the level (D188, Dec 8).
 - A level may say where a group claims it (`claimed_by`); a claiming group that fails the level fails `check`, which no ledger line accepts.
 - `hoglint watched` prints each group's verdict, watched files and closure and the group graph as one JSON document, stamped with the checkout it read.
 - A test selector treats any answer that is not complete as no product isolated: more tests, never fewer.
@@ -62,7 +62,7 @@ Its limits, in plain words:
 3. A name read through a module alias of an export module (`from ...facade import api as x`, then `x.f()`) is read once per scope and attribute chain, at its first use; the use has no statement flags, so one under `if TYPE_CHECKING:` counts as a read.
 4. The files of what sits in a handed-out list are not asked for; a registration point that only lists the hand-out asks for nothing. A preset that derives watched sets lifts this with an `: items` cover (below).
 
-**An exception never makes a level pass** (builder, Dec 8, on the Dec 8 review; D-NEXT).
+**An exception never makes a level pass** (builder, Dec 8, on the Dec 8 review; D188).
 A consumer reads a level as "safe to skip tests", so what blocks a level must not be excused the way lint is.
 - A finding of a strict rule, or an unknown one, blocks the level whether the ledger accepts it or an exception allows it; the level's reason says "an exception does not excuse it for a level".
 - A known finding of a rule that is not strict passes the level when the ledger or an exception accepts it, as before.

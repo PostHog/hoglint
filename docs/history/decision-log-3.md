@@ -1038,36 +1038,36 @@ From the measurements M2, M4 and M6 of Dec 7. The brief asked for zero delta, me
 
 From the review of Dec 8 (finding 7, 6a, S1, S2, S4, S5 and the levels gap). A builder built them, one commit each.
 
-**D-NEXT (builder, Dec 8, on the Dec 8 review). A module and a package with one name resolve to the package.**
+**D186 (builder, Dec 8, on the Dec 8 review). A module and a package with one name resolve to the package.**
 - What prompted it: with `pb/dup.py` and `pb/dup/__init__.py`, the link's module index took `pb/dup.py`, the first path in sort order; CPython imports the package.
 - Decided: the index keeps the package when both sit in one directory with the same suffix. Python reads the link's index, so no second resolver changes; `tach_map` already tried the package first.
 
-**D-NEXT (builder, Dec 8, on the Dec 8 review). `summary import` refuses an envelope that names a path.**
+**D187 (builder, Dec 8, on the Dec 8 review). `summary import` refuses an envelope that names a path.**
 - What prompted it: the store joins the envelope's fields into a path, and an envelope with `engine = "../../../traversal-proof"` wrote outside the cache root.
 - Decided: `Envelope.from_json` accepts only an empty field or one name of letters, digits, `.`, `_` and `-` that starts with a letter or digit, so no `/` and no `..`. Anything else is a summary that does not read: `summary import` prints "summary not imported" and exits 0, as for any other unreadable file.
 
-**D-NEXT (builder, Dec 8, on the Dec 8 review). An exception never makes a level pass.**
+**D188 (builder, Dec 8, on the Dec 8 review). An exception never makes a level pass.**
 - What prompted it: `levels.py` skipped every allowed finding before it asked whether the rule is strict, so an exception on `wiring-watched` or `reached-watched` granted PostHog's Isolated skip (code read; no such exception exists today).
 - Decided: an allowed finding of a strict rule, or an unknown one, fails the level, with the reason "an exception does not excuse it for a level". A known finding of a rule that is not strict still passes when an exception allows it. See `03-levels-and-isolated.md`.
 
-**D-NEXT (builder, Dec 8, on the Dec 8 review). Policy data files are run inputs, read from the snapshot.**
+**D189 (builder, Dec 8, on the Dec 8 review). Policy data files are run inputs, read from the snapshot.**
 - What prompted it: with the policy root equal to the code root, `PolicyFiles.anchored` left a `classify` path relative, and `EdgeInventory` read it under the run's root, an empty scratch directory: every edge was unclassified. `check --index` read the file from its policy copy. Both runs had one summary key, so whichever ran first stored the answer the other read (review repro: exit 1 or 0 by order). An uncommitted edit to a pack's policy file also left the run on HEAD's tree, since the file was in the policy digest but not in the inputs.
 - Decided: the run's input patterns hold the policy's data files (each rule's `classify`, each pack's policy files), so an edit to one makes a working-tree run, never a stored one; a `classify` file is read from the run's snapshot through `PLUGIN_ROOTS.file`, as packs read theirs; a `classify` file the snapshot lacks is a config error (exit 2), not an empty table.
 - Mine: the same-root shortcut of `PolicyFiles.anchored` stays. With the file read from the snapshot, both roots read the same bytes, and the shortcut saves the digests of every data file on each run.
 - Keys: summaries of a config with policy data files get new input digests once (a miss, principle 3).
 
-**D-NEXT (builder, Dec 8, on the Dec 8 review). A declared external the interpreter lacks is an unknown that names it.**
+**D190 (builder, Dec 8, on the Dec 8 review). A declared external the interpreter lacks is an unknown that names it.**
 - What prompted it: the run reads third-party sources only from the interpreter's site-packages; in a venv without `rest_framework` a PostHog check differed by two findings, and nothing said why.
 - Decided: each `[discovery] external` package with no directory in that site-packages is an incomplete item of the run-level rule `config:missing-external` (kind `producer-failed`), naming the package. It is attributed like a stale name: a change that adds it is its author's, one HEAD has too is inherited and shown.
 - Considered and rejected: an extractor failure (cause `extractor`). It blocks every run and keeps every summary out of the store, so a machine that lacks one optional package could judge nothing; the docs read an unread external as a narrower reading (04, 09), not a failed one.
 - Measured on PostHog (origin/chore/devex-hoglint-035-pin, `check --all`, a fresh cache each): in a venv with only Hoglint and Django, as `.github/scripts/hoglint_run.py` installs, 22 new findings (13 DRF imports under `facade-no-drf` and `aio-logic-no-drf`, 9 `export-shape`), 16 fewer ledger lines matched, exit 1, and seven `config:missing-external` items; with all eight externals installed, no new finding and exit 0. The levels and `watched --level isolated` answer the same in both, so the script's test selection is unaffected today; a `check` or `compare` in such a venv is not.
 
-**D-NEXT (builder, Dec 8, on the Dec 8 review). A base with a config that pins no Hoglint makes `compare` undecided.**
+**D191 (builder, Dec 8, on the Dec 8 review). A base with a config that pins no Hoglint makes `compare` undecided.**
 - What prompted it: `LockPin.read` gave None for such a base, and `compare` skipped the growth check with exit 0, as for a base that predates Hoglint.
 - Decided: exit 2, "base scan failed", with the way out: pin Hoglint in the lock, or pass `--base-engine current`. Only a base with no config predates Hoglint. See `11-repo-and-packaging.md`.
 - Considered and rejected: scanning such a base with the current engine unasked. It decides where the base's own engine is unknown; `--base-engine current` does it when a person asks, as for a pin a source checkout cannot find (Dec 3).
 
-**D-NEXT (builder, Dec 8, on the Dec 8 review). An installed engine refuses a tree that pins another version.**
+**D192 (builder, Dec 8, on the Dec 8 review). An installed engine refuses a tree that pins another version.**
 - What prompted it: only the base's pin was read. A repo pinning 9.9.9 judged by 0.3.6 passed with no notice, and 0.3.5 passed commits that pin 0.3.6.
 - Decided: an installed engine reads the `[engine] lock` of the tree it judges (the index's for `check --index`, the head commit's for `compare --head`, else the working tree's) and, when it pins another Hoglint version, exits 3 with one line: "hoglint X is installed, this tree pins Y; run `uv sync`". A tree that pins no Hoglint, and a source checkout, run as before. CI installs exactly the pin, and `compare`'s base engine runs `scan`, which does not ask.
 - Considered and rejected: HEAD's lock for a plain `check` that judges HEAD's tree. The lock is no run input, so after a bump and `uv sync` HEAD's lock would name the old version while the working tree's names the installed one.

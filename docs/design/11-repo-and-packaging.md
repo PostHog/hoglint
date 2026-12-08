@@ -45,13 +45,13 @@
 - An installed engine runs the base pin wherever it is installed, also from a virtual environment inside the checkout (fix, Dec 2).
   Only a source checkout whose crate sits inside the repo runs the base's own sources; when the base holds no engine there but pins one, `compare` fails closed (exit 2, "base scan failed") with the reason and the remedy: run an installed engine outside the repo, as CI does, or pass `--base-engine current` (fix, Dec 3).
 
-**The engine is the one the judged tree pins** (builder, Dec 8, on the Dec 8 review; D-NEXT).
+**The engine is the one the judged tree pins** (builder, Dec 8, on the Dec 8 review; D192).
 - An installed engine reads the judged tree's `[engine] lock`: the index's for `check --index`, the head commit's for `compare --head`, else the working tree's, which `uv sync` installs from. When it pins another Hoglint version, the command exits 3 (could not run) with one line: "hoglint X is installed, this tree pins Y; run `uv sync`".
 - A tree that pins no Hoglint is judged as before; a source checkout runs whatever it is and is not asked.
 - Why: a repo pinning 9.9.9 judged by 0.3.6 passed with no notice, and a stale venv in a pre-commit hook judged commits that pin a newer engine.
 - Considered and rejected: HEAD's lock for a plain `check` of HEAD's tree. The lock is no run input, so after a bump and `uv sync` the working tree's lock names the installed engine and HEAD's does not.
 
-**A base with a config but no pin is undecided** (builder, Dec 8, on the Dec 8 review; D-NEXT).
+**A base with a config but no pin is undecided** (builder, Dec 8, on the Dec 8 review; D191).
 - `compare` exits 2 ("base scan failed") when the base has a config but its lock pins no Hoglint, and names the way out: pin it, or `--base-engine current`. Only a base with no config predates Hoglint and skips the growth check.
 - Considered and rejected: scanning such a base with the current engine unasked. It would decide where the base's own engine is unknown; `--base-engine current` already does it when a person asks, as for a pinned engine a source checkout cannot find.
 

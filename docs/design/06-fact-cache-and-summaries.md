@@ -13,7 +13,7 @@
 - A run where a producer, a provider or a reader failed is never stored, and such a stored summary is a miss (D163).
 - The pack memo reuses a pack item's output when every read the item made answers the same again.
 - The prune bounds the cache root at 1 GB for stale data and never removes what a run read since yesterday.
-- `summary import` refuses a summary whose envelope fields are no plain names, since the store joins them into a path (D-NEXT, Dec 8).
+- `summary import` refuses a summary whose envelope fields are no plain names, since the store joins them into a path (D187, Dec 8).
 - Only `facts/` may be copied to another machine; `extractors/` and `engines/` hold executables and are never copied.
 - CI can publish run summaries with `hoglint summary export`; a pull request's `compare` reads the base's summary or scans the base on a miss.
 - Every stored summary lists its group edges, so a summary `check` stores serves `compare` as its head or its base: a push of a tree the pre-commit hook judged runs no scan (D176).
@@ -45,7 +45,7 @@ There are no checkouts.
 **One cached artifact type above facts: the run summary** (architect, D3; refined in D16 and D34).
 - Key: (input set digest, engine id, policy hash, framework digest).
   The input set is (path, blob oid) over the discovered sources, the declared side inputs, the ledger and the policy's data files (a rule's `classify` file, a pack's policy files).
-  A run reads those data files from its snapshot, as every other input, and a `classify` file the snapshot lacks is a config error (D-NEXT, Dec 8: a working-tree run read it from an empty scratch root, so `check` and `check --index` stored two answers under one key).
+  A run reads those data files from its snapshot, as every other input, and a `classify` file the snapshot lacks is a config error (D189, Dec 8: a working-tree run read it from an empty scratch root, so `check` and `check --index` stored two answers under one key).
   D34 replaced the whole-repo tree oid with this digest.
 - Readers: the `check` baseline (new findings against inherited ones), the base and head of `compare`, the run memo, `query`, `explain`, and a summary published by CI.
 - Only an exact key match counts.
