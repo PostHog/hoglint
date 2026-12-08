@@ -982,6 +982,7 @@ OTHER_PIN = f"hoglint {RUNNING_VERSION} is installed, this tree pins 9.9.9; run 
 
 
 @needs_extractor
+@pytest.mark.parametrize("lock", ["uv.lock", "./uv.lock"])
 @pytest.mark.parametrize(
     ("worktree_pin", "staged_pin", "head_pin", "codes"),
     [
@@ -995,11 +996,13 @@ OTHER_PIN = f"hoglint {RUNNING_VERSION} is installed, this tree pins 9.9.9; run 
     ],
 )
 def test_an_installed_engine_refuses_a_tree_that_pins_another_version(
-    tmp_path: Path, worktree_pin: str | None, staged_pin: str | None, head_pin: str | None, codes: list[int]
+    tmp_path: Path, worktree_pin: str | None, staged_pin: str | None, head_pin: str | None, codes: list[int], lock: str
 ) -> None:
     repo = tmp_path / "repo"
     site = installed_engine(tmp_path)
-    write_files(repo, {**FILES, "uv.lock": lock_pinning(RUNNING_VERSION)})
+    # `./uv.lock` names the same file as the snapshot's `uv.lock`, so every tree's pin is read.
+    config = CONFIG + f"\n[engine]\nlock = '{lock}'\n"
+    write_files(repo, {**FILES, "uv.lock": lock_pinning(RUNNING_VERSION), "hoglint.toml": config})
     git_in(repo, "init", "-q")
     assert hoglint(repo, "check", "--write-ledger", "--record-growth", package_root=site).returncode == 0
     git_in(repo, "add", "-A")

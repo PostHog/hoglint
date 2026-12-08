@@ -2,10 +2,20 @@
 
 from __future__ import annotations
 
+import posixpath
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
 from hoglint.selectors import FieldType, Selector
+
+
+def snapshot_path(path: str) -> str:
+    """A path the config names, spelled as git lists it: `./uv.lock` and `a/../uv.lock` are
+    `uv.lock`, so the path selects its file from a snapshot listing. An absolute or empty path
+    stays as written."""
+    if not path or posixpath.isabs(path):
+        return path
+    return posixpath.normpath(path)
 
 
 @dataclass(frozen=True, slots=True)
