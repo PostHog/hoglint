@@ -1041,3 +1041,7 @@ From the review of Dec 8 (finding 7, 6a, S1, S2, S4, S5 and the levels gap). A b
 **D-NEXT (builder, Dec 8, on the Dec 8 review). A module and a package with one name resolve to the package.**
 - What prompted it: with `pb/dup.py` and `pb/dup/__init__.py`, the link's module index took `pb/dup.py`, the first path in sort order; CPython imports the package.
 - Decided: the index keeps the package when both sit in one directory with the same suffix. Python reads the link's index, so no second resolver changes; `tach_map` already tried the package first.
+
+**D-NEXT (builder, Dec 8, on the Dec 8 review). `summary import` refuses an envelope that names a path.**
+- What prompted it: the store joins the envelope's fields into a path, and an envelope with `engine = "../../../traversal-proof"` wrote outside the cache root.
+- Decided: `Envelope.from_json` accepts only an empty field or one name of letters, digits, `.`, `_` and `-` that starts with a letter or digit, so no `/` and no `..`. Anything else is a summary that does not read: `summary import` prints "summary not imported" and exits 0, as for any other unreadable file.

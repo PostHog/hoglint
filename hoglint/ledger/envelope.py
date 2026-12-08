@@ -21,6 +21,7 @@ summary made on Linux CI and one made on a Mac agree:
 from __future__ import annotations
 
 import os
+import re
 import base64
 import fnmatch
 import hashlib
@@ -66,6 +67,11 @@ def file_digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else MISSING
 
 
+# What one envelope field may hold: empty, or one path segment that is no `.` or `..`.
+ENVELOPE_FIELD = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9._-]{0,127})?")
+ENVELOPE_FIELDS = ("inputs", "engine", "policy", "framework")
+
+
 @dataclass(frozen=True, slots=True)
 class Envelope:
     inputs: str = ""
@@ -78,12 +84,13 @@ class Envelope:
 
     @staticmethod
     def from_json(data: dict[str, Any]) -> Envelope:
-        return Envelope(
-            str(data.get("inputs", "")),
-            str(data.get("engine", "")),
-            str(data.get("policy", "")),
-            str(data.get("framework", "")),
-        )
+        """A field that is no plain name is a ValueError: the store joins the fields into a path,
+        so a summary file from elsewhere (`summary import`) must not name one outside the store."""
+        fields = {name: data.get(name, "") for name in ENVELOPE_FIELDS}
+        for name, value in fields.items():
+            if not isinstance(value, str) or not ENVELOPE_FIELD.fullmatch(value):
+                raise ValueError(f"the envelope's {name} {value!r} is not a name of letters, digits, '.', '_' and '-'")
+        return Envelope(**fields)
 
     def key(self) -> str:
         """The envelope as one printable string, for a CI cache step (actions/cache `key`)."""

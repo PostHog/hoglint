@@ -204,6 +204,23 @@ def test_a_reader_loads_only_the_sections_it_asks_for_and_equal_sections_are_sto
     assert SummaryStore(tmp_path).get(STORED, frozenset({"envelope", "incompletes"})) is None
 
 
+@pytest.mark.parametrize("field", ["inputs", "engine", "policy", "framework"])
+def test_summary_import_refuses_an_envelope_that_names_a_path(tmp_path: Path, field: str) -> None:
+    """The store joins the envelope's fields into a path; an imported file must not lead out of it."""
+    repo = tmp_path / "repo"
+    write_files(repo, {"hoglint.toml": "schema = 1\n"})
+    git_in(repo, "init", "-q")
+    fields = {"inputs": "a" * 40, "engine": "native-x", "policy": "b" * 16, "framework": "c" * 16}
+    fields[field] = "../../../traversal-proof"
+    published = tmp_path / "summary.json"
+    ScanSummary(envelope=Envelope(**fields), schema=1).write(published)
+    done = hoglint(repo, "summary", "import", "--file", str(published))
+    assert done.returncode == 0, done.stderr
+    assert "summary not imported" in done.stderr
+    assert f"the envelope's {field} '../../../traversal-proof'" in done.stderr
+    assert not list(tmp_path.rglob("traversal-proof*"))
+
+
 CLASSIFY = """
 schema = 1
 
