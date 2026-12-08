@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import shutil
 import datetime
 from pathlib import Path
@@ -209,6 +210,19 @@ def test_the_repo_root_is_the_top_of_a_git_working_tree_or_a_config_error(
     printed = capsys.readouterr().err
     assert printed.startswith(f"config error:\n  {repo.resolve()} {error}"), printed
     assert git_dir is None or str((tmp_path / "outer").resolve()) in printed
+
+
+def test_a_declared_edge_attribute_that_is_not_a_string_is_a_config_error_in_the_json(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # a list declared as an attribute name used to load, then fail as a dict key in an edge rule (exit 3)
+    write_config(tmp_path, CONFIG + "\n[vocabulary]\nedge_attributes = [['custom']]\n")
+    git_in(tmp_path, "init", "-q")
+    assert main(["--repo", str(tmp_path), "check", "--json"]) == 2
+    data = json.loads(capsys.readouterr().out)
+    assert (data["exit_code"], data["verdict"], data["findings"]) == (2, "undecided", [])
+    assert [problem["kind"] for problem in data["problems"]] == ["config"]
+    assert "vocabulary.edge_attributes: ['custom'] is not a name" in json.dumps(data["problems"])
 
 
 README_CONFIG = (

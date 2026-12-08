@@ -389,6 +389,7 @@ struct Keys {
     loader: Sid,
     argument: Sid,
     status: Sid,
+    error: Sid,
     zero: Sid,
     one: Sid,
     star: Sid,
@@ -500,6 +501,7 @@ impl Producing {
             loader: it.intern("loader"),
             argument: it.intern("argument"),
             status: it.intern("status"),
+            error: it.intern("error"),
             zero: it.intern("0"),
             one: it.intern("1"),
             star: it.intern("*"),
@@ -7225,7 +7227,10 @@ impl<'p> Producers<'p> {
         let status = self.core.it.intern(&record.status);
         let surface = self.core.it.intern(&record.path);
         let ctx = self.scopes[owner].base_ctx;
-        let attrs = [(k.status, status)];
+        let mut attrs = vec![(k.status, status)];
+        if !record.error.is_empty() {
+            attrs.push((k.error, self.core.it.intern(&record.error)));
+        }
         self.push(
             UNPARSED, owner, -1, 0, 0, ctx, surface, UNRESOLVED, EMPTY, &attrs,
         );

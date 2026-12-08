@@ -5,6 +5,387 @@
 # config:stale-name
 
 [[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["**/test/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["*/__init__.py"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["*/async_client.py"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["*/client.py"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["*/provider.py"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["*/transport.py"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["backend/api.py"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["backend/data_freshness.py"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["backend/facade/dags.py"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["backend/facade/hogql.py"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["backend/facade/max_tools.py"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["backend/max_tools.py"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["backend/models/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["backend/scopes.py"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["backend/tasks.py"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["dispatch/database.py"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["ee/hogai/core/agent_modes/presets/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["github/limiter.py"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["limiter/outbound.py"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["limiter/policies.py"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["posthog/db_backends/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["posthog/hogql/scripts/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["posthog/temporal/backfill_group_type_created_at/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["posthog/temporal/backfill_materialized_property/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["posthog/temporal/delete_persons/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["posthog/temporal/delete_teams/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["posthog/temporal/dlq_replay/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["posthog/temporal/sync_events_retention/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["posthog/temporal/tests/backfill_group_type_created_at/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["posthog/temporal/tests/backfill_materialized_property/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["posthog/temporal/tests/common/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["posthog/temporal/tests/delete_persons/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["posthog/temporal/tests/delete_teams/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["posthog/temporal/tests/dlq_replay/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["posthog/temporal/tests/health_checks/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["posthog/temporal/tests/ingestion_acceptance_test/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["posthog/temporal/tests/sync_events_retention/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["posthog/temporal/tests/usage_report/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["posthog/temporal/tests/utils/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["posthog/temporal/tests/weekly_digest/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["posthog/temporal/usage_report/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["posthog/temporal/weekly_digest/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["products/*/backend/max_tools.py"]
+count = 2
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["products/*/backend/max_tools/**"]
+count = 2
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["products/*/backend/tasks.py"]
+count = 2
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["products/batch_exports/backend/sql/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["products/error_tracking/backend/embedding/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["products/error_tracking/backend/indexed_embedding/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["products/error_tracking/backend/sql/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["products/event_definitions/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["products/signals/eval/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["products/warehouse_sources/backend/models/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["products/warehouse_sources/backend/temporal/data_imports/sources/common/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["products/warehouse_sources/backend/temporal/data_imports/sources/common/rest_source/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["products/warehouse_sources/backend/temporal/data_imports/sources/google_search_console/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["products/warehouse_sources/backend/temporal/data_imports/sources/mysql/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["products/warehouse_sources/backend/temporal/data_imports/sources/postgres/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["products/warehouse_sources/backend/temporal/data_imports/sources/redshift/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["products/warehouse_sources/backend/temporal/data_imports/sources/salesforce/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["products/warehouse_sources/backend/temporal/data_imports/sources/snowflake/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["products/warehouse_sources/backend/temporal/data_imports/sources/stripe/**"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["services/*"]
+
+[[row]]
+case = "SN01"
+rule = "config:stale-name"
+verdict = "incomplete"
+identity = ["verify/schemes.py"]
+
+[[row]]
 case = "NS18"
 rule = "config:stale-name"
 verdict = "incomplete"
@@ -1918,18 +2299,6 @@ identity = ["scripts.shapes"]
 # public-surface
 
 [[row]]
-case = "IN07"
-rule = "public-surface"
-verdict = "finding"
-identity = ["products.legacy.backend.models.Widget", "posthog.api.file_system.deletion", "reference"]
-
-[[row]]
-case = "IN07"
-rule = "public-surface"
-verdict = "unknown"
-identity = ["register_file_system_type", "posthog.api.file_system.deletion", "reference"]
-
-[[row]]
 case = "DO01"
 rule = "public-surface"
 verdict = "finding"
@@ -1970,6 +2339,18 @@ case = "IN02"
 rule = "public-surface"
 verdict = "finding"
 identity = ["products.legacy.backend.models.Widget", "posthog.models.resource_transfer.registered_models", "reference"]
+
+[[row]]
+case = "IN07"
+rule = "public-surface"
+verdict = "finding"
+identity = ["products.legacy.backend.models.Widget", "posthog.api.file_system.deletion", "reference"]
+
+[[row]]
+case = "IN07"
+rule = "public-surface"
+verdict = "unknown"
+identity = ["register_file_system_type", "posthog.api.file_system.deletion", "reference"]
 
 [[row]]
 case = "LE04"
@@ -2160,13 +2541,6 @@ identity = ["scripts.shapes|import|products.inventory.backend.models.StockItem"]
 # reached-watched
 
 [[row]]
-case = "IN07"
-rule = "reached-watched"
-verdict = "incomplete"
-identity = ["posthog.api.file_system.deletion|register_file_system_type"]
-count = 2
-
-[[row]]
 case = "CE01"
 rule = "reached-watched"
 verdict = "finding"
@@ -2177,6 +2551,13 @@ case = "DP07"
 rule = "reached-watched"
 verdict = "finding"
 identity = ["products/legacy/backend/temporal/jobs.py"]
+
+[[row]]
+case = "IN07"
+rule = "reached-watched"
+verdict = "incomplete"
+identity = ["posthog.api.file_system.deletion|register_file_system_type"]
+count = 2
 
 [[row]]
 case = "LE02"
@@ -2624,16 +3005,16 @@ identity = ["products.legacy.backend.management.commands.sync_widgets", "product
 # unjudged-imports
 
 [[row]]
-case = "IN07"
-rule = "unjudged-imports"
-verdict = "unknown"
-identity = ["posthog.api.file_system.deletion", "?"]
-
-[[row]]
 case = "HZ06"
 rule = "unjudged-imports"
 verdict = "unknown"
 identity = ["products.legacy.backend.facade.aboveworkers", "?"]
+
+[[row]]
+case = "IN07"
+rule = "unjudged-imports"
+verdict = "unknown"
+identity = ["posthog.api.file_system.deletion", "?"]
 
 [[row]]
 case = "RF05"

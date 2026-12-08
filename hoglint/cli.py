@@ -1949,7 +1949,8 @@ class Commands:
                 for (status, rule), count in sorted(counts[key].items()):
                     by_status.setdefault(status, {})[rule] = count
                 groups.append({"key": key, "counts": by_status})
-            sys.stdout.write(json.dumps({"by": by, "groups": groups}) + "\n")
+            out = {"format": FORMAT, "command": "query", "by": by, "groups": groups}
+            sys.stdout.write(json.dumps(out) + "\n")
             return 0
         for key in sorted(counts, key=lambda k: (-sum(counts[k].values()), k)):
             total = sum(counts[key].values())

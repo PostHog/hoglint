@@ -19,5 +19,5 @@ core-internals: posthog.api.widget_report names products.legacy.backend.facade.a
   fix (needs care): For a patch target in a test: patch the name in the module of your own package that looks it up, or test through the product's facade instead of patching its internals.
   see: hoglint explain core-internals
 
-Not shown: 25 advisory rows, 7 advisory unknowns, 122 old unknowns, 270 old findings in the ledger. Show every row: hoglint check --index --all. Show one rule: hoglint check --index --rule <rule>.
+Not shown: 25 advisory rows, 7 advisory unknowns, 188 old unknowns, 270 old findings in the ledger. Show every row: hoglint check --index --all. Show one rule: hoglint check --index --rule <rule>.
 What the hook checks and what to do: hoglint help hook.
