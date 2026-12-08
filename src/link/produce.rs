@@ -1581,6 +1581,43 @@ impl<'p> Producers<'p> {
         use_: Sid,
         attrs: &[(Sid, Sid)],
     ) {
+        self.push_row(
+            kind, owner, scope, line, col, ctx, surface, resolved, use_, attrs,
+        );
+        // A name a module binds in more than one runtime branch leads where each binding
+        // leads: one more edge per other binding (`Core::branch_hits`), so a reader of the name
+        // is judged against every file it may run.
+        let Some(hit) = resolved
+            .via
+            .filter(|_| matches!(kind, IMPORT | REFERENCE | DOTTED))
+        else {
+            return;
+        };
+        for other in self.core.branch_hits(hit) {
+            let resolved = self.core.classify(surface, Some(other));
+            self.push_row(
+                kind, owner, scope, line, col, ctx, surface, resolved, use_, attrs,
+            );
+        }
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one argument per field of the edge row"
+    )]
+    fn push_row(
+        &mut self,
+        kind: u8,
+        owner: usize,
+        scope: i32,
+        line: u32,
+        col: u32,
+        ctx: u8,
+        surface: Sid,
+        resolved: Resolved,
+        use_: Sid,
+        attrs: &[(Sid, Sid)],
+    ) {
         let via_start = self.edges.via.len() as u32;
         if let Some(hit) = resolved.via {
             self.edges.via.extend_from_slice(self.core.via(hit));

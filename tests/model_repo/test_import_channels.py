@@ -1,7 +1,8 @@
 """Ordinary import channels must leave a trace in the Isolated verdict (review of Dec 8, finding 2):
-a computed path handed to a path callee or a patch target. One small product per shape, laid over a
-copy of the model repository with the preset in the derived form, in one `hoglint watched` run. Unknown is never
-clean: what the link cannot read is an unresolved edge, and what it can read is watched."""
+a computed path handed to a path callee or a patch target, and a name bound in more than one
+branch. One small product per shape, laid over a copy of the model repository with the preset in
+the derived form, in one `hoglint watched` run. Unknown is never clean: what the link cannot read
+is an unresolved edge, and what it can read is watched."""
 
 from __future__ import annotations
 
@@ -37,6 +38,14 @@ SKELETON = {
 CORE = "posthog/channels"
 IMPORT_STRING = "from django.utils.module_loading import import_string\n\n\n"
 
+
+def branch_pick(first: str, second: str) -> str:
+    return f"try:\n    {first}\nexcept ImportError:\n    {second}\n"
+
+
+TO_LOGIC = "from products.{p}.backend.logic import Thing as pick"
+TO_API = "from products.{p}.backend.facade.api import info as pick"
+READ_PICK = "from products.{p}.backend.facade.pick import pick\n\n\ndef read():\n    return pick\n"
 
 # product -> (its files over the skeleton, the core file that reads it, that file's text)
 SHAPES: dict[str, tuple[dict[str, str], str]] = {
@@ -98,6 +107,17 @@ SHAPES: dict[str, tuple[dict[str, str], str]] = {
     "ch_http": (
         {},
         "from posthog.channels.table import session\n\n\ndef send(url):\n    return session.patch(url())\n",
+    ),
+    # 2b: a name bound in both branches of a `try`, in both orders, and of an `if`.
+    "ch_try": ({"backend/facade/pick.py": branch_pick(TO_LOGIC, TO_API)}, READ_PICK),
+    "ch_tryb": ({"backend/facade/pick.py": branch_pick(TO_API, TO_LOGIC)}, READ_PICK),
+    "ch_if": (
+        {
+            "backend/facade/pick.py": (
+                f"from django.conf import settings\n\nif settings.DEBUG:\n    {TO_LOGIC}\nelse:\n    {TO_API}\n"
+            )
+        },
+        READ_PICK,
     ),
 }
 TABLE = 'R = {"a": "text"}\nTARGET = "products.ch_const.backend.logic.run"\nsession = object()\n'
@@ -190,3 +210,9 @@ def test_a_computed_path_with_no_candidate_is_an_unresolved_load(
 ) -> None:
     _, edges = channels
     assert bool(unresolved_loads(edges, p)) == unknown
+
+
+@pytest.mark.parametrize("p", ["ch_try", "ch_tryb", "ch_if"])
+def test_a_name_bound_in_two_branches_follows_both(channels: tuple[dict[str, Any], list[Edge]], p: str) -> None:
+    answer, _ = channels
+    assert f"products/{p}/backend/logic.py" in answer["groups"][p]["watched"]

@@ -55,6 +55,8 @@ How the preset says it:
   Its `select` reads `path startswith 'products/'`: a product is judged where its facade and its contract-check config live.
 - Whether a product skips is still its own config (`package.json` and `turbo.json`); the level says whether that skip would be sound, and a product that skips must hold it (next entry).
 
+- A name a module binds in more than one runtime branch (`try: from a import X` / `except ImportError: from b import X`, both arms of an `if`, the else of `if TYPE_CHECKING:`) leads where each binding leads: an `import`, `reference` or `dotted-path` edge through it gets one more edge per other binding, so the covers ask for every file the name may run, whichever branch comes last (Dec 8, D-NEXT). A binding in no branch replaces the ones before it.
+
 Its limits, in plain words:
 1. `reached-watched` reads the file the code names and, for a facade hand-out, the files on the name's path to its definition; not what those files import, nor the `__init__.py` files above them (as the request path, D103).
 2. An edge whose source tier cannot be told is an incomplete item of `reached-watched` on the source module, so it blocks no product. `check` and `compare` count it as an unknown of a blocking rule: a new one blocks its author (below, the architect, Dec 1).
