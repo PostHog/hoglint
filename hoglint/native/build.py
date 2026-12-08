@@ -154,8 +154,9 @@ def table_form(table: ModuleTable | None) -> object:
 
 class TracedModuleIndex:
     """The link's module index (src/link/paths.rs), each answer a read: of the listing, by module
-    or path. Repo files win over site-packages and `.py` over `.pyi`; a directory with modules
-    but no `__init__` is a namespace package: it exists and has no path."""
+    or path. Repo files win over site-packages, `.py` over `.pyi` and a package over a module of
+    the same name in its directory, as CPython imports it; a directory with modules but no
+    `__init__` is a namespace package: it exists and has no path."""
 
     def __init__(self, link: Any) -> None:
         modules, named, stubs, heads = link.module_index()

@@ -1033,3 +1033,11 @@ From the measurements M2, M4 and M6 of Dec 7. The brief asked for zero delta, me
 - What prompted it: the brief reported 58 s for `compare --json-out` against 33 s without, on a policy change.
 - Found: the 25 s is the first push against the second, not the flag. The first `compare` of a policy change also runs head code under the base's policy (`head_base`) and stores it, so it takes 58 to 61 s wall with or without `--json-out`; the second takes 32 to 33 s in 0.3.5. Measured in alternating pairs: `--json-out` adds 1.0 to 1.8 s CPU on the policy branch and 1.4 s on a code-only branch.
 - Where it goes: the JSON holds every row, here 4,902 advisory `public-surface` rows the text does not print, and each row names its owners. Owners are read when shown (D12), once per module: 1,224 modules through PostHog's owners provider (`owners_yaml`, glob matching), about 4.5 s under cProfile, about 1.5 s without it. No module is resolved twice.
+
+## The Dec 8 review: inputs, pins and small gaps
+
+From the review of Dec 8 (finding 7, 6a, S1, S2, S4, S5 and the levels gap). A builder built them, one commit each.
+
+**D-NEXT (builder, Dec 8, on the Dec 8 review). A module and a package with one name resolve to the package.**
+- What prompted it: with `pb/dup.py` and `pb/dup/__init__.py`, the link's module index took `pb/dup.py`, the first path in sort order; CPython imports the package.
+- Decided: the index keeps the package when both sit in one directory with the same suffix. Python reads the link's index, so no second resolver changes; `tach_map` already tried the package first.
