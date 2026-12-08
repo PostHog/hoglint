@@ -907,15 +907,16 @@ def installed_engine(root: Path) -> Path:
     return site
 
 
-def stub_install(root: Path, site: Path, silent: bool) -> str:
-    """An install template for `[engine] install`, and the stub it runs; both log to root/engine.log."""
+def stub_install(root: Path, site: Path, silent: bool, main: str | None = None) -> str:
+    """An install template for `[engine] install`, and the stub it runs; both log to root/engine.log.
+    `main` replaces the installed engine's `__main__.py` (`PINNED_MAIN`)."""
     pinned_binary = root / "pinned-facts"
     pinned_binary.write_text(
         f'#!/bin/sh\n[ "$1" = "--build-id" ] && echo pinned-build && exit 0\nexec {find_binary()} "$@"\n'
     )
     pinned_binary.chmod(0o755)
     log, native = str(root / "engine.log"), str(bridge.built_module_dir())
-    main = PINNED_MAIN.format(log=log, silent=silent, locators=ENGINE_LOCATORS)
+    main = main or PINNED_MAIN.format(log=log, silent=silent, locators=ENGINE_LOCATORS)
     stub = root / "install.py"
     stub.write_text(STUB_INSTALL.format(log=log, site=str(site), native=native, main=main, binary=str(pinned_binary)))
     return f"{shlex.quote(sys.executable)} {shlex.quote(str(stub))} {{version}} {{target}}"
@@ -1251,10 +1252,12 @@ def terminated_at(marker: Path, command: list[str], env: dict[str, str], cwd: Pa
     return run.returncode, stderr
 
 
-def compare_env(tmp_path: Path, temp: Path, path: str | None = None) -> dict[str, str]:
+def compare_env(
+    tmp_path: Path, temp: Path, path: str | None = None, package_root: Path | None = None
+) -> dict[str, str]:
     return {
         **os.environ,
-        "PYTHONPATH": str(Path(__file__).resolve().parents[2]),
+        "PYTHONPATH": str(package_root or Path(__file__).resolve().parents[2]),
         "XDG_CACHE_HOME": str(tmp_path / "cache"),
         "PATH": path or os.environ["PATH"],
         "TMPDIR": str(temp),
@@ -1340,3 +1343,54 @@ def test_compare_json_says_when_a_stored_summary_stood_in(tmp_path: Path) -> Non
     assert from_store("base") == (False, False)
     assert from_store("base") == (True, True)
     assert from_store("predates") == (None, True)
+
+
+# The `hoglint/__main__.py` of a pinned engine whose scan holds a work directory and waits: it runs
+# the engine's own `main`, so a TERM unwinds it through its own handler (D212).
+HOLDING_MAIN = """\
+import sys
+import time
+import tempfile
+from pathlib import Path
+
+import hoglint.cli
+
+
+def hold(args):
+    with tempfile.TemporaryDirectory(prefix="hoglint-") as work:
+        Path({held!r}).write_text(work)
+        time.sleep(60)
+    return 0
+
+
+if "scan" in sys.argv:
+    hoglint.cli.command = hold
+sys.exit(hoglint.cli.entry())
+"""
+
+
+@needs_extractor
+def test_a_compare_stopped_during_a_base_engine_run_lets_the_engine_clean_up(tmp_path: Path) -> None:
+    """A TERM while the base engine scans in its own process reaches that process, which unwinds
+    through its own handler and removes its work directory before the compare exits."""
+    repo, temp, held = tmp_path / "repo", tmp_path / "tmp", tmp_path / "held"
+    temp.mkdir()
+    site = installed_engine(tmp_path)
+    install = stub_install(tmp_path, site, silent=False, main=HOLDING_MAIN.format(held=str(held)))
+    config = CONFIG + f"\n[engine]\ninstall = '{install}'\n"
+    write_files(repo, {**FILES, "uv.lock": lock_pinning(None), "hoglint.toml": config})
+    git_in(repo, "init", "-q")
+    assert hoglint(repo, "check", "--write-ledger", "--record-growth", package_root=site).returncode == 0
+    (repo / "uv.lock").write_text(lock_pinning("0.1.0"))
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "base")
+    git_in(repo, "branch", "base")
+    (repo / "uv.lock").write_text(lock_pinning(RUNNING_VERSION))
+    git_in(repo, "commit", "-qam", "head")
+    command = [sys.executable, "-m", "hoglint", "--repo", str(repo), "compare", "--base", "base"]
+    env = compare_env(tmp_path, temp, package_root=site)
+    code, stderr = terminated_at(held, command, env, tmp_path)
+    assert code == 3, stderr
+    assert "hoglint could not run: stopped by SIGTERM." in stderr
+    assert not Path(held.read_text()).exists()
+    assert not list(temp.iterdir())

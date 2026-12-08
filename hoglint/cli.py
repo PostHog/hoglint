@@ -867,6 +867,11 @@ class EngineInstalls:
         return self.keep(version, fresh)
 
 
+class Terminated(BaseException):
+    """SIGTERM, raised in the main thread so the run unwinds: its checkouts and work directory are
+    removed on the way out. A BaseException, so no `except Exception` on the way swallows it."""
+
+
 class BaseEngines:
     """Pins the engine a base commit's scan runs. A source checkout inside the repo runs the base's
     own Python sources with an extractor built from the base's own extractor sources. An installed
@@ -899,16 +904,42 @@ class BaseEngines:
         run from outside the repo has a crate, and no version a lock file could name."""
         return EngineId.crate_of(PACKAGE_DIR) is None
 
+    # How long a base engine stopped by a forwarded TERM gets to remove its checkouts and exit.
+    STOP_GRACE_SECONDS = 10
+
     @staticmethod
     def run(engine: BaseEngine, args: list[str]) -> subprocess.CompletedProcess[str]:
-        """Runs the base engine's `hoglint` with `args`; a command that does not start is an EngineError."""
+        """Runs the base engine's `hoglint` with `args`; a command that does not start is an EngineError.
+        A TERM to this run (`Terminated`) is passed on to the base engine, which unwinds through its
+        own handler and removes its work directory and checkouts; it is killed only when it does not
+        exit in time. `subprocess.run` would kill it at once and leave them behind."""
         command = [*engine.command, *args]
         try:
-            return subprocess.run(
-                command, env=dict(engine.env), cwd=engine.cwd, capture_output=True, text=True, check=False
+            process = subprocess.Popen(
+                command,
+                env=dict(engine.env),
+                cwd=engine.cwd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
             )
         except OSError as error:
             raise EngineError(f"the base engine did not start ({' '.join(engine.command)}): {error}") from error
+        with process:
+            try:
+                stdout, stderr = process.communicate()
+            except Terminated:
+                process.terminate()
+                try:
+                    process.communicate(timeout=BaseEngines.STOP_GRACE_SECONDS)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.communicate()
+                raise
+            except BaseException:
+                process.kill()
+                raise
+        return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
     @staticmethod
     def installed_engine(target: Path) -> BaseEngine:
@@ -2561,11 +2592,6 @@ def show_engine_id() -> int:
     that engine's scan, so it finds the summary that engine stored."""
     sys.stdout.write(LocalEngine().id + "\n")
     return 0
-
-
-class Terminated(BaseException):
-    """SIGTERM, raised in the main thread so the run unwinds: its checkouts and work directory are
-    removed on the way out. A BaseException, so no `except Exception` on the way swallows it."""
 
 
 def terminate(signum: int, frame: object) -> None:
