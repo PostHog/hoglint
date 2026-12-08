@@ -73,7 +73,7 @@ An adversarial review showed that relabels in `hoglint.toml` can launder policy 
 Findings and debt are attributed to owners through a pluggable provider.
 Reason (owner, Nov 4): a linter can show who owns how much trouble and what is grandfathered.
 Owners are computed at render time; no rule reads them (D12).
-A provider, and a coverage adapter, reads only inside the scanned tree: a path option (`file` of `codeowners`, `provenance` and `yaml-key`, `files` of `owners-yaml`) or a declared input that is absolute or leaves the repo after normalizing is a config error naming the key (Dec 8 review, wave 2; D207).
+A provider, and a coverage adapter, reads only inside the scanned tree: a path option (`file` of `codeowners`, `provenance` and `yaml-key`, `files` of `owners-yaml`) or a declared input that is absolute or leaves the repo after normalizing is a config error naming the key, and so is a value of the wrong type: `file` takes a string, `files` a list of strings (Dec 8 review, wave 2; D207).
 
 **No noise in the ledger** (owner, Nov 11, D66).
 The ledger must not grandfather noise.

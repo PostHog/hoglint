@@ -21,6 +21,7 @@ class OwnersYamlProvider:
     use = "owners-yaml"
     allowed_options = frozenset({"files"})
     path_options = frozenset({"files"})
+    path_lists = frozenset({"files"})
     outputs = ("owners",)
     distributions = ("owners_yaml",)
 

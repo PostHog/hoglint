@@ -264,8 +264,10 @@ class Provider(Protocol):
     In a run of a git tree, `root` holds exactly those files, so a read of any other file fails.
 
     A provider may declare `path_options`: the options that name a file or a file name it reads.
-    The config refuses a value of one that is absolute or leaves the repo after normalizing, and
-    any declared input that does, so a run reads nothing outside the scanned tree (`TreePath`).
+    Each holds one path, a string, unless the provider also lists it in `path_lists`: a list of
+    strings. The config refuses a value of another type, a value that is absolute or leaves the
+    repo after normalizing, and any declared input that does, so a run reads nothing outside the
+    scanned tree (`TreePath`).
     """
 
     use: str  # the `use = "..."` name in a [[provider]] or [providers.*] entry

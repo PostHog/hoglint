@@ -1261,10 +1261,24 @@ class SchemaBuilder:
     def check_tree_paths(self, key: str, plugin: object, options: dict[str, Any]) -> None:
         """A provider or coverage adapter reads only inside the scanned tree. A value of one of its
         `path_options` that is absolute or leaves the tree after normalizing is a config error
-        naming its key; failing that, so is a declared input that does, under the plugin's key."""
+        naming its key; failing that, so is a declared input that does, under the plugin's key.
+        A path option holds one path, a string; one the plugin lists in `path_lists` holds a list
+        of strings. A value of another type is a config error before any path is read from it."""
         refused = False
+        lists = getattr(plugin, "path_lists", frozenset())
         for name in sorted(getattr(plugin, "path_options", ())):
-            for value in as_tuple(options.get(name)):
+            raw = options.get(name)
+            if raw is None:
+                continue
+            if name in lists and not (isinstance(raw, list) and all(isinstance(item, str) for item in raw)):
+                self.fail(f"{key}.{name}", f"must be a list of strings, paths inside the repo; got {raw!r}")
+                refused = True
+                continue
+            if name not in lists and not isinstance(raw, str):
+                self.fail(f"{key}.{name}", f"must be a string, a path inside the repo; got {raw!r}")
+                refused = True
+                continue
+            for value in as_tuple(raw):
                 if TreePath.leaves(value):
                     self.fail(
                         f"{key}.{name}", f"{value!r} is outside the repo; name a path inside it, relative to its root"
