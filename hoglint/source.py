@@ -9,12 +9,12 @@ from __future__ import annotations
 
 import shutil
 import tempfile
-import posixpath
 from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from hoglint.config import Config
+from hoglint.config.model import snapshot_path
 from hoglint.facts import FACT_KINDS, FactNeeds
 from hoglint.ledger.cache import RunStores
 from hoglint.ledger.envelope import ConfigInputs
@@ -58,7 +58,7 @@ class PackRoot:
             (self.directory / key).mkdir(parents=True, exist_ok=True)
             shutil.copyfile(value, self.directory / copy)
             return copy
-        path = posixpath.normpath(value)
+        path = snapshot_path(value)
         if path not in self.listing.modes or self.listing.write(self.directory / key, [path], known):
             raise FileNotFoundError(f"{value}: the snapshot holds no file there that hoglint can read")
         return Path(key) / path
@@ -71,7 +71,7 @@ class PackRoot:
             value = self.section.get(key)
             if isinstance(value, str) and value:
                 named[key] = value
-        relative = [posixpath.normpath(value) for value in named.values() if not Path(value).is_absolute()]
+        relative = [snapshot_path(value) for value in named.values() if not Path(value).is_absolute()]
         known = self.listing.read(relative)
         for key, value in named.items():
             out[key] = self.copy(key, value, known).as_posix()

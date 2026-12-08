@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from hoglint.config.loader import PACK_PREFIX
-from hoglint.config.model import Config
+from hoglint.config.model import Config, snapshot_path
 from hoglint.config.schema import as_tuple, canonical
 from hoglint.core.config import CoreConfig, ExportSurface
 from hoglint.ledger.cache import answer_key
@@ -432,7 +432,7 @@ class ConfigInputs:
             for key in getattr(pack, "policy_file_keys", ()):
                 value = section.get(key)
                 if isinstance(value, str) and value:
-                    out[(name, key)] = value
+                    out[(name, key)] = snapshot_path(value)
         return out
 
     def policy_paths(self) -> list[str]:

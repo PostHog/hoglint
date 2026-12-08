@@ -254,16 +254,27 @@ CLASSIFIED_REPO = {
 }
 
 
+def classified_repo(spelling: str) -> dict[str, str]:
+    """`CLASSIFIED_REPO` with its classify path spelled `spelling`."""
+    config = CLASSIFIED_REPO["hoglint.toml"].replace('"policy/flags.toml"', f'"{spelling}"')
+    return {**CLASSIFIED_REPO, "hoglint.toml": config}
+
+
+# `./policy/flags.toml` names the file git lists as `policy/flags.toml`, so it behaves the same.
+CLASSIFY_SPELLINGS = ["policy/flags.toml", "./policy/flags.toml"]
+
+
 @needs_extractor
+@pytest.mark.parametrize("spelling", CLASSIFY_SPELLINGS)
 @pytest.mark.parametrize("first", [(), ("--index",)])
 def test_a_classify_file_is_read_from_the_snapshot_whichever_run_stores_the_summary(
-    tmp_path: Path, first: tuple[str, ...]
+    tmp_path: Path, first: tuple[str, ...], spelling: str
 ) -> None:
     """The run of the working tree and the run of the index share a summary key; both read the
     classify file from their snapshot, so whichever stores the summary first, both pass. An
     uncommitted edit to the file is a run input: the working tree's answer, and HEAD's after."""
     repo = tmp_path / "repo"
-    write_files(repo, CLASSIFIED_REPO)
+    write_files(repo, classified_repo(spelling))
     git_in(repo, "init", "-q")
     git_in(repo, "add", "-A")
     git_in(repo, "commit", "-qm", "init")
@@ -301,7 +312,8 @@ def test_a_declared_external_the_interpreter_lacks_is_an_unknown_that_names_it(t
 
 
 @needs_extractor
-def test_a_new_classify_file_is_read_with_its_policy_in_the_head_baseline(tmp_path: Path) -> None:
+@pytest.mark.parametrize("spelling", CLASSIFY_SPELLINGS)
+def test_a_new_classify_file_is_read_with_its_policy_in_the_head_baseline(tmp_path: Path, spelling: str) -> None:
     """A plain check judges HEAD's tree under the working tree's policy (D40), so HEAD's baseline
     reads the policy's classify file from the working tree, where the policy is, even when HEAD
     has no such file yet. On a cold cache the baseline runs, so a read from HEAD's tree fails."""
@@ -313,11 +325,51 @@ def test_a_new_classify_file_is_read_with_its_policy_in_the_head_baseline(tmp_pa
     git_in(repo, "commit", "-qm", "init")
     write_files(
         repo,
-        {"hoglint.toml": CLASSIFIED_REPO["hoglint.toml"], "policy/flags.toml": CLASSIFIED_REPO["policy/flags.toml"]},
+        {
+            "hoglint.toml": classified_repo(spelling)["hoglint.toml"],
+            "policy/flags.toml": CLASSIFIED_REPO["policy/flags.toml"],
+        },
     )
     done = hoglint(repo, "check", "--all")
     assert done.returncode == 0, done.stdout + done.stderr
     assert hoglint(repo, "check", "--all").returncode == 0
+
+
+@needs_extractor
+@pytest.mark.parametrize("spelling", CLASSIFY_SPELLINGS)
+def test_an_empty_inventory_reads_its_tracked_classify_file_however_it_is_spelled(
+    tmp_path: Path, spelling: str
+) -> None:
+    """An inventory that selects nothing still reads its classify file: a tracked file is found
+    under either spelling, by a run of HEAD's tree and by a run of the index."""
+    repo = tmp_path / "repo"
+    files = classified_repo(spelling)
+    write_files(repo, {**files, "app/a.py": "x = 1\n", "policy/flags.toml": "entry = []\n"})
+    git_in(repo, "init", "-q")
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "init")
+    ran = [hoglint(repo, "check", *args, "--all") for args in ((), ("--index",))]
+    assert [done.returncode for done in ran] == [0, 0], [done.stderr for done in ran]
+
+
+def test_a_config_spells_every_policy_path_as_git_lists_it(tmp_path: Path) -> None:
+    """A `./` path names the file git lists without it, so it selects that file from a snapshot,
+    is copied with the policy and is hashed as an input; an absolute path stays as written."""
+    text = (
+        CLASSIFY.replace("schema = 1\n", 'schema = 1\nextends = ["hoglint:django"]\n').replace(
+            '"policy/flags.toml"', '"./policy/flags.toml"'
+        )
+        + '\n[django]\ndb_routing = "./products/../products/db_routing.yaml"\n'
+        + '\n[engine]\nlock = "./uv.lock"\n'
+        + '\n[ledger]\nfile = "./hoglint.ledger"\nexceptions = "./policy/exceptions.toml"\n'
+    )
+    config = config_from(tmp_path, text, {"policy/flags.toml": "entry = []"})
+    assert config.rules["flags"].classify == "policy/flags.toml"
+    assert config.engine.lock == "uv.lock"
+    assert (config.ledger.file, config.ledger.exceptions) == ("hoglint.ledger", "policy/exceptions.toml")
+    assert PolicyFiles(config).paths() == ["policy/flags.toml", "products/db_routing.yaml"]
+    absolute = config_from(tmp_path / "abs", CLASSIFY.replace('"policy/flags.toml"', f'"{tmp_path}/flags.toml"'))
+    assert absolute.rules["flags"].classify == f"{tmp_path}/flags.toml"
 
 
 def test_a_summary_holds_no_absolute_path_and_no_day(tmp_path: Path) -> None:

@@ -1226,7 +1226,7 @@ class SchemaBuilder:
     def read_classify(self, key: str, table: dict[str, Any]) -> str:
         classify = table.get("classify", "")
         if isinstance(classify, str):
-            return classify
+            return snapshot_path(classify)
         self.fail(key, f"`classify` is the path of a classification file, not {classify!r}")
         return ""
 
@@ -1480,7 +1480,8 @@ class SchemaBuilder:
         table = self.raw.get("ledger", {})
         self.check_keys("ledger", table, LEDGER_KEYS)
         return LedgerSpec(
-            str(table.get("file", "hoglint.ledger")), str(table.get("exceptions", "hoglint.exceptions.toml"))
+            snapshot_path(str(table.get("file", "hoglint.ledger"))),
+            snapshot_path(str(table.get("exceptions", "hoglint.exceptions.toml"))),
         )
 
     def check_removals(self, rules: dict[str, RuleSpec], roles: Roles) -> None:
