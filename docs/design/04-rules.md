@@ -203,6 +203,12 @@ A test reads every attribute the model repository's edges carry and fails on one
 - Why: a name no edge carries reads none on every edge, so a typo (`edge.resolutoin`) made a rule or a watched cover a no-op that exits 0. `src.` and `dst.` were closed already.
 - Considered and rejected: declaring each attribute's type and values (an enum would catch `edge.how == 'conect'` too). Attribute values come from code, and many are free text; names are the typo that empties a rule.
 
+**No edge attribute takes the name of an edge field** (builder, Dec 8, on the Dec 8 review, wave 2; D208).
+A Django relation's kind (`fk`, `o2o`, `m2m`, `generic`) is the attribute `field_kind`, and the label a registered hook names is `target_label`, as on a relation; both were `kind` and `label`, which `edge.kind` and `edge.label` shadowed, so no selector could read them.
+A `[vocabulary] edge_attributes` name that is an edge field is a config error, and the model repository's drift test fails on an emitted attribute named like one.
+- Why rename at the producers, not a way to reach a shadowed attribute (`edge.attrs.kind`): nothing could read the old names, so no preset line changes, and one name per value needs no second syntax in both selector dialects.
+- Rows: the edge rows of relations and registered hooks, and the evidence of a finding on such an edge, carry the new attribute name; nothing else moves.
+
 **A policy glob that matches no file is a stale name** (builder, D194, Dec 8, on the Dec 8 review).
 Each glob of an `[[assign]]` (`match` and `except_paths`), of an export's `paths` (read inside its `within`) and of a zone's `paths` (inside `[zones] within`) must match a graph module's path; one that matches none is an incomplete item of `config:stale-name`, `<glob> is named by <entry> but matches no file`.
 The native labels match the globs (`unmatched_globs`), in the one glob dialect.

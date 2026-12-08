@@ -47,7 +47,7 @@ from hoglint.config.model import (
 from hoglint.core.config import CoreConfig, as_tuple
 from hoglint.globs import CAPTURE_RE
 from hoglint.model import Context, Resolution
-from hoglint.plugins import REGISTRY
+from hoglint.plugins import REGISTRY, TreePath, declared_inputs
 from hoglint.selectors import (
     KEYWORDS,
     NAME_PART,
@@ -699,6 +699,13 @@ class SchemaBuilder:
         self.check_keys("vocabulary", vocabulary, VOCABULARY_KEYS)
         self.edge_kinds = self.read_vocabulary_names(vocabulary, "edge_kinds", CORE_EDGE_KINDS)
         self.edge_attributes = self.read_vocabulary_names(vocabulary, "edge_attributes", CORE_EDGE_ATTRIBUTES)
+        for name in self.edge_attributes:
+            if name in EDGE_FIELDS or name == "kind":
+                self.fail(
+                    "vocabulary.edge_attributes",
+                    f"{name!r} is a field of the edge itself, so `edge.{name}` could never read the attribute; "
+                    "give the attribute another name at its producer",
+                )
         self.use_shapes = self.read_vocabulary_names(vocabulary, "use_shapes", CORE_USES)
         views = vocabulary.get("views", {})
         if not isinstance(views, dict):
@@ -1006,6 +1013,7 @@ class SchemaBuilder:
                 self.fail(key, f"unknown provider {use!r}; one of {', '.join(known)}{suggest(str(use), known)}")
                 continue
             self.check_keys(key, table, provider.allowed_options | {"use", "sets", "doc"})
+            self.check_tree_paths(key, provider, table)
             bindings = self.read_bindings(key, table.get("sets"), tuple(getattr(provider, "outputs", ())))
             for _, field_name in bindings:
                 if field_name not in self.fields:
@@ -1247,7 +1255,40 @@ class SchemaBuilder:
             self.fail(key, f"unknown coverage adapter {inputs.get('adapter')!r}; one of {', '.join(known)}")
             return inputs
         self.check_keys(key, inputs, adapter.allowed_options | {"adapter"})
+        self.check_tree_paths(key, adapter, inputs)
         return inputs
+
+    def check_tree_paths(self, key: str, plugin: object, options: dict[str, Any]) -> None:
+        """A provider or coverage adapter reads only inside the scanned tree. A value of one of its
+        `path_options` that is absolute or leaves the tree after normalizing is a config error
+        naming its key; failing that, so is a declared input that does, under the plugin's key.
+        A path option holds one path, a string; one the plugin lists in `path_lists` holds a list
+        of strings. A value of another type is a config error before any path is read from it."""
+        refused = False
+        lists = getattr(plugin, "path_lists", frozenset())
+        for name in sorted(getattr(plugin, "path_options", ())):
+            raw = options.get(name)
+            if raw is None:
+                continue
+            if name in lists and not (isinstance(raw, list) and all(isinstance(item, str) for item in raw)):
+                self.fail(f"{key}.{name}", f"must be a list of strings, paths inside the repo; got {raw!r}")
+                refused = True
+                continue
+            if name not in lists and not isinstance(raw, str):
+                self.fail(f"{key}.{name}", f"must be a string, a path inside the repo; got {raw!r}")
+                refused = True
+                continue
+            for value in as_tuple(raw):
+                if TreePath.leaves(value):
+                    self.fail(
+                        f"{key}.{name}", f"{value!r} is outside the repo; name a path inside it, relative to its root"
+                    )
+                    refused = True
+        if refused:
+            return
+        for pattern in declared_inputs(plugin, options):
+            if TreePath.leaves(pattern):
+                self.fail(key, f"reads {pattern!r}, outside the repo; a plugin reads only files inside it")
 
     def check_read_keys(self, key: str, table: dict[str, Any], rule: type[RuleType]) -> None:
         """A key the rule's mode accepts in the schema but never reads is a config error (D52)."""

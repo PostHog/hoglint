@@ -82,27 +82,35 @@ class Scans:
     """head: head code, head policy. base_head: base code, head policy (same engine as head).
     base and head_base use the base engine and base policy; None when the base has no hoglint or
     its engine could not run fully (`base_failure` says which; a base that pins an engine this run
-    cannot find, or pins none, is a failure too; a base with no config predates hoglint)."""
+    cannot find, or pins none, is a failure too; a base with no config predates hoglint).
+    `base_not_judged`: the failure is the base engine's, which could not install, start or answer
+    (exit 3); else the base pins no engine and compare cannot decide (exit 2)."""
 
     head: ScanSummary
     base_head: ScanSummary | None = None
     base: ScanSummary | None = None
     head_base: ScanSummary | None = None
     base_failure: str = ""
+    base_not_judged: bool = False
     base_source: str = ""
+
+    def fail_base_engine(self, reason: str) -> None:
+        """The base engine could not run: compare did not judge the change (exit 3)."""
+        self.base_failure = reason
+        self.base_not_judged = True
 
     def drop_incomplete_base(self) -> None:
         """A scan of the base engine with a producer failure that the head scan does not have is
         no reference: the base engine missed something of this environment, so the head's
-        unknowns would look introduced. Compare then cannot decide (exit 2), and the head's
-        unknowns are judged against base code under the head engine."""
+        unknowns would look introduced. Compare then did not judge the change (exit 3), and the
+        head's unknowns are judged against base code under the head engine."""
         known = set(producer_failures(self.head))
         for scan in (self.base, self.head_base):
             if scan is None:
                 continue
             failures = [reason for reason in producer_failures(scan) if reason not in known]
             if failures:
-                self.base_failure = f"the base engine could not run fully in this environment: {failures[0]}"
+                self.fail_base_engine(f"the base engine could not run fully in this environment: {failures[0]}")
                 self.base = None
                 self.head_base = None
                 return
@@ -199,12 +207,17 @@ ALL_AFTER_GROWTH = (
 # What compare says on top of its output and on stderr when the base has no hoglint and no base
 # failure blocks. Without a base scan the growth check is skipped.
 BASE_PREDATES = "note: the base commit predates hoglint, so it was not scanned."
+# The exit code of a comparison whose base engine could not run: the change was not judged, as
+# when hoglint could not run at all, so a hook that continues on exit 3 continues.
+NOT_JUDGED = 3
 
 
 @dataclass(frozen=False, slots=True)
 class CompareReport:
     reference: str = ""
     base_failure: str = ""
+    # The base failure is the base engine's: compare did not judge the change (exit 3).
+    base_not_judged: bool = False
     base_source: str = ""
     # Where the head's summary came from when a stored one stood in for the run; empty for a run.
     head_source: str = ""
@@ -374,18 +387,41 @@ class CompareReport:
         }
 
     @property
+    def blocking_unknowns(self) -> bool:
+        """An unknown the head has and the reference lacks: introduced, ambiguous or exposed."""
+        return any(label in BLOCKING for items in self.labels.values() for label in items)
+
+    @property
     def blocking(self) -> bool:
-        return bool(self.base_failure) or any(label in BLOCKING for items in self.labels.values() for label in items)
+        return bool(self.base_failure) or self.blocking_unknowns
 
     def exit_code(self, head_failed: bool, head_blocking: bool = False) -> int:
-        if self.blocking or head_blocking:
+        """A blocking unknown of the head's own run, or one the head adds to base code under the
+        head's engine, is an answer about the code (exit 2), and so is a failing head check (exit
+        1); past that, a base engine that could not run leaves the change not judged (exit 3).
+        When the base engine failed, the labels come from base code under the head's engine, so a
+        base failure never hides what the head alone blocks on."""
+        if head_blocking:
+            return 2
+        if self.base_not_judged:
+            if self.blocking_unknowns:
+                return 2
+            return 1 if head_failed else NOT_JUDGED
+        if self.blocking:
             return 2
         return 1 if head_failed or self.growth.failed or self.removals.failed else 0
+
+    def base_failure_line(self) -> str:
+        if self.base_not_judged:
+            return f"base engine could not run (not judged): {self.base_failure}"
+        return f"base scan failed (blocks): {self.base_failure}"
 
     def verdict(self, code: int) -> str:
         """What the comparison decides, and what fails in it."""
         fails = []
-        if self.base_failure:
+        if self.base_not_judged:
+            fails.append("the base engine could not run")
+        elif self.base_failure:
             fails.append("the base scan failed")
         if self.growth.code_growth:
             fails.append(f"{len(self.growth.code_growth)} growth keys grew from code")
@@ -401,7 +437,7 @@ class CompareReport:
             fails.append(f"{exposed} old unknowns the {self.exposing_change()} change exposes")
         if code and not fails:
             fails.append("the head check below fails")
-        verdict = {0: "passes", 1: "fails", 2: "cannot be decided"}[code]
+        verdict = {0: "passes", 1: "fails", 2: "cannot be decided", NOT_JUDGED: "was not judged"}[code]
         return f"hoglint compare: the change {verdict}" + (f": {'; '.join(fails)}." if fails else ".")
 
     def render(self, code: int, rerun: str) -> str:
@@ -411,7 +447,7 @@ class CompareReport:
         if self.base_note:
             out.append(self.base_note)
         if self.base_failure:
-            out.append(f"base scan failed (blocks): {self.base_failure}")
+            out.append(self.base_failure_line())
         if self.base_source:
             out.append(f"base summary: {self.base_source}")
         if self.head_source:
@@ -452,7 +488,7 @@ class CompareReport:
                 out.extend(sections[key].lines())
 
         if self.base_failure:
-            out.append(f"base scan failed (blocks): {self.base_failure}")
+            out.append(self.base_failure_line())
         if self.base_source:
             out.append(f"base summary: {self.base_source}")
         if self.head_source:
@@ -622,7 +658,10 @@ class Comparer:
 
     def report(self) -> CompareReport:
         report = CompareReport(
-            reference=self.reference_name(), base_failure=self.scans.base_failure, base_source=self.scans.base_source
+            reference=self.reference_name(),
+            base_failure=self.scans.base_failure,
+            base_not_judged=self.scans.base_not_judged,
+            base_source=self.scans.base_source,
         )
         self.findings(report)
         self.ledger_lines(report)
@@ -724,8 +763,9 @@ class Comparer:
             report.growth = check.run()
             report.moved = check.moved(report.growth)
         except EngineError as error:
-            # head_base is the base engine's scan of the head: it cannot judge growth (exit 2).
+            # head_base is the base engine's scan of the head: it cannot judge growth (exit 3).
             report.base_failure = str(error)
+            report.base_not_judged = True
             report.growth = GrowthResult(skipped="the base engine's scan of the head cannot judge moves")
 
     def incomplete(self, report: CompareReport) -> None:

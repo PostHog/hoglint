@@ -242,13 +242,19 @@ class Relation:
     def sealed(self) -> bool:
         return self.hidden and not self.explicit_query_name
 
+    @property
+    def field_kind(self) -> str:
+        """The relation's `kind` as its edge attribute: an attribute named `kind` would be
+        shadowed by the edge's own kind, which `edge.kind` reads."""
+        return self.kind
+
     def attrs(self) -> tuple[tuple[str, str], ...]:
         out: list[tuple[str, str]] = []
         for key in (
             "model",
             "model_label",
             "field",
-            "kind",
+            "field_kind",
             "declaring_model",
             "concrete_target",
             "target_label",

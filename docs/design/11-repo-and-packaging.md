@@ -11,7 +11,8 @@
 - PostHog's preset lives in the PostHog monorepo; the copy here is the model repository's test data.
 - A release is a version commit and a `v<version>` tag the owner pushes; CI then builds the wheels and publishes them to PyPI.
 - When the base pins another version, `compare` installs it under the cache root without dependencies and runs it under the head's interpreter.
-- A base scan with a producer failure the head lacks, a pinned engine this run cannot scan, or a base with a config that pins no Hoglint, makes `compare` exit 2.
+- A base with a config that pins no Hoglint makes `compare` exit 2 (undecided).
+- A base engine that cannot install, start or answer, a pinned engine this run cannot find, or a base scan with a producer failure the head lacks, makes `compare` exit 3 (not judged), with its full output and the reason under "base engine could not run (not judged)".
 - An installed engine refuses a tree that pins another Hoglint version: `check`, `check --index` and `compare` exit 3 with "hoglint X is installed, this tree pins Y; run `uv sync`".
 - The Rust toolchain is pinned; both crates share one strict lint table, and CI runs `cargo deny`.
 - `ty` reports zero diagnostics, and CI tests Python 3.14 and 3.15.
@@ -40,16 +41,22 @@
 **compare's base engine** (architect, Nov 17):
 - When the base commit pins another Hoglint version, `compare` installs that version without its dependencies (`[engine] install`, by default `uv pip install --no-deps --target`) into `engines/<version>` under the cache root.
   It runs that engine under the head's interpreter, so both engines read the same third-party sources.
-- A base scan with a producer failure that the head scan does not have makes `compare` exit 2.
+- A base scan with a producer failure that the head scan does not have makes `compare` exit 3 (not judged; it was exit 2 until the Dec 8 review).
   Such a base is no reference for the head's unknowns.
 - An installed engine runs the base pin wherever it is installed, also from a virtual environment inside the checkout (fix, Dec 2).
-  Only a source checkout whose crate sits inside the repo runs the base's own sources; when the base holds no engine there but pins one, `compare` fails closed (exit 2, "base scan failed") with the reason and the remedy: run an installed engine outside the repo, as CI does, or pass `--base-engine current` (fix, Dec 3).
+  Only a source checkout whose crate sits inside the repo runs the base's own sources; when the base holds no engine there but pins one, `compare` does not judge the change (exit 3 since the Dec 8 review, exit 2 before) and gives the reason and the remedy: run an installed engine outside the repo, as CI does, or pass `--base-engine current` (fix, Dec 3).
 
 **The engine is the one the judged tree pins** (builder, Dec 8, on the Dec 8 review; D192).
 - An installed engine reads the judged tree's `[engine] lock`: the index's for `check --index`, the head commit's for `compare --head`, else the working tree's, which `uv sync` installs from. When it pins another Hoglint version, the command exits 3 (could not run) with one line: "hoglint X is installed, this tree pins Y; run `uv sync`".
 - A tree that pins no Hoglint is judged as before; a source checkout runs whatever it is and is not asked.
 - Why: a repo pinning 9.9.9 judged by 0.3.6 passed with no notice, and a stale venv in a pre-commit hook judged commits that pin a newer engine.
 - Considered and rejected: HEAD's lock for a plain `check` of HEAD's tree. The lock is no run input, so after a bump and `uv sync` the working tree's lock names the installed engine and HEAD's does not.
+
+**A base engine that cannot run leaves the change not judged: exit 3** (builder, Dec 8, on the Dec 8 review, wave 2; D206).
+- Every base-engine failure exits 3 with its message and the full report: an install that fails or leaves a file out, an engine that does not start, gives no id, fails its scan or writes a summary this engine cannot read, a lock this run cannot read, a pin a source checkout cannot find in the base, a base scan with a producer failure the head lacks, and a base scan of the head that cannot judge moves.
+- Exit 2 stays for a real incomplete answer about the code: a blocking unknown of the head's own run comes first, and so does an unknown the head adds to base code under the head's engine (introduced or ambiguous): a failed base engine never hides it. A failing head check with nothing that blocks exits 1. The base failure is reported beside either. A base with a config that pins no Hoglint stays exit 2 (D191): it is the base's config, not an engine that failed.
+- The text says `base engine could not run (not judged): <reason>` and the verdict `the change was not judged: the base engine could not run`; JSON keeps the reason in `base.failure`, with `verdict` `not-judged`.
+- Why: PostHog's pre-push hook blocks on exit 2 and continues on exit 3, and its CI told the two apart only by the words "the base engine". A broken base engine says nothing about the change, so it must not block a push; CI's own run still fails on any exit but 0.
 
 **A base with a config but no pin is undecided** (builder, Dec 8, on the Dec 8 review; D191).
 - `compare` exits 2 ("base scan failed") when the base has a config but its lock pins no Hoglint, and names the way out: pin it, or `--base-engine current`. Only a base with no config predates Hoglint and skips the growth check.

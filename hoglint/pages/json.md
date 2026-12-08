@@ -36,7 +36,7 @@ A key that changes meaning or goes away moves the format; a new key does not.
 | `format` | `1`. |
 | `command` | `check`. |
 | `exit_code` | The exit code of the run. |
-| `verdict` | The exit code as a word: `pass` (0), `fail` (1), `undecided` (2) or `not-judged` (3, only with `--lines`). |
+| `verdict` | The exit code as a word: `pass` (0), `fail` (1), `undecided` (2) or `not-judged` (3: `check --index --lines`, or `compare` whose base engine could not run). |
 | `headline` | The first line of the full text view; with `--lines`, the first line of the line scope's view. |
 | `findings` | Every new finding, moved finding and advisory row (see below). The ledger's accepted debt is counted in `counts`, not listed. |
 | `unknowns` | Every incomplete item of a rule that can block, with its cause. |
@@ -124,7 +124,7 @@ With `check --index --lines`:
 | Key | What it holds |
 |---|---|
 | `format`, `command`, `exit_code`, `verdict`, `headline` | As for `check`; `command` is `compare`, and `headline` is compare's verdict line. |
-| `base` | `reference` (what findings and new pairs are against), `failure` (why the base scan failed, which blocks), `source` (where the base summary came from), `note` (the base predates hoglint) and `growth_skipped` (why the growth check was skipped). Empty when none. |
+| `base` | `reference` (what findings and new pairs are against), `failure` (why the base scan failed: it blocks with exit 2 when the base pins no Hoglint, and leaves the change not judged, exit 3, when the base engine could not run), `source` (where the base summary came from), `note` (the base predates hoglint) and `growth_skipped` (why the growth check was skipped). Empty when none. |
 | `head` | `source`: where the head's summary came from when a stored summary stood in for the run of the head. Empty when the head ran. |
 | `sections` | Every section, by key, each with `title`, `fails` (its rows fail the change), `review` (a person reviews it), `rows` (as the full text view prints them; a ledger line keeps its tabs) and `items` (the rows as data). A section with no row is there with empty lists. |
 | `counts` | `findings_new`, `findings_resolved`, `ledger_lines_added`, `ledger_lines_removed`, `zero_net_swaps`, `rule_growth`, `new_group_edges` and `old_unknowns`. |

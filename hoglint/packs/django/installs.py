@@ -515,7 +515,7 @@ class InstallsProducer:
         model = self.registry.resolve_label(label, app_label, None)
         # The rules read a surface as a dotted path: the model's own, as the registry hands it out.
         surface = label if model is None else str(model)
-        return self.registered_edge(scope, hook, site, contexts, surface, model, attrs=(("label", label),))
+        return self.registered_edge(scope, hook, site, contexts, surface, model, attrs=(("target_label", label),))
 
     def registered_edges(self, scope: FileScope, hook: EntityId, calls: list[list]) -> list[Edge]:
         """The models each of a declared hook's calls hands on, in any argument, and the model its

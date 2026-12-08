@@ -70,6 +70,11 @@ impl Glob {
                         return Err(format!("glob {pattern:?} opens a capture it never closes"));
                     };
                     let name: String = rest[1..end].iter().collect();
+                    if !capture_name(&name) {
+                        return Err(format!(
+                            "glob {pattern:?} names {{{name}}}, which is no capture: a capture name is a letter or `_`, then letters, digits or `_`"
+                        ));
+                    }
                     if let Some(index) = names.iter().position(|known| *known == name) {
                         tokens.push(Token::Again(index));
                     } else {
@@ -298,6 +303,52 @@ mod tests {
             Some(vec![pair("a", "ab"), pair("b", "c")])
         );
         assert_eq!(caps("a/*.py", "a/b/c.py"), None);
+    }
+
+    /// The dialect table that `hoglint/globs.py` answers too (`tests/rules/test_glob_dialect.py`).
+    const DIALECT: &str = include_str!("../../../tests/rules/glob_dialect.txt");
+
+    fn unescape(text: &str) -> String {
+        if text == "''" {
+            String::new()
+        } else {
+            text.replace("\\n", "\n")
+        }
+    }
+
+    #[test]
+    fn globs_answer_the_dialect_table_as_python_does() {
+        let mut rows = 0;
+        let mut wrong = Vec::new();
+        for line in DIALECT.lines() {
+            if line.trim().is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let [pattern, path, expected] = line.split_whitespace().collect::<Vec<_>>()[..] else {
+                panic!("a row needs three columns: {line}");
+            };
+            let path = unescape(path);
+            let answer = match Glob::new(pattern) {
+                Err(_) => "error".to_string(),
+                Ok(glob) => match glob.captures(&path) {
+                    None => "-".to_string(),
+                    Some(found) if found.is_empty() => "match".to_string(),
+                    Some(found) => found
+                        .iter()
+                        .map(|(name, text)| format!("{name}={text}"))
+                        .collect::<Vec<_>>()
+                        .join(","),
+                },
+            };
+            if answer != unescape(expected) {
+                wrong.push(format!(
+                    "{pattern} {path:?}: {answer:?}, the table says {expected}"
+                ));
+            }
+            rows += 1;
+        }
+        assert!(rows > 40, "the table has {rows} rows");
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     #[test]

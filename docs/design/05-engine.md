@@ -54,6 +54,7 @@ The Python labeler, entity-selector evaluation and the label glob dialect are de
 Rust settles provider values, words each label set two ways as parts and sources, gives `explain` each value with its source, and answers entity truths and identities at the entities Python names.
 Owners at report time read a link-free labeler of paths (`PathLabels`), one module at a time, so D12 holds.
 What the twin test checked now rests on hand-written label tests and the stored outputs above.
+The coverage globs and inputs of `hoglint/globs.py` speak the same capture dialect; `tests/rules/glob_dialect.txt` holds its answers, and the tests of both sides read it (Dec 8 review, wave 2, S8). A brace that is no capture name (`{a,b}`, `{9x}`, `{}`) is refused on both sides; the label globs used to capture it under that name.
 
 **The judged rules and the coverage rules' edge covers share one pass over the edges** (the build agent, Dec 7, D181, D182).
 Python hands the evaluator the rules a run is about to run once (`Rules.prepare`); each edge they read is read once, its source and per role its destinations, and judged by every rule and cover that reads it. Each rule's rows and each cover's kept destinations keep their own order, so no row moves.
