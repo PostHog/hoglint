@@ -1045,3 +1045,7 @@ From the review of Dec 8 (finding 7, 6a, S1, S2, S4, S5 and the levels gap). A b
 **D-NEXT (builder, Dec 8, on the Dec 8 review). `summary import` refuses an envelope that names a path.**
 - What prompted it: the store joins the envelope's fields into a path, and an envelope with `engine = "../../../traversal-proof"` wrote outside the cache root.
 - Decided: `Envelope.from_json` accepts only an empty field or one name of letters, digits, `.`, `_` and `-` that starts with a letter or digit, so no `/` and no `..`. Anything else is a summary that does not read: `summary import` prints "summary not imported" and exits 0, as for any other unreadable file.
+
+**D-NEXT (builder, Dec 8, on the Dec 8 review). An exception never makes a level pass.**
+- What prompted it: `levels.py` skipped every allowed finding before it asked whether the rule is strict, so an exception on `wiring-watched` or `reached-watched` granted PostHog's Isolated skip (code read; no such exception exists today).
+- Decided: an allowed finding of a strict rule, or an unknown one, fails the level, with the reason "an exception does not excuse it for a level". A known finding of a rule that is not strict still passes when an exception allows it. See `03-levels-and-isolated.md`.
