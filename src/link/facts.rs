@@ -190,6 +190,8 @@ pub struct CallRow {
     pub flags: u32,
     pub callee: Box<str>,
     pub argument: Argument,
+    /// The literal text an argument built at run time starts with (`f"a.b.{x}"` gives `a.b.`).
+    pub head: Option<Box<str>>,
 }
 
 /// A `uses` row: a name used through attributes in one scope, how often, and where first.
@@ -628,6 +630,12 @@ fn argument_of(json: &J) -> Argument {
     }
 }
 
+/// The literal head the walk keeps of a first positional argument it builds at run time.
+fn argument_head(args: &J) -> Option<Box<str>> {
+    let first = args.as_array()?.first()?;
+    first.get("h")?.as_str().map(Into::into)
+}
+
 /// The first positional argument, else the `name` keyword.
 fn module_argument(args: &J, kws: &J) -> Argument {
     if let Some(first) = args.as_array().and_then(|items| items.first()) {
@@ -894,6 +902,7 @@ fn convert(it: &mut Interner, parsed: Parsed, line: Range<usize>) -> FileFacts {
             flags: int(row(r, 4)) as u32,
             callee: text(row(r, 5)).into(),
             argument: module_argument(row(r, 6), row(r, 7)),
+            head: argument_head(row(r, 6)),
         })
         .collect();
     let uses = rows(&parsed.uses)

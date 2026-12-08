@@ -17,6 +17,7 @@ use super::surface::{
 };
 use super::trace::{Kind, Memo};
 use crate::path::listed;
+use crate::strings::is_identifier;
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use serde::Deserialize;
 use serde_json::Value as J;
@@ -343,6 +344,8 @@ pub struct Producing {
     pub wrapper_decorators: Vec<String>,
     pub dataclass_bases: Vec<Sid>,
     pub patch_callees: Vec<String>,
+    /// The full names of the patch callees an import alias may call.
+    pub patch_aliases: Vec<Sid>,
     pub path_callees: Vec<String>,
     /// Modules (dotted names or `*` globs) whose strings are paths wherever they stand.
     pub path_modules: Vec<String>,
@@ -403,6 +406,8 @@ struct Keys {
     nested: Sid,
     part: Sid,
     joined: Sid,
+    /// The `literal` of a dotted-path edge to the module a computed path's literal head names.
+    head: Sid,
     patch_target: Sid,
     literal_role: Sid,
     literal_name: Sid,
@@ -514,6 +519,7 @@ impl Producing {
             nested: it.intern("nested"),
             part: it.intern("part"),
             joined: it.intern("joined"),
+            head: it.intern("head"),
             patch_target: it.intern("patch-target"),
             literal_role: it.intern("literal"),
             literal_name: it.intern("Literal"),
@@ -566,6 +572,9 @@ impl Producing {
                 .map(|name| it.intern(name))
                 .collect(),
             patch_callees: config.patch_callees.clone(),
+            patch_aliases: (config.patch_aliases.iter())
+                .map(|name| it.intern(name))
+                .collect(),
             path_callees: config.path_callees.clone(),
             path_modules: config.path_modules.clone(),
             reference_names: config
@@ -767,6 +776,28 @@ fn names_callee(callee: &str, names: &[String]) -> bool {
     })
 }
 
+/// What an imported name holds when the code hands it on as a path (`imported_value`).
+#[derive(Clone, PartialEq, Eq)]
+enum Imported {
+    Object,
+    Text(String),
+    Unknown,
+    /// At the call the name is no import: a parameter, a local or a module-level assignment.
+    Local,
+}
+
+/// The values a call argument builds that are no path: their items are read one by one.
+const CONTAINERS: [&str; 8] = [
+    "List",
+    "Tuple",
+    "Set",
+    "Dict",
+    "ListComp",
+    "SetComp",
+    "DictComp",
+    "GeneratorExp",
+];
+
 /// A call of a registry's loader that names no registry of it, or names its registry by a value
 /// the link cannot read: the modules the call loads are unknown.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -917,21 +948,21 @@ fn in_lazy_map(up: &str, text: &str, lazy: &[(String, String)]) -> bool {
             .any(|(lazy, module)| lazy == name && module == text)
 }
 
-fn patch_role(up: &str, patch_callees: &[String]) -> bool {
+/// The callee a string stands in the patch target slot of: its first argument or its `target`
+/// keyword. None anywhere else.
+fn target_callee(up: &str) -> Option<&str> {
     let first = up.split(' ').next().unwrap_or("");
-    let (kind, rest) = first.split_once(':').unwrap_or((first, ""));
-    let last = |callee: &str| callee.rsplit('.').next().unwrap_or("").to_string();
-    match kind {
-        "arg" => {
-            let (position, callee) = rest.split_once(':').unwrap_or((rest, ""));
-            position == "0" && patch_callees.contains(&last(callee))
-        }
-        "kw" => {
-            let (keyword, callee) = rest.split_once(':').unwrap_or((rest, ""));
-            keyword == "target" && patch_callees.contains(&last(callee))
-        }
-        _ => false,
+    let (kind, rest) = first.split_once(':')?;
+    let (slot, callee) = rest.split_once(':')?;
+    match (kind, slot) {
+        ("arg", "0") | ("kw", "target") => Some(callee),
+        _ => None,
     }
+}
+
+fn patch_role(up: &str, patch_callees: &[String]) -> bool {
+    let last = |callee: &str| callee.rsplit('.').next().unwrap_or("").to_string();
+    target_callee(up).is_some_and(|callee| patch_callees.contains(&last(callee)))
 }
 
 /// Where an `exposes` edge is written.
@@ -1542,6 +1573,54 @@ impl<'p> Producers<'p> {
         reason = "one argument per field of the edge row"
     )]
     fn push(
+        &mut self,
+        kind: u8,
+        owner: usize,
+        scope: i32,
+        line: u32,
+        col: u32,
+        ctx: u8,
+        surface: Sid,
+        resolved: Resolved,
+        use_: Sid,
+        attrs: &[(Sid, Sid)],
+    ) {
+        self.push_row(
+            kind, owner, scope, line, col, ctx, surface, resolved, use_, attrs,
+        );
+        // A name a module binds in more than one runtime branch leads where each binding
+        // leads: one more edge per other binding (`Core::branch_hits`), so a reader of the name
+        // is judged against every file it may run. Past `MAX_BRANCH_HITS` the rest are an
+        // unresolved edge: an exhausted budget is unknown, never clean.
+        let Some(hit) = resolved
+            .via
+            .filter(|_| matches!(kind, IMPORT | REFERENCE | DOTTED))
+        else {
+            return;
+        };
+        let (others, exhausted) = self.core.branch_hits(hit);
+        for other in others {
+            let resolved = self.core.classify(surface, Some(other));
+            self.push_row(
+                kind, owner, scope, line, col, ctx, surface, resolved, use_, attrs,
+            );
+        }
+        if exhausted {
+            let unknown = Resolved {
+                via: Some(hit),
+                ..UNRESOLVED
+            };
+            self.push_row(
+                kind, owner, scope, line, col, ctx, surface, unknown, use_, attrs,
+            );
+        }
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one argument per field of the edge row"
+    )]
+    fn push_row(
         &mut self,
         kind: u8,
         owner: usize,
@@ -6526,12 +6605,21 @@ impl<'p> Producers<'p> {
         if names_callee(callee, &self.settings.loader_last_names) || callee.starts_with('?') {
             return None;
         }
+        let (loader, origin) = self.callee_names(owner, callee, at_scope, line);
+        [loader, origin]
+            .into_iter()
+            .find(|name| self.settings.loaders.contains(name))
+    }
+
+    /// The full names a callee stands for at a site: as the code spells it through its imports,
+    /// and the origin it resolves to (EMPTY when it resolves to nothing).
+    fn callee_names(&mut self, owner: usize, callee: &str, at_scope: i32, line: u32) -> (Sid, Sid) {
         let core = &mut *self.core;
         let callee = core.it.intern(callee);
         let names = &self.settings.names;
         let scope = &mut self.scopes[owner];
         let (found, rest) = core.chain_lookup(names, scope, callee, at_scope, line);
-        let loader = core.it.join_all(found.surface, &rest);
+        let spelled = core.it.join_all(found.surface, &rest);
         let origin = match found.hit {
             Some(hit) if rest.is_empty() => {
                 let origin = core.origin(hit);
@@ -6539,9 +6627,42 @@ impl<'p> Producers<'p> {
             }
             _ => EMPTY,
         };
-        [loader, origin]
-            .into_iter()
-            .find(|name| self.settings.loaders.contains(name))
+        (spelled, origin)
+    }
+
+    /// Whether a callee is a patch callee under a name its last name does not tell (an import
+    /// alias: `from unittest.mock import patch as p`).
+    fn aliased_patch(&mut self, owner: usize, callee: &str, at_scope: i32, line: u32) -> bool {
+        let settings = self.settings;
+        if settings.patch_aliases.is_empty()
+            || names_callee(callee, &settings.patch_callees)
+            || callee.starts_with('?')
+        {
+            return false;
+        }
+        let (spelled, origin) = self.callee_names(owner, callee, at_scope, line);
+        [spelled, origin]
+            .iter()
+            .any(|name| settings.patch_aliases.contains(name))
+    }
+
+    /// Whether a call takes a path as its first argument, by its callee's name or through an
+    /// import alias of a loader or a patch callee.
+    fn takes_path_at(&mut self, owner: usize, row: &CallRow) -> bool {
+        self.takes_path(&row.callee)
+            || self.aliased_loader(owner, row)
+            || self.aliased_patch(owner, &row.callee, row.scope, row.line)
+    }
+
+    /// Whether a callee is a name the module binds or imports, or a builtin, and not a method of
+    /// a local value (`self.client.patch(url)`): only such a call is read as one that loads or
+    /// patches by a path the link cannot read.
+    fn module_level_callee(&mut self, owner: usize, row: &CallRow) -> bool {
+        let core = &mut *self.core;
+        let head = core.it.intern(row.callee.split('.').next().unwrap_or(""));
+        let names = &self.settings.names;
+        let found = core.name_lookup(names, &mut self.scopes[owner], head, row.scope, row.line);
+        !found.local && (found.hit.is_some() || names.builtins.contains(&head))
     }
 
     /// The attributes the code reads off the module a loader's literal names, as `.a.b`
@@ -6576,7 +6697,7 @@ impl<'p> Producers<'p> {
         let mut taken = FxHashSet::default();
         for row in &facts.files[file].calls {
             if let Argument::Literal(text) = &row.argument
-                && (self.takes_path(&row.callee) || self.aliased_loader(owner, row))
+                && self.takes_path_at(owner, row)
             {
                 taken.insert(text.to_string());
             }
@@ -6584,44 +6705,183 @@ impl<'p> Producers<'p> {
         taken
     }
 
-    /// Whether the file hands a computed path (an f-string, a `+`, or a name it does not bind to a
-    /// class, a function or an import) to a loader, a path callee or a patch callee: then every
-    /// string it holds that names a module may be what it loads or patches. The facts hold no flow
-    /// from a name to where it is used.
+    /// Whether the file hands a computed path (anything but a string literal or a name it binds
+    /// to a class, a function or a module) to a loader, a path callee or a patch callee: then
+    /// every string it holds that names a module may be what it loads or patches. The facts hold
+    /// no flow from a name to where it is used.
     fn hands_computed_path(&mut self, owner: usize) -> bool {
-        let (file, module) = (self.scopes[owner].file as usize, self.scopes[owner].module);
+        let file = self.scopes[owner].file as usize;
         let facts = self.core.facts.clone();
-        let table = self.core.table(module);
         for row in &facts.files[file].calls {
-            if !self.takes_path(&row.callee) && !self.aliased_loader(owner, row) {
-                continue;
-            }
-            let computed = match &row.argument {
-                Argument::Opaque(what) => matches!(&**what, "JoinedStr" | "BinOp"),
-                Argument::Name(chain) => !self.binds_object(table, chain),
-                _ => false,
-            };
-            if computed {
+            if self.takes_path_at(owner, row) && self.computed_argument(owner, row) {
                 return true;
             }
         }
         false
     }
 
-    /// Whether the module binds a chain's head to a class, a function or an import: an object,
-    /// not a path (`monkeypatch.setattr(module, "name", value)`).
-    fn binds_object(&self, table: Option<u32>, chain: &str) -> bool {
-        let Some(table) = table else {
+    /// Whether a call's first argument is a value built at run time: anything but nothing, a
+    /// string literal, or a name bound to an object.
+    fn computed_argument(&mut self, owner: usize, row: &CallRow) -> bool {
+        match &row.argument {
+            Argument::Missing | Argument::Literal(_) => false,
+            Argument::Name(chain) => !self.binds_object(owner, row, chain),
+            Argument::Opaque(_) | Argument::Expr => true,
+        }
+    }
+
+    /// Whether a call's first argument is a path the link cannot read even as a name of the
+    /// file: a value built at run time (`R[k]`, `fn()`, an f-string, a `+`, a `%`, a `.format`),
+    /// or a name imported from another module that is not bound there to a class, a function or
+    /// a module (a constant). A name of the file's own scope is read as today: each string the
+    /// file holds that names a module is a place.
+    fn unread_argument(&mut self, owner: usize, row: &CallRow) -> bool {
+        match &row.argument {
+            Argument::Missing | Argument::Literal(_) => false,
+            Argument::Name(chain) => self.imported_value(owner, row, chain) == Imported::Unknown,
+            Argument::Opaque(what) => !CONTAINERS.contains(&&**what),
+            Argument::Expr => true,
+        }
+    }
+
+    /// Whether the module binds a chain's head to a class, a function or an import of a module or
+    /// of anything but a constant: an object, not a path (`monkeypatch.setattr(module, "name",
+    /// value)`).
+    fn binds_object(&mut self, owner: usize, row: &CallRow, chain: &str) -> bool {
+        let module = self.scopes[owner].module;
+        let Some(table) = self.core.table(module) else {
             return false;
         };
         let head = chain.split('.').next().unwrap_or("");
         let Some(head) = self.core.it.get(head) else {
             return false;
         };
-        let names = &self.core.table_at(table).names;
-        names
-            .get(&head)
-            .is_some_and(|binding| !matches!(binding, Binding::Variable | Binding::Alias(_)))
+        match self.core.table_at(table).names.get(&head).copied() {
+            None | Some(Binding::Variable | Binding::Alias(_)) => false,
+            Some(Binding::From(..)) => matches!(
+                self.imported_value(owner, row, chain),
+                Imported::Object | Imported::Text(_)
+            ),
+            Some(_) => true,
+        }
+    }
+
+    /// What a chain whose head is imported by name (`from m import X`) in the call's own scope
+    /// holds, when the code hands it on as a path: an object (a class, a function, a module, a
+    /// third-party name, a container), the text of a string literal a first-party module binds
+    /// it to once, or a value the link cannot read (`Imported::Unknown`). A head the call's scope
+    /// binds otherwise (a parameter, an assignment, a loop variable) is `Imported::Local`; a
+    /// function-local import is read where it imports from.
+    fn imported_value(&mut self, owner: usize, row: &CallRow, chain: &str) -> Imported {
+        let head = self.core.it.intern(chain.split('.').next().unwrap_or(""));
+        if !self.reads_import(owner, row.scope, head) {
+            return Imported::Local;
+        }
+        let core = &mut *self.core;
+        match core.scoped_binding(&self.scopes[owner], head, row.scope, row.line) {
+            Some(Binding::From(..)) => {}
+            None | Some(Binding::Variable | Binding::Alias(_)) => return Imported::Local,
+            Some(_) => return Imported::Object,
+        }
+        let chain = core.it.intern(chain);
+        let names = &self.settings.names;
+        let scope = &mut self.scopes[owner];
+        let (found, rest) = core.chain_lookup(names, scope, chain, row.scope, row.line);
+        let Some(hit) = found.hit.filter(|_| rest.is_empty()) else {
+            return Imported::Object;
+        };
+        let origin = self.core.origin(hit);
+        if self.core.kind(hit) != HitKind::Variable || self.core.is_external(origin.m) {
+            return Imported::Object;
+        }
+        self.core.rec.read(Kind::Alias, origin.m, origin.s);
+        let Some(table) = self.core.table(origin.m) else {
+            return Imported::Unknown;
+        };
+        let table = self.core.table_at(table);
+        let (Some(file), Some([(_, Binding::Variable, Some(at))])) = (
+            table.record,
+            table.bindings.get(&origin.s).map(Vec::as_slice),
+        ) else {
+            return Imported::Unknown;
+        };
+        let facts = self.core.facts.clone();
+        match &facts.files[file as usize].assigns[*at as usize].value {
+            Some(V::Str(text, _)) => Imported::Text(self.core.it.s(*text).to_string()),
+            Some(V::List(_) | V::Tuple(_) | V::Set(_) | V::Dict(_)) => Imported::Object,
+            _ => Imported::Unknown,
+        }
+    }
+
+    /// Whether a name read in a scope reads an import there. The extractor decides it by Python
+    /// scoping, parameters and every local binding included, and leaves a `refs` row or a `uses`
+    /// count for each such read; a scope with neither for the name binds it itself.
+    fn reads_import(&self, owner: usize, scope: i32, name: Sid) -> bool {
+        let record = &self.core.facts.files[self.scopes[owner].file as usize];
+        let refs = (record.refs.iter()).any(|row| row.scope == scope && row.name == name);
+        let uses = (record.uses.iter()).any(|row| row.scope == scope && row.root == name);
+        refs || uses
+    }
+
+    /// A path callee's or a patch callee's first argument that is a string constant another
+    /// module binds (`patch(TARGET)`, `from m import TARGET`): a sink edge, as the literal would
+    /// be.
+    fn imported_paths(&mut self, owner: usize) {
+        let file = self.scopes[owner].file as usize;
+        let facts = self.core.facts.clone();
+        for row in &facts.files[file].calls {
+            let Argument::Name(chain) = &row.argument else {
+                continue;
+            };
+            if row.callee.starts_with('?') || !self.takes_path_at(owner, row) {
+                continue;
+            }
+            let Imported::Text(text) = self.imported_value(owner, row, chain) else {
+                continue;
+            };
+            let patch = self.patch_call(owner, row);
+            let k = &self.settings.k;
+            let role = if patch {
+                k.patch_target
+            } else {
+                k.literal_role
+            };
+            let core = &mut *self.core;
+            let dotted = core.it.intern(&text);
+            let Some((resolved, rest)) = core.string_dotted(dotted) else {
+                continue;
+            };
+            let up = core.it.intern(&format!("arg:0:{}", row.callee));
+            let mut attrs = vec![(k.literal, k.whole), (k.role, role), (k.up, up)];
+            let member = core.it.from_segs(&rest);
+            if member != EMPTY {
+                attrs.push((k.member, member));
+            }
+            if resolved.target.is_some()
+                && resolved.res != Res::Unresolved
+                && let Some((module, _)) = core.longest_module(dotted)
+            {
+                attrs.push((k.module, module));
+            }
+            let ctx = core.contexts(&mut self.scopes[owner], row.flags, row.scope);
+            self.push(
+                DOTTED, owner, row.scope, row.line, row.col, ctx, dotted, resolved, EMPTY, &attrs,
+            );
+        }
+    }
+
+    /// Whether a call is a patch callee's, by its last name or through an import alias.
+    fn patch_call(&mut self, owner: usize, row: &CallRow) -> bool {
+        names_callee(&row.callee, &self.settings.patch_callees)
+            || self.aliased_patch(owner, &row.callee, row.scope, row.line)
+    }
+
+    /// Whether a patch callee resolves to the patch of the standard mock library (an entry of
+    /// `patch_aliases`), not to a method of the same last name (`session.patch(url)`).
+    fn library_patch(&mut self, owner: usize, row: &CallRow) -> bool {
+        let (spelled, origin) = self.callee_names(owner, &row.callee, row.scope, row.line);
+        let aliases = &self.settings.patch_aliases;
+        aliases.contains(&spelled) || aliases.contains(&origin)
     }
 
     /// A string is a dotted-path edge only where the code holds a path. In a sink (a patch target,
@@ -6641,8 +6901,12 @@ impl<'p> Producers<'p> {
         let computed = self.hands_computed_path(owner);
         let taken = self.taken_literals(owner);
         let element_lists = self.element_lists(owner);
+        self.imported_paths(owner);
+        let mut named = false;
         for row in &facts.files[file].strs {
-            let patch = patch_role(&row.up, &self.settings.patch_callees);
+            let patch = patch_role(&row.up, &self.settings.patch_callees)
+                || target_callee(&row.up)
+                    .is_some_and(|callee| self.aliased_patch(owner, callee, row.scope, row.line));
             let argument = path_argument(&row.up, self.settings);
             let sink = patch || argument == PathArgument::Sink;
             let lazy_value = row.scope == -1
@@ -6713,6 +6977,7 @@ impl<'p> Producers<'p> {
                 {
                     attrs.push((k.module, module));
                 }
+                named |= resolved.res != Res::Unresolved;
                 let ctx = core.contexts(&mut self.scopes[owner], row.flags, row.scope);
                 self.push(
                     DOTTED, owner, row.scope, row.line, row.col, ctx, dotted, resolved, EMPTY,
@@ -6720,6 +6985,134 @@ impl<'p> Producers<'p> {
                 );
             }
         }
+        if computed {
+            self.computed_calls(owner, named);
+        }
+    }
+
+    /// Each call that loads or patches by a path the link cannot read (`unread_argument`). A
+    /// literal head the value starts with (`f"a.b.{x}"`, `"a.b." + x`) names where the path
+    /// leads: a dotted-path edge to what the head's dotted part names (`literal = "head"`), so a
+    /// closure holds that module though the leaf is unknown. The call is also an unresolved
+    /// `dynamic-import` edge, as a loader's computed argument is, so the rules that read imports
+    /// go incomplete, unless:
+    /// - the callee is a loader: `dynamic_imports` records its call;
+    /// - the head names a module file, or a name inside one: the leaf is a name in that file;
+    /// - the head names a library path (`os.path.`): no first-party file is behind it;
+    /// - the value has no head that names anything, and a string of the file names a module
+    ///   (`named`): that string is a place, and may be what the call takes;
+    /// - the callee is a method of a local value (`self.client.patch(url)`), not a name the
+    ///   module binds, imports or has as a builtin;
+    /// - the value is an element of a list of paths the reading reads exactly.
+    fn computed_calls(&mut self, owner: usize, named: bool) {
+        let file = self.scopes[owner].file as usize;
+        let facts = self.core.facts.clone();
+        let loads: FxHashMap<(u32, u32), &ComputedRow> = facts.files[file]
+            .computed
+            .iter()
+            .filter(|load| load.form == LoadForm::Call)
+            .map(|load| ((load.line, load.col), load))
+            .collect();
+        for row in &facts.files[file].calls {
+            if row.callee.starts_with('?') || !self.takes_path_at(owner, row) {
+                continue;
+            }
+            if !self.unread_argument(owner, row) {
+                continue;
+            }
+            let listed = loads.get(&(row.line, row.col)).copied();
+            if listed.is_some_and(|load| self.names_paths(owner, load)) {
+                continue;
+            }
+            let head = self.head_edge(owner, row);
+            let loader = names_callee(&row.callee, &self.settings.loader_last_names)
+                || self.aliased_loader(owner, row);
+            let read = match head {
+                Some(leaf_known) => leaf_known,
+                None => named,
+            };
+            if loader || read || !self.module_level_callee(owner, row) {
+                continue;
+            }
+            if self.patch_call(owner, row) && !self.library_patch(owner, row) {
+                continue;
+            }
+            self.unread_path_edge(owner, row);
+        }
+    }
+
+    /// The dotted-path edge to what a call's literal head names, the head cut at its last dot
+    /// (`a.b.` and `a.b.c_` both name `a.b`). None when the head is no dotted name; else whether
+    /// the leaf is known: under a library (no edge), a name inside one file the edge names (the
+    /// head resolves to a name, or to a module that is no package).
+    fn head_edge(&mut self, owner: usize, row: &CallRow) -> Option<bool> {
+        let head = row.head.as_deref()?;
+        let (prefix, _) = head.rsplit_once('.')?;
+        if prefix.is_empty() || !prefix.split('.').all(is_identifier) {
+            return None;
+        }
+        let k = &self.settings.k;
+        let core = &mut *self.core;
+        let dotted = core.it.intern(prefix);
+        if core.is_external(dotted) {
+            // A library path (`os.path.`, `django.contrib.`): the leaf is its attribute, and no
+            // first-party file is behind it.
+            return Some(true);
+        }
+        let (resolved, rest) = core.string_dotted(dotted)?;
+        if resolved.res == Res::External {
+            // A name a first-party module takes from a library: the leaf is its attribute.
+            return Some(true);
+        }
+        let Some(target) = resolved.target.filter(|_| resolved.res == Res::Resolved) else {
+            return Some(false);
+        };
+        let leaf_known =
+            target.s != EMPTY || (core.exists(target.m) && !core.index.is_package(target.m));
+        let patch = self.patch_call(owner, row);
+        let role = if patch {
+            k.patch_target
+        } else {
+            k.literal_role
+        };
+        let core = &mut *self.core;
+        let up = core.it.intern(&format!("arg:0:{}", row.callee));
+        let mut attrs = vec![(k.literal, k.head), (k.role, role), (k.up, up)];
+        let member = core.it.from_segs(&rest);
+        if member != EMPTY {
+            attrs.push((k.member, member));
+        }
+        if let Some((module, _)) = core.longest_module(dotted) {
+            attrs.push((k.module, module));
+        }
+        let ctx = core.contexts(&mut self.scopes[owner], row.flags, row.scope);
+        self.push(
+            DOTTED, owner, row.scope, row.line, row.col, ctx, dotted, resolved, EMPTY, &attrs,
+        );
+        Some(leaf_known)
+    }
+
+    /// An unresolved `dynamic-import` edge at a call that loads or patches by a path the link
+    /// cannot read, worded as a loader's computed call is (`loader_edge`).
+    fn unread_path_edge(&mut self, owner: usize, row: &CallRow) {
+        let core = &mut *self.core;
+        let k = &self.settings.k;
+        let ctx = core.contexts(&mut self.scopes[owner], row.flags, row.scope);
+        let callee = core.it.intern(&row.callee);
+        let argument = match &row.argument {
+            Argument::Name(name) => format!("name:{name}"),
+            Argument::Opaque(what) => format!("expr:{what}"),
+            _ => "expr".to_string(),
+        };
+        let attrs = [
+            (k.loader, callee),
+            (k.argument, core.it.intern(&argument)),
+            (k.literal, core.it.intern("none")),
+        ];
+        self.push(
+            DYNAMIC, owner, row.scope, row.line, row.col, ctx, EMPTY, UNRESOLVED, k.use_call,
+            &attrs,
+        );
     }
 
     fn dynamic_imports(&mut self, owner: usize) {
@@ -7195,7 +7588,7 @@ impl<'p> Producers<'p> {
         let record = &facts.files[file];
         let mut takers: FxHashSet<(u32, u32)> = FxHashSet::default();
         for row in &record.calls {
-            if self.takes_path(&row.callee) || self.aliased_loader(owner, row) {
+            if self.takes_path_at(owner, row) {
                 takers.insert((row.line, row.col));
             }
         }

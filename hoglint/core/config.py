@@ -12,6 +12,9 @@ DEFAULT_TEST_PATHS = ("**/tests/**", "**/test/**", "**/test_*.py", "**/*_test.py
 DEFAULT_DYNAMIC_LOADERS = ("importlib.import_module", "builtins.__import__")
 DEFAULT_DATACLASS_DECORATORS = ("dataclasses.dataclass",)
 DEFAULT_PATCH_CALLEES = ("patch",)
+# The modules a patch callee is imported from when the code calls it under an alias
+# (`from unittest.mock import patch as p`).
+PATCH_MODULES = ("unittest.mock", "mock")
 
 
 def as_tuple(value: Any) -> tuple[str, ...]:
@@ -151,7 +154,8 @@ class CoreConfig:
       values of a module's lazy (PEP 562) map, where its text is what one of the callees above
       takes through a loop over a literal sequence, and anywhere in a file that hands a computed
       value to one of those callees, a string that names a module is a dotted-path edge. Anywhere
-      else a string is text, whatever it names.
+      else a string is text, whatever it names. A computed value's literal head names a module
+      too, and a computed value the file cannot answer is an unresolved dynamic-import edge.
     - reference_names: full dotted names whose every use makes a reference edge, one per scope
       and attribute chain, at its first use. Core makes one for each use of a first-party class,
       and for a name read through a module alias that lives in a module the file does not import
@@ -235,6 +239,13 @@ class CoreConfig:
     @cached_property
     def exclude_globs(self) -> PathGlobs:
         return PathGlobs(self.excludes)
+
+    @cached_property
+    def patch_aliases(self) -> tuple[str, ...]:
+        """Full names of the patch callees, so a call through an import alias of one
+        (`from unittest.mock import patch as p`, then `p("a.b")`) is read as a patch."""
+        names = (name for name in self.patch_callees if "." not in name)
+        return tuple(sorted(f"{module}.{name}" for name in names for module in PATCH_MODULES))
 
     def watched_callee_names(self) -> tuple[str, ...]:
         """Last dotted parts of the dynamic loaders, the path callees, the patch callees and the

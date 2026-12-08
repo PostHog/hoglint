@@ -5643,9 +5643,15 @@ impl<'a, 'w> Walker<'a, 'w> {
         if !want_calls || !(watched || hook) {
             return;
         }
+        let mut args = self.enc.shallow_args(call, self.src, hook);
+        if let (Some(Value::Opaque(opaque)), Some(first)) =
+            (args.first_mut(), call.arguments.args.first())
+        {
+            opaque.h = literal_head(first);
+        }
         let row = WatchedCall {
             site: at.site((l, c)),
-            args: self.enc.shallow_args(call, self.src, hook),
+            args,
             kws: self.enc.shallow_keywords(call, self.src, hook),
             callee,
         };
@@ -6418,6 +6424,57 @@ fn module_argument(call: &ast::ExprCall) -> Option<&Expr> {
         .iter()
         .find(|k| k.arg.as_ref().is_some_and(|name| name.as_str() == "name"));
     keyword.map(|k| &k.value)
+}
+
+/// The literal text a string built at run time starts with: the literal head of an f-string, the
+/// left operand of `+`, the text before the first `{` of `"...".format(...)` or before the first
+/// `%` of `"..." % x`. None when the expression builds no string from a literal head.
+fn literal_head(expr: &Expr) -> Option<String> {
+    let head = match expr {
+        Expr::FString(fstring) => {
+            let mut text = String::new();
+            'parts: for part in &fstring.value {
+                match part {
+                    ast::FStringPartRef::Literal(literal) => text.push_str(&literal.value),
+                    ast::FStringPartRef::FString(fs) => {
+                        for element in &fs.elements {
+                            let InterpolatedStringElement::Literal(literal) = element else {
+                                break 'parts;
+                            };
+                            text.push_str(&literal.value);
+                        }
+                    }
+                }
+            }
+            text
+        }
+        Expr::BinOp(binop) if binop.op == ast::Operator::Add => match binop.left.as_ref() {
+            Expr::StringLiteral(literal) => literal.value.to_str().to_string(),
+            left => literal_head(left)?,
+        },
+        Expr::BinOp(binop) if binop.op == ast::Operator::Mod => {
+            let Expr::StringLiteral(literal) = binop.left.as_ref() else {
+                return None;
+            };
+            let text = literal.value.to_str();
+            text.split('%').next().unwrap_or("").to_string()
+        }
+        Expr::Call(call) => {
+            let Expr::Attribute(attribute) = call.func.as_ref() else {
+                return None;
+            };
+            let Expr::StringLiteral(literal) = attribute.value.as_ref() else {
+                return None;
+            };
+            if attribute.attr.as_str() != "format" {
+                return None;
+            }
+            let text = literal.value.to_str();
+            text.split('{').next().unwrap_or("").to_string()
+        }
+        _ => return None,
+    };
+    (!head.is_empty()).then_some(head)
 }
 
 /// The text of a name or a chain of attributes on one (`a.b.c`); None for anything else.
