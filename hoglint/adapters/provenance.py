@@ -31,6 +31,7 @@ class ProvenanceFile:
 class ProvenanceProvider:
     use = "provenance"
     allowed_options = frozenset({"file", "sources"})
+    path_options = frozenset({"file"})
     outputs = ("generated", "producer")
 
     @staticmethod

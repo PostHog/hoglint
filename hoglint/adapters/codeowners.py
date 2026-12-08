@@ -59,6 +59,7 @@ class CodeownersFile:
 class CodeownersProvider:
     use = "codeowners"
     allowed_options = frozenset({"file"})
+    path_options = frozenset({"file"})
     outputs = ("owners",)
 
     @staticmethod

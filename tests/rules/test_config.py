@@ -595,3 +595,67 @@ def test_pack_is_found_and_unknown_pack_fails(tmp_path: Path) -> None:
     assert "model-label" in config.edge_kinds
     with pytest.raises(ConfigError, match="hoglint:nope"):
         config_from(tmp_path / "other", 'schema = 1\nextends = ["hoglint:nope"]\n')
+
+
+# A provider or coverage adapter reads only inside the scanned tree: a path from config that is
+# absolute or leaves the repo after normalizing would put an outside file's text into the run,
+# such as `owners` in the JSON report.
+@pytest.mark.parametrize(
+    ("table", "key", "refused"),
+    [
+        (
+            "[providers.owners]\nuse = 'codeowners'\nfile = '/etc/passwd'\nsets = ['owners']\n",
+            "providers.owners.file",
+            True,
+        ),
+        (
+            "[providers.owners]\nuse = 'codeowners'\nfile = '../CODEOWNERS'\nsets = ['owners']\n",
+            "providers.owners.file",
+            True,
+        ),
+        (
+            "[providers.owners]\nuse = 'codeowners'\nfile = 'a/../../x'\nsets = ['owners']\n",
+            "providers.owners.file",
+            True,
+        ),
+        (
+            "[providers.owners]\nuse = 'codeowners'\nfile = 'C:\\\\CODEOWNERS'\nsets = ['owners']\n",
+            "providers.owners.file",
+            True,
+        ),
+        (
+            "[providers.owners]\nuse = 'codeowners'\nfile = 'a\\\\..\\\\..\\\\x'\nsets = ['owners']\n",
+            "providers.owners.file",
+            True,
+        ),
+        (
+            "[providers.made]\nuse = 'provenance'\nfile = '/tmp/made.toml'\nsets = ['generated']\n",
+            "providers.made.file",
+            True,
+        ),
+        # a `..` that stays inside the repo is a path in it
+        ("[providers.owners]\nuse = 'codeowners'\nfile = 'docs/../CODEOWNERS'\nsets = ['owners']\n", "", False),
+        ("[providers.owners]\nuse = 'codeowners'\nfile = '.github/CODEOWNERS'\nsets = ['owners']\n", "", False),
+    ],
+)
+def test_a_provider_path_outside_the_repo_is_a_config_error(
+    tmp_path: Path, table: str, key: str, refused: bool
+) -> None:
+    root = BASE + "\n[fields.owners]\ntype = 'set'\n\n[fields.generated]\ntype = 'bool'\n\n" + table
+    if not refused:
+        assert config_from(tmp_path, root, {"preset.toml": PRESET}).providers
+        return
+    with pytest.raises(ConfigError) as error:
+        config_from(tmp_path, root, {"preset.toml": PRESET})
+    assert f"{key}: " in str(error.value)
+    assert "is outside the repo; name a path inside it, relative to its root" in str(error.value)
+
+
+def test_a_claim_adapter_file_outside_the_repo_is_a_config_error(tmp_path: Path) -> None:
+    claim = (
+        "\n[levels.isolated]\ngroup_by = 'package'\nrequires = ['cross']\n"
+        "claimed_by = { adapter = 'yaml-key', file = '../product.yaml', key = 'isolated' }\n"
+    )
+    with pytest.raises(ConfigError) as error:
+        config_from(tmp_path, BASE, {"preset.toml": PRESET + claim})
+    assert "levels.isolated.claimed_by.file: '../product.yaml' is outside the repo" in str(error.value)

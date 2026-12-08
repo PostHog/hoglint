@@ -47,7 +47,7 @@ from hoglint.config.model import (
 from hoglint.core.config import CoreConfig, as_tuple
 from hoglint.globs import CAPTURE_RE
 from hoglint.model import Context, Resolution
-from hoglint.plugins import REGISTRY
+from hoglint.plugins import REGISTRY, TreePath, declared_inputs
 from hoglint.selectors import (
     KEYWORDS,
     NAME_PART,
@@ -1006,6 +1006,7 @@ class SchemaBuilder:
                 self.fail(key, f"unknown provider {use!r}; one of {', '.join(known)}{suggest(str(use), known)}")
                 continue
             self.check_keys(key, table, provider.allowed_options | {"use", "sets", "doc"})
+            self.check_tree_paths(key, provider, table)
             bindings = self.read_bindings(key, table.get("sets"), tuple(getattr(provider, "outputs", ())))
             for _, field_name in bindings:
                 if field_name not in self.fields:
@@ -1247,7 +1248,26 @@ class SchemaBuilder:
             self.fail(key, f"unknown coverage adapter {inputs.get('adapter')!r}; one of {', '.join(known)}")
             return inputs
         self.check_keys(key, inputs, adapter.allowed_options | {"adapter"})
+        self.check_tree_paths(key, adapter, inputs)
         return inputs
+
+    def check_tree_paths(self, key: str, plugin: object, options: dict[str, Any]) -> None:
+        """A provider or coverage adapter reads only inside the scanned tree. A value of one of its
+        `path_options` that is absolute or leaves the tree after normalizing is a config error
+        naming its key; failing that, so is a declared input that does, under the plugin's key."""
+        refused = False
+        for name in sorted(getattr(plugin, "path_options", ())):
+            for value in as_tuple(options.get(name)):
+                if TreePath.leaves(value):
+                    self.fail(
+                        f"{key}.{name}", f"{value!r} is outside the repo; name a path inside it, relative to its root"
+                    )
+                    refused = True
+        if refused:
+            return
+        for pattern in declared_inputs(plugin, options):
+            if TreePath.leaves(pattern):
+                self.fail(key, f"reads {pattern!r}, outside the repo; a plugin reads only files inside it")
 
     def check_read_keys(self, key: str, table: dict[str, Any], rule: type[RuleType]) -> None:
         """A key the rule's mode accepts in the schema but never reads is a config error (D52)."""

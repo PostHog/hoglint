@@ -1160,3 +1160,8 @@ From the Dec 8 review (S3, S6, S8 and three smaller findings). A builder built t
 - Kept at exit 2: a blocking unknown of the head's own run, which is an answer about the code and wins over the base; and a base with a config that pins no Hoglint (D191), which is the base's config, not an engine that failed.
 - Considered and rejected: exit 3 for every base failure, D191's included. A base that pins nothing is fixed in the repo, not in the environment, so a push should stop on it.
 - PostHog: `.github/scripts/hoglint_shadow.py` lists problems by the prefix `base scan failed (blocks): `; it needs the new prefix `base engine could not run (not judged): ` too, or it reads the exit code. Not edited here.
+
+**D-NEXT (builder, Dec 8, on the Dec 8 review). A provider reads only inside the scanned tree.**
+- What prompted it: a commit's config could point `[providers.<name>] file` of `codeowners` at `/etc/passwd` or `../x`; a working-tree run read it, and its text reached the `owners` of the JSON report.
+- Decided: a provider or coverage adapter declares `path_options`, the options that name a file it reads (`file` of `codeowners`, `provenance` and `yaml-key`; `files` of `owners-yaml`). A value that is absolute (POSIX or Windows) or whose normalized form starts with `..` is a config error naming the key, such as `providers.owners.file`. A plugin that declares none is checked by its declared inputs, under its own key. A `..` that stays inside (`docs/../CODEOWNERS`) is allowed.
+- Not covered: a symlink inside the tree that points out of it, read by a working-tree run. A run of a git tree reads blobs, so a link there is its text.
