@@ -146,6 +146,13 @@ A new caller sits in a touched file, so it fails.
 - The record: D134 admits that growth and has `check --write-ledger` record the lines without `--record-growth`; `check` judges its moves "as compare judges growth" and reports each such line as `ledger-moved`, whose status is `moved`, not `new`, because it asks for `--write-ledger`, not for a fix (D156).
 - Decided: `compare` hands its head check the lines its growth check admits (every head line above the base whose growth key is not code growth), so the head check reports them as `check` does: a `ledger-moved` problem with the safe fix. The head check still fails until the ledger records them (the ledger then differs from the scan), so the exit code does not change; only the words and the JSON status of those rows do. Admitted moves had the same split and get the same fix.
 
+**The ledger names no policy; a conflicted ledger is written again** (builder, Dec 8, on the Dec 8 review, finding 5b; D-NEXT).
+- What prompted it: the ledger's second line was `# schema=1 policy=<hash>`. Two branches that each change the policy conflict on that line, and the right hash is a third value. A `git merge-file` simulation over PostHog's ledger history found 36 of about 100 ledger commits conflicting at a branch age of 24 h, 23 without the header line.
+- Decided: the header is `# schema=<n>`. `check` asks whether the policy changed from HEAD's config (`Commands.head_ledger`), not from the ledger. A `policy=` token an older version wrote is read and ignored.
+- Why no guarantee is lost: the hash had two readers. Equality failed a ledger whose hash differed from the config's, which forced a rewrite after every policy change; line equality already proves the ledger is the scan under the current policy. `head_ledger` skipped move judgment against HEAD after a policy change; HEAD's config gives the same answer whenever HEAD's ledger was written under HEAD's policy, which HEAD's own check enforces, and a stale HEAD ledger makes the judgment stricter, not looser. `compare` judges growth from scans and never read the hash.
+- A ledger with git's conflict markers is one problem, `ledger-conflict`, whose way out is one line: take master's ledger, then run `hoglint check --write-ledger`. Equality judges nothing else of it.
+- `check --write-ledger` on a conflicted file starts from HEAD's ledger, never from the conflicted text: it writes the scan, keeps the level lines and removal records HEAD's ledger holds and the records the change owes, and refuses debt HEAD's ledger does not hold. Neither side of a conflict is a state anyone reviewed, and a hunk can be edited.
+
 **A target renamed or split on the target side is a retarget, admitted for review** (builder, Dec 8, on the Dec 8 review, finding 5a; D-NEXT).
 - What prompted it: move admission maps whole-file git renames only. With `dst.symbol` in a growth key (about 20 PostHog rules), renaming `charge` to `charge_card` and fixing its importers failed `compare` for every importer, and `check --write-ledger` asked for a person.
 - Decided: a grown line of a rule whose identity holds `dst.symbol` is a retarget when all of these hold:
@@ -237,6 +244,8 @@ The commit's tree id comes first, from `git rev-parse --verify --quiet`: only gi
   The second opinion: one logical ledger, stored in files per product, never per file or per team.
   The Nov 4 default was one central file.
   Not decided.
+  Data (Dec 8 review): 104 master commits by 29 authors touched PostHog's ledger in 18 days; a `git merge-file` simulation at a branch age of 24 h found 36 of about 100 commits conflicting, 23 without the policy line, 0 when merged by line key. The policy line is gone (D-NEXT); a key-wise merge removes the rest, so shards are not needed for conflicts.
+- **A key-wise `hoglint ledger merge <base> <ours> <theirs>`, or a git merge driver** that calls it: the architect is asking the owner.
 - **An `experimental` rule state** (own report, no ledger, no blocking) is the second opinion's proposal.
   Only `off` is decided.
 - **Ledger identity grain.**

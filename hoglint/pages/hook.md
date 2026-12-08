@@ -60,6 +60,7 @@ The exit codes are the same as below. CI runs the full check without the line sc
 | Stale ledger lines | Run `hoglint ledger shrink`, then stage `hoglint.ledger`. The command only removes lines. It keeps a level line. | Safe. |
 | The staged ledger drops a line of a finding that the staged code still has | Stage the code fix too, or unstage the ledger change: `git restore --staged hoglint.ledger`. `hoglint ledger shrink` reads the working tree, not the index. | Safe. |
 | A group no longer passes a level that the ledger records | The group loses the level. Stop and tell the person. The person fixes the code so that the group passes again, or runs `hoglint ledger shrink --drop-levels` (or `hoglint check --write-ledger --drop-levels`). | Needs a person. |
+| `hoglint.ledger` holds git conflict markers | Take master's `hoglint.ledger`, then run `hoglint check --write-ledger`, then stage `hoglint.ledger`. On a conflicted file the command starts from HEAD's ledger and writes the scan; it keeps no line of either side. | Safe. |
 | Findings that moved | Run `hoglint check --write-ledger`, then stage `hoglint.ledger`. The command records the new places, refuses new debt, and keeps the level line of a group that no longer passes the level. | Safe. |
 | The commit adds ledger lines | Remove them. Fix the findings, or stop and tell the person. | Needs a person. |
 | Removal records the ledger must keep | Run `hoglint check --write-ledger`, then stage `hoglint.ledger`. It adds the records and never drops one. | Safe. |

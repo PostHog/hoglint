@@ -1,7 +1,14 @@
 """The generated ledger: one sorted file, one line per (rule, identity) with a count, no prose.
 
 Format: two header lines, then tab-separated lines `rule<TAB>column...<TAB>count`.
-The header carries the fact schema version and the policy hash the lines were written under.
+The header carries the fact schema version. It carries no policy hash: two branches that each
+change the policy would conflict on it, and the right value is a third one. `check` reads whether
+the policy changed from HEAD's config instead (`Commands.head_ledger`). A `policy=` token that an
+older version wrote is read and ignored.
+
+A file with git's conflict markers reads as `conflicted`, with the lines of both sides; `check`
+then asks for master's ledger and `check --write-ledger`, which starts from HEAD's ledger, never
+from the conflicted text.
 """
 
 from __future__ import annotations
@@ -15,12 +22,19 @@ ABSENT = "absent"  # the source of a ledger file that does not exist
 ESCAPES = (("\\", "\\\\"), ("\t", "\\t"), ("\n", "\\n"))
 
 LineKey = tuple[str, tuple[str, ...]]
+# The lines git writes around a conflict: ours, the merge base (diff3), the split, theirs.
+CONFLICT_MARKERS = ("<<<<<<<", "|||||||", "=======", ">>>>>>>")
 # A line one ledger holds at another count than a second ledger: (key, count before, count after).
 LineChange = tuple[LineKey, int, int]
 LEVEL_PREFIX = "level:"  # the rule column of a level line: `level:<name><TAB><group>`
 # The rule column of a removal record: `removed:<rule><TAB><package><TAB><origin><TAB>1`, a
 # coupling of a rule with `removals` that went away (hoglint/ledger/removals.py). It is no debt.
 REMOVED_PREFIX = "removed:"
+
+
+def is_conflict_marker(raw: str) -> bool:
+    """Whether a line is one git writes around a conflict: a marker alone, or followed by a space."""
+    return any(raw == marker or raw.startswith(marker + " ") for marker in CONFLICT_MARKERS)
 
 
 def level_line(name: str, group: str) -> LineKey:
@@ -75,17 +89,20 @@ class LedgerFile:
     an equal ledger: ABSENT when there was no file, empty when the ledger was made, not read."""
 
     schema: int | None = None
-    policy: str = ""
     lines: dict[LineKey, int] = field(default_factory=dict)
     problems: list[str] = field(default_factory=list)
     exists: bool = False
     source: str = ""
+    conflicted: bool = False
 
     @staticmethod
     def parse(text: str) -> LedgerFile:
         ledger = LedgerFile(exists=True, source=text_digest(text))
         for number, raw in enumerate(text.splitlines(), start=1):
             if not raw.strip():
+                continue
+            if is_conflict_marker(raw):
+                ledger.conflicted = True
                 continue
             if raw.startswith("#"):
                 ledger.read_header(raw)
@@ -118,11 +135,9 @@ class LedgerFile:
             name, _, value = token.partition("=")
             if name == "schema" and value.isdigit():
                 self.schema = int(value)
-            elif name == "policy":
-                self.policy = value
 
     def render(self) -> str:
-        out = [HEADER, f"# schema={self.schema} policy={self.policy}"]
+        out = [HEADER, f"# schema={self.schema}"]
         out.extend(f"{render_key(key)}\t{self.lines[key]}" for key in sorted(self.lines))
         return "\n".join(out) + "\n"
 
@@ -142,7 +157,7 @@ class LedgerFile:
                 continue
             lines[key] = min(count, scan.get(key, 0))
         kept = {key: count for key, count in lines.items() if count > 0}
-        return LedgerFile(self.schema, self.policy, kept, exists=True)
+        return LedgerFile(self.schema, kept, exists=True)
 
 
 def grown_lines(before: LedgerFile, after: LedgerFile) -> list[LineChange]:

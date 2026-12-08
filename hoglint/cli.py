@@ -1250,12 +1250,27 @@ class Commands:
         return self.snapshots.head_tree_in_worktree(config)
 
     def head_ledger(self, config: Config) -> LedgerFile | None:
-        """HEAD's ledger when HEAD wrote it under `config`'s policy, else None. A policy change can
-        move lines, so its lines go to compare's growth check."""
+        """HEAD's ledger when HEAD's config has `config`'s policy, else None. A policy change can
+        move lines, so its lines go to compare's growth check. The ledger file names no policy:
+        two branches that each change it would conflict on the name (file.py)."""
         head = self.snapshots.ledger_at("HEAD", config.ledger.file)
-        if not head.exists or head.policy != config.policy_hash:
+        if not head.exists or self.head_policy_hash() != config.policy_hash:
             return None
         return head
+
+    def head_policy_hash(self) -> str:
+        """The policy hash of HEAD's config; empty when HEAD has no config or it does not load,
+        which reads as a policy change."""
+        tree = self.snapshots.tree_of("HEAD")
+        if not tree:
+            return ""
+        _, root, _ = self.snapshots.config_of(tree)
+        if not (root / CONFIG_FILE).is_file():
+            return ""
+        try:
+            return load_config(root, root / CONFIG_FILE).policy_hash
+        except ConfigError:
+            return ""
 
     def retargets(self, config: Config, base_tree: str, head_tree: str, head: Graph | None = None) -> Retargets:
         """What retarget admission reads (growth.py): the identities of `config`'s rules, which
@@ -1355,9 +1370,14 @@ class Commands:
         passes the level, as `ledger shrink` does: a group that loses a level needs a person. It
         writes the rest, says which lines it kept, and returns 1. It writes `records`, the removal
         records the change owes (removals.py), and keeps every record the file holds: no tool drops
-        one."""
+        one. A file with conflict markers is replaced: it is judged as HEAD's ledger would be."""
         path = self.repo / run.config.ledger.file
         before = LedgerFile.read(path)
+        if before.conflicted:
+            # Neither side of a conflict is a state anyone reviewed, and its hunks can be edited:
+            # start from HEAD's ledger, so no line of either side is kept that this scan does not write.
+            sys.stdout.write(f"{run.config.ledger.file} holds git conflict markers: judged against HEAD's ledger\n")
+            before = self.snapshots.ledger_at("HEAD", run.config.ledger.file)
         grown = grown_lines(before, run.ledger)
         debt = [change for change in grown if change[0] not in moved]
         if debt and not record_growth:
@@ -1370,7 +1390,7 @@ class Commands:
         ledger = run.ledger
         if held or kept:
             lines = {**run.ledger.lines, **{change[0]: change[1] for change in held}, **kept}
-            ledger = LedgerFile(run.ledger.schema, run.ledger.policy, lines, exists=True)
+            ledger = LedgerFile(run.ledger.schema, lines, exists=True)
         shrunk = shrunk_lines(before, ledger)
         added = sorted(set(kept) - set(before.lines))
         ledger.write(path)

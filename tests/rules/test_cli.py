@@ -9,7 +9,7 @@ import pytest
 
 from hoglint import facts
 from hoglint.cli import COULD_NOT_RUN, HOOK_COULD_NOT_RUN, Commands, Run, Runner, Snapshots, main
-from hoglint.config import Config, load_config
+from hoglint.config import Config
 from hoglint.ledger.envelope import EngineError
 from hoglint.ledger.listing import WorktreeStatus
 from hoglint.model import SCHEMA_VERSION, Graph, Resolution
@@ -459,7 +459,7 @@ def memo_repo(root: Path, config: str = MEMO_CONFIG) -> None:
             "local/hoglint.exceptions.toml": "schema = 1\n" + ALLOWED + STALE,
         },
     )
-    header = f"# schema={SCHEMA_VERSION} policy={load_config(root, root / 'hoglint.toml').policy_hash}\n"
+    header = f"# schema={SCHEMA_VERSION}\n"
     (root / "local" / "hoglint.ledger").write_text(header + ACCEPTED_LINE + "crossings\tproducts.gone\tx\t1\n")
     git_in(root, "init", "-q")
     git_in(root, "add", "-A")

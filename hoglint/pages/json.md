@@ -92,7 +92,8 @@ The kinds:
 - `unknowns`: blocking unknowns of one rule, kind and cause; `items` are the unknowns, without `blocking` and `staged` (the problem's own `blocking` says it).
 - `removal-comeback`, `removal-record`, `removal-clean`: a removed coupling comes back, a record this change adds names a coupling the code still has, a clean package takes its first row.
 - `removal-records-missing`: removal records the ledger must keep.
-- `ledger-header`: the ledger's schema or policy line.
+- `ledger-header`: the ledger's schema line, or a line it cannot read.
+- `ledger-conflict`: the ledger holds git conflict markers. The way out: take master's ledger, then run `hoglint check --write-ledger`.
 - `ledger-moved`: findings that moved, and the ledger records the old place.
 - `ledger-stale`: ledger lines of findings the code no longer has; `items` hold `recorded` and `scanned`.
 - `ledger-growth`: lines this change adds to the ledger; `items` hold `before` and `after`.

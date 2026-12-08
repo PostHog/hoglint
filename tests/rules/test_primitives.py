@@ -281,13 +281,13 @@ def test_use_shape_counts_per_identity_and_ledger_accepts(tmp_path: Path) -> Non
     key = ("model-crossings", ("products.billing.models.Invoice", "core.api", "instance-many(filter)"))
     result = run(tmp_path, USE_SHAPE, graph)
     assert result.scan == {key: 2}
-    ledger = LedgerFile(schema=1, policy=result.config.policy_hash, lines={key: 2}, exists=True)
+    ledger = LedgerFile(schema=1, lines={key: 2}, exists=True)
     accepted = run(tmp_path, USE_SHAPE, graph, ledger)
     assert {f.status for f in accepted.runs["model-crossings"].findings} == {FindingStatus.ACCEPTED}
     assert accepted.equality is not None
     assert accepted.equality.equal
     assert accepted.exit_code() == 0
-    shrunk = LedgerFile(schema=1, policy=result.config.policy_hash, lines={key: 3}, exists=True)
+    shrunk = LedgerFile(schema=1, lines={key: 3}, exists=True)
     stale = run(tmp_path, USE_SHAPE, graph, shrunk)
     assert stale.equality is not None
     assert [d.key for d in stale.equality.stale] == [key]
@@ -728,7 +728,7 @@ def test_level_lets_ledgered_debt_coexist_but_not_unknowns_or_unwatched_wiring(t
     )
     first = run(tmp_path, LEVEL, graph)
     assert first.levels["isolated"].passing == []  # the crossing is new, not yet ledgered
-    ledger = LedgerFile(schema=1, policy=first.config.policy_hash, lines=dict(first.scan), exists=True)
+    ledger = LedgerFile(schema=1, lines=dict(first.scan), exists=True)
     second = run(tmp_path, LEVEL, graph, ledger)
     assert second.levels["isolated"].passing == ["billing"]
     assert "wiring-watched: strict" in second.levels["isolated"].failing["alerts"][0]
@@ -760,7 +760,7 @@ def test_exceptions_allow_and_stale_or_expired_entries_are_reported(tmp_path: Pa
     for module in ("core.api", "core.views", "products.alerts.logic"):
         builder.edge("reference", module, "products.billing.models.Invoice", shape="write", detail="save")
     accepted = ("model-crossings", ("products.billing.models.Invoice", "core.views", "write(save)"))
-    ledger = LedgerFile(schema=1, policy="", lines={accepted: 1}, exists=True)
+    ledger = LedgerFile(schema=1, lines={accepted: 1}, exists=True)
     result = run(tmp_path, USE_SHAPE, builder.graph, ledger, EXCEPTIONS)
     table = result.runs["model-crossings"].findings
     # Each reader of a row's status (a row made, all rows, the rows of one status) agrees.

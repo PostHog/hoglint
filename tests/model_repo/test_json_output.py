@@ -182,6 +182,7 @@ PROBLEM_KINDS = {
     "removal-clean",
     "removal-records-missing",
     "ledger-header",
+    "ledger-conflict",
     "ledger-moved",
     "ledger-stale",
     "ledger-growth",
