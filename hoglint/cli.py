@@ -265,15 +265,28 @@ class Snapshots:
         git(self.repo, "worktree", "add", "--quiet", "--detach", str(target), ref)
         return target
 
+    def remove_worktree(self, target: Path) -> None:
+        """Removes a checkout this run made, and its `.git/worktrees` entry. Forced twice: a run
+        stopped while `git worktree add` fills the checkout leaves it locked as `initializing`,
+        and git refuses one `--force` on a locked worktree. When git cannot remove it, the
+        directory is deleted and `git worktree prune` drops the entry that points at it."""
+        removed = subprocess.run(
+            ["git", "-C", str(self.repo), "worktree", "remove", "-f", "-f", str(target)],
+            capture_output=True,
+            check=False,
+            env=git_env(),
+        )
+        if removed.returncode == 0 and not target.exists():
+            return
+        shutil.rmtree(target, ignore_errors=True)
+        subprocess.run(
+            ["git", "-C", str(self.repo), "worktree", "prune"], capture_output=True, check=False, env=git_env()
+        )
+
     def close(self) -> None:
         self.calls.close()
         for target in self.worktrees:
-            subprocess.run(
-                ["git", "-C", str(self.repo), "worktree", "remove", "--force", str(target)],
-                capture_output=True,
-                check=False,
-                env=git_env(),
-            )
+            self.remove_worktree(target)
         self.worktrees.clear()
 
     def text_at(self, ref: str, path: str) -> str | None:

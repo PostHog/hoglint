@@ -1221,12 +1221,9 @@ def test_check_index_reads_the_index_git_hands_the_hook(tmp_path: Path) -> None:
     assert blocked.returncode == 1, blocked.stdout + blocked.stderr
 
 
-@needs_extractor
-def test_a_compare_stopped_by_sigterm_removes_its_base_checkout(tmp_path: Path) -> None:
-    """A hook's watchdog sends TERM at its deadline. The run unwinds: the base checkout, its
-    `.git/worktrees` entry and the work directory go, and it exits 3, not judged."""
-    repo = tmp_path / "repo"
-    write_files(repo, FILES)
+def branched_repo(repo: Path, files: dict[str, str]) -> None:
+    """A repo with a ledger, a `base` branch and a `work` branch one commit ahead of it."""
+    write_files(repo, files)
     git_in(repo, "init", "-q")
     assert hoglint(repo, "check", "--write-ledger", "--record-growth").returncode == 0
     git_in(repo, "add", "-A")
@@ -1236,6 +1233,43 @@ def test_a_compare_stopped_by_sigterm_removes_its_base_checkout(tmp_path: Path) 
     (repo / "products/billing/extra.py").write_text("def extra():\n    return 1\n")
     git_in(repo, "add", "products/billing/extra.py")
     git_in(repo, "commit", "-qm", "work")
+
+
+def terminated_at(marker: Path, command: list[str], env: dict[str, str], cwd: Path) -> tuple[int, str]:
+    """Runs `command`, sends it TERM once `marker` exists, and returns its exit code and stderr."""
+    run = subprocess.Popen(command, env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        for _ in range(600):
+            if marker.exists() or run.poll() is not None:
+                break
+            time.sleep(0.1)
+        assert marker.exists(), run.communicate()
+        run.send_signal(signal.SIGTERM)
+        _, stderr = run.communicate(timeout=60)
+    finally:
+        run.kill()
+    return run.returncode, stderr
+
+
+def compare_env(tmp_path: Path, temp: Path, path: str | None = None) -> dict[str, str]:
+    return {
+        **os.environ,
+        "PYTHONPATH": str(Path(__file__).resolve().parents[2]),
+        "XDG_CACHE_HOME": str(tmp_path / "cache"),
+        "PATH": path or os.environ["PATH"],
+        "TMPDIR": str(temp),
+    }
+
+
+COMPARE = ["compare", "--base", "base", "--head", "work"]
+
+
+@needs_extractor
+def test_a_compare_stopped_by_sigterm_removes_its_base_checkout(tmp_path: Path) -> None:
+    """A hook's watchdog sends TERM at its deadline. The run unwinds: the base checkout, its
+    `.git/worktrees` entry and the work directory go, and it exits 3, not judged."""
+    repo = tmp_path / "repo"
+    branched_repo(repo, FILES)
     # A git that holds still once the base checkout exists, so the TERM lands while it does.
     tools, checked_out, temp = tmp_path / "tools", tmp_path / "checked-out", tmp_path / "tmp"
     tools.mkdir()
@@ -1248,26 +1282,30 @@ def test_a_compare_stopped_by_sigterm_removes_its_base_checkout(tmp_path: Path) 
         f'case "$*" in *"worktree add"*) : > "{checked_out}"; exec sleep 60;; esac\n'
     )
     (tools / "git").chmod(0o755)
-    env = {
-        **os.environ,
-        "PYTHONPATH": str(Path(__file__).resolve().parents[2]),
-        "XDG_CACHE_HOME": str(tmp_path / "cache"),
-        "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
-        "TMPDIR": str(temp),
-    }
-    command = [sys.executable, "-m", "hoglint", "--repo", str(repo), "compare", "--base", "base", "--head", "work"]
-    run = subprocess.Popen(command, env=env, cwd=tmp_path, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    try:
-        for _ in range(600):
-            if checked_out.exists() or run.poll() is not None:
-                break
-            time.sleep(0.1)
-        assert checked_out.exists(), run.communicate()
-        run.send_signal(signal.SIGTERM)
-        _, stderr = run.communicate(timeout=60)
-    finally:
-        run.kill()
-    assert run.returncode == 3, stderr
+    env = compare_env(tmp_path, temp, f"{tools}{os.pathsep}{os.environ['PATH']}")
+    command = [sys.executable, "-m", "hoglint", "--repo", str(repo), *COMPARE]
+    code, stderr = terminated_at(checked_out, command, env, tmp_path)
+    assert code == 3, stderr
+    assert "hoglint could not run: stopped by SIGTERM." in stderr
+    assert git_in(repo, "worktree", "list", "--porcelain").count("worktree ") == 1
+    assert not list((repo / ".git" / "worktrees").glob("*"))
+    assert not list(temp.iterdir())
+
+
+@needs_extractor
+def test_a_compare_stopped_during_worktree_add_removes_the_locked_checkout(tmp_path: Path) -> None:
+    """A TERM while `git worktree add` fills the checkout kills git before it drops the
+    worktree's `initializing` lock, and git refuses to remove a locked worktree with one
+    `--force`. The run still removes the checkout and its `.git/worktrees` entry."""
+    repo = tmp_path / "repo"
+    # A smudge filter that holds still, so the TERM lands while git fills the checkout.
+    smudging, temp = tmp_path / "smudging", tmp_path / "tmp"
+    temp.mkdir()
+    branched_repo(repo, {**FILES, ".gitattributes": "*.py filter=slow\n"})
+    git_in(repo, "config", "filter.slow.smudge", f': > "{smudging}"; sleep 20; cat')
+    command = [sys.executable, "-m", "hoglint", "--repo", str(repo), *COMPARE]
+    code, stderr = terminated_at(smudging, command, compare_env(tmp_path, temp), tmp_path)
+    assert code == 3, stderr
     assert "hoglint could not run: stopped by SIGTERM." in stderr
     assert git_in(repo, "worktree", "list", "--porcelain").count("worktree ") == 1
     assert not list((repo / ".git" / "worktrees").glob("*"))
