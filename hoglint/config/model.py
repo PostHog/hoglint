@@ -357,6 +357,7 @@ class Config:
     roles: Roles = Roles()
     views: dict[str, tuple[str, ...]] = field(default_factory=dict)  # view name -> the edge kinds it reads
     edge_kinds: tuple[str, ...] = ()
+    edge_attributes: tuple[str, ...] = ()  # the `edge.<name>` attributes a selector may read
     use_shapes: tuple[str, ...] = ()
     sections: dict[str, Any] = field(default_factory=dict)  # discovery and pack sections, unvalidated by core
     pack_sections: tuple[str, ...] = ()  # sections a pack owns, in extends order

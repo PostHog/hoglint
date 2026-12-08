@@ -221,6 +221,40 @@ def test_a_base_commits_config_with_facts_in_a_preset_still_reads(tmp_path: Path
             "did you mean 'product'",
         ),
         ("[rules.other]\nprimitive = 'edge'\nkinds = ['imprt']\nledger = false\n", "unknown edge kind 'imprt'"),
+        # an edge attribute no producer declares reads none on every edge: the rule would be a no-op
+        (
+            "[rules.other]\nprimitive = 'edge'\ndeny = \"edge.kindd == 'import'\"\nledger = false\n",
+            "unknown field 'edge.kindd' (did you mean 'edge.kind'?)",
+        ),
+        (
+            "[rules.other]\nprimitive = 'coverage'\ncovers = [\"edge.resolutoin == 'resolved': dst\"]\n"
+            "inputs = { adapter = 'turbo', task = 'x' }\nledger = false\n",
+            "unknown field 'edge.resolutoin' (did you mean 'edge.resolution'?)",
+        ),
+        (
+            "[rules.other]\nprimitive = 'edge'\ndeny = \"edge.bind == 'x'\"\nledger = false\n",
+            "unknown field 'edge.bind' (did you mean 'edge.binds'?)",
+        ),
+        (
+            "[rules.other]\nprimitive = 'edge'\nidentity = ['src.module', 'edge.calable']\n"
+            "growth_key = ['src.module']\n",
+            "identity column 'edge.calable' names nothing this rule can read",
+        ),
+        # a rule cover's column is read on each witness edge of that rule's findings
+        (
+            "[rules.other]\nprimitive = 'coverage'\ncovers = ['rules.cross.dst.patth']\n"
+            "inputs = { adapter = 'turbo', task = 'x' }\nledger = false\n",
+            "unknown field 'dst.patth' (did you mean 'dst.path'?)",
+        ),
+        (
+            "[rules.other]\nprimitive = 'coverage'\ncovers = ['rules.cross.calable']\n"
+            "inputs = { adapter = 'turbo', task = 'x' }\nledger = false\n",
+            "unknown field 'edge.calable' (did you mean 'edge.callable'?)",
+        ),
+        (
+            "[rules.other]\nprimitive = 'edge'\ndeny = \"src.pacakge == 'x'\"\nledger = false\n",
+            "unknown field 'src.pacakge' (did you mean 'src.package'?)",
+        ),
         ("[rules.other]\nprimitive = 'egde'\n", "unknown primitive 'egde'"),
         ("[rules.other]\nprimitive = 'edge'\ndenny = 'true'\nledger = false\n", "unknown key 'denny'"),
         ("[rules.other]\nprimitive = 'edge'\nidentity = 'module-pair'\n", "needs `growth_key`"),

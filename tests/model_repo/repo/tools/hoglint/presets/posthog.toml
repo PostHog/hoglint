@@ -8,8 +8,9 @@ schema = 1
 
 # Also in the PostHog pack's pack.toml: rules here name `drives`, and a config may extend this preset alone.
 [vocabulary]
-edge_kinds = ["drives"]
-sections   = ["posthog"]  # the PostHog pack (hoglint:posthog): drives
+edge_kinds      = ["drives"]
+edge_attributes = ["execution", "location", "patched"]
+sections        = ["posthog"]  # the PostHog pack (hoglint:posthog): drives
 
 # The cross-package relation, named once: a first-party destination in another package.
 # A third-party end reads no package, so it is no crossing.
