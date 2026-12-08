@@ -207,7 +207,9 @@ class FactsCommand:
         """Always 0: a failed install costs a cold scan, never the run."""
         try:
             self.cache.unpack(archive)
-        except (FactCacheError, zipfile.BadZipFile, OSError) as error:
+        # Any failure, because the archive is untrusted input: zipfile also raises
+        # NotImplementedError, RuntimeError, EOFError and zlib.error for a member it cannot read.
+        except Exception as error:  # noqa: BLE001 - a bad archive costs a cold scan, never the step
             self.warn(f"The Hoglint fact archive is not used ({error}), so Hoglint starts cold")
             return 0
         installed, kept = self.cache.install()
