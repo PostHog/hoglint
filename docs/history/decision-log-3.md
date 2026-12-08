@@ -1139,7 +1139,8 @@ From finding 2 of the Dec 8 review.
 
 **D197 (builder, Dec 8, on the Dec 8 review). The closure and the group graph read the run's import pairs; `map` stays tach's.**
 - What prompted it: finding 2d. `watched` built the closure from the tach-compatible map, which leaves out both branches of `if TYPE_CHECKING:` as tach does, while `Context.TYPE_CHECKING_ELSE` marks the else branch as code that runs. A file only that branch imports was in no closure.
-- Decided: `TachMap.runtime_pairs` counts every import but a type-only one, and a computed path's literal head (`literal = "head"`, D195), with tach's file resolution; `watched` reads it for the closure and the group graph. `map` and `--map` print tach's pairs, unchanged.
+- Decided: `TachMap.runtime_pairs` counts every import but a type-only one, and a computed path's literal head (`literal = "head"`, D195), each at the module the link resolved it to (its `module` attr), with tach's file resolution only for an edge that has none; `watched` reads it for the closure and the group graph. `map` and `--map` print tach's pairs, unchanged.
+- Why the link's module: tach strips one name at most, so a patch target into a nested attribute (`f"a.mod.Class.inner.method_{x}"`) found no file, and the module the link resolved stayed out of the closure while the target counted as read (PR #39 review).
 - Why the map stays: it is tach's map for readers that expect tach's answer, and for tach the else branch is skipped too, so it is not wrong for tach. Only the closure promises what runs.
 - Live exposure on PostHog when found: three else-branch imports, all in eval scripts.
 

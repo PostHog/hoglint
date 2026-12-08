@@ -5,8 +5,8 @@ tach's own file resolution, not hoglint's: a dotted name maps to `__init__.pyi`,
 `.pyi`, `.py` under a source root, else the same for its parent; a string counts when it has
 at least two dots and each literal part is checked alone. tach also has its own rule for
 `if TYPE_CHECKING:`: it skips imports in both branches of that `if`, and keeps strings there.
-`runtime_pairs` reads the run's way instead (the else branch runs), for the closure and the group
-graph of `watched`.
+`runtime_pairs` reads the run's way instead (the else branch runs, and a file is the module the
+link resolved), for the closure and the group graph of `watched`.
 
 `hoglint map` prints it, and `check` writes it for an `[outputs]` table of format `tach-map`.
 """
@@ -14,7 +14,7 @@ graph of `watched`.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from hoglint.config.model import Config
@@ -109,13 +109,11 @@ class TachMap:
             return True
         return edge.attr("literal") in RUNTIME_STRING_LITERALS and edge.surface.count(".") >= 2
 
-    def edge_pairs(self, counts: Callable[[Edge], bool] | None = None) -> Iterator[tuple[str, str, Edge]]:
-        """(importer, target, the edge that gives the pair) for every edge the map counts, or
-        that `counts` keeps."""
-        counts = counts or self.counts
+    def edge_pairs(self) -> Iterator[tuple[str, str, Edge]]:
+        """(importer, target, the edge that gives the pair) for every edge the map counts."""
         view = RefsView(self.graph, kinds=("import", "dotted-path"))
         for edge in view.edges():
-            if not counts(edge):
+            if not self.counts(edge):
                 continue
             target = self.resolver.resolve(edge.surface)
             if target is not None:
@@ -127,9 +125,18 @@ class TachMap:
 
     def runtime_pairs(self) -> Iterator[tuple[str, str]]:
         """The pairs of the files that run when their importer runs (`runs`): what a closure and
-        the group graph read. The map itself stays tach's."""
-        for importer, target, _ in self.edge_pairs(self.runs):
-            yield importer, target
+        the group graph read. The map itself stays tach's.
+
+        An edge's file is the module the link resolved it to (its `module` attr), and tach's
+        reading only when it has none: tach strips one name at most, so a path to a nested
+        attribute (`a.mod.Class.inner.method`) finds no file there although the link read it."""
+        view = RefsView(self.graph, kinds=("import", "dotted-path"))
+        for edge in view.edges():
+            if not self.runs(edge):
+                continue
+            target = self.graph.modules.get(edge.attr("module")) or self.resolver.resolve(edge.surface)
+            if target is not None:
+                yield edge.site.path, target
 
     def dependents(self) -> dict[str, list[str]]:
         return reverse_dependents(self.pairs())

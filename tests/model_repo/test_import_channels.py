@@ -172,6 +172,20 @@ SHAPES: dict[str, tuple[dict[str, str], str]] = {
         },
         "from products.{p}.backend.facade.api import info\n\n\ndef read():\n    return info\n",
     ),
+    # A computed patch target with nested attributes: the head names an attribute of a class in
+    # `logic.py`, a file the run reads although tach strips one name only.
+    "ch_nest": (
+        {
+            "backend/facade/api.py": (
+                "from unittest.mock import patch\n\n"
+                "from products.{p}.backend.facade.contracts import Info\n\n\n"
+                "def info(team_id: int) -> Info:\n    return Info(team_id=team_id)\n\n\n"
+                'def check(name):\n    with patch(f"products.{p}.backend.logic.Thing.nested.method_{name}"):\n'
+                "        pass\n"
+            ),
+        },
+        "from products.{p}.backend.facade.api import info\n\n\ndef read():\n    return info\n",
+    ),
 }
 TABLE = 'R = {"a": "text"}\nTARGET = "products.ch_const.backend.logic.run"\nsession = object()\n'
 TABLE2 = 'TARGET = "products.ch_cimp.backend.logic.run"\n'
@@ -377,3 +391,8 @@ def test_a_dynamic_import_in_a_products_own_code_costs_the_skip_only_through_the
     groups = answer["groups"]
     assert {p: groups[p]["passes"] for p in DYNAMIC} == passes, {p: groups[p]["reasons"] for p in DYNAMIC}
     assert "products/ch_dyn/backend/dyn/small.py" not in groups["ch_dyn"]["closure"]
+
+
+def test_a_nested_attribute_head_puts_its_file_in_the_closure(channels: tuple[dict[str, Any], list[Edge]]) -> None:
+    answer, _ = channels
+    assert "products/ch_nest/backend/logic.py" in answer["groups"]["ch_nest"]["closure"]
