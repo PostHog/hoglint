@@ -1034,6 +1034,26 @@ From the measurements M2, M4 and M6 of Dec 7. The brief asked for zero delta, me
 - Found: the 25 s is the first push against the second, not the flag. The first `compare` of a policy change also runs head code under the base's policy (`head_base`) and stores it, so it takes 58 to 61 s wall with or without `--json-out`; the second takes 32 to 33 s in 0.3.5. Measured in alternating pairs: `--json-out` adds 1.0 to 1.8 s CPU on the policy branch and 1.4 s on a code-only branch.
 - Where it goes: the JSON holds every row, here 4,902 advisory `public-surface` rows the text does not print, and each row names its owners. Owners are read when shown (D12), once per module: 1,224 modules through PostHog's owners provider (`owners_yaml`, glob matching), about 4.5 s under cProfile, about 1.5 s without it. No module is resolved twice.
 
+## A rule or watched cover can never go silently empty (Dec 8)
+
+From finding 4 of the Dec 8 review. A typo in policy fails loudly.
+
+**D193 (builder, Dec 8, on the Dec 8 review). An `edge.<name>` a selector reads is a declared attribute.**
+- What prompted it: the `edge` root of a selector accepted any name, and the engine reads a name no edge carries as none. The cover `edge.kind == 'import' and src.package != dst.package and edge.resolutoin == 'resolved': dst` watched nothing with the run complete and exit 0; `edge.kindd == 'import'` in an edge rule gave no finding.
+- Decided: core declares the attributes the link and core's producers emit; each `pack.toml` declares its producers' in `[vocabulary] edge_attributes`; the catalog is closed, so any other `edge.<name>`, in a selector, an identity column or a rule cover's column, is a config error with the closest name. `edge.producer`, a field the engine always read, is now in the catalog by name. A model-repository test fails when an edge carries an attribute nothing declares.
+- Mine: names only, no types or values; and the drift test reads the attributes the model repository's edges carry, over parsing the emit sites in Rust and Python. It catches an attribute only where the model repository exercises its producer; the rest are declared by reading the emit sites once.
+- Found while reading: a relation's `kind` attribute and a registered hook's `label` attribute are shadowed by the edge's own `kind` and `label`, so no selector can read them. Not changed.
+
+**D194 (builder, Dec 8, on the Dec 8 review). A policy glob that matches no file is a stale name; `expected = false` opts an entry out.**
+- What prompted it: `config:stale-name` checked literal paths only. A renamed folder left an `[[assign]] match = "app/sources/{vendor}/**"` matching nothing, the rules on its field selected nothing, and the run passed.
+- Decided: every glob of `[[assign]]` (`match`, `except_paths`), of an export's `paths` and of a zone's `paths` that matches no graph module's path is a `config:stale-name` item. Rust answers which (`Rules::unmatched_globs`), so the glob dialect stays in one place; Python words the items. `expected = false` on an `[[assign]]`, `[exports.<name>]` or `[zones.<name>]` turns the check off for that entry.
+- Mine: extend `config:stale-name` rather than give `[[assign]]` the `[kinds]` guard (`expected = true`, opt-in, making the reading rules incomplete). The literal-path check already lived there for the same entries, and a guard nobody asks for catches nothing; the word `expected` keeps its meaning across sections with the default flipped. Export and zone globs are in because they select files for rules the same way.
+- Not checked: an `except`/`only` capture filter that leaves an assignment with no file, and `[fields] required_on` globs.
+
+## A file the engine cannot read is never clean (Dec 8)
+
+From findings 1 and 6c of the Dec 8 review.
+
 **D199 (builder, Dec 8, on the Dec 8 review). Every source the engine has no facts of is `source:unreadable`, not only one it cannot read.**
 - What prompted it: finding 1 of the Dec 8 review. A file with a syntax error, or one that is not UTF-8, got empty facts and one `unparsed` edge that no rule read: `check` and `compare` exited 0, `watched` said complete, and a product passed with that file's imports unseen.
 - Decided: every `unparsed` edge is a `source:unreadable` item, whatever its status (`read_error`, `decode_error`, `syntax_error`). The record carries the parser's words in an `error` key (`line L, column C: ...`), the edge carries them as its `error` attr, and the item's reason prints them. A file kept broken on purpose goes in `[discovery] exclude`: an excluded file starts no edge.

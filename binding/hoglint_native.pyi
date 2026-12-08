@@ -269,6 +269,9 @@ class Rules:
     def level_groups(self, level: int) -> list[Typed]:
         """The groups a level of the plan judges: the distinct known values of its group field on
         the graph modules whose `select` is true, in the order first read."""
+    def unmatched_globs(self) -> list[tuple[str, int, int]]:
+        """The policy path globs that match no graph module's path: (list, entry, glob) places,
+        list one of `match`, `except_paths` (an `[[assign]]`), `exports` and `zones`."""
     def kind_members(self, name: str) -> list[str]:
         """Every name a kind holds, sorted."""
     def layout_roots(self, within: str) -> list[str]:

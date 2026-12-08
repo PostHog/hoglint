@@ -152,6 +152,13 @@ class NativeLabeler:
         with engine_errors():
             return frozenset(self.answers().kind_members(spec.name))
 
+    def unmatched_globs(self) -> set[tuple[str, int, int]]:
+        """The policy path globs that match no graph module's path, as (list, entry, glob) places:
+        list `match` or `except_paths` of an `[[assign]]`, `exports` or `zones` for their
+        `paths`, entry and glob in the config's order."""
+        with engine_errors():
+            return set(self.answers().unmatched_globs())
+
     def level_groups(self, spec: LevelSpec) -> list[str]:
         """The groups a level judges, each named by its value's text (`label_text`)."""
         with engine_errors():

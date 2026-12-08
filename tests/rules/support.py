@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import shutil
+import tomllib
 import textwrap
 from pathlib import Path
 
@@ -13,11 +15,18 @@ from hoglint.core.config import CoreConfig
 from hoglint.model import LANGUAGE_PYTHON, Context, Edge, EntityId, Graph, Resolution, Site
 from hoglint.native.graph import NativeGraph
 
-DJANGO_PACK_STUB = """
+# The edge attributes the real Django and PostHog packs declare: the stub stands in for both.
+PACK_EDGE_ATTRIBUTES = sorted(
+    name
+    for pack in ("django", "posthog")
+    for name in tomllib.loads((PACKS_DIR / pack / "pack.toml").read_text())["vocabulary"]["edge_attributes"]
+)
+DJANGO_PACK_STUB = f"""
 schema = 1
 
 [vocabulary]
 edge_kinds = ["model-label", "relation", "reverse-accessor", "migration-parent", "drives", "signal", "installs", "registry"]
+edge_attributes = {json.dumps(PACK_EDGE_ATTRIBUTES)}
 use_shapes = ["instance-single", "instance-many", "write", "lock", "scalar-chain", "subquery", "construct", "meta",
               "nested-class-attr", "exception", "type-use", "in-collection", "passed-as-class"]
 sections = ["django"]

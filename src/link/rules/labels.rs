@@ -4,7 +4,7 @@
 
 use super::conflicts::{Conflict, conflict_key};
 use super::env::Cx;
-use super::glob::{Captures, ExportPaths, Glob, capture, fill};
+use super::glob::{Captures, ExportPaths, Glob, capture, fill, globs_matched};
 use super::plan::{
     AssignPlan, ExportPlan, Plan, ProviderValuePlan, RegistryPlan, SetValue, SymbolMatchPlan,
     ZonesPlan,
@@ -248,6 +248,14 @@ impl Assign {
             .map(|(_, value)| value)
     }
 
+    /// Per glob of `match`, then of `except_paths`, whether it matches one of `paths`.
+    pub fn globs_matched(&self, paths: &[&str]) -> (Vec<bool>, Vec<bool>) {
+        (
+            globs_matched(&self.matches, paths),
+            globs_matched(&self.excluded, paths),
+        )
+    }
+
     /// Whether a symbol assignment's `match` globs let a symbol at `path` through.
     pub fn allows(&self, path: Option<&str>) -> bool {
         self.matches.is_empty()
@@ -322,6 +330,23 @@ impl Zones {
             infos: Vec::new(),
             at: FxHashMap::default(),
         })
+    }
+
+    /// Per zone, then per glob of its `paths`, whether it matches one of `paths` read inside a
+    /// `within`.
+    pub fn globs_matched(&self, paths: &[&str]) -> Vec<Vec<bool>> {
+        let mut relative: Vec<&str> = Vec::new();
+        for path in paths {
+            for (within, inside) in &self.within {
+                if let Some(root) = inside.captures(path) {
+                    relative.push(path.get(fill(within, &root).len() + 1..).unwrap_or(""));
+                }
+            }
+        }
+        self.defs
+            .iter()
+            .map(|zone| globs_matched(&zone.globs, &relative))
+            .collect()
     }
 
     /// The zone and its ancestors, nearest first (`ZoneTable.chain`).
@@ -444,6 +469,11 @@ impl Export {
     /// The directory the export's `within` names for a path it covers (`ExportPaths.covered_root`).
     pub fn covered_root(&self, path: &str) -> Option<String> {
         self.paths.covered_root(path)
+    }
+
+    /// Per glob of `paths`, whether it matches one of `files` read inside `within`.
+    pub fn globs_matched(&self, files: &[&str]) -> Vec<bool> {
+        self.paths.globs_matched(files)
     }
 
     /// The directory the export's `within` names for any path inside it (`ExportPaths.within_root`).

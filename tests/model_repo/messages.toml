@@ -2343,6 +2343,18 @@ text = "cannot place 'register_file_system_type' for coverage"
 
 [[incomplete]]
 rule = "config:stale-name"
+identity = ["products/event_definitions/**"]
+kind = "stale-name"
+text = "products/event_definitions/** is named by [[assign]] products/access_control/**, products/notifications/**, products/event_definitions/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["posthog/db_backends/**"]
+kind = "stale-name"
+text = "posthog/db_backends/** is named by [[assign]] common/**, posthog/db_backends/**, posthog/redis.py, posthog/cache_utils.py  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
 identity = ["posthog/cache_utils.py"]
 kind = "stale-name"
 text = "posthog/cache_utils.py is named by [[assign]] common/**, posthog/db_backends/**, posthog/redis.py, posthog/cache_utils.py  (tools/hoglint/presets/posthog.toml) but no file has it"
@@ -2364,6 +2376,42 @@ rule = "config:stale-name"
 identity = ["posthog/product_urls.py"]
 kind = "stale-name"
 text = "posthog/product_urls.py is named by [[assign]] posthog/api/__init__.py, posthog/api/rest_router.py, posthog/urls.py, posthog/ee_urls.py, posthog/product_urls.py, posthog/products.py, posthog/apps.py, posthog/settings/**  (tools/hoglint/presets/posthog.toml) but no file has it"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["products/*/backend/max_tools.py"]
+kind = "stale-name"
+text = "products/*/backend/max_tools.py is named by [[assign]] products/*/backend/temporal/**, products/*/backend/hogql_queries/**, products/*/backend/max_tools.py, products/*/backend/max_tools/**, products/*/backend/tasks.py, products/*/backend/tasks/**, posthog/temporal/ai_observability/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["products/*/backend/max_tools/**"]
+kind = "stale-name"
+text = "products/*/backend/max_tools/** is named by [[assign]] products/*/backend/temporal/**, products/*/backend/hogql_queries/**, products/*/backend/max_tools.py, products/*/backend/max_tools/**, products/*/backend/tasks.py, products/*/backend/tasks/**, posthog/temporal/ai_observability/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["products/*/backend/tasks.py"]
+kind = "stale-name"
+text = "products/*/backend/tasks.py is named by [[assign]] products/*/backend/temporal/**, products/*/backend/hogql_queries/**, products/*/backend/max_tools.py, products/*/backend/max_tools/**, products/*/backend/tasks.py, products/*/backend/tasks/**, posthog/temporal/ai_observability/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["products/*/backend/max_tools.py"]
+kind = "stale-name"
+text = "products/*/backend/max_tools.py is named by [[assign]] products/*/backend/temporal/**, products/*/backend/max_tools.py, products/*/backend/max_tools/**, products/*/backend/tasks.py, products/*/backend/tasks/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["products/*/backend/max_tools/**"]
+kind = "stale-name"
+text = "products/*/backend/max_tools/** is named by [[assign]] products/*/backend/temporal/**, products/*/backend/max_tools.py, products/*/backend/max_tools/**, products/*/backend/tasks.py, products/*/backend/tasks/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["products/*/backend/tasks.py"]
+kind = "stale-name"
+text = "products/*/backend/tasks.py is named by [[assign]] products/*/backend/temporal/**, products/*/backend/max_tools.py, products/*/backend/max_tools/**, products/*/backend/tasks.py, products/*/backend/tasks/**  (tools/hoglint/presets/posthog.toml) but matches no file"
 
 [[incomplete]]
 rule = "config:stale-name"
@@ -2391,9 +2439,21 @@ text = "posthog/temporal/ai/__init__.py is named by [[assign]] posthog/managemen
 
 [[incomplete]]
 rule = "config:stale-name"
+identity = ["ee/hogai/core/agent_modes/presets/**"]
+kind = "stale-name"
+text = "ee/hogai/core/agent_modes/presets/** is named by [[assign]] posthog/management/commands/start_temporal_worker.py, posthog/management/commands/execute_temporal_workflow.py, posthog/management/commands/start_temporal_workflow.py, posthog/temporal/schedule.py, posthog/temporal/common/worker.py, posthog/temporal/ai/__init__.py, posthog/temporal/health_checks/registry.py, posthog/hogql_queries/query_runner.py, posthog/tasks/scheduled.py, posthog/apps.py, ee/hogai/core/agent_modes/presets/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
 identity = ["products/error_tracking/backend/sql.py"]
 kind = "stale-name"
 text = "products/error_tracking/backend/sql.py is named by [[assign]] products/error_tracking/backend/sql.py, products/error_tracking/backend/sql/**, products/error_tracking/backend/embedding.py, products/error_tracking/backend/embedding/**, products/error_tracking/backend/indexed_embedding.py, products/error_tracking/backend/indexed_embedding/**, products/batch_exports/backend/sql.py, products/batch_exports/backend/sql/**, products/warehouse_sources/backend/models/**, products/warehouse_sources/backend/temporal/data_imports/sources/common/**, products/warehouse_sources/backend/temporal/data_imports/sources/generated_configs/postgres.py, products/warehouse_sources/backend/temporal/data_imports/sources/google_search_console/**, products/warehouse_sources/backend/temporal/data_imports/sources/mysql/**, products/warehouse_sources/backend/temporal/data_imports/sources/postgres/**, products/warehouse_sources/backend/temporal/data_imports/sources/redshift/**, products/warehouse_sources/backend/temporal/data_imports/sources/salesforce/**, products/warehouse_sources/backend/temporal/data_imports/sources/snowflake/**, products/warehouse_sources/backend/temporal/data_imports/sources/stripe/**  (tools/hoglint/presets/posthog.toml) but no file has it"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["products/error_tracking/backend/sql/**"]
+kind = "stale-name"
+text = "products/error_tracking/backend/sql/** is named by [[assign]] products/error_tracking/backend/sql.py, products/error_tracking/backend/sql/**, products/error_tracking/backend/embedding.py, products/error_tracking/backend/embedding/**, products/error_tracking/backend/indexed_embedding.py, products/error_tracking/backend/indexed_embedding/**, products/batch_exports/backend/sql.py, products/batch_exports/backend/sql/**, products/warehouse_sources/backend/models/**, products/warehouse_sources/backend/temporal/data_imports/sources/common/**, products/warehouse_sources/backend/temporal/data_imports/sources/generated_configs/postgres.py, products/warehouse_sources/backend/temporal/data_imports/sources/google_search_console/**, products/warehouse_sources/backend/temporal/data_imports/sources/mysql/**, products/warehouse_sources/backend/temporal/data_imports/sources/postgres/**, products/warehouse_sources/backend/temporal/data_imports/sources/redshift/**, products/warehouse_sources/backend/temporal/data_imports/sources/salesforce/**, products/warehouse_sources/backend/temporal/data_imports/sources/snowflake/**, products/warehouse_sources/backend/temporal/data_imports/sources/stripe/**  (tools/hoglint/presets/posthog.toml) but matches no file"
 
 [[incomplete]]
 rule = "config:stale-name"
@@ -2403,15 +2463,93 @@ text = "products/error_tracking/backend/embedding.py is named by [[assign]] prod
 
 [[incomplete]]
 rule = "config:stale-name"
+identity = ["products/error_tracking/backend/embedding/**"]
+kind = "stale-name"
+text = "products/error_tracking/backend/embedding/** is named by [[assign]] products/error_tracking/backend/sql.py, products/error_tracking/backend/sql/**, products/error_tracking/backend/embedding.py, products/error_tracking/backend/embedding/**, products/error_tracking/backend/indexed_embedding.py, products/error_tracking/backend/indexed_embedding/**, products/batch_exports/backend/sql.py, products/batch_exports/backend/sql/**, products/warehouse_sources/backend/models/**, products/warehouse_sources/backend/temporal/data_imports/sources/common/**, products/warehouse_sources/backend/temporal/data_imports/sources/generated_configs/postgres.py, products/warehouse_sources/backend/temporal/data_imports/sources/google_search_console/**, products/warehouse_sources/backend/temporal/data_imports/sources/mysql/**, products/warehouse_sources/backend/temporal/data_imports/sources/postgres/**, products/warehouse_sources/backend/temporal/data_imports/sources/redshift/**, products/warehouse_sources/backend/temporal/data_imports/sources/salesforce/**, products/warehouse_sources/backend/temporal/data_imports/sources/snowflake/**, products/warehouse_sources/backend/temporal/data_imports/sources/stripe/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
 identity = ["products/error_tracking/backend/indexed_embedding.py"]
 kind = "stale-name"
 text = "products/error_tracking/backend/indexed_embedding.py is named by [[assign]] products/error_tracking/backend/sql.py, products/error_tracking/backend/sql/**, products/error_tracking/backend/embedding.py, products/error_tracking/backend/embedding/**, products/error_tracking/backend/indexed_embedding.py, products/error_tracking/backend/indexed_embedding/**, products/batch_exports/backend/sql.py, products/batch_exports/backend/sql/**, products/warehouse_sources/backend/models/**, products/warehouse_sources/backend/temporal/data_imports/sources/common/**, products/warehouse_sources/backend/temporal/data_imports/sources/generated_configs/postgres.py, products/warehouse_sources/backend/temporal/data_imports/sources/google_search_console/**, products/warehouse_sources/backend/temporal/data_imports/sources/mysql/**, products/warehouse_sources/backend/temporal/data_imports/sources/postgres/**, products/warehouse_sources/backend/temporal/data_imports/sources/redshift/**, products/warehouse_sources/backend/temporal/data_imports/sources/salesforce/**, products/warehouse_sources/backend/temporal/data_imports/sources/snowflake/**, products/warehouse_sources/backend/temporal/data_imports/sources/stripe/**  (tools/hoglint/presets/posthog.toml) but no file has it"
 
 [[incomplete]]
 rule = "config:stale-name"
+identity = ["products/error_tracking/backend/indexed_embedding/**"]
+kind = "stale-name"
+text = "products/error_tracking/backend/indexed_embedding/** is named by [[assign]] products/error_tracking/backend/sql.py, products/error_tracking/backend/sql/**, products/error_tracking/backend/embedding.py, products/error_tracking/backend/embedding/**, products/error_tracking/backend/indexed_embedding.py, products/error_tracking/backend/indexed_embedding/**, products/batch_exports/backend/sql.py, products/batch_exports/backend/sql/**, products/warehouse_sources/backend/models/**, products/warehouse_sources/backend/temporal/data_imports/sources/common/**, products/warehouse_sources/backend/temporal/data_imports/sources/generated_configs/postgres.py, products/warehouse_sources/backend/temporal/data_imports/sources/google_search_console/**, products/warehouse_sources/backend/temporal/data_imports/sources/mysql/**, products/warehouse_sources/backend/temporal/data_imports/sources/postgres/**, products/warehouse_sources/backend/temporal/data_imports/sources/redshift/**, products/warehouse_sources/backend/temporal/data_imports/sources/salesforce/**, products/warehouse_sources/backend/temporal/data_imports/sources/snowflake/**, products/warehouse_sources/backend/temporal/data_imports/sources/stripe/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["products/batch_exports/backend/sql/**"]
+kind = "stale-name"
+text = "products/batch_exports/backend/sql/** is named by [[assign]] products/error_tracking/backend/sql.py, products/error_tracking/backend/sql/**, products/error_tracking/backend/embedding.py, products/error_tracking/backend/embedding/**, products/error_tracking/backend/indexed_embedding.py, products/error_tracking/backend/indexed_embedding/**, products/batch_exports/backend/sql.py, products/batch_exports/backend/sql/**, products/warehouse_sources/backend/models/**, products/warehouse_sources/backend/temporal/data_imports/sources/common/**, products/warehouse_sources/backend/temporal/data_imports/sources/generated_configs/postgres.py, products/warehouse_sources/backend/temporal/data_imports/sources/google_search_console/**, products/warehouse_sources/backend/temporal/data_imports/sources/mysql/**, products/warehouse_sources/backend/temporal/data_imports/sources/postgres/**, products/warehouse_sources/backend/temporal/data_imports/sources/redshift/**, products/warehouse_sources/backend/temporal/data_imports/sources/salesforce/**, products/warehouse_sources/backend/temporal/data_imports/sources/snowflake/**, products/warehouse_sources/backend/temporal/data_imports/sources/stripe/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["products/warehouse_sources/backend/models/**"]
+kind = "stale-name"
+text = "products/warehouse_sources/backend/models/** is named by [[assign]] products/error_tracking/backend/sql.py, products/error_tracking/backend/sql/**, products/error_tracking/backend/embedding.py, products/error_tracking/backend/embedding/**, products/error_tracking/backend/indexed_embedding.py, products/error_tracking/backend/indexed_embedding/**, products/batch_exports/backend/sql.py, products/batch_exports/backend/sql/**, products/warehouse_sources/backend/models/**, products/warehouse_sources/backend/temporal/data_imports/sources/common/**, products/warehouse_sources/backend/temporal/data_imports/sources/generated_configs/postgres.py, products/warehouse_sources/backend/temporal/data_imports/sources/google_search_console/**, products/warehouse_sources/backend/temporal/data_imports/sources/mysql/**, products/warehouse_sources/backend/temporal/data_imports/sources/postgres/**, products/warehouse_sources/backend/temporal/data_imports/sources/redshift/**, products/warehouse_sources/backend/temporal/data_imports/sources/salesforce/**, products/warehouse_sources/backend/temporal/data_imports/sources/snowflake/**, products/warehouse_sources/backend/temporal/data_imports/sources/stripe/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["products/warehouse_sources/backend/temporal/data_imports/sources/common/**"]
+kind = "stale-name"
+text = "products/warehouse_sources/backend/temporal/data_imports/sources/common/** is named by [[assign]] products/error_tracking/backend/sql.py, products/error_tracking/backend/sql/**, products/error_tracking/backend/embedding.py, products/error_tracking/backend/embedding/**, products/error_tracking/backend/indexed_embedding.py, products/error_tracking/backend/indexed_embedding/**, products/batch_exports/backend/sql.py, products/batch_exports/backend/sql/**, products/warehouse_sources/backend/models/**, products/warehouse_sources/backend/temporal/data_imports/sources/common/**, products/warehouse_sources/backend/temporal/data_imports/sources/generated_configs/postgres.py, products/warehouse_sources/backend/temporal/data_imports/sources/google_search_console/**, products/warehouse_sources/backend/temporal/data_imports/sources/mysql/**, products/warehouse_sources/backend/temporal/data_imports/sources/postgres/**, products/warehouse_sources/backend/temporal/data_imports/sources/redshift/**, products/warehouse_sources/backend/temporal/data_imports/sources/salesforce/**, products/warehouse_sources/backend/temporal/data_imports/sources/snowflake/**, products/warehouse_sources/backend/temporal/data_imports/sources/stripe/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
 identity = ["products/warehouse_sources/backend/temporal/data_imports/sources/generated_configs/postgres.py"]
 kind = "stale-name"
 text = "products/warehouse_sources/backend/temporal/data_imports/sources/generated_configs/postgres.py is named by [[assign]] products/error_tracking/backend/sql.py, products/error_tracking/backend/sql/**, products/error_tracking/backend/embedding.py, products/error_tracking/backend/embedding/**, products/error_tracking/backend/indexed_embedding.py, products/error_tracking/backend/indexed_embedding/**, products/batch_exports/backend/sql.py, products/batch_exports/backend/sql/**, products/warehouse_sources/backend/models/**, products/warehouse_sources/backend/temporal/data_imports/sources/common/**, products/warehouse_sources/backend/temporal/data_imports/sources/generated_configs/postgres.py, products/warehouse_sources/backend/temporal/data_imports/sources/google_search_console/**, products/warehouse_sources/backend/temporal/data_imports/sources/mysql/**, products/warehouse_sources/backend/temporal/data_imports/sources/postgres/**, products/warehouse_sources/backend/temporal/data_imports/sources/redshift/**, products/warehouse_sources/backend/temporal/data_imports/sources/salesforce/**, products/warehouse_sources/backend/temporal/data_imports/sources/snowflake/**, products/warehouse_sources/backend/temporal/data_imports/sources/stripe/**  (tools/hoglint/presets/posthog.toml) but no file has it"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["products/warehouse_sources/backend/temporal/data_imports/sources/google_search_console/**"]
+kind = "stale-name"
+text = "products/warehouse_sources/backend/temporal/data_imports/sources/google_search_console/** is named by [[assign]] products/error_tracking/backend/sql.py, products/error_tracking/backend/sql/**, products/error_tracking/backend/embedding.py, products/error_tracking/backend/embedding/**, products/error_tracking/backend/indexed_embedding.py, products/error_tracking/backend/indexed_embedding/**, products/batch_exports/backend/sql.py, products/batch_exports/backend/sql/**, products/warehouse_sources/backend/models/**, products/warehouse_sources/backend/temporal/data_imports/sources/common/**, products/warehouse_sources/backend/temporal/data_imports/sources/generated_configs/postgres.py, products/warehouse_sources/backend/temporal/data_imports/sources/google_search_console/**, products/warehouse_sources/backend/temporal/data_imports/sources/mysql/**, products/warehouse_sources/backend/temporal/data_imports/sources/postgres/**, products/warehouse_sources/backend/temporal/data_imports/sources/redshift/**, products/warehouse_sources/backend/temporal/data_imports/sources/salesforce/**, products/warehouse_sources/backend/temporal/data_imports/sources/snowflake/**, products/warehouse_sources/backend/temporal/data_imports/sources/stripe/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["products/warehouse_sources/backend/temporal/data_imports/sources/mysql/**"]
+kind = "stale-name"
+text = "products/warehouse_sources/backend/temporal/data_imports/sources/mysql/** is named by [[assign]] products/error_tracking/backend/sql.py, products/error_tracking/backend/sql/**, products/error_tracking/backend/embedding.py, products/error_tracking/backend/embedding/**, products/error_tracking/backend/indexed_embedding.py, products/error_tracking/backend/indexed_embedding/**, products/batch_exports/backend/sql.py, products/batch_exports/backend/sql/**, products/warehouse_sources/backend/models/**, products/warehouse_sources/backend/temporal/data_imports/sources/common/**, products/warehouse_sources/backend/temporal/data_imports/sources/generated_configs/postgres.py, products/warehouse_sources/backend/temporal/data_imports/sources/google_search_console/**, products/warehouse_sources/backend/temporal/data_imports/sources/mysql/**, products/warehouse_sources/backend/temporal/data_imports/sources/postgres/**, products/warehouse_sources/backend/temporal/data_imports/sources/redshift/**, products/warehouse_sources/backend/temporal/data_imports/sources/salesforce/**, products/warehouse_sources/backend/temporal/data_imports/sources/snowflake/**, products/warehouse_sources/backend/temporal/data_imports/sources/stripe/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["products/warehouse_sources/backend/temporal/data_imports/sources/postgres/**"]
+kind = "stale-name"
+text = "products/warehouse_sources/backend/temporal/data_imports/sources/postgres/** is named by [[assign]] products/error_tracking/backend/sql.py, products/error_tracking/backend/sql/**, products/error_tracking/backend/embedding.py, products/error_tracking/backend/embedding/**, products/error_tracking/backend/indexed_embedding.py, products/error_tracking/backend/indexed_embedding/**, products/batch_exports/backend/sql.py, products/batch_exports/backend/sql/**, products/warehouse_sources/backend/models/**, products/warehouse_sources/backend/temporal/data_imports/sources/common/**, products/warehouse_sources/backend/temporal/data_imports/sources/generated_configs/postgres.py, products/warehouse_sources/backend/temporal/data_imports/sources/google_search_console/**, products/warehouse_sources/backend/temporal/data_imports/sources/mysql/**, products/warehouse_sources/backend/temporal/data_imports/sources/postgres/**, products/warehouse_sources/backend/temporal/data_imports/sources/redshift/**, products/warehouse_sources/backend/temporal/data_imports/sources/salesforce/**, products/warehouse_sources/backend/temporal/data_imports/sources/snowflake/**, products/warehouse_sources/backend/temporal/data_imports/sources/stripe/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["products/warehouse_sources/backend/temporal/data_imports/sources/redshift/**"]
+kind = "stale-name"
+text = "products/warehouse_sources/backend/temporal/data_imports/sources/redshift/** is named by [[assign]] products/error_tracking/backend/sql.py, products/error_tracking/backend/sql/**, products/error_tracking/backend/embedding.py, products/error_tracking/backend/embedding/**, products/error_tracking/backend/indexed_embedding.py, products/error_tracking/backend/indexed_embedding/**, products/batch_exports/backend/sql.py, products/batch_exports/backend/sql/**, products/warehouse_sources/backend/models/**, products/warehouse_sources/backend/temporal/data_imports/sources/common/**, products/warehouse_sources/backend/temporal/data_imports/sources/generated_configs/postgres.py, products/warehouse_sources/backend/temporal/data_imports/sources/google_search_console/**, products/warehouse_sources/backend/temporal/data_imports/sources/mysql/**, products/warehouse_sources/backend/temporal/data_imports/sources/postgres/**, products/warehouse_sources/backend/temporal/data_imports/sources/redshift/**, products/warehouse_sources/backend/temporal/data_imports/sources/salesforce/**, products/warehouse_sources/backend/temporal/data_imports/sources/snowflake/**, products/warehouse_sources/backend/temporal/data_imports/sources/stripe/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["products/warehouse_sources/backend/temporal/data_imports/sources/salesforce/**"]
+kind = "stale-name"
+text = "products/warehouse_sources/backend/temporal/data_imports/sources/salesforce/** is named by [[assign]] products/error_tracking/backend/sql.py, products/error_tracking/backend/sql/**, products/error_tracking/backend/embedding.py, products/error_tracking/backend/embedding/**, products/error_tracking/backend/indexed_embedding.py, products/error_tracking/backend/indexed_embedding/**, products/batch_exports/backend/sql.py, products/batch_exports/backend/sql/**, products/warehouse_sources/backend/models/**, products/warehouse_sources/backend/temporal/data_imports/sources/common/**, products/warehouse_sources/backend/temporal/data_imports/sources/generated_configs/postgres.py, products/warehouse_sources/backend/temporal/data_imports/sources/google_search_console/**, products/warehouse_sources/backend/temporal/data_imports/sources/mysql/**, products/warehouse_sources/backend/temporal/data_imports/sources/postgres/**, products/warehouse_sources/backend/temporal/data_imports/sources/redshift/**, products/warehouse_sources/backend/temporal/data_imports/sources/salesforce/**, products/warehouse_sources/backend/temporal/data_imports/sources/snowflake/**, products/warehouse_sources/backend/temporal/data_imports/sources/stripe/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["products/warehouse_sources/backend/temporal/data_imports/sources/snowflake/**"]
+kind = "stale-name"
+text = "products/warehouse_sources/backend/temporal/data_imports/sources/snowflake/** is named by [[assign]] products/error_tracking/backend/sql.py, products/error_tracking/backend/sql/**, products/error_tracking/backend/embedding.py, products/error_tracking/backend/embedding/**, products/error_tracking/backend/indexed_embedding.py, products/error_tracking/backend/indexed_embedding/**, products/batch_exports/backend/sql.py, products/batch_exports/backend/sql/**, products/warehouse_sources/backend/models/**, products/warehouse_sources/backend/temporal/data_imports/sources/common/**, products/warehouse_sources/backend/temporal/data_imports/sources/generated_configs/postgres.py, products/warehouse_sources/backend/temporal/data_imports/sources/google_search_console/**, products/warehouse_sources/backend/temporal/data_imports/sources/mysql/**, products/warehouse_sources/backend/temporal/data_imports/sources/postgres/**, products/warehouse_sources/backend/temporal/data_imports/sources/redshift/**, products/warehouse_sources/backend/temporal/data_imports/sources/salesforce/**, products/warehouse_sources/backend/temporal/data_imports/sources/snowflake/**, products/warehouse_sources/backend/temporal/data_imports/sources/stripe/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["products/warehouse_sources/backend/temporal/data_imports/sources/stripe/**"]
+kind = "stale-name"
+text = "products/warehouse_sources/backend/temporal/data_imports/sources/stripe/** is named by [[assign]] products/error_tracking/backend/sql.py, products/error_tracking/backend/sql/**, products/error_tracking/backend/embedding.py, products/error_tracking/backend/embedding/**, products/error_tracking/backend/indexed_embedding.py, products/error_tracking/backend/indexed_embedding/**, products/batch_exports/backend/sql.py, products/batch_exports/backend/sql/**, products/warehouse_sources/backend/models/**, products/warehouse_sources/backend/temporal/data_imports/sources/common/**, products/warehouse_sources/backend/temporal/data_imports/sources/generated_configs/postgres.py, products/warehouse_sources/backend/temporal/data_imports/sources/google_search_console/**, products/warehouse_sources/backend/temporal/data_imports/sources/mysql/**, products/warehouse_sources/backend/temporal/data_imports/sources/postgres/**, products/warehouse_sources/backend/temporal/data_imports/sources/redshift/**, products/warehouse_sources/backend/temporal/data_imports/sources/salesforce/**, products/warehouse_sources/backend/temporal/data_imports/sources/snowflake/**, products/warehouse_sources/backend/temporal/data_imports/sources/stripe/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["products/warehouse_sources/backend/temporal/data_imports/sources/common/rest_source/**"]
+kind = "stale-name"
+text = "products/warehouse_sources/backend/temporal/data_imports/sources/common/rest_source/** is named by [[assign]] products/error_tracking/backend/sql.py, products/error_tracking/backend/sql/**, products/error_tracking/backend/embedding.py, products/error_tracking/backend/embedding/**, products/error_tracking/backend/indexed_embedding.py, products/error_tracking/backend/indexed_embedding/**, products/batch_exports/backend/sql.py, products/batch_exports/backend/sql/**, products/warehouse_sources/backend/models/**, products/warehouse_sources/backend/temporal/data_imports/sources/common/**, products/warehouse_sources/backend/temporal/data_imports/sources/generated_configs/postgres.py, products/warehouse_sources/backend/temporal/data_imports/sources/google_search_console/**, products/warehouse_sources/backend/temporal/data_imports/sources/mysql/**, products/warehouse_sources/backend/temporal/data_imports/sources/postgres/**, products/warehouse_sources/backend/temporal/data_imports/sources/redshift/**, products/warehouse_sources/backend/temporal/data_imports/sources/salesforce/**, products/warehouse_sources/backend/temporal/data_imports/sources/snowflake/**, products/warehouse_sources/backend/temporal/data_imports/sources/stripe/**  (tools/hoglint/presets/posthog.toml) but matches no file"
 
 [[incomplete]]
 rule = "config:stale-name"
@@ -2442,6 +2580,54 @@ rule = "config:stale-name"
 identity = ["posthog/temporal/utils.py"]
 kind = "stale-name"
 text = "posthog/temporal/utils.py is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but no file has it"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["posthog/temporal/backfill_group_type_created_at/**"]
+kind = "stale-name"
+text = "posthog/temporal/backfill_group_type_created_at/** is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["posthog/temporal/backfill_materialized_property/**"]
+kind = "stale-name"
+text = "posthog/temporal/backfill_materialized_property/** is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["posthog/temporal/delete_persons/**"]
+kind = "stale-name"
+text = "posthog/temporal/delete_persons/** is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["posthog/temporal/dlq_replay/**"]
+kind = "stale-name"
+text = "posthog/temporal/dlq_replay/** is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["posthog/temporal/sync_events_retention/**"]
+kind = "stale-name"
+text = "posthog/temporal/sync_events_retention/** is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["posthog/temporal/delete_teams/**"]
+kind = "stale-name"
+text = "posthog/temporal/delete_teams/** is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["posthog/temporal/usage_report/**"]
+kind = "stale-name"
+text = "posthog/temporal/usage_report/** is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["posthog/temporal/weekly_digest/**"]
+kind = "stale-name"
+text = "posthog/temporal/weekly_digest/** is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but matches no file"
 
 [[incomplete]]
 rule = "config:stale-name"
@@ -2505,6 +2691,78 @@ text = "posthog/temporal/tests/test_slo_interceptor.py is named by [[assign]] po
 
 [[incomplete]]
 rule = "config:stale-name"
+identity = ["posthog/temporal/tests/common/**"]
+kind = "stale-name"
+text = "posthog/temporal/tests/common/** is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["posthog/temporal/tests/backfill_group_type_created_at/**"]
+kind = "stale-name"
+text = "posthog/temporal/tests/backfill_group_type_created_at/** is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["posthog/temporal/tests/backfill_materialized_property/**"]
+kind = "stale-name"
+text = "posthog/temporal/tests/backfill_materialized_property/** is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["posthog/temporal/tests/delete_persons/**"]
+kind = "stale-name"
+text = "posthog/temporal/tests/delete_persons/** is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["posthog/temporal/tests/dlq_replay/**"]
+kind = "stale-name"
+text = "posthog/temporal/tests/dlq_replay/** is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["posthog/temporal/tests/ingestion_acceptance_test/**"]
+kind = "stale-name"
+text = "posthog/temporal/tests/ingestion_acceptance_test/** is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["posthog/temporal/tests/sync_events_retention/**"]
+kind = "stale-name"
+text = "posthog/temporal/tests/sync_events_retention/** is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["posthog/temporal/tests/delete_teams/**"]
+kind = "stale-name"
+text = "posthog/temporal/tests/delete_teams/** is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["posthog/temporal/tests/health_checks/**"]
+kind = "stale-name"
+text = "posthog/temporal/tests/health_checks/** is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["posthog/temporal/tests/usage_report/**"]
+kind = "stale-name"
+text = "posthog/temporal/tests/usage_report/** is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["posthog/temporal/tests/weekly_digest/**"]
+kind = "stale-name"
+text = "posthog/temporal/tests/weekly_digest/** is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["posthog/temporal/tests/utils/**"]
+kind = "stale-name"
+text = "posthog/temporal/tests/utils/** is named by [[assign]] posthog/temporal/__init__.py, posthog/temporal/codec_server.py, posthog/temporal/conftest.py, posthog/temporal/oauth.py, posthog/temporal/schedule.py, posthog/temporal/utils.py, posthog/temporal/common/**, posthog/temporal/backfill_group_type_created_at/**, posthog/temporal/backfill_materialized_property/**, posthog/temporal/delete_persons/**, posthog/temporal/dlq_replay/**, posthog/temporal/ingestion_acceptance_test/**, posthog/temporal/sync_events_retention/**, posthog/temporal/delete_teams/**, posthog/temporal/health_checks/**, posthog/temporal/usage_report/**, posthog/temporal/weekly_digest/**, posthog/temporal/tests/__init__.py, posthog/temporal/tests/conftest.py, posthog/temporal/tests/test_asyncify.py, posthog/temporal/tests/test_clickhouse.py, posthog/temporal/tests/test_codec_server.py, posthog/temporal/tests/test_encryption_codec.py, posthog/temporal/tests/test_oauth.py, posthog/temporal/tests/test_schedule.py, posthog/temporal/tests/test_shutdown.py, posthog/temporal/tests/test_slo_interceptor.py, posthog/temporal/tests/common/**, posthog/temporal/tests/backfill_group_type_created_at/**, posthog/temporal/tests/backfill_materialized_property/**, posthog/temporal/tests/delete_persons/**, posthog/temporal/tests/dlq_replay/**, posthog/temporal/tests/ingestion_acceptance_test/**, posthog/temporal/tests/sync_events_retention/**, posthog/temporal/tests/delete_teams/**, posthog/temporal/tests/health_checks/**, posthog/temporal/tests/usage_report/**, posthog/temporal/tests/weekly_digest/**, posthog/temporal/tests/utils/**  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
 identity = ["products/warehouse_sources/backend/facade/_access_control_base.py"]
 kind = "stale-name"
 text = "products/warehouse_sources/backend/facade/_access_control_base.py is named by [[assign]] products/*/backend/facade/testing.py, products/warehouse_sources/backend/facade/_access_control_base.py, products/warehouse_sources/sources/sdk/testing.py, posthog/management/commands/setup_test_environment.py, posthog/management/commands/reset_test_clickhouse_db.py, products/signals/eval/**, posthog/hogql/scripts/**, products/aeo/backend/management/commands/seed_aeo_prompts.py, products/customer_analytics/backend/management/commands/seed_customer_analytics_accounts.py, products/engineering_analytics/backend/management/commands/seed_engineering_analytics.py, products/knowledge_writer/backend/management/commands/knowledge_writer_pr_smoke.py, products/mcp_analytics/backend/management/commands/seed_mcp_sessions.py, products/signals/backend/management/commands/seed_inbox_data.py, products/signals/backend/management/commands/seed_refund_test_data.py, products/tasks/backend/management/commands/bake_dev_stack_image.py, products/tasks/backend/management/commands/demo_mts_example.py, products/visual_review/backend/management/commands/seed_dummy_runs.py, products/visual_review/backend/management/commands/seed_snapshot_history.py, products/web_analytics/backend/management/commands/generate_aeo_content.py  (tools/hoglint/presets/posthog.toml) but no file has it"
@@ -2520,6 +2778,18 @@ rule = "config:stale-name"
 identity = ["posthog/management/commands/reset_test_clickhouse_db.py"]
 kind = "stale-name"
 text = "posthog/management/commands/reset_test_clickhouse_db.py is named by [[assign]] products/*/backend/facade/testing.py, products/warehouse_sources/backend/facade/_access_control_base.py, products/warehouse_sources/sources/sdk/testing.py, posthog/management/commands/setup_test_environment.py, posthog/management/commands/reset_test_clickhouse_db.py, products/signals/eval/**, posthog/hogql/scripts/**, products/aeo/backend/management/commands/seed_aeo_prompts.py, products/customer_analytics/backend/management/commands/seed_customer_analytics_accounts.py, products/engineering_analytics/backend/management/commands/seed_engineering_analytics.py, products/knowledge_writer/backend/management/commands/knowledge_writer_pr_smoke.py, products/mcp_analytics/backend/management/commands/seed_mcp_sessions.py, products/signals/backend/management/commands/seed_inbox_data.py, products/signals/backend/management/commands/seed_refund_test_data.py, products/tasks/backend/management/commands/bake_dev_stack_image.py, products/tasks/backend/management/commands/demo_mts_example.py, products/visual_review/backend/management/commands/seed_dummy_runs.py, products/visual_review/backend/management/commands/seed_snapshot_history.py, products/web_analytics/backend/management/commands/generate_aeo_content.py  (tools/hoglint/presets/posthog.toml) but no file has it"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["products/signals/eval/**"]
+kind = "stale-name"
+text = "products/signals/eval/** is named by [[assign]] products/*/backend/facade/testing.py, products/warehouse_sources/backend/facade/_access_control_base.py, products/warehouse_sources/sources/sdk/testing.py, posthog/management/commands/setup_test_environment.py, posthog/management/commands/reset_test_clickhouse_db.py, products/signals/eval/**, posthog/hogql/scripts/**, products/aeo/backend/management/commands/seed_aeo_prompts.py, products/customer_analytics/backend/management/commands/seed_customer_analytics_accounts.py, products/engineering_analytics/backend/management/commands/seed_engineering_analytics.py, products/knowledge_writer/backend/management/commands/knowledge_writer_pr_smoke.py, products/mcp_analytics/backend/management/commands/seed_mcp_sessions.py, products/signals/backend/management/commands/seed_inbox_data.py, products/signals/backend/management/commands/seed_refund_test_data.py, products/tasks/backend/management/commands/bake_dev_stack_image.py, products/tasks/backend/management/commands/demo_mts_example.py, products/visual_review/backend/management/commands/seed_dummy_runs.py, products/visual_review/backend/management/commands/seed_snapshot_history.py, products/web_analytics/backend/management/commands/generate_aeo_content.py  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["posthog/hogql/scripts/**"]
+kind = "stale-name"
+text = "posthog/hogql/scripts/** is named by [[assign]] products/*/backend/facade/testing.py, products/warehouse_sources/backend/facade/_access_control_base.py, products/warehouse_sources/sources/sdk/testing.py, posthog/management/commands/setup_test_environment.py, posthog/management/commands/reset_test_clickhouse_db.py, products/signals/eval/**, posthog/hogql/scripts/**, products/aeo/backend/management/commands/seed_aeo_prompts.py, products/customer_analytics/backend/management/commands/seed_customer_analytics_accounts.py, products/engineering_analytics/backend/management/commands/seed_engineering_analytics.py, products/knowledge_writer/backend/management/commands/knowledge_writer_pr_smoke.py, products/mcp_analytics/backend/management/commands/seed_mcp_sessions.py, products/signals/backend/management/commands/seed_inbox_data.py, products/signals/backend/management/commands/seed_refund_test_data.py, products/tasks/backend/management/commands/bake_dev_stack_image.py, products/tasks/backend/management/commands/demo_mts_example.py, products/visual_review/backend/management/commands/seed_dummy_runs.py, products/visual_review/backend/management/commands/seed_snapshot_history.py, products/web_analytics/backend/management/commands/generate_aeo_content.py  (tools/hoglint/presets/posthog.toml) but matches no file"
 
 [[incomplete]]
 rule = "config:stale-name"
@@ -2589,9 +2859,27 @@ text = "products/web_analytics/backend/management/commands/generate_aeo_content.
 
 [[incomplete]]
 rule = "config:stale-name"
+identity = ["services/*"]
+kind = "stale-name"
+text = "services/* is named by [[assign]] services/*  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
 identity = ["posthog/api/view_base.py"]
 kind = "stale-name"
 text = "posthog/api/view_base.py is named by [[assign]] posthog/api/view_base.py  (hoglint.toml) but no file has it"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["backend/data_freshness.py"]
+kind = "stale-name"
+text = "backend/data_freshness.py is named by [exports.registration]  (tools/hoglint/presets/posthog.toml) but no file has it"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["backend/scopes.py"]
+kind = "stale-name"
+text = "backend/scopes.py is named by [exports.registration]  (tools/hoglint/presets/posthog.toml) but no file has it"
 
 [[incomplete]]
 rule = "config:stale-name"
@@ -2616,6 +2904,114 @@ rule = "config:stale-name"
 identity = ["products.access_control.backend.presentation.role.RestrictedMemberVisibilityMixin"]
 kind = "stale-name"
 text = "products.access_control.backend.presentation.role.RestrictedMemberVisibilityMixin is named by [exports.access-control-mixins]  (tools/hoglint/presets/posthog.toml) but no symbol has it"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["*/__init__.py"]
+kind = "stale-name"
+text = "*/__init__.py is named by [exports.egress]  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["*/transport.py"]
+kind = "stale-name"
+text = "*/transport.py is named by [exports.egress]  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["*/client.py"]
+kind = "stale-name"
+text = "*/client.py is named by [exports.egress]  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["*/async_client.py"]
+kind = "stale-name"
+text = "*/async_client.py is named by [exports.egress]  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["github/limiter.py"]
+kind = "stale-name"
+text = "github/limiter.py is named by [exports.egress]  (tools/hoglint/presets/posthog.toml) but no file has it"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["limiter/policies.py"]
+kind = "stale-name"
+text = "limiter/policies.py is named by [exports.egress]  (tools/hoglint/presets/posthog.toml) but no file has it"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["limiter/outbound.py"]
+kind = "stale-name"
+text = "limiter/outbound.py is named by [exports.egress]  (tools/hoglint/presets/posthog.toml) but no file has it"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["verify/schemes.py"]
+kind = "stale-name"
+text = "verify/schemes.py is named by [exports.ingress]  (tools/hoglint/presets/posthog.toml) but no file has it"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["*/provider.py"]
+kind = "stale-name"
+text = "*/provider.py is named by [exports.ingress]  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["dispatch/database.py"]
+kind = "stale-name"
+text = "dispatch/database.py is named by [exports.ingress]  (tools/hoglint/presets/posthog.toml) but no file has it"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["backend/facade/dags.py"]
+kind = "stale-name"
+text = "backend/facade/dags.py is named by [zones.capability]  (tools/hoglint/presets/posthog.toml) but no file has it"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["backend/facade/hogql.py"]
+kind = "stale-name"
+text = "backend/facade/hogql.py is named by [zones.capability]  (tools/hoglint/presets/posthog.toml) but no file has it"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["backend/facade/max_tools.py"]
+kind = "stale-name"
+text = "backend/facade/max_tools.py is named by [zones.capability]  (tools/hoglint/presets/posthog.toml) but no file has it"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["backend/max_tools.py"]
+kind = "stale-name"
+text = "backend/max_tools.py is named by [zones.wiring]  (tools/hoglint/presets/posthog.toml) but no file has it"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["backend/tasks.py"]
+kind = "stale-name"
+text = "backend/tasks.py is named by [zones.wiring]  (tools/hoglint/presets/posthog.toml) but no file has it"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["backend/api.py"]
+kind = "stale-name"
+text = "backend/api.py is named by [zones.api]  (tools/hoglint/presets/posthog.toml) but no file has it"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["backend/models/**"]
+kind = "stale-name"
+text = "backend/models/** is named by [zones.models]  (tools/hoglint/presets/posthog.toml) but matches no file"
+
+[[incomplete]]
+rule = "config:stale-name"
+identity = ["**/test/**"]
+kind = "stale-name"
+text = "**/test/** is named by [zones.tests]  (tools/hoglint/presets/posthog.toml) but matches no file"
 
 [[incomplete]]
 rule = "config:stale-name"

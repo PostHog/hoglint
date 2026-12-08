@@ -97,37 +97,56 @@ class StaleNames:
 
     def __init__(self, config: Config, labeler: NativeLabeler) -> None:
         self.config = config
-        self.paths = labeler.path_to_module
+        self.labeler = labeler
         self.graph = labeler.graph
         self.modules = labeler.graph.modules
         self.facts = labeler.facts
 
     def items(self) -> list[IncompleteItem]:
         out: list[IncompleteItem] = []
-        for assignment in self.config.assigns:
-            out.extend(
-                self.item(path, f"{path} is named by {assignment.label()} but no file has it")
-                for path in (*assignment.match, *assignment.except_paths)
-                if GLOB_CHARACTERS.isdisjoint(path) and path not in self.paths
-            )
+        unmatched = self.labeler.unmatched_globs()
+        for entry, assignment in enumerate(self.config.assigns):
+            if assignment.expected:
+                out.extend(self.paths_items("match", entry, assignment.match, assignment.label(), unmatched))
+                out.extend(
+                    self.paths_items("except_paths", entry, assignment.except_paths, assignment.label(), unmatched)
+                )
             if assignment.symbols is not None:
                 out.extend(
                     self.item(name, f"{name} is named by {assignment.label()} but no symbol has it")
                     for name in assignment.symbols.names
                     if not self.known(name)
                 )
-        for export in self.config.exports.values():
+        for entry, export in enumerate(self.config.exports.values()):
+            if export.expected:
+                out.extend(self.paths_items("exports", entry, export.paths, export.label(), unmatched))
             out.extend(
                 self.item(name, f"{name} is named by {export.label()} but no symbol has it")
                 for name in export.symbols
                 if not self.known(name)
             )
+        for entry, zone in enumerate(self.config.zones.zones):
+            if zone.expected:
+                out.extend(self.paths_items("zones", entry, zone.paths, zone.label(), unmatched))
         for name, found in self.reference_definitions():
             if found is None:
                 out.append(self.item(name, f"{name} is named by [discovery] reference_names but no symbol has it"))
             elif found != name:
                 reason = f"{name} is named by [discovery] reference_names but is a re-export of {found}, which its uses resolve to"
                 out.append(self.item(name, reason))
+        return out
+
+    def paths_items(
+        self, kind: str, entry: int, paths: tuple[str, ...], label: str, unmatched: set[tuple[str, int, int]]
+    ) -> list[IncompleteItem]:
+        """A path or glob of the entry that matches no file: the labels it sets reach nothing, so
+        the rules that read them judge nothing. The native labels match every glob."""
+        out = []
+        for at, path in enumerate(paths):
+            if (kind, entry, at) not in unmatched:
+                continue
+            missing = "no file has it" if GLOB_CHARACTERS.isdisjoint(path) else "matches no file"
+            out.append(self.item(path, f"{path} is named by {label} but {missing}"))
         return out
 
     def known(self, name: str) -> bool:

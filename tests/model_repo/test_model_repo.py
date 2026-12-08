@@ -8,6 +8,10 @@ from pathlib import Path
 
 import pytest
 
+from hoglint.config import load_config
+from hoglint.config.schema import EDGE_FIELDS
+from hoglint.native.normal import FIELDS
+from hoglint.native.parity import read_lines
 from native.require import native_module
 
 from model_repo.harness import (
@@ -58,6 +62,16 @@ def test_every_table_is_the_stored_one(checked: Dumps) -> None:
 
 def test_every_message_is_the_stored_one(checked: Dumps) -> None:
     assert changed_messages(read_messages(), dumped_messages(checked.out)) == []
+
+
+def test_every_edge_attribute_the_link_and_the_packs_emit_is_declared(checked: Dumps) -> None:
+    """A selector may read only a declared `edge.<name>`, so a name a producer emits and no
+    `[vocabulary] edge_attributes` declares could not be read: the declaration must not drift."""
+    attrs = FIELDS.index("attrs")
+    emitted = {name for row in read_lines(checked.out / "edges.jsonl") for name, _ in row[attrs]}
+    config = load_config(checked.repo)
+    assert len(emitted) > 50
+    assert emitted - set(config.edge_attributes) - {*EDGE_FIELDS, "kind"} == set()
 
 
 def wanted_case(wanted: WantedRow) -> object:

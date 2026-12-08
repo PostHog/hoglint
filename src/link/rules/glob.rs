@@ -309,6 +309,14 @@ mod tests {
     }
 }
 
+/// Per glob, whether it matches one of `paths`: a policy glob that matches none is a stale name.
+pub fn globs_matched(globs: &[Glob], paths: &[&str]) -> Vec<bool> {
+    globs
+        .iter()
+        .map(|glob| paths.iter().any(|path| glob.is_match(path)))
+        .collect()
+}
+
 /// The files an export covers: its `paths`, read relative to the directory `within` names
 /// (hoglint/globs.py `ExportPaths`; `within` may capture `{name}` parts, empty is the repo root).
 #[derive(Clone, Debug)]
@@ -354,6 +362,22 @@ impl ExportPaths {
             None => Some(String::new()),
             Some((within, glob)) => Some(fill(within, &glob.captures(path)?)),
         }
+    }
+
+    /// Per glob of `paths`, whether it matches one of `files` read inside `within`.
+    pub fn globs_matched(&self, files: &[&str]) -> Vec<bool> {
+        let relative: Vec<&str> = files
+            .iter()
+            .filter_map(|path| {
+                let root = self.within_root(path)?;
+                Some(if root.is_empty() {
+                    *path
+                } else {
+                    path.get(root.len() + 1..).unwrap_or("")
+                })
+            })
+            .collect();
+        globs_matched(&self.paths, &relative)
     }
 
     /// Whether the path lies inside `within` and one of `paths`.
