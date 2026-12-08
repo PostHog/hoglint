@@ -1278,7 +1278,8 @@ class Commands:
         """What retarget admission reads (growth.py): the identities of `config`'s rules, which
         judge both scans, and the core symbols of the base tree and the head tree under this engine
         and `config`'s discovery, built only when asked. `head` is the head's graph when a run
-        built it; an empty `head_tree` is the working tree."""
+        built it; an empty `head_tree` is the working tree. `build_core` takes a graph the scans
+        already built of either tree, and links one only when none is there."""
 
         def symbols() -> tuple[CoreSymbols, CoreSymbols]:
             base = core_symbols(self.source.build_core(self.repo, config, base_tree))
