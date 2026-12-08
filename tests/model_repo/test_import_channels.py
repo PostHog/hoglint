@@ -48,6 +48,18 @@ TO_LOGIC = "from products.{p}.backend.logic import Thing as pick"
 TO_API = "from products.{p}.backend.facade.api import info as pick"
 READ_PICK = "from products.{p}.backend.facade.pick import pick\n\n\ndef read():\n    return pick\n"
 
+
+def many_branches(count: int) -> dict[str, str]:
+    """A name bound in `count` arms of an `if` chain, each arm importing it from its own module."""
+    files = {f"backend/n{i}.py": LOGIC for i in range(count)}
+    arms = [
+        f"{'if' if i == 0 else 'elif'} settings.N == {i}:\n    from products.{{p}}.backend.n{i} import Thing as pick\n"
+        for i in range(count)
+    ]
+    files["backend/facade/pick.py"] = "from django.conf import settings\n\n" + "".join(arms)
+    return files
+
+
 # product -> (its files over the skeleton, the core file that reads it, that file's text)
 SHAPES: dict[str, tuple[dict[str, str], str]] = {
     # 2a: a subscript of a dict of the file's strings: each string is a place.
@@ -120,6 +132,9 @@ SHAPES: dict[str, tuple[dict[str, str], str]] = {
         },
         READ_PICK,
     ),
+    # 2b: 16 other bindings are followed; a 17th is past the bound and leaves an unknown.
+    "ch_br17": (many_branches(17), READ_PICK),
+    "ch_br18": (many_branches(18), READ_PICK),
     # 2d: the else branch of `if TYPE_CHECKING:` runs at import.
     "ch_tc": (
         {
@@ -244,6 +259,22 @@ def test_a_computed_path_with_no_candidate_is_an_unresolved_load(
 def test_a_name_bound_in_two_branches_follows_both(channels: tuple[dict[str, Any], list[Edge]], p: str) -> None:
     answer, _ = channels
     assert f"products/{p}/backend/logic.py" in answer["groups"][p]["watched"]
+
+
+@pytest.mark.parametrize(("p", "unknown"), [("ch_br17", False), ("ch_br18", True)])
+def test_a_name_bound_past_the_branch_bound_is_unknown(
+    channels: tuple[dict[str, Any], list[Edge]], p: str, unknown: bool
+) -> None:
+    answer, edges = channels
+    path = f"{CORE}/{p}.py"
+    unresolved = [
+        edge
+        for edge in edges
+        if edge.kind == "import" and edge.resolution == Resolution.UNRESOLVED and edge.site.path == path
+    ]
+    assert bool(unresolved) == unknown
+    watched = answer["groups"][p]["watched"]
+    assert all(f"products/{p}/backend/n{i}.py" in watched for i in range(16))
 
 
 def test_the_runtime_branch_of_type_checking_is_in_the_closure(channels: tuple[dict[str, Any], list[Edge]]) -> None:

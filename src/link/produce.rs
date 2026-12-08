@@ -1586,17 +1586,28 @@ impl<'p> Producers<'p> {
         );
         // A name a module binds in more than one runtime branch leads where each binding
         // leads: one more edge per other binding (`Core::branch_hits`), so a reader of the name
-        // is judged against every file it may run.
+        // is judged against every file it may run. Past `MAX_BRANCH_HITS` the rest are an
+        // unresolved edge: an exhausted budget is unknown, never clean.
         let Some(hit) = resolved
             .via
             .filter(|_| matches!(kind, IMPORT | REFERENCE | DOTTED))
         else {
             return;
         };
-        for other in self.core.branch_hits(hit) {
+        let (others, exhausted) = self.core.branch_hits(hit);
+        for other in others {
             let resolved = self.core.classify(surface, Some(other));
             self.push_row(
                 kind, owner, scope, line, col, ctx, surface, resolved, use_, attrs,
+            );
+        }
+        if exhausted {
+            let unknown = Resolved {
+                via: Some(hit),
+                ..UNRESOLVED
+            };
+            self.push_row(
+                kind, owner, scope, line, col, ctx, surface, unknown, use_, attrs,
             );
         }
     }

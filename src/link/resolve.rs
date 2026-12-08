@@ -1171,16 +1171,22 @@ impl Core {
     /// import X`, or both arms of an `if`), the table keeps the later binding, and each other
     /// import or alias of the name gives one more hit, followed as far as it resolves. A binding
     /// under `if TYPE_CHECKING:` does not run, and one a later binding in no branch replaces is
-    /// gone. At most `MAX_BRANCH_HITS`.
-    pub fn branch_hits(&mut self, hit: HitId) -> Vec<HitId> {
+    /// gone. At most `MAX_BRANCH_HITS`; the flag says whether more were left unfollowed, so the
+    /// caller can leave an unknown instead of a silent gap.
+    pub fn branch_hits(&mut self, hit: HitId) -> (Vec<HitId>, bool) {
         let mut out = Vec::new();
+        let mut exhausted = false;
         let mut seen: FxHashSet<(Ent, Binding)> = FxHashSet::default();
         let mut queue = vec![hit];
         while let Some(current) = queue.pop() {
             let chain = self.chain(current).to_vec();
             for (at, step) in chain.iter().enumerate() {
                 for binding in self.other_bindings(*step) {
-                    if out.len() >= MAX_BRANCH_HITS || !seen.insert((*step, binding)) {
+                    if !seen.insert((*step, binding)) {
+                        continue;
+                    }
+                    if out.len() >= MAX_BRANCH_HITS {
+                        exhausted = true;
                         continue;
                     }
                     let Some(found) = self.resolve_binding(step.m, binding) else {
@@ -1196,7 +1202,7 @@ impl Core {
                 }
             }
         }
-        out
+        (out, exhausted)
     }
 
     /// The runtime imports and aliases of a module-level name other than the one its table keeps.
