@@ -1036,21 +1036,21 @@ From the measurements M2, M4 and M6 of Dec 7. The brief asked for zero delta, me
 
 ## The Dec 8 review: retargets, the ledger header, review rows
 
-**D-NEXT (builder, Dec 8, on the Dec 8 review). A target renamed or split on the target side is a retarget, admitted for review (finding 5a).**
+**D202 (builder, Dec 8, on the Dec 8 review). A target renamed or split on the target side is a retarget, admitted for review (finding 5a).**
 - What prompted it: renaming `charge` to `charge_card` and fixing its importers failed `compare` with "public-surface products.billing.logic.charge_card: 0 -> 1"; move admission maps whole-file git renames only.
 - Decided: see `02-policy-exceptions-ledger.md`. A grown line is admitted when its target is a core symbol new in the head code, the same source module lost at least as many lines of the same rule and other identity columns on core symbols gone from the head code, and old and new target share a package directory. Listed under `admitted_retargets`; `check --write-ledger` records them as moves.
 - Mine: the review proposed a match on (rule, source module, kind, count) with no anchor on the target. That lets a source swap a deleted symbol in one package for a new one in another, so the anchor is the target's package directory. Counts are pooled per group, which admits splits whose importers use one half, and fails an importer that now uses both halves of a symbol it used once.
 - Mine: constants and other names that are no core symbol are never retargets on either side: the graph cannot tell that one was absent from the base.
 - Attacks tested (`tests/rules/test_retargets.py`): an unrelated deletion paying for a new import, an existing target, another package directory, more uses, both halves from one use, an old target kept, a constant on either side, another edge kind, a top-level module, a file renamed elsewhere, and a real new crossing beside a rename on a real repo.
 
-**D-NEXT (builder, Dec 8, on the Dec 8 review). The ledger names no policy; a conflicted ledger is written again from HEAD's ledger (finding 5b).**
+**D203 (builder, Dec 8, on the Dec 8 review). The ledger names no policy; a conflicted ledger is written again from HEAD's ledger (finding 5b).**
 - What prompted it: two branches that each edit the policy conflicted in the ledger on its hash, and the right hash is a third value. A conflicted ledger said "stop and tell the person".
 - Decided: the header is `# schema=<n>`; `check` reads a policy change from HEAD's config. Every reader of the hash was checked: equality (line equality already proves the ledger is the scan) and `head_ledger` (HEAD's config gives the same answer, or a stricter one). `compare` never read it.
 - Decided: a ledger with conflict markers is the one problem `ledger-conflict`: take master's ledger, then run `hoglint check --write-ledger`.
 - Mine: `--write-ledger` on a conflicted file starts from HEAD's ledger, not from the text: it keeps no line of either side that the scan does not write, except the level lines and removal records HEAD's ledger holds. In a rebase HEAD's ledger is master's. In a merge of master into a branch it is the branch's, so debt master added is refused until a person records it, which is what the hook says of those lines against HEAD anyway.
 - Not built: a git merge driver (the architect is asking the owner).
 
-**D-NEXT (builder, Dec 8, on the Dec 8 review). `compare --json` lists the rows a person reviews, and says when there are any (finding 8, the JSON part).**
+**D204 (builder, Dec 8, on the Dec 8 review). `compare --json` lists the rows a person reviews, and says when there are any (finding 8, the JSON part).**
 - What prompted it: admitted moves and the other review sections pass with exit 0, and PostHog's CI report writes them only to the step summary of a green job, so nobody reads them.
 - Decided: two top-level keys, added in format 1 (a new key does not move the format): `review_required`, true when any section with `review` true has a row, whatever the exit code; and `review`, one row per growth key that passed only for a person's review, `rule`, `key`, `from`, `to` and `why` (`move`, `retarget`, `export`, `exception`, `policy` or `shrink`).
 - Mine: `policy_changes` and `new_limit_sites` count for `review_required` but are not in `review`: they are not growth, and the policy files' code owners already gate them. Where the rows go (a PR comment, an acknowledgement check for the target's owners) is the consumer's choice in PostHog's CI report; Hoglint only makes them findable.
