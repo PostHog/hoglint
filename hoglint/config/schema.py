@@ -83,6 +83,46 @@ CORE_EDGE_KINDS = (
     "dynamic-import",
     "rebind",
 )
+# The attributes core's producers give an edge (the link's rows, a producer failure's `reason`
+# and `error`, and `unknown`, which lists the attributes a producer could not tell). A pack
+# declares the ones its producers add in its pack.toml (`[vocabulary] edge_attributes`). A
+# selector may read `edge.<name>` only for a declared name: any other reads none on every edge,
+# so a typo would turn a rule into a no-op.
+CORE_EDGE_ATTRIBUTES = (
+    "alias",
+    "annotation",
+    "argument",
+    "argument_of",
+    "binds",
+    "body",
+    "callable",
+    "called",
+    "chain",
+    "class",
+    "classes",
+    "decl",
+    "decorated",
+    "error",
+    "frozen",
+    "handed",
+    "header",
+    "index",
+    "lazy",
+    "listed",
+    "literal",
+    "loader",
+    "member",
+    "module",
+    "position",
+    "reason",
+    "role",
+    "slot",
+    "star",
+    "status",
+    "subscripted",
+    "unknown",
+    "up",
+)
 CORE_USES = (
     "call",
     "attribute",
@@ -178,8 +218,10 @@ UNREAD_ACCEPTED: dict[str, frozenset[str]] = {"edge": frozenset(PRODUCER_OPTION_
 DEFAULT_UNKNOWN_TYPES = ("typing.Any", "builtins.dict", "typing.Dict", "builtins.object")
 
 FIELD_KEYS = frozenset({"type", "values", "single", "on", "required_on", "doc"})
-ASSIGN_KEYS = frozenset({"match", "set", "override", "except", "only", "except_paths", "symbols", "doc", "__source__"})
-ZONE_KEYS = frozenset({"parent", "paths", "override", "doc"})
+ASSIGN_KEYS = frozenset(
+    {"match", "set", "override", "except", "only", "except_paths", "symbols", "expected", "doc", "__source__"}
+)
+ZONE_KEYS = frozenset({"parent", "paths", "override", "expected", "doc"})
 KIND_KEYS = frozenset({"subclass_of", "decorated_by", "abstract", "decl", "expected", "doc"})
 SHAPE_KEYS = frozenset(
     {
@@ -212,7 +254,7 @@ RENAMED_RULE_KEYS: dict[str, dict[str, str]] = {
 RENAMED_ENGINE_KEYS = {
     "runner": "`install`, which installs the version into {target}: the base engine runs under this interpreter",
 }
-EXPORT_KEYS = frozenset({"within", "paths", "audience", "shape", "subclass_of", "symbols", "doc"})
+EXPORT_KEYS = frozenset({"within", "paths", "audience", "shape", "subclass_of", "symbols", "expected", "doc"})
 REGISTRY_KEYS = frozenset({"loader", "module", "attribute", "shape", "lifecycle", "doc"})
 LEVEL_KEYS = frozenset({"doc", "group_by", "select", "requires", "strict", "within_group", "claimed_by", "watch_zones"})
 LEDGER_KEYS = frozenset({"file", "exceptions"})
@@ -238,7 +280,7 @@ DISCOVERY_KEYS = frozenset(
         "reference_names",
     }
 )
-VOCABULARY_KEYS = frozenset({"edge_kinds", "use_shapes", "sections", "views"})
+VOCABULARY_KEYS = frozenset({"edge_kinds", "edge_attributes", "use_shapes", "sections", "views"})
 CONTEXTS = tuple(c.value for c in Context)
 # Built-in attributes of a module or symbol, readable in entity selectors and on edge endpoints.
 ENTITY_FIELDS: dict[str, FieldInfo] = {
@@ -267,6 +309,17 @@ ENDPOINT_FIELDS: dict[str, FieldInfo] = {
     "excluded": FieldInfo(FieldType.BOOL),
     # The registry whose declared loader is the function or method the edge sits in, else none.
     "registry_loader": FieldInfo(FieldType.STRING),
+}
+# The fields of an edge itself (`edge.<name>`), `kind` apart: its values are the config's edge kinds.
+EDGE_FIELDS: dict[str, FieldInfo] = {
+    "shape": FieldInfo(FieldType.STRING),
+    "use": FieldInfo(FieldType.STRING),
+    "label": FieldInfo(FieldType.STRING),
+    "context": FieldInfo(FieldType.ENUM, CONTEXTS),
+    "resolution": FieldInfo(FieldType.ENUM, tuple(r.value for r in Resolution)),
+    "surface": FieldInfo(FieldType.STRING),
+    "producer": FieldInfo(FieldType.STRING),
+    "ordinal": FieldInfo(FieldType.INT),
 }
 BUILTIN_NAMES = frozenset({*ENTITY_FIELDS, *ENDPOINT_FIELDS, "kind", "exported", "subject"})
 CORE_SECTIONS = ("assign", "zones", "vocabulary", "ledger", "engine", "roles", "conditions")
@@ -419,6 +472,7 @@ class SchemaBuilder:
         self.zone_names: tuple[str, ...] = ()
         self.kind_names: tuple[str, ...] = ()
         self.edge_kinds: tuple[str, ...] = ()
+        self.edge_attributes: tuple[str, ...] = ()
         self.use_shapes: tuple[str, ...] = ()
         self.views: dict[str, tuple[str, ...]] = dict(CORE_VIEWS)
         self.identities: dict[str, tuple[str, ...]] = dict(NAMED_IDENTITIES)
@@ -489,16 +543,10 @@ class SchemaBuilder:
         return fields
 
     def edge_fields(self) -> dict[str, FieldInfo]:
-        return {
-            "kind": FieldInfo(FieldType.ENUM, self.edge_kinds),
-            "shape": FieldInfo(FieldType.STRING),
-            "use": FieldInfo(FieldType.STRING),
-            "label": FieldInfo(FieldType.STRING),
-            "context": FieldInfo(FieldType.ENUM, CONTEXTS),
-            "resolution": FieldInfo(FieldType.ENUM, tuple(r.value for r in Resolution)),
-            "surface": FieldInfo(FieldType.STRING),
-            "ordinal": FieldInfo(FieldType.INT),
-        }
+        """The fields of the edge itself, then its declared attributes: a field shadows an
+        attribute of the same name."""
+        attributes = {name: FieldInfo(FieldType.STRING) for name in self.edge_attributes}
+        return {**attributes, **EDGE_FIELDS, "kind": FieldInfo(FieldType.ENUM, self.edge_kinds)}
 
     def edge_catalog(self, roots: tuple[str, ...] = SELECTOR_ROOTS) -> Catalog:
         all_roots = {
@@ -510,7 +558,7 @@ class SchemaBuilder:
             # A module between the surface and the origin: a cover holds when it holds at one.
             "via": self.endpoint_fields(dst=True),
         }
-        return Catalog({root: all_roots[root] for root in roots}, open_roots=frozenset({"edge"}) & set(roots))
+        return Catalog({root: all_roots[root] for root in roots})
 
     def module_catalog(self) -> Catalog:
         """`src.*` of a module alone: the `from` of reach and export sees no edge, so no `edge.*` and
@@ -571,6 +619,7 @@ class SchemaBuilder:
             roles=roles,
             views=self.views,
             edge_kinds=self.edge_kinds,
+            edge_attributes=self.edge_attributes,
             use_shapes=self.use_shapes,
             sections=sections,
             pack_sections=pack_sections,
@@ -634,11 +683,23 @@ class SchemaBuilder:
                     f"{key}: defined in {labels[0]} and again in {labels[1]}; {ONE_HOME}  [{labels[1]}]"
                 )
 
+    def read_vocabulary_names(self, vocabulary: dict[str, Any], name: str, core: tuple[str, ...]) -> tuple[str, ...]:
+        """The core names, then each declared name that is new. A name is a string: a list or a
+        table would become a field or kind name that nothing can match, or fail as a dict key."""
+        declared: list[str] = []
+        for item in vocabulary.get(name, ()):
+            if not isinstance(item, str):
+                self.fail(f"vocabulary.{name}", f"{item!r} is not a name; declare each one as a string")
+            elif item not in core:
+                declared.append(item)
+        return (*core, *declared)
+
     def read_vocabulary(self) -> None:
         vocabulary = self.raw.get("vocabulary", {})
         self.check_keys("vocabulary", vocabulary, VOCABULARY_KEYS)
-        self.edge_kinds = (*CORE_EDGE_KINDS, *(k for k in vocabulary.get("edge_kinds", ()) if k not in CORE_EDGE_KINDS))
-        self.use_shapes = (*CORE_USES, *(k for k in vocabulary.get("use_shapes", ()) if k not in CORE_USES))
+        self.edge_kinds = self.read_vocabulary_names(vocabulary, "edge_kinds", CORE_EDGE_KINDS)
+        self.edge_attributes = self.read_vocabulary_names(vocabulary, "edge_attributes", CORE_EDGE_ATTRIBUTES)
+        self.use_shapes = self.read_vocabulary_names(vocabulary, "use_shapes", CORE_USES)
         views = vocabulary.get("views", {})
         if not isinstance(views, dict):
             self.fail("vocabulary.views", "must be a table of view name -> edge kinds")
@@ -775,7 +836,12 @@ class SchemaBuilder:
                 self.fail(key, f"parent {parent!r} is not a zone{suggest(parent, self.zone_names)}")
             specs.append(
                 ZoneSpec(
-                    name, parent, as_tuple(table.get("paths")), bool(table.get("override", False)), self.source(key)
+                    name,
+                    parent,
+                    as_tuple(table.get("paths")),
+                    bool(table.get("override", False)),
+                    self.source(key),
+                    self.check_bool(f"{key}.expected", table.get("expected", True)),
                 )
             )
         table = ZoneTable(as_tuple(zones_raw.get("within")), str(zones_raw.get("default", "internal")), tuple(specs))
@@ -799,7 +865,7 @@ class SchemaBuilder:
                 abstract if isinstance(abstract, bool) else None,
                 str(table.get("decl", "")),
                 self.source(key),
-                bool(table.get("expected", False)),
+                self.check_bool(f"{key}.expected", table.get("expected", False)),
             )
             if not (out[name].subclass_of or out[name].decorated_by or out[name].decl):
                 self.fail(key, "a kind needs subclass_of, decorated_by or decl")
@@ -897,6 +963,7 @@ class SchemaBuilder:
                 subclass_of,
                 symbols,
                 self.source(key),
+                self.check_bool(f"{key}.expected", table.get("expected", True)),
             )
         if len(out) > MAX_EXPORTS:
             first_over = list(out)[MAX_EXPORTS]
@@ -1009,6 +1076,7 @@ class SchemaBuilder:
                     as_tuple(table.get("except_paths")),
                     symbols,
                     str(table.get("__source__", "")),
+                    self.check_bool(f"{key}.expected", table.get("expected", True)),
                 )
             )
         return tuple(out)
@@ -1103,6 +1171,10 @@ class SchemaBuilder:
                 if len(parts) != 3 or parts[1] not in rule_ids:
                     self.fail(key, f"covers {text!r}: expected rules.<rule id>.<column>, with a defined rule")
                     continue
+                # The column is read on each witness edge of the rule's findings, `edge.<column>`
+                # when it names no root: a name no edge has would cover nothing.
+                column = parts[2] if "." in parts[2] else f"edge.{parts[2]}"
+                self.parse(key, column, self.edge_catalog())
                 out.append(CoverSpec(text, rule=parts[1], column=parts[2], why=why))
                 continue
             selector_text, _, endpoint = text.rpartition(":")

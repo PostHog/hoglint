@@ -308,7 +308,8 @@ zone = { type = "zone", required_on = ["**"] }
 [zones]
 within = "products/{product}"
 default = "internal"
-wiring = { paths = ["backend/temporal/**", "backend/mixed/jobs.py"] }
+# Each case lays only the wiring files it reads: the others match no file on purpose.
+wiring = { paths = ["backend/temporal/**", "backend/mixed/jobs.py"], expected = false }
 
 [shapes.loose]
 allow = ["class", "function"]

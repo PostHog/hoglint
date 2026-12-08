@@ -1,6 +1,6 @@
 # hoglint JSON output
 
-`hoglint check --json` and `hoglint compare --json` print one JSON object on stdout instead of the text report.
+`hoglint check --json` and `hoglint compare --json` print one JSON object on stdout instead of the text report; `hoglint query --json` prints its groups as one (see the end).
 CI and other programs read it; a person reads the text.
 
 - The object holds every row. The limits of the text view do not apply: nothing is cut, and `--all` changes nothing.
@@ -153,3 +153,13 @@ The sections:
 | `shrink` | Debt the new scanner, policy or environment no longer sees. |
 | `incomplete_introduced`, `incomplete_ambiguous`, `incomplete_exposed` | Unknowns that block. |
 | `incomplete_inherited` | Old unknowns, reported. |
+
+## `query --json`
+
+`hoglint query --by <grouping> --json` prints the open findings and accepted debt of the working tree, grouped, as one line.
+
+| Key | What it holds |
+|---|---|
+| `format`, `command` | As for `check`; `command` is `query`. |
+| `by` | The grouping: `owners`, `target` or `package`. |
+| `groups` | One row per group, sorted by `key`: `key` (the group) and `counts`, per status (`new`, `advisory` or `accepted`) per rule, the number of rows. |

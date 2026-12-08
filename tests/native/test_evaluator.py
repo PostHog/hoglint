@@ -162,6 +162,7 @@ first_party = ["core", "products", "packages"]
 [vocabulary]
 sections = ["flows"]
 edge_kinds = ["uses"]
+edge_attributes = ["flow_shape"]
 use_shapes = ["write", "instance-many"]
 
 [flows]

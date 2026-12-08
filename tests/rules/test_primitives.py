@@ -850,6 +850,54 @@ def test_an_assignment_that_names_no_file_or_symbol_is_incomplete_not_silent(tmp
     ]
 
 
+STALE_GLOBS = """
+[[assign]]
+match = ["core/*.py", "app/sources/{vendor}/**"]
+except_paths = ["core/gone/**"]
+set = { tier = "core" }
+
+[[assign]]
+match = "legacy/**"
+set = { tier = "core" }
+expected = false
+
+[shapes.c]
+allow = ["class"]
+
+[exports.api]
+within = "products/{product}"
+paths = ["facade/**", "connectors/**"]
+shape = "c"
+
+[exports.later]
+within = "products/{product}"
+paths = ["later/**"]
+shape = "c"
+expected = false
+
+[zones.wiring]
+paths = ["wiring/**"]
+
+[zones.planned]
+paths = ["planned/**"]
+expected = false
+"""
+
+
+def test_a_policy_glob_that_matches_no_file_is_incomplete_not_silent(tmp_path: Path) -> None:
+    """`git mv app/sources app/connectors` leaves `app/sources/{vendor}/**` matching nothing: the
+    rules that read its labels would judge nothing and pass. `expected = false` says a glob may
+    match nothing on purpose."""
+    result = run(tmp_path, STALE_GLOBS, base_graph().graph)
+    assign = "[[assign]] core/*.py, app/sources/{vendor}/**  (hoglint.toml)"
+    assert [(item.key, item.reason) for item in result.runs["config:stale-name"].incomplete] == [
+        ("app/sources/{vendor}/**", f"app/sources/{{vendor}}/** is named by {assign} but matches no file"),
+        ("core/gone/**", f"core/gone/** is named by {assign} but matches no file"),
+        ("connectors/**", "connectors/** is named by [exports.api]  (hoglint.toml) but matches no file"),
+        ("wiring/**", "wiring/** is named by [zones.wiring]  (hoglint.toml) but matches no file"),
+    ]
+
+
 @pytest.mark.parametrize(
     ("entry", "problem"),
     [
