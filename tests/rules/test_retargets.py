@@ -4,6 +4,7 @@ importers, and nothing else that changes a line's target passes as one (growth.p
 from __future__ import annotations
 
 import json
+import dataclasses
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ import pytest
 from hoglint.ledger.growth import AttributionCheck, CoreSymbols, Renames, Retargets
 from hoglint.ledger.records import StoredFindings
 from hoglint.ledger.scan import ScanSummary
+from hoglint.model import FindingStatus
 
 from rules.test_compare import FILES, finding, git_in, hoglint, needs_extractor, write_files
 
@@ -224,6 +226,27 @@ def test_a_line_with_no_source_module_never_passes_as_a_retarget(
     source module in the identity the two lines cannot be told apart by importer, so the deletion
     must not pay for the new use (PR #41 review round 1, item 1)."""
     assert judge({lost: 1}, {gained: 1}, {CHARGE}, {CARD}, identity=identity) == (1, 0)
+
+
+def test_a_new_target_an_exception_allows_still_spends_the_lost_lines() -> None:
+    """`alerts.logic` used `charge` once and now uses both halves of its split. An exception allows
+    the `charge_card` use; the `charge_bank` use must still fail, as one lost line cannot pay for
+    two (PR #41 review round 1, item 3)."""
+    base = scan({(CHARGE, ALERTS, "import"): 1})
+    head = scan({(CARD, ALERTS, "import"): 1, (BANK, ALERTS, "import"): 1})
+    card = (RULE, (CARD, ALERTS, "import"))
+    head.findings = StoredFindings.of(
+        [
+            dataclasses.replace(finding(line), status=FindingStatus.ALLOWED) if line == card else finding(line)
+            for line in head.lines
+        ]
+    )
+    symbols = (CoreSymbols(frozenset({CHARGE}), MODULES), CoreSymbols(frozenset({CARD, BANK}), MODULES))
+    retargets = Retargets({RULE: IDENTITY}, lambda: symbols)
+    result = AttributionCheck(base, head, head, Renames({}), None, retargets).run()
+    assert [item.key for item in result.excepted] == [(CARD,)]
+    assert [item.key for item in result.code_growth] == [(BANK,)]
+    assert result.retargets == []
 
 
 def test_the_symbols_are_built_only_when_a_grown_line_has_a_lost_line_beside_it() -> None:

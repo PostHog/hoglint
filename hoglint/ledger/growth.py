@@ -338,8 +338,10 @@ class AttributionCheck:
     def retargeted(self, keys: list[GrowthKey]) -> set[GrowthKey]:
         """The keys of `keys` whose every grown line is a retarget (see the module's docstring).
         The lines a source gained and lost are pooled per group, and a group passes whole or not
-        at all, so a split (one old target, two new) passes when the counts allow it. The core
-        symbols are built only when a grown line's source lost a line beside it."""
+        at all, so a split (one old target, two new) passes when the counts allow it. A group's
+        gain counts every grown line on a new target, also one an exception or another allowance
+        already passes: it spends the same lost lines. The core symbols are built only when a
+        grown line of `keys` has a lost line of its source beside it."""
         if self.retargets is None:
             return set()
         identities = self.retargets.identities
@@ -360,11 +362,15 @@ class AttributionCheck:
             return set()
         base, head = self.retargets.symbols()
         gained: dict[RetargetGroup, int] = {}
+        every_grown_line = [line for grown in self.grown.values() for line in grown if line[0] in identities]
+        for line in every_grown_line:
+            group = self.new_target_group(line, base, head)
+            if group is not None:
+                gained[group] = gained.get(group, 0) + self.head_base.lines[line] - self.base.lines.get(line, 0)
         members: dict[RetargetGroup, list[LineKey]] = {}
         for line in lines:
             group = self.new_target_group(line, base, head)
             if group is not None:
-                gained[group] = gained.get(group, 0) + self.head_base.lines[line] - self.base.lines.get(line, 0)
                 members.setdefault(group, []).append(line)
         lost: dict[RetargetGroup, int] = {}
         for line, count in lost_lines.items():
