@@ -37,6 +37,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any
 
+from hoglint.ci.cli import add_ci_parser, run_ci
 from hoglint.compare import Comparer, CompareReport, RawPolicy, Scans, new_limit_sites
 from hoglint.config import CONFIG_FILE, Config, ConfigError, load_config
 from hoglint.config.explain import ConfigExplainer
@@ -2641,6 +2642,7 @@ def parser() -> argparse.ArgumentParser:
     summary.add_argument("--ref", default="HEAD", help="the commit whose inputs the key names (key, export)")
     summary.add_argument("--file", type=Path, help="the summary file to write (export) or read (import)")
     summary.set_defaults(handler=lambda commands, args: commands.summary(args.action, args.ref, args.file))
+    add_ci_parser(sub)
     return main
 
 
@@ -2731,6 +2733,8 @@ def main(argv: list[str] | None = None) -> int:
         return show_page(args.topic)
     if args.command == "hook":
         return run_hook(args)
+    if args.command == "ci":
+        return run_ci(args)
     in_main_thread = threading.current_thread() is threading.main_thread()
     previous = signal.signal(signal.SIGTERM, terminate) if in_main_thread else None
     try:
