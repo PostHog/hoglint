@@ -279,3 +279,18 @@ def test_a_decorator_call_passing_frozen_true_marks_its_decorate_edge_frozen() -
     )
     edges = edges_of(build([facts]), "decorate", "app/shapes.py")
     assert [(edge.attr("decorated"), edge.attr("frozen")) for edge in edges] == [("Point", "1"), ("Box", "")]
+
+
+def test_a_package_stub_wins_over_the_stub_of_the_module_it_shadows() -> None:
+    """With `pkg.py`, `pkg.pyi`, `pkg/__init__.py` and `pkg/__init__.pyi`, the package is imported,
+    so its own stub fills in names and the shadowed module's stub exposes none."""
+    files = [
+        FileFacts("pkg.py"),
+        FileFacts("pkg.pyi").define("module_only"),
+        FileFacts("pkg/__init__.py"),
+        FileFacts("pkg/__init__.pyi").define("package_only"),
+        FileFacts(VIEWS).import_from("pkg", "module_only").import_from("pkg", "package_only"),
+    ]
+    edges = {edge.surface: edge.resolution for edge in edges_of(build(files), "import", VIEWS)}
+    assert edges["pkg.package_only"] == Resolution.RESOLVED
+    assert edges["pkg.module_only"] != Resolution.RESOLVED

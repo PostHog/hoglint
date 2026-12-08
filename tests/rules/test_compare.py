@@ -605,6 +605,10 @@ FAKE_CRATE = {
 
 
 PREDATES = "note: the base commit predates hoglint, so it was not scanned."
+UNPINNED = (
+    "base scan failed (blocks): the base has hoglint.toml but pins no hoglint in uv.lock, so its engine is "
+    "unknown. Pin hoglint there, or pass --base-engine current to scan the base with this engine."
+)
 UNSCANNED = (
     "base scan failed (blocks): the base pins hoglint 0.1.0 in uv.lock, but this hoglint is a source checkout "
     "at tools/hoglint/hoglint in the repo, and the base holds no engine there. Run hoglint from an installed "
@@ -616,9 +620,11 @@ UNSCANNED = (
 @pytest.mark.parametrize(
     ("base_engine", "code", "says", "reason"),
     [
-        # the base commit has no engine and pins none: nothing to attribute against, the growth
-        # check is skipped, with a short note
+        # the base commit has no config: nothing to attribute against, the growth check is
+        # skipped, with a short note
         ("absent", 0, "growth check skipped: the base commit predates hoglint", PREDATES),
+        # the base has a config but no engine and pins none: its engine is unknown, never a skip
+        ("unpinned", 2, "growth check skipped: the base engine could not run", UNPINNED),
         # the base pins an engine this source checkout cannot find there: a local result could pass
         # where CI blocks, so compare cannot decide
         ("pinned", 2, "growth check skipped: the base engine could not run", UNSCANNED),
@@ -645,10 +651,15 @@ def test_compare_tells_a_base_without_engine_from_a_base_engine_that_fails(
         fake_binary.write_text(f"#!/bin/sh\necho {base_sources.digest(NATIVE)}\n")
         fake_binary.chmod(0o755)
         env["HOGLINT_BASE_FACTS_BIN"] = str(fake_binary)
+    if base_engine == "absent":
+        config = (repo / "hoglint.toml").read_text()
+        (repo / "hoglint.toml").unlink()
     git_in(repo, "init", "-q")
     git_in(repo, "add", "-A")
     git_in(repo, "commit", "-qm", "base")
     git_in(repo, "branch", "base")
+    if base_engine == "absent":
+        (repo / "hoglint.toml").write_text(config)
 
     # The head engine is a source checkout inside the repo: its crate sits next to its package.
     shutil.rmtree(repo / "tools", ignore_errors=True)
@@ -665,7 +676,7 @@ def test_compare_tells_a_base_without_engine_from_a_base_engine_that_fails(
     assert data["headline"] == compared.stdout.splitlines()[0]
     assert bool(data["base"]["failure"]) == (base_engine != "absent")
     assert data["base"]["note"] == (reason if base_engine == "absent" else "")
-    if base_engine == "pinned":
+    if base_engine in ("pinned", "unpinned"):
         assert reason in compared.stdout
         assert "the base scan failed" in compared.stdout.splitlines()[0]
         assert "predates hoglint" not in compared.stdout + compared.stderr
@@ -861,6 +872,13 @@ def stub_install(root: Path, site: Path, silent: bool) -> str:
     return f"{shlex.quote(sys.executable)} {shlex.quote(str(stub))} {{version}} {{target}}"
 
 
+def lock_pinning(version: str | None) -> str:
+    """A uv.lock that pins hoglint at `version`, or pins no hoglint."""
+    if version is None:
+        return "version = 1\n"
+    return f'version = 1\n\n[[package]]\nname = "hoglint"\nversion = "{version}"\n'
+
+
 def engine_calls(log: Path) -> list[list[str]]:
     return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
 
@@ -902,8 +920,8 @@ def test_compare_installs_the_pinned_engine_and_runs_it_under_this_interpreter(
         # an engine installed in a virtual environment inside the checkout is still an installed
         # engine: it runs the version the base pins, as CI does, never looks for itself in the base
         ("0.1.0", False, True, 1, "code growth (fails) (1)", ["install", "engine-id", "scan", "scan"]),
-        # no pin: the base predates hoglint
-        (None, False, False, 0, "growth check skipped: the base commit predates hoglint", []),
+        # no pin: the base's engine is unknown, so compare cannot decide
+        (None, False, False, 2, UNPINNED, []),
         # an engine that prints no summary is a base engine that failed
         (
             "0.1.0",
@@ -922,14 +940,16 @@ def test_an_installed_engine_scans_the_base_with_the_version_the_base_pins(
     repo = tmp_path / "repo"
     site = installed_engine(repo / ".venv" if in_repo else tmp_path)
     install = stub_install(tmp_path, site, silent)
-    lock = f'version = 1\n\n[[package]]\nname = "hoglint"\nversion = "{pin}"\n' if pin else "version = 1\n"
     config = CONFIG + f"\n[engine]\ninstall = '{install}'\n"
-    write_files(repo, {**FILES, ".gitignore": ".venv/\n", "uv.lock": lock, "hoglint.toml": config})
+    # The head pins the engine that runs, as after `uv sync`; the base pins `pin`.
+    write_files(repo, {**FILES, ".gitignore": ".venv/\n", "uv.lock": lock_pinning(None), "hoglint.toml": config})
     git_in(repo, "init", "-q")
     assert hoglint(repo, "check", "--write-ledger", "--record-growth", package_root=site).returncode == 0
+    (repo / "uv.lock").write_text(lock_pinning(pin))
     git_in(repo, "add", "-A")
     git_in(repo, "commit", "-qm", "base")
     git_in(repo, "branch", "base")
+    (repo / "uv.lock").write_text(lock_pinning(RUNNING_VERSION))
     (repo / "core" / "api.py").write_text("from products.billing.logic import charge\n")
     assert hoglint(repo, "check", "--write-ledger", "--record-growth", package_root=site).returncode == 0
     git_in(repo, "commit", "-qam", "head")
@@ -956,6 +976,54 @@ def test_an_installed_engine_scans_the_base_with_the_version_the_base_pins(
     pruned = hoglint(repo, "compare", "--base", "base", package_root=site)
     assert pruned.returncode == code, pruned.stdout + pruned.stderr
     assert engine_calls(log)[len(calls) :] == [["install", pin], ["engine-id", [], sys.executable]]
+
+
+OTHER_PIN = f"hoglint {RUNNING_VERSION} is installed, this tree pins 9.9.9; run `uv sync`"
+
+
+@needs_extractor
+@pytest.mark.parametrize("lock", ["uv.lock", "./uv.lock"])
+@pytest.mark.parametrize(
+    ("worktree_pin", "staged_pin", "head_pin", "codes"),
+    [
+        # the tree pins the engine that runs, or no hoglint: every command runs
+        (RUNNING_VERSION, RUNNING_VERSION, RUNNING_VERSION, [0, 0, 0, 0]),
+        (None, None, None, [0, 0, 0, 0]),
+        # each command reads the pin of the tree it judges: the working tree's for `check` and
+        # `compare`, the index's for `check --index`, the head commit's for `compare --head`
+        ("9.9.9", RUNNING_VERSION, RUNNING_VERSION, [3, 0, 3, 0]),
+        (RUNNING_VERSION, "9.9.9", "9.9.9", [0, 3, 0, 3]),
+    ],
+)
+def test_an_installed_engine_refuses_a_tree_that_pins_another_version(
+    tmp_path: Path, worktree_pin: str | None, staged_pin: str | None, head_pin: str | None, codes: list[int], lock: str
+) -> None:
+    repo = tmp_path / "repo"
+    site = installed_engine(tmp_path)
+    # `./uv.lock` names the same file as the snapshot's `uv.lock`, so every tree's pin is read.
+    config = CONFIG + f"\n[engine]\nlock = '{lock}'\n"
+    write_files(repo, {**FILES, "uv.lock": lock_pinning(RUNNING_VERSION), "hoglint.toml": config})
+    git_in(repo, "init", "-q")
+    assert hoglint(repo, "check", "--write-ledger", "--record-growth", package_root=site).returncode == 0
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "base")
+    git_in(repo, "branch", "base")
+    (repo / "uv.lock").write_text(lock_pinning(head_pin))
+    git_in(repo, "commit", "-qam", "head", "--allow-empty")
+    (repo / "uv.lock").write_text(lock_pinning(staged_pin))
+    git_in(repo, "add", "uv.lock")
+    (repo / "uv.lock").write_text(lock_pinning(worktree_pin))
+    commands = [
+        ("check",),
+        ("check", "--index"),
+        ("compare", "--base", "base"),
+        ("compare", "--base", "base", "--head", "HEAD"),
+    ]
+    ran = [hoglint(repo, *command, package_root=site) for command in commands]
+    assert [done.returncode for done in ran] == codes, [done.stdout + done.stderr for done in ran]
+    for done, code in zip(ran, codes, strict=True):
+        assert (OTHER_PIN in done.stderr) is (code == 3), done.stderr
+        assert len(done.stderr.splitlines()) == (1 if code == 3 else 0), done.stderr
 
 
 def test_the_base_engine_lock_behind_a_link_gives_the_pin_it_leads_to(tmp_path: Path) -> None:

@@ -25,7 +25,7 @@ from hoglint.config.model import Config
 from hoglint.config.schema import required_file
 from hoglint.globs import CAPTURE_RE, Braces, alternatives, literal_ends, translate
 from hoglint.ledger.cache import INPUTS, INPUTS_STORE, RunStores, write_atomic
-from hoglint.ledger.envelope import EngineError
+from hoglint.ledger.envelope import ConfigInputs, EngineError
 from hoglint.ledger.listing import SOURCE_SUFFIXES, Listing, TreeListing
 from hoglint.plugins import PLUGIN_ROOTS, REGISTRY, declared_inputs
 
@@ -108,8 +108,11 @@ class RunInputs:
 
     @cached_property
     def patterns(self) -> InputPatterns:
-        """Sources, side inputs and the ledger."""
-        return InputPatterns((*SOURCE_INPUTS, *self.side(), self.config.ledger.file))
+        """Sources, side inputs, the ledger and the policy's data files (a rule's `classify` file,
+        a pack's policy files). A run reads those data files from its snapshot, so they are in its
+        key, and an uncommitted edit to one makes a run of the working tree, not of HEAD's tree."""
+        policy_files = ConfigInputs.of(self.config).policy_paths()
+        return InputPatterns((*SOURCE_INPUTS, *self.side(), self.config.ledger.file, *policy_files))
 
     @cached_property
     def plugin_patterns(self) -> InputPatterns:

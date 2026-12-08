@@ -6,7 +6,7 @@ import bisect
 from functools import cached_property
 from typing import Any
 
-from hoglint.config.loader import read_table
+from hoglint.config.loader import ConfigError, read_table
 from hoglint.config.model import CoverSpec, RegistrySpec, RuleSpec
 from hoglint.config.schema import required_file
 from hoglint.globs import alternatives
@@ -243,10 +243,15 @@ class EdgeInventory(EdgeRule):
         return f"classification {' '.join(identity)} matches nothing (stale)"
 
     def classifications(self) -> set[tuple[str, ...]]:
+        """The classified identities, read from the run's snapshot as every other input is. A file
+        the snapshot lacks is a config error: read as empty, it would make every edge unclassified."""
         repo = self.ctx.repo_root
-        if repo is None or not (repo / self.spec.classify).is_file():
+        if repo is None:
             return set()
-        data = read_table(repo / self.spec.classify)
+        path = PLUGIN_ROOTS.file(repo, self.spec.classify)
+        if path is None:
+            raise ConfigError([f"rules.{self.spec.id}: the classification file {self.spec.classify} does not exist"])
+        data = read_table(path)
         return {tuple(str(v) for v in entry.get("identity", ())) for entry in data.get("entry", [])}
 
     def verdict_plan(self) -> dict[str, Any]:

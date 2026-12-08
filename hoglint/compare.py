@@ -11,9 +11,9 @@ It lists apart:
 - growth by attribution, debt the new engine, policy or environment no longer sees, and
   incomplete results split into introduced, ambiguous, exposed and inherited.
 
-A base that has hoglint but whose engine cannot run, or fails a producer that the head runs, is
-incomplete (exit 2), never a skip. Only a base that predates hoglint skips the growth check, or
-a base whose pinned engine a source checkout in the repo cannot find, which warns.
+A base that has hoglint but whose engine cannot run, cannot be found or is pinned nowhere, or
+that fails a producer that the head runs, is incomplete (exit 2), never a skip. Only a base with
+no config predates hoglint and skips the growth check.
 """
 
 from __future__ import annotations
@@ -82,7 +82,7 @@ class Scans:
     """head: head code, head policy. base_head: base code, head policy (same engine as head).
     base and head_base use the base engine and base policy; None when the base has no hoglint or
     its engine could not run fully (`base_failure` says which; a base that pins an engine this run
-    cannot find is a failure too, a base that pins none predates hoglint)."""
+    cannot find, or pins none, is a failure too; a base with no config predates hoglint)."""
 
     head: ScanSummary
     base_head: ScanSummary | None = None

@@ -21,6 +21,7 @@ summary made on Linux CI and one made on a Mac agree:
 from __future__ import annotations
 
 import os
+import re
 import base64
 import fnmatch
 import hashlib
@@ -35,7 +36,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from hoglint.config.loader import PACK_PREFIX
-from hoglint.config.model import Config
+from hoglint.config.model import Config, snapshot_path
 from hoglint.config.schema import as_tuple, canonical
 from hoglint.core.config import CoreConfig, ExportSurface
 from hoglint.ledger.cache import answer_key
@@ -66,6 +67,11 @@ def file_digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else MISSING
 
 
+# What one envelope field may hold: empty, or one path segment that is no `.` or `..`.
+ENVELOPE_FIELD = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9._-]{0,127})?")
+ENVELOPE_FIELDS = ("inputs", "engine", "policy", "framework")
+
+
 @dataclass(frozen=True, slots=True)
 class Envelope:
     inputs: str = ""
@@ -78,12 +84,13 @@ class Envelope:
 
     @staticmethod
     def from_json(data: dict[str, Any]) -> Envelope:
-        return Envelope(
-            str(data.get("inputs", "")),
-            str(data.get("engine", "")),
-            str(data.get("policy", "")),
-            str(data.get("framework", "")),
-        )
+        """A field that is no plain name is a ValueError: the store joins the fields into a path,
+        so a summary file from elsewhere (`summary import`) must not name one outside the store."""
+        fields = {name: data.get(name, "") for name in ENVELOPE_FIELDS}
+        for name, value in fields.items():
+            if not isinstance(value, str) or not ENVELOPE_FIELD.fullmatch(value):
+                raise ValueError(f"the envelope's {name} {value!r} is not a name of letters, digits, '.', '_' and '-'")
+        return Envelope(**fields)
 
     def key(self) -> str:
         """The envelope as one printable string, for a CI cache step (actions/cache `key`)."""
@@ -425,7 +432,7 @@ class ConfigInputs:
             for key in getattr(pack, "policy_file_keys", ()):
                 value = section.get(key)
                 if isinstance(value, str) and value:
-                    out[(name, key)] = value
+                    out[(name, key)] = snapshot_path(value)
         return out
 
     def policy_paths(self) -> list[str]:
@@ -454,8 +461,10 @@ class PolicyFiles:
     def anchored(self, policy_root: Path, code_root: Path, always: bool = False) -> Config:
         """The config with every data file that differs between the two roots read from the
         policy root, so a run of one policy over other code reads that policy's files. With
-        `always`, every data file is: a run of a git tree reads no file of the working tree."""
-        if policy_root.resolve() == code_root.resolve():
+        `always` (a run of a git tree), every data file is, even when the policy root is the code
+        root: a plain check judges HEAD's tree under the working tree's policy (D40), and that
+        policy's data files are the working tree's, which the policy digest hashes, not HEAD's."""
+        if not always and policy_root.resolve() == code_root.resolve():
             return self.config
         differs = {
             path for path in self.paths() if always or file_digest(policy_root / path) != file_digest(code_root / path)
