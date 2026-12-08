@@ -194,7 +194,7 @@ The Django pack uses it for `setting`, the name of the setting a string of a set
 A literal path of an assignment that no file has, and a symbol an assignment or an export names that no symbol has, are incomplete items of `config:stale-name`.
 The config loads before the tree is read, so only a run can tell.
 
-**An edge attribute a selector reads is declared** (builder, D-NEXT, Dec 8, on the Dec 8 review).
+**An edge attribute a selector reads is declared** (builder, D193, Dec 8, on the Dec 8 review).
 `edge.<name>` reads a field of the edge (`kind`, `shape`, `use`, `label`, `context`, `resolution`, `surface`, `producer`, `ordinal`) or a declared attribute; any other name is a config error that names the closest one.
 Core declares the attributes the link and core's producers give an edge (`CORE_EDGE_ATTRIBUTES` in `hoglint/config/schema.py`); a pack declares the ones its producers add in its `pack.toml`, as `[vocabulary] edge_attributes`, a union like `edge_kinds`.
 The same holds for a rule cover's column (`rules.<id>.<column>`), read on each witness edge.
@@ -202,7 +202,7 @@ A test reads every attribute the model repository's edges carry and fails on one
 - Why: a name no edge carries reads none on every edge, so a typo (`edge.resolutoin`) made a rule or a watched cover a no-op that exits 0. `src.` and `dst.` were closed already.
 - Considered and rejected: declaring each attribute's type and values (an enum would catch `edge.how == 'conect'` too). Attribute values come from code, and many are free text; names are the typo that empties a rule.
 
-**A policy glob that matches no file is a stale name** (builder, D-NEXT, Dec 8, on the Dec 8 review).
+**A policy glob that matches no file is a stale name** (builder, D194, Dec 8, on the Dec 8 review).
 Each glob of an `[[assign]]` (`match` and `except_paths`), of an export's `paths` (read inside its `within`) and of a zone's `paths` (inside `[zones] within`) must match a graph module's path; one that matches none is an incomplete item of `config:stale-name`, `<glob> is named by <entry> but matches no file`.
 The native labels match the globs (`unmatched_globs`), in the one glob dialect.
 `expected = false` on the entry says a path of it may match nothing on purpose, and turns the check off for that entry, literal paths included.

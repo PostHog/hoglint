@@ -1038,13 +1038,13 @@ From the measurements M2, M4 and M6 of Dec 7. The brief asked for zero delta, me
 
 From finding 4 of the Dec 8 review. A typo in policy fails loudly.
 
-**D-NEXT (builder, Dec 8, on the Dec 8 review). An `edge.<name>` a selector reads is a declared attribute.**
+**D193 (builder, Dec 8, on the Dec 8 review). An `edge.<name>` a selector reads is a declared attribute.**
 - What prompted it: the `edge` root of a selector accepted any name, and the engine reads a name no edge carries as none. The cover `edge.kind == 'import' and src.package != dst.package and edge.resolutoin == 'resolved': dst` watched nothing with the run complete and exit 0; `edge.kindd == 'import'` in an edge rule gave no finding.
 - Decided: core declares the attributes the link and core's producers emit; each `pack.toml` declares its producers' in `[vocabulary] edge_attributes`; the catalog is closed, so any other `edge.<name>`, in a selector, an identity column or a rule cover's column, is a config error with the closest name. `edge.producer`, a field the engine always read, is now in the catalog by name. A model-repository test fails when an edge carries an attribute nothing declares.
 - Mine: names only, no types or values; and the drift test reads the attributes the model repository's edges carry, over parsing the emit sites in Rust and Python. It catches an attribute only where the model repository exercises its producer; the rest are declared by reading the emit sites once.
 - Found while reading: a relation's `kind` attribute and a registered hook's `label` attribute are shadowed by the edge's own `kind` and `label`, so no selector can read them. Not changed.
 
-**D-NEXT (builder, Dec 8, on the Dec 8 review). A policy glob that matches no file is a stale name; `expected = false` opts an entry out.**
+**D194 (builder, Dec 8, on the Dec 8 review). A policy glob that matches no file is a stale name; `expected = false` opts an entry out.**
 - What prompted it: `config:stale-name` checked literal paths only. A renamed folder left an `[[assign]] match = "app/sources/{vendor}/**"` matching nothing, the rules on its field selected nothing, and the run passed.
 - Decided: every glob of `[[assign]]` (`match`, `except_paths`), of an export's `paths` and of a zone's `paths` that matches no graph module's path is a `config:stale-name` item. Rust answers which (`Rules::unmatched_globs`), so the glob dialect stays in one place; Python words the items. `expected = false` on an `[[assign]]`, `[exports.<name>]` or `[zones.<name>]` turns the check off for that entry.
 - Mine: extend `config:stale-name` rather than give `[[assign]]` the `[kinds]` guard (`expected = true`, opt-in, making the reading rules incomplete). The literal-path check already lived there for the same entries, and a guard nobody asks for catches nothing; the word `expected` keeps its meaning across sections with the default flipped. Export and zone globs are in because they select files for rules the same way.
