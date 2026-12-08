@@ -1066,3 +1066,8 @@ From the review of Dec 8 (finding 7, 6a, S1, S2, S4, S5 and the levels gap). A b
 - What prompted it: `LockPin.read` gave None for such a base, and `compare` skipped the growth check with exit 0, as for a base that predates Hoglint.
 - Decided: exit 2, "base scan failed", with the way out: pin Hoglint in the lock, or pass `--base-engine current`. Only a base with no config predates Hoglint. See `11-repo-and-packaging.md`.
 - Considered and rejected: scanning such a base with the current engine unasked. It decides where the base's own engine is unknown; `--base-engine current` does it when a person asks, as for a pin a source checkout cannot find (Dec 3).
+
+**D-NEXT (builder, Dec 8, on the Dec 8 review). An installed engine refuses a tree that pins another version.**
+- What prompted it: only the base's pin was read. A repo pinning 9.9.9 judged by 0.3.6 passed with no notice, and 0.3.5 passed commits that pin 0.3.6.
+- Decided: an installed engine reads the `[engine] lock` of the tree it judges (the index's for `check --index`, the head commit's for `compare --head`, else the working tree's) and, when it pins another Hoglint version, exits 3 with one line: "hoglint X is installed, this tree pins Y; run `uv sync`". A tree that pins no Hoglint, and a source checkout, run as before. CI installs exactly the pin, and `compare`'s base engine runs `scan`, which does not ask.
+- Considered and rejected: HEAD's lock for a plain `check` that judges HEAD's tree. The lock is no run input, so after a bump and `uv sync` HEAD's lock would name the old version while the working tree's names the installed one.

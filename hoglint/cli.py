@@ -705,6 +705,18 @@ class LockPin:
         except importlib.metadata.PackageNotFoundError:
             return None
 
+    @staticmethod
+    def refuse_another(lock: Path) -> None:
+        """An installed engine judges only a tree that pins it, or pins no hoglint: a tree that
+        pins another version is an EngineError (exit 3), so a stale or newer install never passes
+        a tree it was not made for. A source checkout runs whatever it is, so it is not asked."""
+        if not BaseEngines.installed():
+            return
+        pinned = LockPin.read(lock)
+        running = LockPin.running()
+        if pinned is not None and running is not None and pinned != running:
+            raise EngineError(f"{DISTRIBUTION} {running} is installed, this tree pins {pinned}; run `uv sync`")
+
 
 class Version(argparse.Action):
     """`hoglint --version`. The one source is `[project] version` in pyproject.toml: a checkout
@@ -1239,6 +1251,15 @@ class Commands:
         self.base_engines = BaseEngines(repo, work_dir, self.engine, ExtractorStore(stores=self.stores))
         self.memo = RunMemo(self.snapshots, self.summaries) if memo else None
 
+    def refuse_another_pin(self, config: Config, policy_root: Path, tree: str = "") -> None:
+        """`LockPin.refuse_another` on the judged tree's `[engine] lock`: the one `tree` holds,
+        written next to its policy, else the working tree's, which `uv sync` installs from."""
+        if not BaseEngines.installed():
+            return
+        if tree:
+            TreeFiles(TreeListing.of(self.repo, tree)).write(policy_root, [config.engine.lock])
+        LockPin.refuse_another(policy_root / config.engine.lock)
+
     def worktree_tree(self, config: Config) -> str:
         """The tree a run of the working tree reads (D40): HEAD's, when git status shows no change
         to a run input under `config`, the working tree's policy; else empty, and the run reads
@@ -1426,6 +1447,7 @@ class Commands:
         the same policy; any other config error exits 3."""
         if not index:
             config = load_config(self.repo, self.repo / CONFIG_FILE)
+            self.refuse_another_pin(config, self.repo)
             tree = self.worktree_tree(config)
             return self.check_tree(
                 self.repo, config, tree, False, write_ledger, changed, record_growth, view, drop_levels, base
@@ -1443,6 +1465,7 @@ class Commands:
         try:
             policy_root, policy_paths = self.snapshots.policy_of(tree)
             config = load_config(policy_root, policy_root / CONFIG_FILE)
+            self.refuse_another_pin(config, policy_root, tree)
             if lines:
                 files = self.staged_files(head, tree)
                 view = dataclasses.replace(view, staged=StagedLines.read(self.repo, head, tree, policy_paths, files))
@@ -1950,6 +1973,7 @@ class Commands:
             policy_root = self.repo
             head_tree = self.worktree_tree(load_config(self.repo, self.repo / CONFIG_FILE))
         head_key, head_config = self.engine.envelope_at(policy_root, self.repo, head_tree)
+        self.refuse_another_pin(head_config, policy_root, head_tree if head_commit else "")
         renames = self.module_renames(base_sha, head_config, head_commit)
         head = self.compare_head(policy_root, head_tree, head_key, head_config, renames)
         scans = Scans(head=head.summary)

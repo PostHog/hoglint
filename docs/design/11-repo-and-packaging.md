@@ -12,6 +12,7 @@
 - A release is a version commit and a `v<version>` tag the owner pushes; CI then builds the wheels and publishes them to PyPI.
 - When the base pins another version, `compare` installs it under the cache root without dependencies and runs it under the head's interpreter.
 - A base scan with a producer failure the head lacks, a pinned engine this run cannot scan, or a base with a config that pins no Hoglint, makes `compare` exit 2.
+- An installed engine refuses a tree that pins another Hoglint version: `check`, `check --index` and `compare` exit 3 with "hoglint X is installed, this tree pins Y; run `uv sync`".
 - The Rust toolchain is pinned; both crates share one strict lint table, and CI runs `cargo deny`.
 - `ty` reports zero diagnostics, and CI tests Python 3.14 and 3.15.
 - Pushes and pull requests happen under the owner's go; each release tag needs the owner's go.
@@ -43,6 +44,12 @@
   Such a base is no reference for the head's unknowns.
 - An installed engine runs the base pin wherever it is installed, also from a virtual environment inside the checkout (fix, Dec 2).
   Only a source checkout whose crate sits inside the repo runs the base's own sources; when the base holds no engine there but pins one, `compare` fails closed (exit 2, "base scan failed") with the reason and the remedy: run an installed engine outside the repo, as CI does, or pass `--base-engine current` (fix, Dec 3).
+
+**The engine is the one the judged tree pins** (builder, Dec 8, on the Dec 8 review; D-NEXT).
+- An installed engine reads the judged tree's `[engine] lock`: the index's for `check --index`, the head commit's for `compare --head`, else the working tree's, which `uv sync` installs from. When it pins another Hoglint version, the command exits 3 (could not run) with one line: "hoglint X is installed, this tree pins Y; run `uv sync`".
+- A tree that pins no Hoglint is judged as before; a source checkout runs whatever it is and is not asked.
+- Why: a repo pinning 9.9.9 judged by 0.3.6 passed with no notice, and a stale venv in a pre-commit hook judged commits that pin a newer engine.
+- Considered and rejected: HEAD's lock for a plain `check` of HEAD's tree. The lock is no run input, so after a bump and `uv sync` the working tree's lock names the installed engine and HEAD's does not.
 
 **A base with a config but no pin is undecided** (builder, Dec 8, on the Dec 8 review; D-NEXT).
 - `compare` exits 2 ("base scan failed") when the base has a config but its lock pins no Hoglint, and names the way out: pin it, or `--base-engine current`. Only a base with no config predates Hoglint and skips the growth check.
