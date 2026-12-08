@@ -387,16 +387,26 @@ class CompareReport:
         }
 
     @property
+    def blocking_unknowns(self) -> bool:
+        """An unknown the head has and the reference lacks: introduced, ambiguous or exposed."""
+        return any(label in BLOCKING for items in self.labels.values() for label in items)
+
+    @property
     def blocking(self) -> bool:
-        return bool(self.base_failure) or any(label in BLOCKING for items in self.labels.values() for label in items)
+        return bool(self.base_failure) or self.blocking_unknowns
 
     def exit_code(self, head_failed: bool, head_blocking: bool = False) -> int:
-        """A blocking unknown of the head's own run is an answer about the code (exit 2); past
-        that, a base engine that could not run leaves the change not judged (exit 3)."""
+        """A blocking unknown of the head's own run, or one the head adds to base code under the
+        head's engine, is an answer about the code (exit 2), and so is a failing head check (exit
+        1); past that, a base engine that could not run leaves the change not judged (exit 3).
+        When the base engine failed, the labels come from base code under the head's engine, so a
+        base failure never hides what the head alone blocks on."""
         if head_blocking:
             return 2
         if self.base_not_judged:
-            return NOT_JUDGED
+            if self.blocking_unknowns:
+                return 2
+            return 1 if head_failed else NOT_JUDGED
         if self.blocking:
             return 2
         return 1 if head_failed or self.growth.failed or self.removals.failed else 0

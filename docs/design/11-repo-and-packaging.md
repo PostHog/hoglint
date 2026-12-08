@@ -54,7 +54,7 @@
 
 **A base engine that cannot run leaves the change not judged: exit 3** (builder, Dec 8, on the Dec 8 review, wave 2; D206).
 - Every base-engine failure exits 3 with its message and the full report: an install that fails or leaves a file out, an engine that does not start, gives no id, fails its scan or writes a summary this engine cannot read, a lock this run cannot read, a pin a source checkout cannot find in the base, a base scan with a producer failure the head lacks, and a base scan of the head that cannot judge moves.
-- Exit 2 stays for a real incomplete answer about the code: a blocking unknown of the head's own run comes first, and then exit 2 wins over a failed base engine. A base with a config that pins no Hoglint stays exit 2 (D191): it is the base's config, not an engine that failed.
+- Exit 2 stays for a real incomplete answer about the code: a blocking unknown of the head's own run comes first, and so does an unknown the head adds to base code under the head's engine (introduced or ambiguous): a failed base engine never hides it. A failing head check with nothing that blocks exits 1. The base failure is reported beside either. A base with a config that pins no Hoglint stays exit 2 (D191): it is the base's config, not an engine that failed.
 - The text says `base engine could not run (not judged): <reason>` and the verdict `the change was not judged: the base engine could not run`; JSON keeps the reason in `base.failure`, with `verdict` `not-judged`.
 - Why: PostHog's pre-push hook blocks on exit 2 and continues on exit 3, and its CI told the two apart only by the words "the base engine". A broken base engine says nothing about the change, so it must not block a push; CI's own run still fails on any exit but 0.
 

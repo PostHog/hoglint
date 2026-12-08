@@ -105,6 +105,51 @@ def test_a_witness_coupling_the_head_scan_did_not_count_makes_compare_undecided(
     assert report.exit_code(head_failed=False) == 3
 
 
+def unresolved(name: str) -> IncompleteRecord:
+    """An unresolved import as the head's run stores it: inherited until compare attributes it."""
+    return IncompleteRecord(
+        RULE,
+        "core.api",
+        f"{name} names nothing",
+        IncompleteCause.INHERITED,
+        ("core.api",),
+        name,
+        IncompleteKind.UNRESOLVED,
+        "core/api.py",
+        1,
+    )
+
+
+@pytest.mark.parametrize(
+    ("head", "code", "verdict"),
+    [
+        # the head adds an unresolved import to base code: it blocks, whatever the base engine did
+        (
+            [unresolved("old"), unresolved("new")],
+            2,
+            "cannot be decided: the base engine could not run; 1 new unknowns.",
+        ),
+        # the head adds nothing: the change is not judged
+        ([unresolved("old")], 3, "was not judged: the base engine could not run."),
+    ],
+    ids=["head introduces", "head introduces nothing"],
+)
+def test_a_base_engine_failure_never_hides_an_unknown_the_head_introduces(
+    head: list[IncompleteRecord], code: int, verdict: str
+) -> None:
+    scans = Scans(head=ScanSummary(incomplete=head), base_head=ScanSummary(incomplete=[unresolved("old")]))
+    scans.fail_base_engine("the base engine stopped")
+    ledger = LedgerFile(lines={}, exists=True)
+    policy = RawPolicy({"rules": {RULE: {"primitive": "use-shape"}}}, [])
+    report = Comparer(scans, ledger, ledger, policy, policy, set(), Renames({})).report()
+    assert not scans.head.blocks()
+    assert report.exit_code(scans.head.failed(), scans.head.blocks()) == code
+    assert report.verdict(code) == f"hoglint compare: the change {verdict}"
+    assert report.base_failure_line() == "base engine could not run (not judged): the base engine stopped"
+    # a failing head check is an answer about the code too
+    assert report.exit_code(head_failed=True) == (2 if code == 2 else 1)
+
+
 # Growth by (target, consumer's package, shape): the package is derived from the consumer module.
 GROWTH_BY_PACKAGE: dict[str, GrowthColumns] = {RULE: (0, ("package", 1), 2)}
 PACKAGES = {
