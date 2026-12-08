@@ -1,8 +1,8 @@
 """Ordinary import channels must leave a trace in the Isolated verdict (review of Dec 8, finding 2):
-a computed path handed to a path callee or a patch target, and a name bound in more than one
-branch. One small product per shape, laid over a copy of the model repository with the preset in
-the derived form, in one `hoglint watched` run. Unknown is never clean: what the link cannot read
-is an unresolved edge, and what it can read is watched."""
+a computed path handed to a path callee or a patch target, a name bound in more than one branch,
+and the runtime branch of `if TYPE_CHECKING:`. One small product per shape, laid over a copy of the
+model repository with the preset in the derived form, in one `hoglint watched` run. Unknown is never
+clean: what the link cannot read is an unresolved edge, and what it can read is watched."""
 
 from __future__ import annotations
 
@@ -119,6 +119,20 @@ SHAPES: dict[str, tuple[dict[str, str], str]] = {
         },
         READ_PICK,
     ),
+    # 2d: the else branch of `if TYPE_CHECKING:` runs at import.
+    "ch_tc": (
+        {
+            "backend/runtime.py": LOGIC,
+            "backend/facade/api.py": (
+                "from typing import TYPE_CHECKING\n\n"
+                "from products.{p}.backend.facade.contracts import Info\n\n"
+                "if TYPE_CHECKING:\n    from products.{p}.backend.logic import Thing\n"
+                "else:\n    from products.{p}.backend.runtime import Thing\n\n\n"
+                "def info(team_id: int) -> Info:\n    return Info(team_id=team_id)\n"
+            ),
+        },
+        "from products.{p}.backend.facade.api import info\n\n\ndef read():\n    return info\n",
+    ),
 }
 TABLE = 'R = {"a": "text"}\nTARGET = "products.ch_const.backend.logic.run"\nsession = object()\n'
 
@@ -216,3 +230,10 @@ def test_a_computed_path_with_no_candidate_is_an_unresolved_load(
 def test_a_name_bound_in_two_branches_follows_both(channels: tuple[dict[str, Any], list[Edge]], p: str) -> None:
     answer, _ = channels
     assert f"products/{p}/backend/logic.py" in answer["groups"][p]["watched"]
+
+
+def test_the_runtime_branch_of_type_checking_is_in_the_closure(channels: tuple[dict[str, Any], list[Edge]]) -> None:
+    answer, _ = channels
+    closure = answer["groups"]["ch_tc"]["closure"]
+    assert "products/ch_tc/backend/runtime.py" in closure
+    assert "products/ch_tc/backend/logic.py" not in closure

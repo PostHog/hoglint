@@ -5,6 +5,8 @@ tach's own file resolution, not hoglint's: a dotted name maps to `__init__.pyi`,
 `.pyi`, `.py` under a source root, else the same for its parent; a string counts when it has
 at least two dots and each literal part is checked alone. tach also has its own rule for
 `if TYPE_CHECKING:`: it skips imports in both branches of that `if`, and keeps strings there.
+`runtime_pairs` reads the run's way instead (the else branch runs), for the closure and the group
+graph of `watched`.
 
 `hoglint map` prints it, and `check` writes it for an `[outputs]` table of format `tach-map`.
 """
@@ -12,7 +14,7 @@ at least two dots and each literal part is checked alone. tach also has its own 
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
 from hoglint.config.model import Config
@@ -23,6 +25,8 @@ from hoglint.views import RefsView, reverse_dependents
 
 STRING_LITERALS = frozenset({"whole", "part"})
 TYPE_CHECKING_BRANCHES = frozenset({Context.TYPE_ONLY, Context.TYPE_CHECKING_ELSE})
+# A computed path's literal head (`f"a.b.{x}"`): tach does not read it, the run does.
+RUNTIME_STRING_LITERALS = STRING_LITERALS | {"head"}
 
 
 def is_potential_module_path(value: str) -> bool:
@@ -92,11 +96,26 @@ class TachMap:
             return not (TYPE_CHECKING_BRANCHES & edge.contexts) and not edge.surface.startswith(".")
         return edge.attr("literal") in STRING_LITERALS and edge.surface.count(".") >= 2
 
-    def edge_pairs(self) -> Iterator[tuple[str, str, Edge]]:
-        """(importer, target, the edge that gives the pair) for every edge the map counts."""
+    @staticmethod
+    def runs(edge: Edge) -> bool:
+        """Whether an edge names a file that runs when its importer runs, as the run reads it, not
+        tach: every import but one under `if TYPE_CHECKING:` (its else branch runs), and a
+        computed path's literal head too."""
+        if edge.site.path.endswith(".pyi"):
+            return False
+        if edge.kind == "import":
+            return Context.TYPE_ONLY not in edge.contexts and not edge.surface.startswith(".")
+        if edge.attr("literal") == "head":
+            return True
+        return edge.attr("literal") in RUNTIME_STRING_LITERALS and edge.surface.count(".") >= 2
+
+    def edge_pairs(self, counts: Callable[[Edge], bool] | None = None) -> Iterator[tuple[str, str, Edge]]:
+        """(importer, target, the edge that gives the pair) for every edge the map counts, or
+        that `counts` keeps."""
+        counts = counts or self.counts
         view = RefsView(self.graph, kinds=("import", "dotted-path"))
         for edge in view.edges():
-            if not self.counts(edge):
+            if not counts(edge):
                 continue
             target = self.resolver.resolve(edge.surface)
             if target is not None:
@@ -104,6 +123,12 @@ class TachMap:
 
     def pairs(self) -> Iterator[tuple[str, str]]:
         for importer, target, _ in self.edge_pairs():
+            yield importer, target
+
+    def runtime_pairs(self) -> Iterator[tuple[str, str]]:
+        """The pairs of the files that run when their importer runs (`runs`): what a closure and
+        the group graph read. The map itself stays tach's."""
+        for importer, target, _ in self.edge_pairs(self.runs):
             yield importer, target
 
     def dependents(self) -> dict[str, list[str]]:
