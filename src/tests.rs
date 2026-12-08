@@ -682,7 +682,7 @@ fn files_cpython_rejects_get_a_status_words_and_no_facts() {
 /// `os` alias's `col_offset`: `é` takes two bytes, `€` three).
 #[test]
 fn a_coding_cookie_names_the_encoding_as_cpython_reads_it() {
-    let ok: [(&[u8], (i64, i64)); 5] = [
+    let ok: [(&[u8], (i64, i64)); 8] = [
         (
             b"# -*- coding: latin-1 -*-\nN = '\xe9'; import os\n",
             (2, 17),
@@ -700,6 +700,14 @@ fn a_coding_cookie_names_the_encoding_as_cpython_reads_it() {
             b"\xef\xbb\xbf# coding: utf-8-unix\nN = '\xc3\xa9'; import os\n",
             (2, 17),
         ),
+        // A lone `\r` ends a line, so the cookie on the second line counts, and text after the
+        // first line is not a cookie on it.
+        (b"# a\r# coding: latin-1\rN = '\xe9'; import os\r", (3, 17)),
+        (
+            b"# header\rVALUE = 'coding: ascii'\rN = '\xc3\xa9'; import os\r",
+            (3, 17),
+        ),
+        (b"# header\rimport os\r# coding: klingon\r", (2, 7)),
     ];
     for (raw, place) in ok {
         let record = record(raw);
@@ -707,7 +715,7 @@ fn a_coding_cookie_names_the_encoding_as_cpython_reads_it() {
         let import = &record.facts.imports[0];
         assert_eq!((import.l, import.c), place);
     }
-    let rejected: [(&[u8], &str); 7] = [
+    let rejected: [(&[u8], &str); 8] = [
         (
             b"x = 1\n# coding: latin-1\nN = '\xe9'\n",
             "line 3: byte 0xe9 is not UTF-8",
@@ -727,6 +735,10 @@ fn a_coding_cookie_names_the_encoding_as_cpython_reads_it() {
         (
             b"# coding: ascii\nN = '\xe9'\n",
             "line 2: byte 0xe9 is not ASCII",
+        ),
+        (
+            b"# a\r\n# coding: ascii\rN = 1\r\nN = '\xe9'\n",
+            "line 4: byte 0xe9 is not ASCII",
         ),
         (
             b"# coding: klingon\nN = 1\n",

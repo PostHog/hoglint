@@ -117,7 +117,11 @@ fn first_syntax_error(parsed: &Parsed<Mod>, text: &str) -> Option<String> {
 
 /// The 1-based line of a byte offset in raw bytes, for errors found before the text is decoded.
 fn raw_line(raw: &[u8], offset: usize) -> usize {
-    raw[..offset].split(|&b| b == b'\n').count()
+    // A line ends at `\r\n`, `\r` or `\n`: count each `\n`, and each `\r` that no `\n` follows.
+    let breaks = (raw[..offset].iter().enumerate())
+        .filter(|&(i, &b)| b == b'\n' || (b == b'\r' && raw.get(i + 1) != Some(&b'\n')))
+        .count();
+    breaks + 1
 }
 
 /// A source encoding a PEP 263 coding cookie can name, of those that matter in practice.
@@ -212,17 +216,28 @@ fn holds_code(line: &[u8]) -> bool {
         .is_some_and(|&b| b != b'#')
 }
 
+/// The first physical line of `raw` without its line break, and the bytes after the break; None
+/// for those when there is no break. A line ends at `\r\n`, `\r` or `\n`, as `CPython` reads it.
+fn split_line(raw: &[u8]) -> (&[u8], Option<&[u8]>) {
+    let Some(end) = raw.iter().position(|&b| matches!(b, b'\r' | b'\n')) else {
+        return (raw, None);
+    };
+    let rest = &raw[end..];
+    let rest = rest.strip_prefix(b"\r\n").unwrap_or(&rest[1..]);
+    (&raw[..end], Some(rest))
+}
+
 /// The cookie of a file: on its first line, or on its second when the first holds no code.
 fn coding_cookie(raw: &[u8]) -> Option<&[u8]> {
-    let mut lines = raw.split(|&b| b == b'\n');
-    let first = lines.next()?;
+    let (first, rest) = split_line(raw);
     if let Some(name) = cookie(first) {
         return Some(name);
     }
     if holds_code(first) {
         return None;
     }
-    cookie(lines.next()?)
+    let (second, _) = split_line(rest?);
+    cookie(second)
 }
 
 impl Encoding {
