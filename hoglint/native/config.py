@@ -28,6 +28,7 @@ def link_config(config: CoreConfig, analyzed: tuple[str, ...], external: Mapping
         "wrapper_decorators": list(config.wrapper_decorators),
         "dataclass_bases": list(config.dataclass_bases),
         "patch_callees": list(config.patch_callees),
+        "patch_aliases": list(config.patch_aliases),
         "path_callees": list(config.path_callees),
         "path_modules": list(config.path_modules),
         "reference_names": list(config.reference_names),

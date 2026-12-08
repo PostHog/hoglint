@@ -14,7 +14,7 @@ use super::intern::{Interner, Sid};
 use rustc_hash::FxHashMap;
 
 /// Marks binary facts of this layout.
-pub const MAGIC: &[u8; 8] = b"HLFACTS3";
+pub const MAGIC: &[u8; 8] = b"HLFACTS4";
 
 struct Enc<'i> {
     it: &'i Interner,
@@ -273,6 +273,13 @@ impl Enc<'_> {
                     self.text(s);
                 }
                 Argument::Expr => self.u8(4),
+            }
+            match &r.head {
+                None => self.u8(0),
+                Some(head) => {
+                    self.u8(1);
+                    self.text(head);
+                }
             }
         }
         self.u32(f.uses.len() as u32);
@@ -725,6 +732,10 @@ pub fn decode_body(
             3 => Argument::Opaque(d.text()?),
             _ => Argument::Expr,
         };
+        let head = match d.u8()? {
+            0 => None,
+            _ => Some(d.text()?),
+        };
         calls.push(CallRow {
             scope,
             line,
@@ -732,6 +743,7 @@ pub fn decode_body(
             flags,
             callee,
             argument,
+            head,
         });
     }
     let n = d.count()?;

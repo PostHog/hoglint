@@ -60,7 +60,7 @@ class NativeAnalysis:
         core = FactNeeds(
             kinds=core_fact_kinds(config),
             watch_callees=frozenset(config.watched_callee_names()),
-            watch_aliased=frozenset(config.dynamic_loaders),
+            watch_aliased=frozenset((*config.dynamic_loaders, *config.patch_aliases)),
         )
         return core | (self.options.needs if self.options.needs is not None else registered_needs())
 

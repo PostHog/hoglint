@@ -1,0 +1,192 @@
+"""Ordinary import channels must leave a trace in the Isolated verdict (review of Dec 8, finding 2):
+a computed path handed to a path callee or a patch target. One small product per shape, laid over a
+copy of the model repository with the preset in the derived form, in one `hoglint watched` run. Unknown is never
+clean: what the link cannot read is an unresolved edge, and what it can read is watched."""
+
+from __future__ import annotations
+
+import io
+import json
+import contextlib
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from hoglint.cli import Commands
+from hoglint.ledger.listing import WorktreeStatus
+from hoglint.model import Edge, Resolution
+from native.require import native_module
+
+from model_repo.harness import copy_tree, stub_site
+from model_repo.test_watched import lay_derived
+
+LOGIC = "class Thing:\n    pass\n\n\ndef run():\n    return 1\n"
+SKELETON = {
+    "__init__.py": "",
+    "product.yaml": "name: {p}\nisolated: true\n",
+    "backend/__init__.py": "",
+    "backend/logic.py": LOGIC,
+    "backend/facade/__init__.py": "",
+    "backend/facade/contracts.py": "from dataclasses import dataclass\n\n\n@dataclass\nclass Info:\n    team_id: int\n",
+    "backend/facade/api.py": (
+        "from products.{p}.backend.facade.contracts import Info\n\n\n"
+        "def info(team_id: int) -> Info:\n    return Info(team_id=team_id)\n"
+    ),
+}
+CORE = "posthog/channels"
+IMPORT_STRING = "from django.utils.module_loading import import_string\n\n\n"
+
+
+# product -> (its files over the skeleton, the core file that reads it, that file's text)
+SHAPES: dict[str, tuple[dict[str, str], str]] = {
+    # 2a: a subscript of a dict of the file's strings: each string is a place.
+    "ch_sub": (
+        {},
+        IMPORT_STRING
+        + 'R = {"a": "products.{p}.backend.logic.Thing"}\n\n\ndef load(k):\n    return import_string(R[k])\n',
+    ),
+    # 2a: a subscript of a dict another module holds: no string of the file names a module.
+    "ch_subx": (
+        {},
+        IMPORT_STRING + "from posthog.channels import table\n\n\ndef load(k):\n    return import_string(table.R[k])\n",
+    ),
+    # 2a: an f-string's literal head names a module file.
+    "ch_head": ({}, IMPORT_STRING + 'def load(n):\n    return import_string(f"products.{p}.backend.logic.{n}")\n'),
+    # 2a: a `+` head names a package: the package is watched, the leaf is unknown.
+    "ch_plus": (
+        {"backend/jobs/__init__.py": "", "backend/jobs/a.py": LOGIC},
+        IMPORT_STRING + 'def load(n):\n    return import_string("products.{p}.backend.jobs." + n)\n',
+    ),
+    "ch_fmt": (
+        {},
+        IMPORT_STRING + 'def load(n):\n    return import_string("products.{p}.backend.logic.{}".format(n))\n',
+    ),
+    "ch_pct": ({}, IMPORT_STRING + 'def load(n):\n    return import_string("products.{p}.backend.logic.%s" % n)\n'),
+    # 2a: patch targets; an imported string constant reads as its text.
+    "ch_pd": (
+        {},
+        'from unittest.mock import patch\n\nD = {"a": "products.{p}.backend.logic.run"}\n\n\n'
+        "def check(k):\n    with patch(D[k]):\n        pass\n",
+    ),
+    "ch_pf": ({}, "from unittest.mock import patch\n\n\ndef check(target):\n    with patch(target()):\n        pass\n"),
+    "ch_alias": (
+        {},
+        'from unittest.mock import patch as p\n\n\ndef check():\n    with p("products.{p}.backend.logic.run"):\n        pass\n',
+    ),
+    "ch_mock": (
+        {},
+        'from unittest import mock\n\n\ndef check():\n    with mock.patch("products.{p}.backend.logic.run"):\n        pass\n',
+    ),
+    "ch_const": (
+        {},
+        "from unittest.mock import patch\n\nfrom posthog.channels.table import TARGET\n\n\n"
+        "def check():\n    with patch(TARGET):\n        pass\n",
+    ),
+    # 2a, no unknown: an argument vector, an imported dict, a third-party name's attribute, and an
+    # HTTP client's `patch` hand no path the file cannot answer.
+    "ch_argv": ({}, "import subprocess\n\n\ndef run(n):\n    return subprocess.run([n, '-v'])\n"),
+    "ch_dict": (
+        {},
+        "from unittest import mock\n\nfrom posthog.channels import table\n\n\n"
+        "def check():\n    with mock.patch.dict(table.R, {}):\n        pass\n",
+    ),
+    "ch_ext": (
+        {"backend/cached.py": "from django.core.cache import cache\n"},
+        'from unittest.mock import patch\n\n\ndef check(m):\n    with patch(f"products.{p}.backend.cached.cache.{m}"):\n        pass\n',
+    ),
+    "ch_http": (
+        {},
+        "from posthog.channels.table import session\n\n\ndef send(url):\n    return session.patch(url())\n",
+    ),
+}
+TABLE = 'R = {"a": "text"}\nTARGET = "products.ch_const.backend.logic.run"\nsession = object()\n'
+
+
+def lay(repo: Path) -> None:
+    files = {f"{CORE}/__init__.py": "", f"{CORE}/table.py": TABLE}
+    for p, (own, reader) in SHAPES.items():
+        for path, text in {**SKELETON, **own}.items():
+            files[f"products/{p}/{path}"] = text.replace("{p}", p)
+        files[f"{CORE}/{p}.py"] = reader.replace("{p}", p)
+    for path, text in files.items():
+        target = repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+
+
+@pytest.fixture(scope="module")
+def channels(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, Any], list[Edge]]:
+    """The `watched` answer and the run's edges."""
+    native_module()
+    work = tmp_path_factory.mktemp("channels")
+    repo = work / "repo"
+    copy_tree(repo)
+    lay(repo)
+    lay_derived(repo)
+    WorktreeStatus.taken.pop(repo.resolve(), None)
+    (work / "run").mkdir()
+    commands = Commands(repo, work / "run")
+    out = io.StringIO()
+    try:
+        with stub_site(), contextlib.redirect_stdout(out), commands.stores.as_current():
+            assert commands.watched(None, None, None) == 0
+            edges = list(commands.runner.run(repo).graph.edges)
+    finally:
+        commands.snapshots.close()
+    return json.loads(out.getvalue()), edges
+
+
+def unresolved_loads(edges: list[Edge], p: str) -> list[Edge]:
+    path = f"{CORE}/{p}.py"
+    return [
+        edge
+        for edge in edges
+        if edge.kind == "dynamic-import" and edge.resolution == Resolution.UNRESOLVED and edge.site.path == path
+    ]
+
+
+@pytest.mark.parametrize(
+    ("p", "file"),
+    [
+        ("ch_sub", "backend/logic.py"),
+        ("ch_head", "backend/logic.py"),
+        ("ch_plus", "backend/jobs/__init__.py"),
+        ("ch_fmt", "backend/logic.py"),
+        ("ch_pct", "backend/logic.py"),
+        ("ch_pd", "backend/logic.py"),
+        ("ch_alias", "backend/logic.py"),
+        ("ch_mock", "backend/logic.py"),
+        ("ch_const", "backend/logic.py"),
+    ],
+)
+def test_a_computed_path_watches_what_it_can_read(
+    channels: tuple[dict[str, Any], list[Edge]], p: str, file: str
+) -> None:
+    answer, _ = channels
+    assert f"products/{p}/{file}" in answer["groups"][p]["watched"]
+
+
+@pytest.mark.parametrize(
+    ("p", "unknown"),
+    [
+        ("ch_sub", False),
+        ("ch_subx", True),
+        ("ch_head", False),
+        ("ch_plus", True),
+        ("ch_fmt", False),
+        ("ch_pd", False),
+        ("ch_pf", True),
+        ("ch_alias", False),
+        ("ch_const", False),
+        ("ch_argv", False),
+        ("ch_dict", False),
+        ("ch_ext", False),
+        ("ch_http", False),
+    ],
+)
+def test_a_computed_path_with_no_candidate_is_an_unresolved_load(
+    channels: tuple[dict[str, Any], list[Edge]], p: str, unknown: bool
+) -> None:
+    _, edges = channels
+    assert bool(unresolved_loads(edges, p)) == unknown
