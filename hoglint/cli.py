@@ -904,8 +904,10 @@ class BaseEngines:
         run from outside the repo has a crate, and no version a lock file could name."""
         return EngineId.crate_of(PACKAGE_DIR) is None
 
-    # How long a base engine stopped by a forwarded TERM gets to remove its checkouts and exit.
-    STOP_GRACE_SECONDS = 10
+    # How long a base engine stopped by a forwarded TERM gets to remove its checkouts and exit. A
+    # hook's watchdog sends KILL a few seconds after its TERM (PostHog's after five), and this run
+    # still has its own checkout to remove after the base engine exits.
+    STOP_GRACE_SECONDS = 3
 
     @staticmethod
     def run(engine: BaseEngine, args: list[str]) -> subprocess.CompletedProcess[str]:
