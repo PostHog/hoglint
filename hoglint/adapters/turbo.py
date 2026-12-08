@@ -35,6 +35,7 @@ from typing import Any
 
 from hoglint.globs import Braces, compile_glob
 from hoglint.ledger.cache import TURBO_ANSWERS, AnswerStore
+from hoglint.ledger.listing import git_env
 from hoglint.plugins import PLUGIN_ROOTS, REGISTRY
 
 DEFAULT_MARKER = "$TURBO_DEFAULT$"
@@ -153,7 +154,11 @@ class TurboReader:
         if self.tree is not None:
             return None
         completed = subprocess.run(
-            ["git", "-C", str(self.repo_root), *args], capture_output=True, text=True, check=False
+            ["git", "-C", str(self.repo_root), *args],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=git_env(index=True),
         )
         if completed.returncode != 0:
             return None

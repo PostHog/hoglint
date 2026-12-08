@@ -1171,3 +1171,49 @@ def test_compare_reads_a_ci_summary_by_its_key(tmp_path: Path, imported: str, co
         assert "code growth (fails) (1)" in compared.stdout
         return
     assert compared.stdout.startswith("hoglint compare: the change cannot be decided: the base scan failed.\n")
+
+
+@needs_extractor
+def test_compare_in_a_hook_never_writes_its_base_checkout_into_the_index_git_hands_the_hook(tmp_path: Path) -> None:
+    """git hands its hooks GIT_INDEX_FILE. A base checkout made with it writes the base's files
+    into the developer's index: a file the branch added shows as a staged deletion."""
+    repo = tmp_path / "repo"
+    write_files(repo, FILES)
+    git_in(repo, "init", "-q")
+    assert hoglint(repo, "check", "--write-ledger", "--record-growth").returncode == 0
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "base")
+    git_in(repo, "branch", "base")
+    linked = tmp_path / "linked"
+    git_in(repo, "worktree", "add", "-qb", "work", str(linked))
+    (linked / "products/billing/extra.py").write_text("def extra():\n    return 1\n")
+    git_in(linked, "add", "products/billing/extra.py")
+    git_in(linked, "commit", "-qm", "work")
+    index = Path(git_in(linked, "rev-parse", "--path-format=absolute", "--git-path", "index").strip())
+    before = index.read_bytes()
+    hook_env = {"GIT_INDEX_FILE": str(index), "GIT_PREFIX": "", "GIT_DIR": str(index.parent)}
+    compared = hoglint(linked, "compare", "--base", "base", "--head", "work", env=hook_env)
+    assert compared.returncode == 0, compared.stdout + compared.stderr
+    assert index.read_bytes() == before
+    assert git_in(linked, "status", "--porcelain") == ""
+    assert git_in(repo, "worktree", "list", "--porcelain").count("worktree ") == 2
+
+
+@needs_extractor
+def test_check_index_reads_the_index_git_hands_the_hook(tmp_path: Path) -> None:
+    """`git commit -a` and a commit of named paths hand the pre-commit hook an index of their own
+    in GIT_INDEX_FILE: `check --index` judges that one, not the repository's."""
+    repo = tmp_path / "repo"
+    write_files(repo, FILES)
+    git_in(repo, "init", "-q")
+    assert hoglint(repo, "check", "--write-ledger", "--record-growth").returncode == 0
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "base")
+    staged = tmp_path / "hook-index"
+    shutil.copyfile(repo / ".git" / "index", staged)
+    (repo / "core/api.py").write_text("from products.billing.logic import charge\n")
+    env = {**os.environ, "GIT_INDEX_FILE": str(staged)}
+    subprocess.run(["git", "-C", str(repo), "add", "core/api.py"], check=True, env=env)
+    assert hoglint(repo, "check", "--index").returncode == 0
+    blocked = hoglint(repo, "check", "--index", env={"GIT_INDEX_FILE": str(staged)})
+    assert blocked.returncode == 1, blocked.stdout + blocked.stderr

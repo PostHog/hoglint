@@ -76,7 +76,7 @@ from hoglint.ledger.file import (
 )
 from hoglint.ledger.growth import AttributionCheck, Renames
 from hoglint.ledger.inputs import InputDigests, RunInputs, TreeFiles
-from hoglint.ledger.listing import LINK_MODE, BlobReader, TreeListing, WorktreeStatus, check_root, git, records
+from hoglint.ledger.listing import LINK_MODE, BlobReader, TreeListing, WorktreeStatus, check_root, git, git_env, records
 from hoglint.ledger.obligations import attribute
 from hoglint.ledger.records import Portable
 from hoglint.ledger.removals import (
@@ -195,11 +195,11 @@ class Snapshots:
         `git write-tree` takes the index's lock, which another git process or a parallel hoglint
         run may hold, so it runs on a copy of the index. Git replaces the index by renaming a
         new file over it, so the copy is one whole index."""
-        index = Path(git(self.repo, "rev-parse", "--path-format=absolute", "--git-path", "index").strip())
+        index = Path(git(self.repo, "rev-parse", "--path-format=absolute", "--git-path", "index", index=True).strip())
         copy = Path(tempfile.mkdtemp(prefix="index-", dir=self.work_dir)) / "index"
         if index.is_file():
             shutil.copyfile(index, copy)
-        env = {**os.environ, "GIT_INDEX_FILE": str(copy)}
+        env = {**git_env(), "GIT_INDEX_FILE": str(copy)}
         command = ["git", "-C", str(self.repo), "write-tree"]
         completed = subprocess.run(command, capture_output=True, text=True, env=env, check=False)
         if completed.returncode == 0:
@@ -270,6 +270,7 @@ class Snapshots:
                 ["git", "-C", str(self.repo), "worktree", "remove", "--force", str(target)],
                 capture_output=True,
                 check=False,
+                env=git_env(),
             )
         self.worktrees.clear()
 
@@ -333,9 +334,9 @@ class Snapshots:
                 return sorted(TreeListing.of(self.repo, tree).paths)
             return records(git(self.repo, "diff-tree", "-r", "-z", "--name-only", head, tree))
         if ref is not None:
-            return records(git(self.repo, "diff", "-z", "--name-only", ref))
-        tracked = records(git(self.repo, "diff", "-z", "--name-only", "HEAD"))
-        untracked = records(git(self.repo, "ls-files", "-z", "--others", "--exclude-standard"))
+            return records(git(self.repo, "diff", "-z", "--name-only", ref, index=True))
+        tracked = records(git(self.repo, "diff", "-z", "--name-only", "HEAD", index=True))
+        untracked = records(git(self.repo, "ls-files", "-z", "--others", "--exclude-standard", index=True))
         return tracked + untracked
 
     def renames(self, ref: str, tree: str = "") -> list[tuple[str, str]]:
@@ -804,7 +805,9 @@ class EngineInstalls:
         """An install that does not run, fails or leaves a file out is an EngineError."""
         command = self.command(template, version, target)
         try:
-            completed = subprocess.run(command, cwd=self.repo, capture_output=True, text=True, check=False)
+            completed = subprocess.run(
+                command, cwd=self.repo, capture_output=True, text=True, check=False, env=git_env()
+            )
         except OSError as error:
             shutil.rmtree(target, ignore_errors=True)
             raise EngineError(
@@ -897,7 +900,7 @@ class BaseEngines:
         """The engine installed in `target`, run by this interpreter with `target` first on its
         path and without this engine's locators, so it finds its own module and extractor and this
         environment's packages. It runs in `target`, so no package in the repo shadows it."""
-        env = {name: value for name, value in os.environ.items() if name not in ENGINE_LOCATORS}
+        env = {name: value for name, value in git_env().items() if name not in ENGINE_LOCATORS}
         env["PYTHONPATH"] = str(target)
         return BaseEngine("", (sys.executable, "-m", "hoglint"), env, target)
 
@@ -951,7 +954,7 @@ class BaseEngines:
         if engine_id == self.local.id:
             return BaseEngine(engine_id)
         binary = self.binary(native_id_of(base_root / crate), crate)
-        env = {**os.environ, "PYTHONPATH": str(base_root / crate), "HOGLINT_FACTS_BIN": str(binary)}
+        env = {**git_env(), "PYTHONPATH": str(base_root / crate), "HOGLINT_FACTS_BIN": str(binary)}
         return BaseEngine(engine_id, (sys.executable, "-m", "hoglint"), env)
 
     def unscanned(self, base_root: Path, config: Config) -> str:

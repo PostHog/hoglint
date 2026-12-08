@@ -14,7 +14,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
-from hoglint.ledger.listing import SOURCE_SUFFIXES, Listing, StatusEntry
+from hoglint.ledger.listing import SOURCE_SUFFIXES, Listing, StatusEntry, git_env
 
 # Scanned files read at a time, so the bytes of the whole snapshot are never held at once.
 READ_CHUNK = 500
@@ -25,7 +25,7 @@ def read_head(repo: Path) -> str | None:
     git cannot run."""
     try:
         done = subprocess.run(
-            ["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=False
+            ["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=False, env=git_env()
         )
     except OSError:
         return None
