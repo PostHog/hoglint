@@ -105,6 +105,23 @@ SHAPES: dict[str, tuple[dict[str, str], str]] = {
         "from unittest.mock import patch\n\nfrom posthog.channels.table import TARGET\n\n\n"
         "def check():\n    with patch(TARGET):\n        pass\n",
     ),
+    # 2a: the constant is read in the call's own scope: a parameter or a local assignment of the
+    # same name shadows the module-level import, and a local import reads its own module.
+    "ch_cpar": (
+        {},
+        "from unittest.mock import patch\n\nfrom posthog.channels.table import TARGET\n\n\n"
+        "def check(TARGET):\n    with patch(TARGET):\n        pass\n",
+    ),
+    "ch_cloc": (
+        {},
+        "from unittest.mock import patch\n\nfrom posthog.channels.table import TARGET\n\n\n"
+        "def check(make):\n    TARGET = make()\n    with patch(TARGET):\n        pass\n",
+    ),
+    "ch_cimp": (
+        {},
+        "from unittest.mock import patch\n\nfrom posthog.channels.table import TARGET\n\n\n"
+        "def check():\n    from posthog.channels.table2 import TARGET\n\n    with patch(TARGET):\n        pass\n",
+    ),
     # 2a, no unknown: an argument vector, an imported dict, a third-party name's attribute, and an
     # HTTP client's `patch` hand no path the file cannot answer.
     "ch_argv": ({}, "import subprocess\n\n\ndef run(n):\n    return subprocess.run([n, '-v'])\n"),
@@ -151,10 +168,11 @@ SHAPES: dict[str, tuple[dict[str, str], str]] = {
     ),
 }
 TABLE = 'R = {"a": "text"}\nTARGET = "products.ch_const.backend.logic.run"\nsession = object()\n'
+TABLE2 = 'TARGET = "products.ch_cimp.backend.logic.run"\n'
 
 
 def lay(repo: Path, shapes: dict[str, tuple[dict[str, str], str]]) -> None:
-    files = {f"{CORE}/__init__.py": "", f"{CORE}/table.py": TABLE}
+    files = {f"{CORE}/__init__.py": "", f"{CORE}/table.py": TABLE, f"{CORE}/table2.py": TABLE2}
     for p, (own, reader) in shapes.items():
         for path, text in {**SKELETON, **own}.items():
             files[f"products/{p}/{path}"] = text.replace("{p}", p)
@@ -253,6 +271,24 @@ def test_a_computed_path_with_no_candidate_is_an_unresolved_load(
 ) -> None:
     _, edges = channels
     assert bool(unresolved_loads(edges, p)) == unknown
+
+
+@pytest.mark.parametrize(
+    ("p", "surfaces"),
+    [
+        ("ch_const", {"products.ch_const.backend.logic.run"}),
+        ("ch_cpar", set()),
+        ("ch_cloc", set()),
+        ("ch_cimp", {"products.ch_cimp.backend.logic.run"}),
+    ],
+)
+def test_an_imported_constant_is_read_in_the_calls_own_scope(
+    channels: tuple[dict[str, Any], list[Edge]], p: str, surfaces: set[str]
+) -> None:
+    _, edges = channels
+    path = f"{CORE}/{p}.py"
+    dotted = {edge.surface for edge in edges if edge.kind == "dotted-path" and edge.site.path == path}
+    assert dotted == surfaces
 
 
 @pytest.mark.parametrize("p", ["ch_try", "ch_tryb", "ch_if"])

@@ -780,6 +780,8 @@ enum Imported {
     Object,
     Text(String),
     Unknown,
+    /// At the call the name is no import: a parameter, a local or a module-level assignment.
+    Local,
 }
 
 /// The values a call argument builds that are no path: their items are read one by one.
@@ -6721,7 +6723,7 @@ impl<'p> Producers<'p> {
     fn computed_argument(&mut self, owner: usize, row: &CallRow) -> bool {
         match &row.argument {
             Argument::Missing | Argument::Literal(_) => false,
-            Argument::Name(chain) => !self.binds_object(owner, chain),
+            Argument::Name(chain) => !self.binds_object(owner, row, chain),
             Argument::Opaque(_) | Argument::Expr => true,
         }
     }
@@ -6734,7 +6736,7 @@ impl<'p> Producers<'p> {
     fn unread_argument(&mut self, owner: usize, row: &CallRow) -> bool {
         match &row.argument {
             Argument::Missing | Argument::Literal(_) => false,
-            Argument::Name(chain) => self.imported_value(owner, chain) == Imported::Unknown,
+            Argument::Name(chain) => self.imported_value(owner, row, chain) == Imported::Unknown,
             Argument::Opaque(what) => !CONTAINERS.contains(&&**what),
             Argument::Expr => true,
         }
@@ -6743,7 +6745,7 @@ impl<'p> Producers<'p> {
     /// Whether the module binds a chain's head to a class, a function or an import of a module or
     /// of anything but a constant: an object, not a path (`monkeypatch.setattr(module, "name",
     /// value)`).
-    fn binds_object(&mut self, owner: usize, chain: &str) -> bool {
+    fn binds_object(&mut self, owner: usize, row: &CallRow, chain: &str) -> bool {
         let module = self.scopes[owner].module;
         let Some(table) = self.core.table(module) else {
             return false;
@@ -6754,36 +6756,40 @@ impl<'p> Producers<'p> {
         };
         match self.core.table_at(table).names.get(&head).copied() {
             None | Some(Binding::Variable | Binding::Alias(_)) => false,
-            Some(Binding::From(..)) => self.imported_value(owner, chain) != Imported::Unknown,
+            Some(Binding::From(..)) => matches!(
+                self.imported_value(owner, row, chain),
+                Imported::Object | Imported::Text(_)
+            ),
             Some(_) => true,
         }
     }
 
-    /// What a chain whose head the module imports by name (`from m import X`) holds, when the
-    /// code hands it on as a path: an object (a class, a function, a module, a third-party name,
-    /// a container), the text of a string literal a first-party module binds it to once, or a
-    /// value the link cannot read (`Imported::Unknown`).
-    fn imported_value(&mut self, owner: usize, chain: &str) -> Imported {
-        let module = self.scopes[owner].module;
-        let Some(table) = self.core.table(module) else {
-            return Imported::Object;
-        };
+    /// What a chain whose head is imported by name (`from m import X`) in the call's own scope
+    /// holds, when the code hands it on as a path: an object (a class, a function, a module, a
+    /// third-party name, a container), the text of a string literal a first-party module binds
+    /// it to once, or a value the link cannot read (`Imported::Unknown`). A head the call's scope
+    /// binds otherwise (a parameter, an assignment, a loop variable) is `Imported::Local`; a
+    /// function-local import is read where it imports from.
+    fn imported_value(&mut self, owner: usize, row: &CallRow, chain: &str) -> Imported {
         let head = self.core.it.intern(chain.split('.').next().unwrap_or(""));
-        if !matches!(
-            self.core.table_at(table).names.get(&head),
-            Some(Binding::From(..))
-        ) {
-            return Imported::Object;
+        if !self.reads_import(owner, row.scope, head) {
+            return Imported::Local;
         }
-        let chain = self.core.it.intern(chain);
-        let (hit, used, total) = self.core.resolve_chain(module, chain);
-        let Some(hit) =
-            hit.filter(|&hit| used == total && self.core.kind(hit) == HitKind::Variable)
-        else {
+        let core = &mut *self.core;
+        match core.scoped_binding(&self.scopes[owner], head, row.scope, row.line) {
+            Some(Binding::From(..)) => {}
+            None | Some(Binding::Variable | Binding::Alias(_)) => return Imported::Local,
+            Some(_) => return Imported::Object,
+        }
+        let chain = core.it.intern(chain);
+        let names = &self.settings.names;
+        let scope = &mut self.scopes[owner];
+        let (found, rest) = core.chain_lookup(names, scope, chain, row.scope, row.line);
+        let Some(hit) = found.hit.filter(|_| rest.is_empty()) else {
             return Imported::Object;
         };
         let origin = self.core.origin(hit);
-        if self.core.is_external(origin.m) {
+        if self.core.kind(hit) != HitKind::Variable || self.core.is_external(origin.m) {
             return Imported::Object;
         }
         self.core.rec.read(Kind::Alias, origin.m, origin.s);
@@ -6805,6 +6811,16 @@ impl<'p> Producers<'p> {
         }
     }
 
+    /// Whether a name read in a scope reads an import there. The extractor decides it by Python
+    /// scoping, parameters and every local binding included, and leaves a `refs` row or a `uses`
+    /// count for each such read; a scope with neither for the name binds it itself.
+    fn reads_import(&self, owner: usize, scope: i32, name: Sid) -> bool {
+        let record = &self.core.facts.files[self.scopes[owner].file as usize];
+        let refs = (record.refs.iter()).any(|row| row.scope == scope && row.name == name);
+        let uses = (record.uses.iter()).any(|row| row.scope == scope && row.root == name);
+        refs || uses
+    }
+
     /// A path callee's or a patch callee's first argument that is a string constant another
     /// module binds (`patch(TARGET)`, `from m import TARGET`): a sink edge, as the literal would
     /// be.
@@ -6818,7 +6834,7 @@ impl<'p> Producers<'p> {
             if row.callee.starts_with('?') || !self.takes_path_at(owner, row) {
                 continue;
             }
-            let Imported::Text(text) = self.imported_value(owner, chain) else {
+            let Imported::Text(text) = self.imported_value(owner, row, chain) else {
                 continue;
             };
             let patch = self.patch_call(owner, row);

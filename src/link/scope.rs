@@ -384,6 +384,37 @@ impl Core {
         self.module_lookup(scope, name, line)
     }
 
+    /// The import that binds `name` where a site sits, by the scoping lookups use: a local import
+    /// of an enclosing function scope or the starting class body, else the module's binding. A
+    /// member of a scope on the way (`Binding::Variable`) or no binding at all is no import.
+    pub fn scoped_binding(
+        &mut self,
+        scope: &Scope,
+        name: Sid,
+        at: i32,
+        line: u32,
+    ) -> Option<Binding> {
+        let facts = self.facts.clone();
+        let defs = &facts.files[scope.file as usize].defs;
+        let mut candidate = at;
+        let mut depth = 0;
+        while candidate != -1 {
+            let def = &defs[candidate as usize];
+            if !(depth > 0 && def.is_class()) {
+                if let Some(binding) = scope.binding_at(candidate, name, line) {
+                    return Some(binding);
+                }
+                if scope.members.contains_key(&(candidate, name)) {
+                    return Some(Binding::Variable);
+                }
+            }
+            candidate = def.s;
+            depth += 1;
+        }
+        self.binding_of(scope.module, name)
+            .or_else(|| scope.binding_at(-1, name, line))
+    }
+
     /// A bare name; unbound names are builtins or missing module globals.
     pub fn name_lookup(
         &mut self,
