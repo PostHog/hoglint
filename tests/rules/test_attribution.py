@@ -279,6 +279,27 @@ def test_a_classify_file_is_read_from_the_snapshot_whichever_run_stores_the_summ
     assert hoglint(repo, "check", "--all").returncode == 0
 
 
+@needs_extractor
+def test_a_declared_external_the_interpreter_lacks_is_an_unknown_that_names_it(tmp_path: Path) -> None:
+    """The run reads third-party sources from this interpreter's site-packages only; a declared
+    package it lacks changes what resolves, so the run says which one, never silently."""
+    repo = tmp_path / "repo"
+    config = CLASSIFIED_REPO["hoglint.toml"].replace(
+        'first_party = ["app"]', 'first_party = ["app"]\nexternal = ["yaml", "hoglint_no_such_package"]'
+    )
+    write_files(repo, {**CLASSIFIED_REPO, "hoglint.toml": config})
+    git_in(repo, "init", "-q")
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "init")
+    checked = hoglint(repo, "check", "--all")
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+    assert (
+        "config:missing-external [inherited, producer-failed] [discovery] external names hoglint_no_such_package"
+        in checked.stdout
+    )
+    assert "external names yaml" not in checked.stdout
+
+
 def test_a_summary_holds_no_absolute_path_and_no_day(tmp_path: Path) -> None:
     policy_root, code_root = tmp_path / "policy", tmp_path / "code"
     config = config_from(policy_root, CLASSIFY, {"policy/flags.toml": "entry = []"})

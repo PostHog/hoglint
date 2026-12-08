@@ -12,8 +12,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from hoglint import facts
 from hoglint.config.loader import ConfigError
 from hoglint.config.model import Config, RuleSpec
+from hoglint.config.schema import as_tuple
 from hoglint.index import GraphIndex, index_of
 from hoglint.ledger.equality import EqualityResult, check_equality
 from hoglint.ledger.errors import EngineError
@@ -52,6 +54,11 @@ READ_ERROR = ("status", "read_error")
 STALE_NAMES = "config:stale-name"
 GLOB_CHARACTERS = frozenset("*?[{")
 
+# Every `[discovery] external` package that the interpreter hoglint runs under does not have
+# installed is an incomplete item of this rule: the run reads none of its sources, so names it
+# re-exports and classes that go on through it resolve otherwise than where it is installed.
+MISSING_EXTERNALS = "config:missing-external"
+
 # Every call of a registry's loader that names no `[registries]` entry of that loader, or names it
 # by a value the link cannot read, is an incomplete item of this rule: which modules it loads is
 # unknown, so no registry label reaches them.
@@ -68,6 +75,7 @@ def run_level_rules(config: Config) -> tuple[str, ...]:
     items belong to no file, so every run makes them again."""
     return (
         STALE_NAMES,
+        MISSING_EXTERNALS,
         UNDECLARED_REGISTRIES,
         UNREADABLE,
         *(provider_rule(name) for name in sorted(config.providers)),
@@ -147,6 +155,21 @@ def item_wrappers(graph: Graph) -> list[tuple[str, str]]:
     if link is None:
         raise EngineError("rules run in the native evaluator only: link the graph natively first")
     return [(item, wrapper) for item, wrapper in link.item_wrappers()]
+
+
+def missing_externals(config: Config) -> list[IncompleteItem]:
+    """An item per `[discovery] external` package with no directory in this interpreter's
+    site-packages, the only place the run reads third-party sources from (`site_packages_files`)."""
+    site = facts.site_packages()
+    out = []
+    for package in as_tuple(config.discovery.get("external")):
+        if not (site / package).is_dir():
+            reason = (
+                f"[discovery] external names {package}, but the interpreter hoglint runs under has no {package} "
+                "package installed, so the run reads none of its sources; install it there"
+            )
+            out.append(IncompleteItem(MISSING_EXTERNALS, package, reason, kind=IncompleteKind.PRODUCER_FAILED))
+    return out
 
 
 class RegistryCalls:
@@ -416,6 +439,9 @@ class Engine:
         stale = StaleNames(self.config, self.labeler).items()
         if stale:
             self.add_incomplete_run(ctx, STALE_NAMES, stale)
+        missing = missing_externals(self.config)
+        if missing:
+            self.add_incomplete_run(ctx, MISSING_EXTERNALS, missing)
         registry_calls = RegistryCalls(self.labeler).items()
         if registry_calls:
             self.add_incomplete_run(ctx, UNDECLARED_REGISTRIES, registry_calls)

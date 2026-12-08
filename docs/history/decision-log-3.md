@@ -1055,3 +1055,9 @@ From the review of Dec 8 (finding 7, 6a, S1, S2, S4, S5 and the levels gap). A b
 - Decided: the run's input patterns hold the policy's data files (each rule's `classify`, each pack's policy files), so an edit to one makes a working-tree run, never a stored one; a `classify` file is read from the run's snapshot through `PLUGIN_ROOTS.file`, as packs read theirs; a `classify` file the snapshot lacks is a config error (exit 2), not an empty table.
 - Mine: the same-root shortcut of `PolicyFiles.anchored` stays. With the file read from the snapshot, both roots read the same bytes, and the shortcut saves the digests of every data file on each run.
 - Keys: summaries of a config with policy data files get new input digests once (a miss, principle 3).
+
+**D-NEXT (builder, Dec 8, on the Dec 8 review). A declared external the interpreter lacks is an unknown that names it.**
+- What prompted it: the run reads third-party sources only from the interpreter's site-packages; in a venv without `rest_framework` a PostHog check differed by two findings, and nothing said why.
+- Decided: each `[discovery] external` package with no directory in that site-packages is an incomplete item of the run-level rule `config:missing-external` (kind `producer-failed`), naming the package. It is attributed like a stale name: a change that adds it is its author's, one HEAD has too is inherited and shown.
+- Considered and rejected: an extractor failure (cause `extractor`). It blocks every run and keeps every summary out of the store, so a machine that lacks one optional package could judge nothing; the docs read an unread external as a narrower reading (04, 09), not a failed one.
+- Measured on PostHog: see the builder's report of Dec 8 (CI's venv against a venv with all eight externals).
