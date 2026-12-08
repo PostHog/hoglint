@@ -1265,6 +1265,36 @@ impl Rules {
         Ok(Walk::new(cx, export, inputs).run())
     }
 
+    /// The path globs of the policy that match no graph module's path, as (list, entry, glob):
+    /// `match` and `except_paths` of an `[[assign]]`, `exports` and `zones` for their `paths`.
+    /// Entry and glob are places in the config's order; the config words a stale name.
+    pub fn unmatched_globs(&self, link: &Link) -> Vec<(&'static str, usize, usize)> {
+        let paths: Vec<&str> = (0..self.modules.len() as u32)
+            .map(|at| self.module_path(link, at))
+            .collect();
+        let mut out = Vec::new();
+        let mut push = |list: &'static str, entry: usize, matched: Vec<bool>| {
+            for (glob, found) in matched.into_iter().enumerate() {
+                if !found {
+                    out.push((list, entry, glob));
+                }
+            }
+        };
+        for (entry, assign) in self.labels.assigns.iter().enumerate() {
+            let (matches, excluded) = assign.globs_matched(&paths);
+            push("match", entry, matches);
+            push("except_paths", entry, excluded);
+        }
+        for (entry, export) in self.exports.iter().enumerate() {
+            push("exports", entry, export.globs_matched(&paths));
+        }
+        let zones = self.labels.zones.globs_matched(&paths);
+        for (entry, matched) in zones.into_iter().enumerate() {
+            push("zones", entry, matched);
+        }
+        out
+    }
+
     /// Every name kind `name` holds, sorted.
     pub fn kind_members(&self, name: &str) -> Result<Vec<String>, String> {
         let kind = self

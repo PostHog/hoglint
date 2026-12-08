@@ -167,6 +167,7 @@ impl Enc<'_> {
             self.u32((range.end - line_start) as u32);
         }
         self.text(&f.status);
+        self.text(&f.error);
         self.u32(f.imports.len() as u32);
         for r in &f.imports {
             self.i32(r.scope);
@@ -572,6 +573,7 @@ pub fn decode_body(
         keys.push((key, start..end));
     }
     let status = d.text()?;
+    let error = d.text()?;
     let n = d.count()?;
     let mut imports = Vec::with_capacity(n);
     for _ in 0..n {
@@ -821,6 +823,7 @@ pub fn decode_body(
     Ok(FileFacts {
         path: path.into(),
         status,
+        error,
         imports,
         defs,
         assigns,

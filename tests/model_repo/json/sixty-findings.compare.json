@@ -112,7 +112,7 @@
       "against": "the base",
       "counts": {
         "ambiguous": 0,
-        "inherited": 122,
+        "inherited": 188,
         "introduced": 0
       }
     },
@@ -123,7 +123,7 @@
       "advisory_unknowns": 7,
       "moved": 0,
       "new": 64,
-      "old_unknowns": 122
+      "old_unknowns": 188
     },
     "exit_code": 1,
     "findings": [
@@ -3301,7 +3301,7 @@
     "ledger_lines_added": 0,
     "ledger_lines_removed": 0,
     "new_group_edges": 1,
-    "old_unknowns": 122,
+    "old_unknowns": 188,
     "rule_growth": 0,
     "zero_net_swaps": 0
   },

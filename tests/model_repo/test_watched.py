@@ -753,6 +753,50 @@ def test_a_failed_producer_makes_the_answer_incomplete(tmp_path: Path, monkeypat
     assert any("planted" in problem for problem in answer["problems"])
 
 
+READER = "posthog/api/shelf_labels.py"
+BROKEN = {
+    "syntax_error": b"from products.shelf.backend.logic.labels import label_for\ndef broken(:\n    pass\n",
+    "decode_error": b"from products.shelf.backend.logic.labels import label_for\nNAME = '\xe9'\n",
+}
+
+
+@pytest.mark.parametrize("status", sorted(BROKEN))
+def test_a_file_hoglint_cannot_parse_makes_the_answer_incomplete(status: str, tmp_path: Path) -> None:
+    """The reader of `LE03` reaches `shelf`'s labels module past the export. When the reader does not
+    parse or decode, its import is unknown, so the watched sets may be too small: the answer is
+    incomplete, never `shelf` passing with `labels.py` left out."""
+    repo = tmp_path / "repo"
+    copy_tree(repo)
+    (repo / READER).write_bytes(BROKEN[status])
+    lay_derived(repo)
+    answer, _ = watched(repo, tmp_path / "run")
+    assert not answer["complete"]
+    unread = [p for p in answer["problems"] if p.startswith(f"source:unreadable: {READER} could not be parsed")]
+    assert len(unread) == 1, answer["problems"]
+    assert f"({status}, line 2" in unread[0]
+
+
+@pytest.mark.parametrize(
+    "head",
+    [
+        b"lazy from products.shelf.backend.logic.labels import label_for\n",
+        b"# -*- coding: latin-1 -*-\nNAME = '\xe9'\nfrom products.shelf.backend.logic.labels import label_for\n",
+    ],
+    ids=["lazy-import", "latin-1-cookie"],
+)
+def test_a_reader_python_accepts_keeps_its_file_watched(head: bytes, tmp_path: Path) -> None:
+    """The reader of `LE03` as a PEP 810 lazy import, and in a latin-1 file: both are valid Python,
+    so the answer is complete and `shelf`'s labels module stays watched."""
+    repo = tmp_path / "repo"
+    copy_tree(repo)
+    rest = (repo / READER).read_bytes().split(b"\n", 1)[1]
+    (repo / READER).write_bytes(head + rest)
+    lay_derived(repo)
+    answer, _ = watched(repo, tmp_path / "run")
+    assert answer["complete"], answer["problems"]
+    assert "products/shelf/backend/logic/labels.py" in answer["groups"]["shelf"]["watched"]
+
+
 def test_turbo_claims_and_inputs_read_the_same_way(tmp_path: Path) -> None:
     """The preset as it is: the narrowed turbo.json claims, and the coverage rules with inputs
     record the same paths."""

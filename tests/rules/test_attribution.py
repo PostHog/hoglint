@@ -204,6 +204,23 @@ def test_a_reader_loads_only_the_sections_it_asks_for_and_equal_sections_are_sto
     assert SummaryStore(tmp_path).get(STORED, frozenset({"envelope", "incompletes"})) is None
 
 
+@pytest.mark.parametrize("field", ["inputs", "engine", "policy", "framework"])
+def test_summary_import_refuses_an_envelope_that_names_a_path(tmp_path: Path, field: str) -> None:
+    """The store joins the envelope's fields into a path; an imported file must not lead out of it."""
+    repo = tmp_path / "repo"
+    write_files(repo, {"hoglint.toml": "schema = 1\n"})
+    git_in(repo, "init", "-q")
+    fields = {"inputs": "a" * 40, "engine": "native-x", "policy": "b" * 16, "framework": "c" * 16}
+    fields[field] = "../../../traversal-proof"
+    published = tmp_path / "summary.json"
+    ScanSummary(envelope=Envelope(**fields), schema=1).write(published)
+    done = hoglint(repo, "summary", "import", "--file", str(published))
+    assert done.returncode == 0, done.stderr
+    assert "summary not imported" in done.stderr
+    assert f"the envelope's {field} '../../../traversal-proof'" in done.stderr
+    assert not list(tmp_path.rglob("traversal-proof*"))
+
+
 CLASSIFY = """
 schema = 1
 
@@ -226,6 +243,133 @@ def test_a_policy_data_file_belongs_to_the_policy(tmp_path: Path, code_text: str
     before = policy_digest(config, [], [], policy_root)
     (policy_root / "policy/flags.toml").write_text("a = 3")
     assert policy_digest(config, [], [], policy_root) != before
+
+
+CLASSIFIED_REPO = {
+    "hoglint.toml": CLASSIFY + '\n[discovery]\nfirst_party = ["app"]\n',
+    "policy/flags.toml": 'entry = [{ identity = ["app.a", "app.b"] }]\n',
+    "app/__init__.py": "",
+    "app/a.py": "import app.b\n",
+    "app/b.py": "x = 1\n",
+}
+
+
+def classified_repo(spelling: str) -> dict[str, str]:
+    """`CLASSIFIED_REPO` with its classify path spelled `spelling`."""
+    config = CLASSIFIED_REPO["hoglint.toml"].replace('"policy/flags.toml"', f'"{spelling}"')
+    return {**CLASSIFIED_REPO, "hoglint.toml": config}
+
+
+# `./policy/flags.toml` names the file git lists as `policy/flags.toml`, so it behaves the same.
+CLASSIFY_SPELLINGS = ["policy/flags.toml", "./policy/flags.toml"]
+
+
+@needs_extractor
+@pytest.mark.parametrize("spelling", CLASSIFY_SPELLINGS)
+@pytest.mark.parametrize("first", [(), ("--index",)])
+def test_a_classify_file_is_read_from_the_snapshot_whichever_run_stores_the_summary(
+    tmp_path: Path, first: tuple[str, ...], spelling: str
+) -> None:
+    """The run of the working tree and the run of the index share a summary key; both read the
+    classify file from their snapshot, so whichever stores the summary first, both pass. An
+    uncommitted edit to the file is a run input: the working tree's answer, and HEAD's after."""
+    repo = tmp_path / "repo"
+    write_files(repo, classified_repo(spelling))
+    git_in(repo, "init", "-q")
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "init")
+    second = () if first else ("--index",)
+    assert [hoglint(repo, "check", *args, "--all").returncode for args in (first, second)] == [0, 0]
+    (repo / "policy/flags.toml").write_text("entry = []\n")
+    assert hoglint(repo, "check", "--all").returncode == 1
+    (repo / "policy/flags.toml").unlink()
+    missing = hoglint(repo, "check", "--all")
+    assert missing.returncode == 2
+    assert "the classification file policy/flags.toml does not exist" in missing.stderr
+    git_in(repo, "checkout", "-q", "policy/flags.toml")
+    assert hoglint(repo, "check", "--all").returncode == 0
+
+
+@needs_extractor
+def test_a_declared_external_the_interpreter_lacks_is_an_unknown_that_names_it(tmp_path: Path) -> None:
+    """The run reads third-party sources from this interpreter's site-packages only; a declared
+    package it lacks changes what resolves, so the run says which one, never silently."""
+    repo = tmp_path / "repo"
+    config = CLASSIFIED_REPO["hoglint.toml"].replace(
+        'first_party = ["app"]', 'first_party = ["app"]\nexternal = ["yaml", "hoglint_no_such_package"]'
+    )
+    write_files(repo, {**CLASSIFIED_REPO, "hoglint.toml": config})
+    git_in(repo, "init", "-q")
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "init")
+    checked = hoglint(repo, "check", "--all")
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+    assert (
+        "config:missing-external [inherited, producer-failed] [discovery] external names hoglint_no_such_package"
+        in checked.stdout
+    )
+    assert "external names yaml" not in checked.stdout
+
+
+@needs_extractor
+@pytest.mark.parametrize("spelling", CLASSIFY_SPELLINGS)
+def test_a_new_classify_file_is_read_with_its_policy_in_the_head_baseline(tmp_path: Path, spelling: str) -> None:
+    """A plain check judges HEAD's tree under the working tree's policy (D40), so HEAD's baseline
+    reads the policy's classify file from the working tree, where the policy is, even when HEAD
+    has no such file yet. On a cold cache the baseline runs, so a read from HEAD's tree fails."""
+    repo = tmp_path / "repo"
+    write_files(repo, {**CLASSIFIED_REPO, "hoglint.toml": 'schema = 1\n\n[discovery]\nfirst_party = ["app"]\n'})
+    (repo / "policy/flags.toml").unlink()
+    git_in(repo, "init", "-q")
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "init")
+    write_files(
+        repo,
+        {
+            "hoglint.toml": classified_repo(spelling)["hoglint.toml"],
+            "policy/flags.toml": CLASSIFIED_REPO["policy/flags.toml"],
+        },
+    )
+    done = hoglint(repo, "check", "--all")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert hoglint(repo, "check", "--all").returncode == 0
+
+
+@needs_extractor
+@pytest.mark.parametrize("spelling", CLASSIFY_SPELLINGS)
+def test_an_empty_inventory_reads_its_tracked_classify_file_however_it_is_spelled(
+    tmp_path: Path, spelling: str
+) -> None:
+    """An inventory that selects nothing still reads its classify file: a tracked file is found
+    under either spelling, by a run of HEAD's tree and by a run of the index."""
+    repo = tmp_path / "repo"
+    files = classified_repo(spelling)
+    write_files(repo, {**files, "app/a.py": "x = 1\n", "policy/flags.toml": "entry = []\n"})
+    git_in(repo, "init", "-q")
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "init")
+    ran = [hoglint(repo, "check", *args, "--all") for args in ((), ("--index",))]
+    assert [done.returncode for done in ran] == [0, 0], [done.stderr for done in ran]
+
+
+def test_a_config_spells_every_policy_path_as_git_lists_it(tmp_path: Path) -> None:
+    """A `./` path names the file git lists without it, so it selects that file from a snapshot,
+    is copied with the policy and is hashed as an input; an absolute path stays as written."""
+    text = (
+        CLASSIFY.replace("schema = 1\n", 'schema = 1\nextends = ["hoglint:django"]\n').replace(
+            '"policy/flags.toml"', '"./policy/flags.toml"'
+        )
+        + '\n[django]\ndb_routing = "./products/../products/db_routing.yaml"\n'
+        + '\n[engine]\nlock = "./uv.lock"\n'
+        + '\n[ledger]\nfile = "./hoglint.ledger"\nexceptions = "./policy/exceptions.toml"\n'
+    )
+    config = config_from(tmp_path, text, {"policy/flags.toml": "entry = []"})
+    assert config.rules["flags"].classify == "policy/flags.toml"
+    assert config.engine.lock == "uv.lock"
+    assert (config.ledger.file, config.ledger.exceptions) == ("hoglint.ledger", "policy/exceptions.toml")
+    assert PolicyFiles(config).paths() == ["policy/flags.toml", "products/db_routing.yaml"]
+    absolute = config_from(tmp_path / "abs", CLASSIFY.replace('"policy/flags.toml"', f'"{tmp_path}/flags.toml"'))
+    assert absolute.rules["flags"].classify == f"{tmp_path}/flags.toml"
 
 
 def test_a_summary_holds_no_absolute_path_and_no_day(tmp_path: Path) -> None:
@@ -682,8 +826,12 @@ def test_couplings_carry_the_shape_the_rule_judges(tmp_path: Path) -> None:
     ]
 
 
+# The shared config over a tree of `core/` alone: its product globs match no file there on purpose.
+CORE_ONLY_CONFIG = CONFIG.replace(
+    'match = "products/{product}/**"\n', 'match = "products/{product}/**"\nexpected = false\n'
+).replace('paths = ["facade.py"]\n', 'paths = ["facade.py"]\nexpected = false\n')
 DYNAMIC_CONFIG = (
-    CONFIG
+    CORE_ONLY_CONFIG
     + """
 [rules.dynamic-imports]
 primitive = "edge"
@@ -726,7 +874,7 @@ def test_staged_check_blocks_only_what_it_introduced_against_head_and_chains_its
 # A literal path and a symbol the config writes out in full: a change that makes one name nothing
 # leaves a config:stale-name item with no file behind it. Moving the file also loses the symbol.
 NAMED_CONFIG = (
-    CONFIG
+    CORE_ONLY_CONFIG
     + """
 [fields.seed]
 type = "bool"
@@ -742,14 +890,26 @@ set = { seed = true }
 [[assign]]
 symbols = { names = ["core.seed.Gate"] }
 set = { gate = true }
+
+[[assign]]
+match = "core/sources/{vendor}/**"
+set = { seed = true }
 """
 )
-SEEDED = {"hoglint.toml": NAMED_CONFIG, "core/__init__.py": "", "core/seed.py": "class Gate:\n    pass\n"}
+CLIENT = "core/sources/stripe/client.py"
+SEEDED = {
+    "hoglint.toml": NAMED_CONFIG,
+    "core/__init__.py": "",
+    "core/seed.py": "class Gate:\n    pass\n",
+    CLIENT: "X = 1\n",
+}
 # (the child's edits, None deleting a file; the stored summary's count of new items)
 STALE_CHANGES = {
     "the named file is deleted": ({"core/seed.py": None}, "2 introduced"),
     "the named file is moved": ({"core/seed.py": None, "core/moved.py": SEEDED["core/seed.py"]}, "2 introduced"),
     "the named symbol is renamed": ({"core/seed.py": "class Door:\n    pass\n"}, "1 introduced"),
+    # `git mv core/sources core/connectors`: the glob matches no file, and the labels it set reach nothing
+    "the globbed folder is moved": ({CLIENT: None, "core/connectors/stripe/client.py": SEEDED[CLIENT]}, "1 introduced"),
 }
 
 
@@ -759,6 +919,7 @@ def make_stale(repo: Path, change: str) -> None:
         if text is None:
             (repo / path).unlink()
         else:
+            (repo / path).parent.mkdir(parents=True, exist_ok=True)
             (repo / path).write_text(text)
     git_in(repo, "add", "-A")
 
@@ -902,7 +1063,7 @@ def test_query_groups_by_the_package_label_of_the_source_module(tmp_path: Path) 
     found = hoglint(repo, "query", "--by", "package", "--json").stdout
     assert found.endswith("}\n")
     assert found.count("\n") == 1
-    assert json.loads(found) == {"by": "package", "groups": groups}
+    assert json.loads(found) == {"format": 1, "command": "query", "by": "package", "groups": groups}
     text = hoglint(repo, "query", "--by", "package").stdout
     assert "reports  2  (accepted:public-surface 1, advisory:billing-logic-uses 1)\n" in text
 

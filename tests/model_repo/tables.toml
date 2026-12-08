@@ -24,8 +24,8 @@ rows = 380
 digest = "2e4aac7a72168d5ff481175a40689bcf"
 
 ["incomplete"]
-rows = 122
-digest = "8d7403dfa104568a56e4021cfa48b5e3"
+rows = 188
+digest = "8fa610a5ee8630f07233fc6511211442"
 
 ["scan-lines"]
 rows = 316
@@ -36,8 +36,8 @@ rows = 1796
 digest = "3448fb6bc417d134c1a495232ada1106"
 
 ["stored-summary"]
-rows = 2615
-digest = "502bc5d0a9472612467ba3b238989d14"
+rows = 2681
+digest = "d455604bcdc3ebdaae94ffdb3e12d563"
 
 ["levels"]
 rows = 1

@@ -779,6 +779,27 @@ def test_exceptions_allow_and_stale_or_expired_entries_are_reported(tmp_path: Pa
     assert result.exit_code() == 1  # the stale entry fails; the expired one only reports
 
 
+def crossing_level(strict: bool) -> str:
+    return USE_SHAPE + (
+        '\n[levels.isolated]\ngroup_by = "package"\nselect = "tier == \'product\'"\nrequires = ["model-crossings"]\n'
+        + ('strict = ["model-crossings"]\n' if strict else "")
+    )
+
+
+@pytest.mark.parametrize("strict", [True, False])
+def test_an_exception_never_makes_a_strict_rule_pass_a_level(tmp_path: Path, strict: bool) -> None:
+    """An exception allows a finding for lint. A level is read as "safe to skip tests", so an
+    allowed finding of a strict rule still fails it; a rule that is not strict lets it pass."""
+    graph = base_graph().edge("reference", "core.api", "products.billing.models.Invoice", shape="write", detail="save")
+    allowed = EXCEPTIONS.replace('review_by = "2026-01-01"', 'review_by = "2027-01-01"')
+    result = run(tmp_path, crossing_level(strict), graph.graph, None, allowed)
+    assert [f.status for f in result.runs["model-crossings"].findings] == [FindingStatus.ALLOWED]
+    level = result.levels["isolated"]
+    assert ("billing" in level.passing) is not strict
+    if strict:
+        assert "an exception does not excuse it for a level" in level.failing["billing"][0]
+
+
 SETTING_ENTRIES = """
 [rules.middleware]
 primitive = "edge"
@@ -826,6 +847,54 @@ def test_an_assignment_that_names_no_file_or_symbol_is_incomplete_not_silent(tmp
             "core/gone.py is named by [[assign]] core/api.py, core/gone.py, core/*.py  (hoglint.toml) but no file has it",
         ),
         ("core.api.Gone", "core.api.Gone is named by [[assign]] symbols  (hoglint.toml) but no symbol has it"),
+    ]
+
+
+STALE_GLOBS = """
+[[assign]]
+match = ["core/*.py", "app/sources/{vendor}/**"]
+except_paths = ["core/gone/**"]
+set = { tier = "core" }
+
+[[assign]]
+match = "legacy/**"
+set = { tier = "core" }
+expected = false
+
+[shapes.c]
+allow = ["class"]
+
+[exports.api]
+within = "products/{product}"
+paths = ["facade/**", "connectors/**"]
+shape = "c"
+
+[exports.later]
+within = "products/{product}"
+paths = ["later/**"]
+shape = "c"
+expected = false
+
+[zones.wiring]
+paths = ["wiring/**"]
+
+[zones.planned]
+paths = ["planned/**"]
+expected = false
+"""
+
+
+def test_a_policy_glob_that_matches_no_file_is_incomplete_not_silent(tmp_path: Path) -> None:
+    """`git mv app/sources app/connectors` leaves `app/sources/{vendor}/**` matching nothing: the
+    rules that read its labels would judge nothing and pass. `expected = false` says a glob may
+    match nothing on purpose."""
+    result = run(tmp_path, STALE_GLOBS, base_graph().graph)
+    assign = "[[assign]] core/*.py, app/sources/{vendor}/**  (hoglint.toml)"
+    assert [(item.key, item.reason) for item in result.runs["config:stale-name"].incomplete] == [
+        ("app/sources/{vendor}/**", f"app/sources/{{vendor}}/** is named by {assign} but matches no file"),
+        ("core/gone/**", f"core/gone/** is named by {assign} but matches no file"),
+        ("connectors/**", "connectors/** is named by [exports.api]  (hoglint.toml) but matches no file"),
+        ("wiring/**", "wiring/** is named by [zones.wiring]  (hoglint.toml) but matches no file"),
     ]
 
 

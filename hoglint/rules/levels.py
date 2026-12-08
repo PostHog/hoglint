@@ -192,12 +192,16 @@ class LevelEvaluator:
         within_group = rule_id in self.spec.within_group
         table = run.findings
         unknown = table.unknown
-        # A ledgered finding blocks only when it is unknown or its rule is strict.
+        # A ledgered finding blocks only when it is unknown or its rule is strict. An exception
+        # allows a finding for lint only: an allowed finding of a strict rule, or an unknown one,
+        # still fails the level, which a reader takes as "safe to skip tests".
         for row in range(len(table)):
             status = table.status(row)
-            if status is FindingStatus.ALLOWED or not (unknown[row] or strict or status is FindingStatus.NEW):
+            if not (unknown[row] or strict or status is FindingStatus.NEW):
                 continue
             why = "unknown" if unknown[row] else "strict, so the ledger does not excuse it" if strict else "new finding"
+            if status is FindingStatus.ALLOWED:
+                why += "; an exception does not excuse it for a level"
             identity = table.identity(row)
             groups = {self.group_of(subject) for subject in table.subjects(row)}
             if within_group and len(groups - {None}) > 1:

@@ -2,10 +2,20 @@
 
 from __future__ import annotations
 
+import posixpath
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
 from hoglint.selectors import FieldType, Selector
+
+
+def snapshot_path(path: str) -> str:
+    """A path the config names, spelled as git lists it: `./uv.lock` and `a/../uv.lock` are
+    `uv.lock`, so the path selects its file from a snapshot listing. An absolute or empty path
+    stays as written."""
+    if not path or posixpath.isabs(path):
+        return path
+    return posixpath.normpath(path)
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +55,8 @@ class Assignment:
     except_paths: tuple[str, ...] = ()
     symbols: SymbolMatch | None = None
     source: str = ""
+    # False: a path or glob of it may match no file on purpose; else that is a stale name.
+    expected: bool = True
 
     def label(self) -> str:
         what = ", ".join(self.match) if self.match else "symbols"
@@ -58,6 +70,10 @@ class ZoneSpec:
     paths: tuple[str, ...] = ()
     override: bool = False
     source: str = ""
+    expected: bool = True  # False: a glob of it may match no file on purpose
+
+    def label(self) -> str:
+        return f"[zones.{self.name}]  ({self.source})"
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,6 +144,7 @@ class ExportSpec:
     subclass_of: tuple[str, ...] = ()
     symbols: tuple[str, ...] = ()  # only these symbols, not their subclasses
     source: str = ""
+    expected: bool = True  # False: a glob of `paths` may match no file on purpose
 
     def label(self) -> str:
         return f"[exports.{self.name}]  ({self.source})"
@@ -357,6 +374,7 @@ class Config:
     roles: Roles = Roles()
     views: dict[str, tuple[str, ...]] = field(default_factory=dict)  # view name -> the edge kinds it reads
     edge_kinds: tuple[str, ...] = ()
+    edge_attributes: tuple[str, ...] = ()  # the `edge.<name>` attributes a selector may read
     use_shapes: tuple[str, ...] = ()
     sections: dict[str, Any] = field(default_factory=dict)  # discovery and pack sections, unvalidated by core
     pack_sections: tuple[str, ...] = ()  # sections a pack owns, in extends order

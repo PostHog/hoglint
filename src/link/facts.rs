@@ -268,6 +268,8 @@ pub struct TagRow {
 pub struct FileFacts {
     pub path: Box<str>,
     pub status: Box<str>,
+    /// Why a record that is not `ok` has no facts, in words; empty when the status says it all.
+    pub error: Box<str>,
     pub imports: Vec<Import>,
     pub defs: Vec<Def>,
     pub assigns: Vec<Assign>,
@@ -650,6 +652,7 @@ fn module_argument(args: &J, kws: &J) -> Argument {
 /// The parsed JSON of the kinds the link reads, before interning.
 struct Parsed {
     status: String,
+    error: String,
     path: String,
     keys: Vec<(Box<str>, Range<usize>)>,
     imports: J,
@@ -675,6 +678,7 @@ fn parse_line(line: &[u8], base: usize) -> Result<Parsed, DecodeError> {
     let mut keys = Vec::with_capacity(map.len());
     let mut parsed = Parsed {
         status: String::new(),
+        error: String::new(),
         path: String::new(),
         keys: Vec::new(),
         imports: J::Null,
@@ -700,6 +704,7 @@ fn parse_line(line: &[u8], base: usize) -> Result<Parsed, DecodeError> {
         };
         match *key {
             "status" => parsed.status = decode(raw)?.as_str().unwrap_or("").to_string(),
+            "error" => parsed.error = decode(raw)?.as_str().unwrap_or("").to_string(),
             "path" => parsed.path = decode(raw)?.as_str().unwrap_or("").to_string(),
             "imports" => parsed.imports = decode(raw)?,
             "defs" => parsed.defs = decode(raw)?,
@@ -968,6 +973,7 @@ fn convert(it: &mut Interner, parsed: Parsed, line: Range<usize>) -> FileFacts {
     FileFacts {
         path: parsed.path.into(),
         status: parsed.status.into(),
+        error: parsed.error.into(),
         imports,
         defs,
         assigns,

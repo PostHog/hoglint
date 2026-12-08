@@ -1094,6 +1094,21 @@ impl<'a, 'w> Walker<'a, 'w> {
                 let parts: Vec<&'a Expr> = c.key.iter().map(|k| &**k).chain([&*c.value]).collect();
                 return self.comprehension_kind(expr, &parts, &c.generators, scope, env);
             }
+            Expr::If(conditional) => {
+                // As the loop below, with each branch's kind read once: `step` would read the
+                // other branch again for each, which doubles the work per nested conditional.
+                let body = self.kind_of(&conditional.body, scope, env);
+                let orelse = self.kind_of(&conditional.orelse, scope, env);
+                let kept = [
+                    Self::branch_kept(&body, &orelse),
+                    Self::branch_kept(&orelse, &body),
+                ];
+                let kept = kept
+                    .into_iter()
+                    .flatten()
+                    .reduce(|kept, step| kept.join(&step));
+                return kept.unwrap_or_else(|| Shape::fresh(false));
+            }
             _ => {}
         }
         let literal = matches!(
@@ -1206,6 +1221,23 @@ impl<'a, 'w> Walker<'a, 'w> {
         out
     }
 
+    /// What a conditional keeps of one branch of kind `kind` (`step`), the other branch being of
+    /// kind `other`.
+    fn branch_kept(kind: &Shape, other: &Shape) -> Option<Shape> {
+        if kind.part != Part::Whole || kind.item || other.item {
+            return None;
+        }
+        let relies = Shape::holding(true, &[]).join(kind).join(other).relies;
+        Some(Shape {
+            exact: kind.exact && other.exact,
+            item: false,
+            record: false,
+            part: Part::Whole,
+            sources: kind.sources.clone(),
+            relies,
+        })
+    }
+
     /// What an expression keeps of one of its sub-expressions (`child`, of kind `kind`), the one
     /// rule the inventory and the use reading both follow. None when it keeps nothing of it: the
     /// child is then consumed there (`consume`).
@@ -1289,26 +1321,13 @@ impl<'a, 'w> Walker<'a, 'w> {
                 };
                 matches!(&**other, Expr::List(_) | Expr::Tuple(_)).then(|| Shape::copy_of(kind))
             }
-            Expr::If(conditional)
-                if whole && !kind.item && (is(&conditional.body) || is(&conditional.orelse)) =>
-            {
+            Expr::If(conditional) if is(&conditional.body) || is(&conditional.orelse) => {
                 let other = if is(&conditional.body) {
                     &conditional.orelse
                 } else {
                     &conditional.body
                 };
-                let other = self.kind_of(other, scope, env);
-                (!other.item).then(|| {
-                    let relies = Shape::holding(true, &[]).join(kind).join(&other).relies;
-                    Shape {
-                        exact: kind.exact && other.exact,
-                        item: false,
-                        record: false,
-                        part: Part::Whole,
-                        sources: kind.sources.clone(),
-                        relies,
-                    }
-                })
+                Self::branch_kept(kind, &self.kind_of(other, scope, env))
             }
             Expr::ListComp(c) if is(&c.elt) => Self::element_kept(kind),
             Expr::SetComp(c) if is(&c.elt) => Self::element_kept(kind),

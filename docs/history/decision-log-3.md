@@ -1034,6 +1034,95 @@ From the measurements M2, M4 and M6 of Dec 7. The brief asked for zero delta, me
 - Found: the 25 s is the first push against the second, not the flag. The first `compare` of a policy change also runs head code under the base's policy (`head_base`) and stores it, so it takes 58 to 61 s wall with or without `--json-out`; the second takes 32 to 33 s in 0.3.5. Measured in alternating pairs: `--json-out` adds 1.0 to 1.8 s CPU on the policy branch and 1.4 s on a code-only branch.
 - Where it goes: the JSON holds every row, here 4,902 advisory `public-surface` rows the text does not print, and each row names its owners. Owners are read when shown (D12), once per module: 1,224 modules through PostHog's owners provider (`owners_yaml`, glob matching), about 4.5 s under cProfile, about 1.5 s without it. No module is resolved twice.
 
+## The Dec 8 review: inputs, pins and small gaps
+
+From the review of Dec 8 (finding 7, 6a, S1, S2, S4, S5 and the levels gap). A builder built them, one commit each.
+
+**D186 (builder, Dec 8, on the Dec 8 review). A module and a package with one name resolve to the package.**
+- What prompted it: with `pb/dup.py` and `pb/dup/__init__.py`, the link's module index took `pb/dup.py`, the first path in sort order; CPython imports the package.
+- Decided: the index keeps the package when both sit in one directory with the same suffix. Python reads the link's index, so no second resolver changes; `tach_map` already tried the package first.
+
+**D187 (builder, Dec 8, on the Dec 8 review). `summary import` refuses an envelope that names a path.**
+- What prompted it: the store joins the envelope's fields into a path, and an envelope with `engine = "../../../traversal-proof"` wrote outside the cache root.
+- Decided: `Envelope.from_json` accepts only an empty field or one name of letters, digits, `.`, `_` and `-` that starts with a letter or digit, so no `/` and no `..`. Anything else is a summary that does not read: `summary import` prints "summary not imported" and exits 0, as for any other unreadable file.
+
+**D188 (builder, Dec 8, on the Dec 8 review). An exception never makes a level pass.**
+- What prompted it: `levels.py` skipped every allowed finding before it asked whether the rule is strict, so an exception on `wiring-watched` or `reached-watched` granted PostHog's Isolated skip (code read; no such exception exists today).
+- Decided: an allowed finding of a strict rule, or an unknown one, fails the level, with the reason "an exception does not excuse it for a level". A known finding of a rule that is not strict still passes when an exception allows it. See `03-levels-and-isolated.md`.
+
+**D189 (builder, Dec 8, on the Dec 8 review). Policy data files are run inputs, read from the snapshot.**
+- What prompted it: with the policy root equal to the code root, `PolicyFiles.anchored` left a `classify` path relative, and `EdgeInventory` read it under the run's root, an empty scratch directory: every edge was unclassified. `check --index` read the file from its policy copy. Both runs had one summary key, so whichever ran first stored the answer the other read (review repro: exit 1 or 0 by order). An uncommitted edit to a pack's policy file also left the run on HEAD's tree, since the file was in the policy digest but not in the inputs.
+- Decided: the run's input patterns hold the policy's data files (each rule's `classify`, each pack's policy files), so an edit to one makes a working-tree run, never a stored one; a `classify` file is read from the run's snapshot through `PLUGIN_ROOTS.file`, as packs read theirs; a `classify` file the snapshot lacks is a config error (exit 2), not an empty table.
+- Mine: the same-root shortcut of `PolicyFiles.anchored` stays. With the file read from the snapshot, both roots read the same bytes, and the shortcut saves the digests of every data file on each run.
+- Keys: summaries of a config with policy data files get new input digests once (a miss, principle 3).
+
+**D190 (builder, Dec 8, on the Dec 8 review). A declared external the interpreter lacks is an unknown that names it.**
+- What prompted it: the run reads third-party sources only from the interpreter's site-packages; in a venv without `rest_framework` a PostHog check differed by two findings, and nothing said why.
+- Decided: each `[discovery] external` package with no directory in that site-packages is an incomplete item of the run-level rule `config:missing-external` (kind `producer-failed`), naming the package. It is attributed like a stale name: a change that adds it is its author's, one HEAD has too is inherited and shown.
+- Considered and rejected: an extractor failure (cause `extractor`). It blocks every run and keeps every summary out of the store, so a machine that lacks one optional package could judge nothing; the docs read an unread external as a narrower reading (04, 09), not a failed one.
+- Measured on PostHog (origin/chore/devex-hoglint-035-pin, `check --all`, a fresh cache each): in a venv with only Hoglint and Django, as `.github/scripts/hoglint_run.py` installs, 22 new findings (13 DRF imports under `facade-no-drf` and `aio-logic-no-drf`, 9 `export-shape`), 16 fewer ledger lines matched, exit 1, and seven `config:missing-external` items; with all eight externals installed, no new finding and exit 0. The levels and `watched --level isolated` answer the same in both, so the script's test selection is unaffected today; a `check` or `compare` in such a venv is not.
+
+**D191 (builder, Dec 8, on the Dec 8 review). A base with a config that pins no Hoglint makes `compare` undecided.**
+- What prompted it: `LockPin.read` gave None for such a base, and `compare` skipped the growth check with exit 0, as for a base that predates Hoglint.
+- Decided: exit 2, "base scan failed", with the way out: pin Hoglint in the lock, or pass `--base-engine current`. Only a base with no config predates Hoglint. See `11-repo-and-packaging.md`.
+- Considered and rejected: scanning such a base with the current engine unasked. It decides where the base's own engine is unknown; `--base-engine current` does it when a person asks, as for a pin a source checkout cannot find (Dec 3).
+
+**D192 (builder, Dec 8, on the Dec 8 review). An installed engine refuses a tree that pins another version.**
+- What prompted it: only the base's pin was read. A repo pinning 9.9.9 judged by 0.3.6 passed with no notice, and 0.3.5 passed commits that pin 0.3.6.
+- Decided: an installed engine reads the `[engine] lock` of the tree it judges (the index's for `check --index`, the head commit's for `compare --head`, else the working tree's) and, when it pins another Hoglint version, exits 3 with one line: "hoglint X is installed, this tree pins Y; run `uv sync`". A tree that pins no Hoglint, and a source checkout, run as before. CI installs exactly the pin, and `compare`'s base engine runs `scan`, which does not ask.
+- Considered and rejected: HEAD's lock for a plain `check` that judges HEAD's tree. The lock is no run input, so after a bump and `uv sync` HEAD's lock would name the old version while the working tree's names the installed one.
+
+**D205 (builder, Dec 8, on the PR #37 review). A run of a git tree reads its policy's data files from the policy root.**
+- What prompted it: D189 kept the same-root shortcut of `PolicyFiles.anchored`, so a plain `check` read a `classify` file from the tree it judged. Its HEAD baseline judges HEAD's tree under the working tree's policy (D40), so on a cold cache a classify file new in the working tree was read from HEAD, where it is missing, and the check exited 2.
+- Decided: with `always` (a run of a git tree) every data file is anchored to the policy root, even when that root is the code root. A plain check reads the working tree's files, which the policy digest hashes; `check --index` and `compare --head` read their policy copy, as before; a run of the working tree reads its snapshot, as D189 says. A summary key still holds one answer: what a run reads is what the policy digest hashed. A config error names the file as the config does, not by its absolute path.
+- Amends D189's "Mine": the shortcut stays for a run of the working tree only.
+
+## A rule or watched cover can never go silently empty (Dec 8)
+
+From finding 4 of the Dec 8 review. A typo in policy fails loudly.
+
+**D193 (builder, Dec 8, on the Dec 8 review). An `edge.<name>` a selector reads is a declared attribute.**
+- What prompted it: the `edge` root of a selector accepted any name, and the engine reads a name no edge carries as none. The cover `edge.kind == 'import' and src.package != dst.package and edge.resolutoin == 'resolved': dst` watched nothing with the run complete and exit 0; `edge.kindd == 'import'` in an edge rule gave no finding.
+- Decided: core declares the attributes the link and core's producers emit; each `pack.toml` declares its producers' in `[vocabulary] edge_attributes`; the catalog is closed, so any other `edge.<name>`, in a selector, an identity column or a rule cover's column, is a config error with the closest name. `edge.producer`, a field the engine always read, is now in the catalog by name. A model-repository test fails when an edge carries an attribute nothing declares.
+- Mine: names only, no types or values; and the drift test reads the attributes the model repository's edges carry, over parsing the emit sites in Rust and Python. It catches an attribute only where the model repository exercises its producer; the rest are declared by reading the emit sites once.
+- Found while reading: a relation's `kind` attribute and a registered hook's `label` attribute are shadowed by the edge's own `kind` and `label`, so no selector can read them. Not changed.
+
+**D194 (builder, Dec 8, on the Dec 8 review). A policy glob that matches no file is a stale name; `expected = false` opts an entry out.**
+- What prompted it: `config:stale-name` checked literal paths only. A renamed folder left an `[[assign]] match = "app/sources/{vendor}/**"` matching nothing, the rules on its field selected nothing, and the run passed.
+- Decided: every glob of `[[assign]]` (`match`, `except_paths`), of an export's `paths` and of a zone's `paths` that matches no graph module's path is a `config:stale-name` item. Rust answers which (`Rules::unmatched_globs`), so the glob dialect stays in one place; Python words the items. `expected = false` on an `[[assign]]`, `[exports.<name>]` or `[zones.<name>]` turns the check off for that entry.
+- Mine: extend `config:stale-name` rather than give `[[assign]]` the `[kinds]` guard (`expected = true`, opt-in, making the reading rules incomplete). The literal-path check already lived there for the same entries, and a guard nobody asks for catches nothing; the word `expected` keeps its meaning across sections with the default flipped. Export and zone globs are in because they select files for rules the same way.
+- Not checked: an `except`/`only` capture filter that leaves an assignment with no file, and `[fields] required_on` globs.
+
+## A file the engine cannot read is never clean (Dec 8)
+
+From findings 1 and 6c of the Dec 8 review.
+
+**D199 (builder, Dec 8, on the Dec 8 review). Every source the engine has no facts of is `source:unreadable`, not only one it cannot read.**
+- What prompted it: finding 1 of the Dec 8 review. A file with a syntax error, or one that is not UTF-8, got empty facts and one `unparsed` edge that no rule read: `check` and `compare` exited 0, `watched` said complete, and a product passed with that file's imports unseen.
+- Decided: every `unparsed` edge is a `source:unreadable` item, whatever its status (`read_error`, `decode_error`, `syntax_error`). The record carries the parser's words in an `error` key (`line L, column C: ...`), the edge carries them as its `error` attr, and the item's reason prints them. A file kept broken on purpose goes in `[discovery] exclude`: an excluded file starts no edge.
+- `watched`: the item has no subject, so `complete` goes false for the whole answer, every group. The file's imports are unknown, so no group can be told apart as one it could not reach; a narrower scope would have to read the file it cannot read.
+- The hook: as for a read error, a broken file is the commit's when the commit adds it or changes its bytes, and then blocks with exit 2 and the parser's line and column. One the commit leaves alone is counted under "outside your staged lines will fail CI".
+- Kept: a summary that holds such an item is still never stored (D32 amended). A syntax error is a function of the bytes, so storing would be exact, but a repo with such a file fails `check` until it excludes it, so the cost is only time and only until then.
+
+**D200 (builder, Dec 8, on the Dec 8 review). The extractor parses with the newest grammar the pinned parser knows, Python 3.15.**
+- What prompted it: finding 1. The parser was pinned to the 3.14 grammar on purpose, so a PEP 810 `lazy import` was a syntax error, and with the change above an unreadable file: safe, but a monorepo on 3.15 would fail every run.
+- Decided: `ruff_python_parser` 0.0.20 already knows 3.15; parse with it. A lazy import gives the same import row as an eager one: the module runs at the name's first use, so the edge is a runtime edge. 3.15 removes nothing that 3.14 accepts (the one removal ruff gates on went in 3.8), so no file that parsed before stops parsing.
+- Syntax newer than the parser stays a syntax error, so such a file is unreadable, never clean. A newer grammar needs a parser bump, which moves no row it does not name only if the stored rows say so.
+
+**D201 (builder, Dec 8, on the Dec 8 review). A file nested deeper than 1,000 syntax levels is `too_deep`, an unreadable file; the walk gets a stack of its own.**
+- What prompted it: finding 6c. `x = app` and 20,000 `.b` steps, which CPython compiles, overflowed the stack and killed `check --index --lines` with a signal and no output, so the pre-commit hook let the commit through. On Linux the same file aborts the extractor at 20,000 steps, not at 5,000.
+- Found: both overflow. The parser recurses on right-nested forms (brackets, calls, `**`, `not`, unary minus, lambdas, conditionals, indented blocks) and died at 5,000 levels on a 2 MB worker stack; left-nested chains (`.b`, `+`) it builds in a loop. The extractor's walkers recurse on every form and died between 2,000 and 5,000 levels in release.
+- Decided: ruff's `stacker` feature grows the parser's stack on the heap. After the parse, a visitor that stops going down at `MAX_DEPTH` (1,000 nodes) finds a deeper tree. Such a file gets status `too_deep`, with the line where it goes past the cap, and becomes a `source:unreadable` item. Dropping recurses too, so its tree is dropped on a thread whose stack is 512 bytes per token, at most 256 MB; a tree that needs more, or whose thread cannot start, is leaked instead. `extract` runs on a stack of its own (`stacker::maybe_grow`, 32 MB, `WALK_STACK`), whatever thread calls it: a rayon worker's 2 MB, a macOS thread's 512 KB. So the cap holds the same on every platform.
+- Why 1,000 and 32 MB: the deepest file in the PostHog monorepo nests 165 `ast` levels (p99.9 is 24), and CPython refuses 200 nested brackets and 100 indents. A test walks the deepest tree of each of 13 shapes that the cap lets through, from a 2 MB thread in a debug build: it needs between 8 and 16 MB there, and release fits in 4 MB.
+- Considered: a depth guard in each recursive walker. There are many walkers, and the parser would still overflow. A cap with no stack of our own holds on Linux but not on a 512 KB macOS thread. A thread per file would hold too; `maybe_grow` is one call that maps a stack only when less than 32 MB is left (on a worker thread, for every file).
+- Measured on PostHog (`check --all`, 32k files, cold cache, 2 alternating pairs against 0.3.6 built from b10691f, same Python): wall 48.6 to 49.4 s and 52.0 to 52.6 s, inside the spread, so not resolved; about 1 s more user and 0.85 s more sys CPU in both pairs, an estimate of the per-file stack mapping. Warm runs, which reuse the facts, show no difference. No file is `too_deep` or unreadable, and the JSON report equals 0.3.6's.
+- Found on the way: nested conditionals were exponential in the walker's kind reading (22 levels 1.8 s); fixed in its own commit.
+- Amended (round 1 of PR #40): the drop stack was 512 bytes per source byte, grown with `stacker::grow`. A 4 MB comment after 1,100 `.b` steps asked for over 2 GB; under a 1 GB address-space limit the mmap failed, `stacker` panicked and the extractor exited 101 with no record. Comments and blank lines add bytes but no depth, so the stack now counts the other tokens: dropping took at most 140 bytes per token in a debug build over the 13 shapes at 100,000 levels. The thread start is fallible, unlike `stacker::grow`, so a failed allocation leaks the tree, memory held until the process ends, and the file stays `too_deep`. Rejected: an iterative drop, which would take every child out of every node kind by hand and break on each parser bump.
+
+## Import channels that leave a trace (Dec 8)
+
+From finding 2 of the Dec 8 review.
+
 **D195 (builder, Dec 8, on the Dec 8 review). A computed path or patch target the link cannot read is an unresolved `dynamic-import` edge, under three conditions that keep it to real paths.**
 - What prompted it: finding 2a. `hands_computed_path` counted only an f-string, a `+` or an unbound name; a subscript (`import_string(R[k])`), a call (`patch(fn())`), `.format`, `%`, an imported constant and `patch as p` left no edge and no unknown, and an f-string lost its literal head.
 - Decided: every first argument but a string literal or a name bound to an object is computed; an imported string constant is read as its text, a sink; an aliased `unittest.mock.patch` / `mock.patch` is a patch callee (`CoreConfig.patch_aliases`, which the extractor also watches); the extractor keeps a computed argument's literal head (`{"o": ..., "h": ...}`), and its dotted part is a `dotted-path` edge with `literal = "head"`.

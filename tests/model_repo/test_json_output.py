@@ -88,6 +88,8 @@ CHECK_KEYS = {
     "lines",
 }
 COMPARE_KEYS = {"format", "command", "exit_code", "verdict", "headline", "base", "head", "sections", "counts", "check"}
+QUERY_KEYS = {"format", "command", "by", "groups"}
+QUERY_GROUP_KEYS = {"key", "counts"}
 FINDING_KEYS = {
     "rule",
     "status",
@@ -474,7 +476,7 @@ def test_the_page_names_every_key_of_the_contract() -> None:
     page = PAGE.read_text()
     keys = CHECK_KEYS | COMPARE_KEYS | FINDING_KEYS | WITNESS_KEYS | UNKNOWN_KEYS | PROBLEM_KEYS | WAY_KEYS | RULE_KEYS
     keys |= NOTE_KEYS | LINES_KEYS | OUTSIDE_KEYS | CHECK_COUNTS | BASE_KEYS | SECTION_KEYS | COMPARE_COUNTS
-    keys |= BLOCKING_KEYS | BY_RULE_KEYS | STAGED_KEYS | DELTA_KEYS | ALLOWING_KEYS
+    keys |= BLOCKING_KEYS | BY_RULE_KEYS | STAGED_KEYS | DELTA_KEYS | ALLOWING_KEYS | QUERY_KEYS | QUERY_GROUP_KEYS
     keys |= SECTIONS | STATUSES | set(VERDICTS.values()) | SAFETIES | PROBLEM_KINDS
     missing = sorted(key for key in keys if f"`{key}`" not in page)
     assert missing == []

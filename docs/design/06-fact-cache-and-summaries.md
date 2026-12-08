@@ -13,6 +13,7 @@
 - A run where a producer, a provider or a reader failed is never stored, and such a stored summary is a miss (D163).
 - The pack memo reuses a pack item's output when every read the item made answers the same again.
 - The prune bounds the cache root at 1 GB for stale data and never removes what a run read since yesterday.
+- `summary import` refuses a summary whose envelope fields are no plain names, since the store joins them into a path (D187, Dec 8).
 - Only `facts/` may be copied to another machine; `extractors/` and `engines/` hold executables and are never copied.
 - CI can publish run summaries with `hoglint summary export`; a pull request's `compare` reads the base's summary or scans the base on a miss.
 - Every stored summary lists its group edges, so a summary `check` stores serves `compare` as its head or its base: a push of a tree the pre-commit hook judged runs no scan (D176).
@@ -43,7 +44,9 @@ There are no checkouts.
 
 **One cached artifact type above facts: the run summary** (architect, D3; refined in D16 and D34).
 - Key: (input set digest, engine id, policy hash, framework digest).
-  The input set is (path, blob oid) over the discovered sources, the declared side inputs and the policy files.
+  The input set is (path, blob oid) over the discovered sources, the declared side inputs, the ledger and the policy's data files (a rule's `classify` file, a pack's policy files).
+  A run reads those data files from its snapshot, as every other input, and a `classify` file the snapshot lacks is a config error (D189, Dec 8: a working-tree run read it from an empty scratch root, so `check` and `check --index` stored two answers under one key).
+  A run of a git tree reads them from its policy root instead, as it reads the policy: a plain check's HEAD baseline judges HEAD's tree under the working tree's policy, so it reads the working tree's files, which the policy digest hashes (D205, Dec 8: it read HEAD's, and a new `classify` file made the check exit 2).
   D34 replaced the whole-repo tree oid with this digest.
 - Readers: the `check` baseline (new findings against inherited ones), the base and head of `compare`, the run memo, `query`, `explain`, and a summary published by CI.
 - Only an exact key match counts.
@@ -53,6 +56,7 @@ There are no checkouts.
   A working-tree snapshot is the index's blobs plus what `git status` reports; nothing else on disk is an input.
 - A symlink inside the tree is read as its target (D41).
   An unreadable source always blocks, and a summary that holds one is never stored (D32 amended).
+  Unreadable means the engine has no facts of it: a file it cannot read, one that does not decode or parse, or one nested deeper than 1,000 syntax levels (D199, D201, Dec 8). `[discovery] exclude` keeps a file broken on purpose out.
 - Plugins declare the distributions they import.
   The framework digest covers the `.py` RECORD rows of those distributions on an intact install.
   Native extensions, package data and transitive imports are not covered.
