@@ -682,13 +682,23 @@ class SchemaBuilder:
                     f"{key}: defined in {labels[0]} and again in {labels[1]}; {ONE_HOME}  [{labels[1]}]"
                 )
 
+    def read_vocabulary_names(self, vocabulary: dict[str, Any], name: str, core: tuple[str, ...]) -> tuple[str, ...]:
+        """The core names, then each declared name that is new. A name is a string: a list or a
+        table would become a field or kind name that nothing can match, or fail as a dict key."""
+        declared: list[str] = []
+        for item in vocabulary.get(name, ()):
+            if not isinstance(item, str):
+                self.fail(f"vocabulary.{name}", f"{item!r} is not a name; declare each one as a string")
+            elif item not in core:
+                declared.append(item)
+        return (*core, *declared)
+
     def read_vocabulary(self) -> None:
         vocabulary = self.raw.get("vocabulary", {})
         self.check_keys("vocabulary", vocabulary, VOCABULARY_KEYS)
-        self.edge_kinds = (*CORE_EDGE_KINDS, *(k for k in vocabulary.get("edge_kinds", ()) if k not in CORE_EDGE_KINDS))
-        declared = vocabulary.get("edge_attributes", ())
-        self.edge_attributes = (*CORE_EDGE_ATTRIBUTES, *(k for k in declared if k not in CORE_EDGE_ATTRIBUTES))
-        self.use_shapes = (*CORE_USES, *(k for k in vocabulary.get("use_shapes", ()) if k not in CORE_USES))
+        self.edge_kinds = self.read_vocabulary_names(vocabulary, "edge_kinds", CORE_EDGE_KINDS)
+        self.edge_attributes = self.read_vocabulary_names(vocabulary, "edge_attributes", CORE_EDGE_ATTRIBUTES)
+        self.use_shapes = self.read_vocabulary_names(vocabulary, "use_shapes", CORE_USES)
         views = vocabulary.get("views", {})
         if not isinstance(views, dict):
             self.fail("vocabulary.views", "must be a table of view name -> edge kinds")
