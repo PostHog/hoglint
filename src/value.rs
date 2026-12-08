@@ -52,9 +52,14 @@ pub struct StrConst {
 }
 
 /// `{"o": what}`: a constant or node the tree does not spell out (`float`, `longstr`, `Lambda`).
+/// The first argument of a watched call also keeps the literal text it starts with, when it
+/// builds a string from one (`f"a.b.{x}"`, `"a.b." + x`, `"a.b.{}".format(x)`, `"a.b.%s" % x`):
+/// `{"o": what, "h": head}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Opaque {
     pub o: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub h: Option<String>,
 }
 
 /// A call over the element budget keeps its callee: `{"call": V, "o": "big"}`.
@@ -172,7 +177,7 @@ pub struct Compare {
 
 impl Value {
     pub fn opaque(what: &'static str) -> Value {
-        Value::Opaque(Opaque { o: what })
+        Value::Opaque(Opaque { o: what, h: None })
     }
 
     pub fn is_null(&self) -> bool {

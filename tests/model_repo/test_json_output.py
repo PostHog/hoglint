@@ -653,6 +653,7 @@ def compare_lines_match(data: dict[str, Any], text: str, full: bool) -> list[str
         data["headline"],
         base["note"],
         f"base scan failed (blocks): {base['failure']}",
+        f"base engine could not run (not judged): {base['failure']}",
         f"findings and new pairs are against {base['reference']}",
         f"growth check skipped: {base['growth_skipped']}",
     }
@@ -1000,19 +1001,32 @@ def test_removal_hits_are_problems_of_check_and_sections_of_compare() -> None:
 
 
 @pytest.mark.parametrize(
-    ("failure", "note", "code", "verdict"),
-    [("the base engine failed", "", 2, "undecided"), ("", BASE_PREDATES, 0, "pass")],
-    ids=["base-failed", "base-predates"],
+    ("failure", "not_judged", "note", "code", "verdict"),
+    [
+        # the base pins no engine: compare cannot decide
+        ("the base pins no hoglint", False, "", 2, "undecided"),
+        # the base engine cannot install, start or answer: the change was not judged
+        ("the base engine failed", True, "", 3, "not-judged"),
+        ("", False, BASE_PREDATES, 0, "pass"),
+    ],
+    ids=["base-unpinned", "base-engine-failed", "base-predates"],
 )
-def test_the_base_of_compare_says_why_it_was_not_scanned(failure: str, note: str, code: int, verdict: str) -> None:
+def test_the_base_of_compare_says_why_it_was_not_scanned(
+    failure: str, not_judged: bool, note: str, code: int, verdict: str
+) -> None:
     skipped = "the base engine could not run, so growth is unknown" if failure else "the base commit predates hoglint"
-    report = CompareReport(base_failure=failure, base_note=note, growth=GrowthResult(skipped=skipped))
+    report = CompareReport(
+        base_failure=failure, base_not_judged=not_judged, base_note=note, growth=GrowthResult(skipped=skipped)
+    )
     assert report.exit_code(False) == code
+    # a blocking unknown of the head's own run is an answer about the code, whatever the base
+    assert report.exit_code(False, head_blocking=True) == 2
     data = report.to_json(code, CheckReport(ScanSummary(), OWNERS, DAY, POLICY, View()).to_json())
     assert (data["verdict"], data["base"]["failure"], data["base"]["note"]) == (verdict, failure, note)
     assert data["base"]["growth_skipped"] == skipped
     assert data["headline"] == report.render(code, "hoglint compare --base base").splitlines()[0]
-    assert ("the base scan failed" in data["headline"]) == bool(failure)
+    assert ("the base scan failed" in data["headline"]) == (bool(failure) and not not_judged)
+    assert ("the base engine could not run" in data["headline"]) == not_judged
 
 
 def test_an_index_with_merge_conflicts_prints_an_undecided_object(base: Path, tmp_path: Path) -> None:

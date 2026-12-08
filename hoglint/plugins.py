@@ -11,9 +11,10 @@ into a `PackSink`. A pack never copies an edge core made: it refines it by handl
 from __future__ import annotations
 
 import importlib
+import posixpath
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 
 from hoglint.ledger.listing import WorktreeListing
@@ -261,6 +262,12 @@ class Provider(Protocol):
     `inputs` declares the files `open` reads, as path patterns relative to the repo root (`**`
     spans directories, `*` and `?` stay in one segment). The run summary key covers those files.
     In a run of a git tree, `root` holds exactly those files, so a read of any other file fails.
+
+    A provider may declare `path_options`: the options that name a file or a file name it reads.
+    Each holds one path, a string, unless the provider also lists it in `path_lists`: a list of
+    strings. The config refuses a value of another type, a value that is absolute or leaves the
+    repo after normalizing, and any declared input that does, so a run reads nothing outside the
+    scanned tree (`TreePath`).
     """
 
     use: str  # the `use = "..."` name in a [[provider]] or [providers.*] entry
@@ -304,6 +311,19 @@ def open_coverage(adapter: CoverageAdapter, options: Mapping[str, Any], repo: Pa
     if open_run is not None:
         return open_run(options, repo)
     return adapter.open(options, PLUGIN_ROOTS.of(repo, adapter, options))
+
+
+class TreePath:
+    """A path a plugin reads from config stays inside the scanned tree: it is relative to the repo
+    root, and normalizing it leaves no `..` at its head. A backslash counts as a separator, so a
+    Windows-style path is judged the same way."""
+
+    @staticmethod
+    def leaves(path: str) -> bool:
+        if PurePosixPath(path).is_absolute() or PureWindowsPath(path).anchor:
+            return True
+        normal = posixpath.normpath(path.replace("\\", "/"))
+        return normal == ".." or normal.startswith("../")
 
 
 def declared_inputs(plugin: object, options: Mapping[str, Any]) -> tuple[str, ...]:
@@ -351,6 +371,16 @@ class PluginRoots:
         snapshot, or when the bytes of one of the files are not in a blob."""
         tree = self.tree(root)
         return "" if tree is None else tree.inputs_key(declared_inputs(plugin, options))
+
+    def file(self, root: Path, path: str) -> Path | None:
+        """Where the snapshot behind `root` holds the file `path`, written into a directory of its
+        own; None when it holds no such file. An absolute path is a file of its own policy root
+        (`PolicyFiles.anchored`), read as it is."""
+        tree = self.tree(root)
+        if tree is not None and not Path(path).is_absolute():
+            root = tree.plugin_root((path,))
+        found = root / path
+        return found if found.is_file() else None
 
     def holds(self, root: Path, path: str) -> bool:
         """Whether the snapshot behind `root` holds `path`, a file or a directory."""

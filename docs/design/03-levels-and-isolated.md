@@ -8,6 +8,7 @@
 - A level is a named set of rules that a group passes or fails, computed from rule results, never from a stored baseline.
 - PostHog's Isolated level requires four rules, all strict: `reached-watched`, `wiring-watched`, `presentation-uses-facade` and `has-facade`.
 - Only what can make a skip miss tests blocks it: an unwatched file reached past the export, own presentation past the facade, unwatched wiring.
+- An exception allows a finding for lint only: an allowed finding of a strict rule, or an unknown one, still fails the level (D188, Dec 8).
 - A level may say where a group claims it (`claimed_by`); a claiming group that fails the level fails `check`, which no ledger line accepts.
 - `hoglint watched` prints each group's verdict, watched files and closure and the group graph as one JSON document, stamped with the checkout it read.
 - A source the engine has no facts of (it does not read, decode or parse, or nests too deep to walk) makes the whole answer incomplete, for every group: its imports are unknown, so no group can be ruled out (D199, Dec 8).
@@ -56,11 +57,19 @@ How the preset says it:
   Its `select` reads `path startswith 'products/'`: a product is judged where its facade and its contract-check config live.
 - Whether a product skips is still its own config (`package.json` and `turbo.json`); the level says whether that skip would be sound, and a product that skips must hold it (next entry).
 
+- A name a module binds in more than one runtime branch (`try: from a import X` / `except ImportError: from b import X`, both arms of an `if`, the else of `if TYPE_CHECKING:`) leads where each binding leads: an `import`, `reference` or `dotted-path` edge through it gets one more edge per other binding, so the covers ask for every file the name may run, whichever branch comes last (Dec 8, D196). A binding in no branch replaces the ones before it.
+
 Its limits, in plain words:
 1. `reached-watched` reads the file the code names and, for a facade hand-out, the files on the name's path to its definition; not what those files import, nor the `__init__.py` files above them (as the request path, D103).
 2. An edge whose source tier cannot be told is an incomplete item of `reached-watched` on the source module, so it blocks no product. `check` and `compare` count it as an unknown of a blocking rule: a new one blocks its author (below, the architect, Dec 1).
 3. A name read through a module alias of an export module (`from ...facade import api as x`, then `x.f()`) is read once per scope and attribute chain, at its first use; the use has no statement flags, so one under `if TYPE_CHECKING:` counts as a read.
 4. The files of what sits in a handed-out list are not asked for; a registration point that only lists the hand-out asks for nothing. A preset that derives watched sets lifts this with an `: items` cover (below).
+
+**An exception never makes a level pass** (builder, Dec 8, on the Dec 8 review; D188).
+A consumer reads a level as "safe to skip tests", so what blocks a level must not be excused the way lint is.
+- A finding of a strict rule, or an unknown one, blocks the level whether the ledger accepts it or an exception allows it; the level's reason says "an exception does not excuse it for a level".
+- A known finding of a rule that is not strict passes the level when the ledger or an exception accepts it, as before.
+- Why: `levels.py` skipped every allowed finding, so an exception on `wiring-watched` or `reached-watched` granted PostHog's Isolated skip.
 
 **A product that narrows must pass Isolated** (Nov 16).
 A product whose own `turbo.json` narrows its contract-check inputs claims the level.
@@ -107,7 +116,7 @@ A repo can drop its hand-kept input lists: `hoglint watched` derives each group'
   - Git lists no file inside a submodule, so a submodule needs no exclusion.
   - Derived from the config by `Discovery.covers`, next to the discovery it describes; it names no repo. A file outside `covers` is one the run did not read: a reader must not count a change to it as unwatched, so skippable.
 - **The closure and the group graph** (format 2; the owner's PostMono end state, Nov 30, step L1: the selector and the merge-lane script read one evidence file and no longer compute these themselves).
-  Both come from the import map of the same run, the pairs `map` prints, and read a file's group by where it sits: the group of the zone root above it (`[zones] within`); a file under no root, core included, is in no group, whatever its group label says (D128).
+  Both come from the import pairs of the same run as the run reads them (`TachMap.runtime_pairs`): the pairs `map` prints, plus the imports in the else branch of `if TYPE_CHECKING:`, which runs, and the literal heads of computed paths, each at the module the link resolved it to (Dec 8, D197). `map` keeps tach's reading, which skips both branches. They read a file's group by where it sits: the group of the zone root above it (`[zones] within`); a file under no root, core included, is in no group, whatever its group label says (D128).
   - A group's `closure` is the sorted list of its watched files, every file of the group that a file outside the group imports, every file of the group reached from those by an import inside the group, the `__init__.py` above each reached file in the group, and for each of these the paths a symlink makes it run through (each hop of a chain, its real location, a dangling chain's deleted last hop).
     Code outside a product runs all of that, so a change to any of it can break the outside caller.
   - `graph` maps each group to the sorted groups whose files its files import, the level's groups and the others a zone root names (D128). A file in no group is no node and routes no edge: a path through shared code outside every group would make every group depend on every other. A group none of whose files imports or is imported is no node, so a reader can tell "no importers" from "not read".

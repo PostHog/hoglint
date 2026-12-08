@@ -225,6 +225,40 @@ def test_a_declared_edge_attribute_that_is_not_a_string_is_a_config_error_in_the
     assert "vocabulary.edge_attributes: ['custom'] is not a name" in json.dumps(data["problems"])
 
 
+# A path option of the wrong type used to reach `as_tuple`, which raised TypeError (exit 3, which
+# hooks let through). Each is a config error naming the key, in the JSON of a run that judged nothing.
+STRING_PATH = "must be a string, a path inside the repo; got"
+LIST_PATHS = "must be a list of strings, paths inside the repo; got"
+
+
+@pytest.mark.parametrize(
+    ("table", "problem"),
+    [
+        ("[providers.owners]\nuse = 'codeowners'\nfile = 7\nsets = ['owners']\n", f"providers.owners.file: {STRING_PATH} 7"),
+        ("[providers.owners]\nuse = 'codeowners'\nfile = true\nsets = ['owners']\n", f"providers.owners.file: {STRING_PATH} True"),
+        ("[providers.made]\nuse = 'provenance'\nfile = 7\nsets = ['generated']\n", f"providers.made.file: {STRING_PATH} 7"),
+        ("[providers.made]\nuse = 'provenance'\nfile = ['a.toml']\nsets = ['generated']\n", f"providers.made.file: {STRING_PATH} ['a.toml']"),
+        ("[levels.isolated.claimed_by]\nadapter = 'yaml-key'\nfile = true\nkey = 'isolated'\n", f"levels.isolated.claimed_by.file: {STRING_PATH} True"),
+        ("[providers.teams]\nuse = 'owners-yaml'\nfiles = 7\nsets = ['owners']\n", f"providers.teams.files: {LIST_PATHS} 7"),
+        ("[providers.teams]\nuse = 'owners-yaml'\nfiles = 'owners.yaml'\nsets = ['owners']\n", f"providers.teams.files: {LIST_PATHS} 'owners.yaml'"),
+        ("[providers.teams]\nuse = 'owners-yaml'\nfiles = [7]\nsets = ['owners']\n", f"providers.teams.files: {LIST_PATHS} [7]"),
+    ],
+)  # fmt: skip
+def test_a_provider_path_of_the_wrong_type_is_a_config_error_in_the_json(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], table: str, problem: str
+) -> None:
+    config = CONFIG.replace('extends = ["hoglint:django"]', 'extends = ["hoglint:posthog"]')
+    fields = "owners = { type = 'set' }\ngenerated = { type = 'bool' }\nproducer = { type = 'id' }\n"
+    config = config.replace("[fields]\n", f"[fields]\n{fields}") + "\n" + table
+    write_config(tmp_path, config)
+    git_in(tmp_path, "init", "-q")
+    assert main(["--repo", str(tmp_path), "check", "--json"]) == 2
+    data = json.loads(capsys.readouterr().out)
+    assert (data["exit_code"], data["verdict"], data["findings"]) == (2, "undecided", [])
+    assert [(p["kind"], p["blocking"]) for p in data["problems"]] == [("config", True)]
+    assert data["problems"][0]["title"].startswith(f"{problem}  ["), data["problems"][0]["title"]
+
+
 README_CONFIG = (
     CONFIG
     + """

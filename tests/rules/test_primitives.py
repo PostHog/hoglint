@@ -779,6 +779,27 @@ def test_exceptions_allow_and_stale_or_expired_entries_are_reported(tmp_path: Pa
     assert result.exit_code() == 1  # the stale entry fails; the expired one only reports
 
 
+def crossing_level(strict: bool) -> str:
+    return USE_SHAPE + (
+        '\n[levels.isolated]\ngroup_by = "package"\nselect = "tier == \'product\'"\nrequires = ["model-crossings"]\n'
+        + ('strict = ["model-crossings"]\n' if strict else "")
+    )
+
+
+@pytest.mark.parametrize("strict", [True, False])
+def test_an_exception_never_makes_a_strict_rule_pass_a_level(tmp_path: Path, strict: bool) -> None:
+    """An exception allows a finding for lint. A level is read as "safe to skip tests", so an
+    allowed finding of a strict rule still fails it; a rule that is not strict lets it pass."""
+    graph = base_graph().edge("reference", "core.api", "products.billing.models.Invoice", shape="write", detail="save")
+    allowed = EXCEPTIONS.replace('review_by = "2026-01-01"', 'review_by = "2027-01-01"')
+    result = run(tmp_path, crossing_level(strict), graph.graph, None, allowed)
+    assert [f.status for f in result.runs["model-crossings"].findings] == [FindingStatus.ALLOWED]
+    level = result.levels["isolated"]
+    assert ("billing" in level.passing) is not strict
+    if strict:
+        assert "an exception does not excuse it for a level" in level.failing["billing"][0]
+
+
 SETTING_ENTRIES = """
 [rules.middleware]
 primitive = "edge"

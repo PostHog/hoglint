@@ -2,10 +2,11 @@
 
 Exit codes: 0 clean, 1 violations (new findings, a ledger that is not equal to the scan, code
 growth, a stale exception), 2 blocking incompleteness (a failed producer, an incomplete result
-the change introduced or cannot tell from an old one, a base engine that cannot run) or a config
+the change introduced or cannot tell from an old one, a base that pins no engine) or a config
 error, 3 hoglint could not run (a missing or stale native module or extractor, an engine error,
-a crash or a Rust panic), with one line on stderr. An incomplete result never hides violations:
-both are printed.
+a crash or a Rust panic), with one line on stderr. `compare` whose base engine cannot install,
+start or answer exits 3 too, with its full output: it did not judge the change. An incomplete
+result never hides violations: both are printed.
 """
 
 from __future__ import annotations
@@ -43,7 +44,7 @@ from hoglint.config.model import PYTHON_SLOT, TARGET_SLOT, VERSION_SLOT, RuleSpe
 from hoglint.config.schema import as_tuple
 from hoglint.facts import find_binary
 from hoglint.index import GraphIndex, index_of
-from hoglint.ledger.cache import RunStores
+from hoglint.ledger.cache import ENGINES, RunStores
 from hoglint.ledger.couplings import CouplingScan
 from hoglint.ledger.envelope import (
     ENGINE,
@@ -77,6 +78,7 @@ from hoglint.ledger.growth import AttributionCheck, CoreSymbols, Renames, Retarg
 from hoglint.ledger.inputs import InputDigests, RunInputs, TreeFiles
 from hoglint.ledger.listing import LINK_MODE, BlobReader, TreeListing, WorktreeStatus, check_root, git, records
 from hoglint.ledger.obligations import attribute
+from hoglint.ledger.records import Portable
 from hoglint.ledger.removals import (
     RecordKey,
     RemovalCheck,
@@ -87,7 +89,7 @@ from hoglint.ledger.removals import (
     rows_by_target,
 )
 from hoglint.ledger.scan import ALL_SECTIONS, Obligation, ProtocolError, ScanSummary, source_columns
-from hoglint.ledger.store import ExtractorStore, SummaryStore, cache_root
+from hoglint.ledger.store import ExtractorStore, SummaryStore, Unit, cache_root
 from hoglint.lines import (
     STAGED_CODE_CONFIG,
     STAGED_CODE_CONFIG_WAYS,
@@ -511,7 +513,12 @@ class Runner:
         if exceptions is None:
             exceptions = ExceptionsFile.read(policy_root / config.ledger.exceptions, config)
         engine = Engine(judged, graph, files_root, self.today, self.index_of(graph))
-        result = engine.evaluate(ledger, exceptions, rewrite_ledger)
+        try:
+            result = engine.evaluate(ledger, exceptions, rewrite_ledger)
+        except ConfigError as error:
+            # An anchored data file is an absolute path; the problem names it as the config does.
+            portable = Portable.of(policy_root)
+            raise ConfigError([portable.text(problem) for problem in error.problems]) from None
         return Run(code_root, config, graph, result, result.ledger or ledger, exceptions, policy_root, files_root)
 
 
@@ -706,6 +713,18 @@ class LockPin:
         except importlib.metadata.PackageNotFoundError:
             return None
 
+    @staticmethod
+    def refuse_another(lock: Path) -> None:
+        """An installed engine judges only a tree that pins it, or pins no hoglint: a tree that
+        pins another version is an EngineError (exit 3), so a stale or newer install never passes
+        a tree it was not made for. A source checkout runs whatever it is, so it is not asked."""
+        if not BaseEngines.installed():
+            return
+        pinned = LockPin.read(lock)
+        running = LockPin.running()
+        if pinned is not None and running is not None and pinned != running:
+            raise EngineError(f"{DISTRIBUTION} {running} is installed, this tree pins {pinned}; run `uv sync`")
+
 
 class Version(argparse.Action):
     """`hoglint --version`. The one source is `[project] version` in pyproject.toml: a checkout
@@ -738,7 +757,6 @@ class Version(argparse.Action):
 
 
 # The directory under the cache root that holds the engines base commits pin, one per version.
-ENGINES = "engines"
 
 
 class EngineInstalls:
@@ -748,9 +766,10 @@ class EngineInstalls:
     (`hoglint.facts.site_packages`) as the head engine does. In an environment of its own it would
     miss them, fail its producers, and make the head's unknowns look introduced.
 
-    A kept install is used only when every file its RECORD lists is there at its size: the cache
-    root's prune deletes files one by one. A cache that cannot hold an install only costs a fresh
-    install in the run's work directory."""
+    A kept install is used only when every file its RECORD lists is there at its size. The cache
+    root's prune removes an install whole, by its last use (`Unit`), which each use marks: its
+    files keep the old times the wheel gave them. A cache that cannot hold an install only costs a
+    fresh install in the run's work directory."""
 
     def __init__(self, repo: Path, work_dir: Path, root: Path | None = None) -> None:
         self.repo = repo
@@ -805,6 +824,7 @@ class EngineInstalls:
         kept = self.root / version
         if self.whole(kept, version):
             shutil.rmtree(fresh, ignore_errors=True)
+            Unit.mark_used(kept)
             return kept
         try:
             if kept.exists():
@@ -812,12 +832,14 @@ class EngineInstalls:
             fresh.rename(kept)
         except OSError:
             return fresh
+        Unit.mark_used(kept)
         return kept
 
     def target(self, version: str, template: str) -> Path:
         """The directory that holds `version`: the kept install when it is whole, else a fresh one."""
         kept = self.root / version
         if self.whole(kept, version):
+            Unit.mark_used(kept)
             return kept
         try:
             self.root.mkdir(parents=True, exist_ok=True)
@@ -833,8 +855,8 @@ class BaseEngines:
     own Python sources with an extractor built from the base's own extractor sources. An installed
     engine, even one in a virtual environment inside the repo, runs the version the base pins in
     its lock file (D15), installed by `EngineInstalls`.
-    An engine that cannot run as pinned is an EngineError, which compare reports as incomplete
-    (exit 2)."""
+    An engine that cannot run as pinned is an EngineError, which compare reports with its full
+    output as a change it did not judge (exit 3)."""
 
     def __init__(self, repo: Path, work_dir: Path, local: LocalEngine, extractors: ExtractorStore) -> None:
         self.repo = repo
@@ -914,9 +936,9 @@ class BaseEngines:
         return None if pinned is None else pinned.id
 
     def of(self, base_root: Path, config: Config) -> BaseEngine | None:
-        """None when the base predates the engine: it holds no engine package of the repo, or it
-        pins no version of the installed engine. With `current`, this process's engine, whatever
-        the base pins."""
+        """None when the base's engine is not found: it holds no engine package of the repo, or it
+        pins no version of the installed engine (`unscanned` says why). With `current`, this
+        process's engine, whatever the base pins."""
         if self.current:
             return BaseEngine(self.local.id)
         package = self.package()
@@ -934,16 +956,19 @@ class BaseEngines:
         return BaseEngine(engine_id, (sys.executable, "-m", "hoglint"), env)
 
     def unscanned(self, base_root: Path, config: Config) -> str:
-        """Why `of` found no engine for a base that pins one; empty when the base pins none, so
-        it predates hoglint. Only a source checkout inside the repo gets here with a pin: it
-        looks for its own package in the base, while an installed engine runs the pin."""
-        try:
-            version = LockPin.read(base_root / config.engine.lock)
-        except EngineError as error:
-            return str(error)
+        """Why `of` found no engine for a base that has a config. A base that pins no version has
+        an unknown engine, which is never a skip, so compare cannot decide (exit 2): it pins one,
+        or `--base-engine current` scans it with this engine. A pin this run cannot read, or one a
+        source checkout inside the repo cannot find in the base (it looks for its own package
+        there, while an installed engine runs the pin), is a base engine that cannot run: an
+        EngineError, so compare did not judge the change (exit 3)."""
+        version = LockPin.read(base_root / config.engine.lock)
         if version is None:
-            return ""
-        return (
+            return (
+                f"the base has {CONFIG_FILE} but pins no {DISTRIBUTION} in {config.engine.lock}, so its engine is "
+                f"unknown. Pin {DISTRIBUTION} there, or pass --base-engine current to scan the base with this engine."
+            )
+        raise EngineError(
             f"the base pins {DISTRIBUTION} {version} in {config.engine.lock}, but this {DISTRIBUTION} is a source "
             f"checkout at {self.package()} in the repo, and the base holds no engine there. Run hoglint from an "
             f"installed engine outside the repo, as CI does, or pass --base-engine current to scan the base with this engine."
@@ -1245,6 +1270,15 @@ class Commands:
         self.base_engines = BaseEngines(repo, work_dir, self.engine, ExtractorStore(stores=self.stores))
         self.memo = RunMemo(self.snapshots, self.summaries) if memo else None
 
+    def refuse_another_pin(self, config: Config, policy_root: Path, tree: str = "") -> None:
+        """`LockPin.refuse_another` on the judged tree's `[engine] lock`: the one `tree` holds,
+        written next to its policy, else the working tree's, which `uv sync` installs from."""
+        if not BaseEngines.installed():
+            return
+        if tree:
+            TreeFiles(TreeListing.of(self.repo, tree)).write(policy_root, [config.engine.lock])
+        LockPin.refuse_another(policy_root / config.engine.lock)
+
     def worktree_tree(self, config: Config) -> str:
         """The tree a run of the working tree reads (D40): HEAD's, when git status shows no change
         to a run input under `config`, the working tree's policy; else empty, and the run reads
@@ -1470,6 +1504,7 @@ class Commands:
         the same policy; any other config error exits 3."""
         if not index:
             config = load_config(self.repo, self.repo / CONFIG_FILE)
+            self.refuse_another_pin(config, self.repo)
             tree = self.worktree_tree(config)
             return self.check_tree(
                 self.repo, config, tree, False, write_ledger, changed, record_growth, view, drop_levels, base
@@ -1487,6 +1522,7 @@ class Commands:
         try:
             policy_root, policy_paths = self.snapshots.policy_of(tree)
             config = load_config(policy_root, policy_root / CONFIG_FILE)
+            self.refuse_another_pin(config, policy_root, tree)
             if lines:
                 files = self.staged_files(head, tree)
                 view = dataclasses.replace(view, staged=StagedLines.read(self.repo, head, tree, policy_paths, files))
@@ -1830,7 +1866,9 @@ class Commands:
             "policy": self.engine.envelope(run, tree).policy,
         }
         listing = GraphSource.listing_of(self.repo, tree)
-        pairs = list(TachMap.of(run.graph, run.config).pairs())
+        tach = TachMap.of(run.graph, run.config)
+        # The closure and the group graph read what runs; the map stays tach's.
+        pairs = list(tach.runtime_pairs())
         status = WorktreeStatus.of(self.repo).entries
         gone = [entry.path for entry in status if not entry.untracked and entry.path not in listing.modes]
         answer = watched_answer(run.config, run.result, level, listing, pairs, header, gone)
@@ -1842,7 +1880,7 @@ class Commands:
             answer.data["problems"].extend(stamp.problems())
         text = answer.text()
         if map_out is not None:
-            map_out.write_text(TachMap.text_of(pairs))
+            map_out.write_text(TachMap.text_of(tach.pairs()))
         if out is None:
             sys.stdout.write(text)
         else:
@@ -1995,6 +2033,7 @@ class Commands:
             policy_root = self.repo
             head_tree = self.worktree_tree(load_config(self.repo, self.repo / CONFIG_FILE))
         head_key, head_config = self.engine.envelope_at(policy_root, self.repo, head_tree)
+        self.refuse_another_pin(head_config, policy_root, head_tree if head_commit else "")
         renames = self.module_renames(base_sha, head_config, head_commit)
         head = self.compare_head(policy_root, head_tree, head_key, head_config, renames)
         scans = Scans(head=head.summary)
@@ -2009,11 +2048,11 @@ class Commands:
                 scans.base, scans.head_base, scans.base_source = self.base_scans(
                     base, base_config, base_policy, head_tree, scans.head, same_policy
                 )
+                if scans.base is None:
+                    scans.base_failure = self.base_engines.unscanned(base.engine_root(self.base_engines), base_config)
             except EngineError as error:
-                scans.base_failure = str(error)
+                scans.fail_base_engine(str(error))
             scans.drop_incomplete_base()
-            if scans.base is None and not scans.base_failure:
-                scans.base_failure = self.base_engines.unscanned(base.engine_root(self.base_engines), base_config)
         base_head: RunResult | None = None
         same_engine = scans.base is not None and scans.base.envelope.engine == scans.head.envelope.engine
         if not same_engine or not same_policy:

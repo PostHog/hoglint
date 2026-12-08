@@ -23,6 +23,12 @@ pub const CONDITIONAL_FLAGS: u32 = TYPE_ONLY | TC_ELSE | IF | TRY;
 /// Module-level statements that run at run time: every block but the `if TYPE_CHECKING:` body.
 pub const RUN_TIME_MODULE_FLAGS: u32 = TC_ELSE | IF | TRY | BLOCK;
 
+/// The blocks whose module-level bindings may not run, or may run instead of another.
+const BRANCH_FLAGS: u32 = CONDITIONAL_FLAGS | BLOCK;
+
+/// How many other hits `branch_hits` follows from one name.
+const MAX_BRANCH_HITS: usize = 16;
+
 pub const MODULE_ATTRIBUTES: [&str; 9] = [
     "__doc__",
     "__file__",
@@ -108,7 +114,7 @@ struct HitRec {
 
 pub type HitId = u32;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Binding {
     /// Def index, and whether the def comes from the module's `.pyi` stub.
     Class(u32, bool),
@@ -183,7 +189,8 @@ pub struct ModuleTable {
     pub stub_names: FxHashSet<Sid>,
     /// Every module-level binding of each name in the `.py`, in source order: (flags, binding,
     /// index of the assigns row that binds it). Lookups never read it; a base bound once per
-    /// branch is read through it.
+    /// branch is read through it, and so is a name bound in more than one runtime branch
+    /// (`Core::branch_hits`).
     pub bindings: FxHashMap<Sid, Vec<(u32, Binding, Option<u32>)>>,
 }
 
@@ -1157,6 +1164,74 @@ impl Core {
             ));
         }
         None
+    }
+
+    /// The other hits a resolved name reaches at run time: where a module on its chain binds the
+    /// name in more than one runtime branch (`try: from a import X` / `except ImportError: from b
+    /// import X`, or both arms of an `if`), the table keeps the later binding, and each other
+    /// import or alias of the name gives one more hit, followed as far as it resolves. A binding
+    /// under `if TYPE_CHECKING:` does not run, and one a later binding in no branch replaces is
+    /// gone. At most `MAX_BRANCH_HITS`; the flag says whether more were left unfollowed, so the
+    /// caller can leave an unknown instead of a silent gap.
+    pub fn branch_hits(&mut self, hit: HitId) -> (Vec<HitId>, bool) {
+        let mut out = Vec::new();
+        let mut exhausted = false;
+        let mut seen: FxHashSet<(Ent, Binding)> = FxHashSet::default();
+        let mut queue = vec![hit];
+        while let Some(current) = queue.pop() {
+            let chain = self.chain(current).to_vec();
+            for (at, step) in chain.iter().enumerate() {
+                for binding in self.other_bindings(*step) {
+                    if !seen.insert((*step, binding)) {
+                        continue;
+                    }
+                    if out.len() >= MAX_BRANCH_HITS {
+                        exhausted = true;
+                        continue;
+                    }
+                    let Some(found) = self.resolve_binding(step.m, binding) else {
+                        continue;
+                    };
+                    let found = self.behind(found, *step);
+                    let mut steps = chain[..at].to_vec();
+                    steps.extend_from_slice(self.chain(found));
+                    let kind = self.kind(found);
+                    let made = self.make_hit(&steps, kind);
+                    out.push(made);
+                    queue.push(made);
+                }
+            }
+        }
+        (out, exhausted)
+    }
+
+    /// The runtime imports and aliases of a module-level name other than the one its table keeps.
+    fn other_bindings(&mut self, step: Ent) -> Vec<Binding> {
+        if step.s == EMPTY {
+            return Vec::new();
+        }
+        let Some(table) = self.table(step.m) else {
+            return Vec::new();
+        };
+        let table = &self.tables[table as usize];
+        let Some(bindings) = table.bindings.get(&step.s).filter(|found| found.len() > 1) else {
+            return Vec::new();
+        };
+        let kept = table.names.get(&step.s).copied();
+        // A binding in no branch replaces every one before it (`from a import X`, then
+        // `X = X.copy()`): only it and the branches after it can be the name at run time.
+        let last_plain = (bindings.iter())
+            .rposition(|&(flags, _, _)| flags & BRANCH_FLAGS == 0)
+            .unwrap_or(0);
+        let mut others: Vec<Binding> = Vec::new();
+        for &(flags, binding, _) in &bindings[last_plain..] {
+            let runs = flags & TYPE_ONLY == 0;
+            let reaches = binding.is_import() || matches!(binding, Binding::Alias(_));
+            if runs && reaches && Some(binding) != kept && !others.contains(&binding) {
+                others.push(binding);
+            }
+        }
+        others
     }
 
     /// A value tree: a chain, a subscript's value, an attribute, a string annotation.

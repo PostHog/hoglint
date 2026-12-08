@@ -15,6 +15,12 @@ FILES = [
     "app/models.pyi",
     "app/types.pyi",
     "ns/pkg/mod.py",
+    "pb/__init__.py",
+    "pb/dup.py",
+    "pb/dup/__init__.py",
+    "pb/dup/x.py",
+    "pb/stub.pyi",
+    "pb/stub/__init__.pyi",
     "six.py",
     "src/tool/__init__.py",
     f"{SITE}six.py",
@@ -34,16 +40,32 @@ def test_repo_files_win_over_site_packages_and_py_over_pyi() -> None:
         "app": "app/__init__.py",
         "app.models": "app/models.py",
         "ns.pkg.mod": "ns/pkg/mod.py",
+        "pb": "pb/__init__.py",
+        "pb.dup": "pb/dup/__init__.py",
+        "pb.dup.x": "pb/dup/x.py",
         "six": "six.py",
         "tool": "src/tool/__init__.py",
         "app.types": "app/types.pyi",
+        "pb.stub": "pb/stub/__init__.pyi",
         "django": f"{SITE}django/__init__.py",
         "django.db.models": f"{SITE}django/db/models.py",
     }
     assert index.module_of[f"{SITE}six.py"] == "six"
     assert index.stub_of == {"app.models": "app/models.pyi"}
-    assert index.repo_heads == frozenset({"app", "ns", "six", "tool"})
-    assert set(index.repo_modules) == {"app", "app.models", "app.types", "ns.pkg.mod", "six", "tool"}
+    assert index.repo_heads == frozenset({"app", "ns", "pb", "six", "tool"})
+    assert set(index.repo_modules) == {
+        *("app", "app.models", "app.types", "ns.pkg.mod", "six", "tool"),
+        *("pb", "pb.dup", "pb.dup.x", "pb.stub"),
+    }
+
+
+def test_a_package_wins_over_a_module_of_its_name_as_cpython_imports_it() -> None:
+    """With `pb/dup.py` and `pb/dup/__init__.py`, `import pb.dup` loads the package."""
+    _, index = linked_index()
+    assert index.path_of["pb.dup"] == "pb/dup/__init__.py"
+    assert index.is_package("pb.dup")
+    assert index.path_of["pb.stub"] == "pb/stub/__init__.pyi"
+    assert index.is_package("pb.stub")
 
 
 def test_a_directory_without_an_init_is_a_namespace_package() -> None:

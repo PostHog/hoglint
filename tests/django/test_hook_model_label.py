@@ -91,7 +91,7 @@ def test_a_literal_label_registers_the_model_as_a_class_argument_does() -> None:
     ]
     assert [ends(edge)[4:6] for edge in by_label] == [ends(edge)[4:6] for edge in by_class]
     assert [ends(edge)[:4] for edge in by_label] == [("shop/wiring.py", "billing.registry", "register_type", 5)]
-    assert [(edge.surface, edge.attr("label"), edge.attr("hook")) for edge in by_label] == [
+    assert [(edge.surface, edge.attr("target_label"), edge.attr("hook")) for edge in by_label] == [
         ("shop.models.Order", "shop.Order", REGISTER_TYPE)
     ]
 
@@ -108,7 +108,7 @@ def test_a_literal_label_registers_the_model_as_a_class_argument_does() -> None:
 def test_the_label_is_read_by_position_and_by_keyword(args: list, kws: list) -> None:
     edges = registered(REGISTER_TYPE, args, kws)
 
-    assert [(edge.attr("label"), str(edge.target), edge.resolution) for edge in edges] == [
+    assert [(edge.attr("target_label"), str(edge.target), edge.resolution) for edge in edges] == [
         ("shop.Order", "shop.models.Order", Resolution.RESOLVED)
     ]
 

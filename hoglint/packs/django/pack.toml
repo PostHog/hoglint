@@ -6,11 +6,10 @@ schema = 1
 [vocabulary]
 edge_kinds = ["model-label", "relation", "reverse-accessor", "migration-parent", "signal", "installs", "loads"]
 # The attributes its producers give or add to an edge, Python and Rust (src/link/packs/django).
-# A relation's `kind` and a registered hook's `label` are attributes too, though `edge.kind` and
-# `edge.label` read the edge's own fields.
+# None may take the name of an edge's own field (`kind`, `label`, ...), which `edge.<name>` reads first.
 edge_attributes = [
   "accessor", "accessor_name", "app", "app_setup", "auto_created", "autodiscovered", "caller", "callback", "child",
-  "child_databases", "concrete_target", "count", "declaring_model", "explicit_query_name", "field", "flow_shape",
+  "child_databases", "concrete_target", "count", "declaring_model", "explicit_query_name", "field", "field_kind", "flow_shape",
   "form", "from_abstract", "from_concrete_parent", "hidden", "hook", "hook_callback", "how", "instance_write",
   "model", "model_label", "parent", "parent_databases", "query_name", "receiver", "sealed", "setting", "signal",
   "target_label", "target_module",

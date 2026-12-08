@@ -29,6 +29,9 @@ couplings and every finding the ledger does not count. A CI job may later publis
 Pruning: the first store use of each day removes every file under the root that is older than
 30 days, then the oldest files until the root holds 1 GB at most. A summary hit refreshes the
 file's time, so a summary in use stays. A fact cache entry that goes away is only a re-parse.
+An engine install (`engines/<version>`) and an extractor (`extractors/<native id>`) are one unit
+each, kept or removed whole by their last use (`Unit`): a file-by-file prune left installs with
+half their files, and an install's files keep the old times its wheel gave them.
 The first process of the day to create that day's mark (`O_EXCL`) prunes; the others do not.
 
 The store is a cache, so it never fails a run (D28): an I/O error in a read, a write or the
@@ -54,6 +57,7 @@ from compression import zstd
 
 from hoglint.facts import BINARY_NAME
 from hoglint.ledger.cache import (
+    ENGINES,
     EXTRACTOR_STORE,
     EXTRACTORS,
     FACTS as FACTS,  # noqa: PLC0414 - an explicit re-export: the replay reads the store directories from here
@@ -75,6 +79,12 @@ SECTION_DIGEST_CHARS = 32
 MAX_BYTES = 1024**3
 MAX_AGE = datetime.timedelta(days=30)
 PRUNED_MARK = ".pruned-"  # then the day, one mark per day
+# The directories whose entries the prune keeps or removes whole, each by its last use.
+WHOLE_UNITS = (ENGINES, EXTRACTORS)
+# The file a use of a unit touches; the unit's last use is its time, or the directory's own.
+LAST_USED = ".last-used"
+# A unit the prune moved aside to remove it; a later prune removes one that is left over.
+REMOVING = ".removing-"
 
 
 @dataclass(frozen=True)
@@ -123,6 +133,73 @@ class Walk:
                 emptied.add(directory.parent)
 
 
+@dataclass(frozen=True)
+class Unit:
+    """An entry of a `WHOLE_UNITS` directory, kept or removed whole: an engine install or an
+    extractor with one file gone is broken, and an install's files keep the times its wheel gave
+    them, so no file's time says when the unit was last used."""
+
+    path: Path
+    last_used: float
+    size: int
+
+    @staticmethod
+    def mark_used(directory: Path) -> None:
+        """Records a use of the unit, so the prune keeps it. A cache that cannot take the mark
+        only lets the prune remove the unit sooner, which costs a fresh install."""
+        try:
+            (directory / LAST_USED).touch()
+        except OSError:
+            return
+
+    @staticmethod
+    def of(path: Path) -> Unit | None:
+        """The unit at `path`: its last use is the newer of its own time and its mark's (a unit
+        never marked was last used when it was made), its size the sum of its files. None when it
+        is gone."""
+        try:
+            stat = path.stat()
+        except OSError:
+            return None
+        if not path.is_dir():
+            return Unit(path, stat.st_mtime, stat.st_size)
+        walk = Walk.of(path)
+        marks = [modified for modified, _, file in walk.files if file == path / LAST_USED]
+        return Unit(path, max([stat.st_mtime, *marks]), sum(size for _, size, _ in walk.files))
+
+    @staticmethod
+    def all_under(root: Path) -> list[Unit]:
+        out = []
+        for top in WHOLE_UNITS:
+            try:
+                children = sorted((root / top).iterdir())
+            except OSError:
+                continue
+            for child in children:
+                unit = Unit.of(child)
+                if unit is not None:
+                    out.append(unit)
+        return out
+
+    def remove(self) -> bool:
+        """Moves the unit aside in one rename, then deletes it, so its path holds a whole unit
+        or none: a reader never finds part of one. A unit that cannot be moved stays. True when
+        its bytes are gone; False when it stays, or when part of it is left aside for the next
+        prune, so the caller never counts bytes that are still on disk."""
+        if not self.path.is_dir():
+            self.path.unlink(missing_ok=True)
+            return True
+        aside = self.path
+        if not self.path.name.startswith(REMOVING):
+            aside = self.path.with_name(f"{REMOVING}{self.path.name}-{os.getpid()}-{time.monotonic_ns()}")
+            try:
+                self.path.rename(aside)
+            except OSError:
+                return False
+        shutil.rmtree(aside, ignore_errors=True)
+        return not aside.exists()
+
+
 class CacheRoot:
     """Keeps the cache root within its age and size bounds, once a day. A store that prunes
     itself (`StoreList.pruned_apart`: the fact cache and the pack memo, `hoglint/native/factdb.py`)
@@ -165,24 +242,32 @@ class CacheRoot:
         return True
 
     def prune(self, now: float | None = None) -> None:
-        """Deletes the files older than the age bound, then the oldest until the root is within
-        the size bound, then the empty directories made before the age bound. The marks stay."""
+        """Deletes the files and units (`Unit`) older than the age bound, then the least recently
+        used until the root is within the size bound, then the empty directories made before the
+        age bound. A unit counts its whole size, and goes whole; one that cannot be removed counts
+        on, so the prune goes on to the next. The marks stay."""
         cutoff = (now or time.time()) - self.max_age.total_seconds()
-        walk = Walk.of(self.root, skipped=tuple(self.root / directory for directory in self.listed.pruned_apart()))
+        skipped = (*self.listed.pruned_apart(), *WHOLE_UNITS)
+        walk = Walk.of(self.root, skipped=tuple(self.root / directory for directory in skipped))
+        entries = [
+            Unit(path, modified, size)
+            for modified, size, path in walk.files
+            if not (path.parent == self.root and path.name.startswith(PRUNED_MARK))
+        ]
+        entries += Unit.all_under(self.root)
         kept = []
-        for modified, size, path in walk.files:
-            if path.parent == self.root and path.name.startswith(PRUNED_MARK):
-                continue
-            if modified < cutoff:
-                path.unlink(missing_ok=True)
+        for entry in entries:
+            if entry.last_used < cutoff or entry.path.name.startswith(REMOVING):
+                entry.remove()
             else:
-                kept.append((modified, size, path))
-        total = sum(size for _, size, _ in kept)
-        for _, size, path in sorted(kept, key=lambda entry: entry[0]):
+                kept.append(entry)
+        total = sum(entry.size for entry in kept)
+        for entry in sorted(kept, key=lambda entry: entry.last_used):
             if total <= self.max_bytes:
                 break
-            path.unlink(missing_ok=True)
-            total -= size
+            # A unit that stays still takes its bytes: the next entry goes in its place.
+            if entry.remove():
+                total -= entry.size
         walk.remove_empty_directories(cutoff)
 
 
@@ -319,7 +404,7 @@ class ExtractorStore:
                 return None
         except EngineError:
             return None
-        SummaryStore.touch(path)
+        Unit.mark_used(path.parent)
         return path
 
     def keep(self, binary: Path, native_id: str) -> None:
@@ -335,5 +420,6 @@ class ExtractorStore:
             os.close(handle)
             shutil.copy(binary, temporary)
             Path(temporary).replace(path)
+            Unit.mark_used(path.parent)
         except OSError as error:
             self.stores.fail(EXTRACTOR_STORE.name, error, "keeping the extractor")

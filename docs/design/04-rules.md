@@ -123,6 +123,7 @@ The message of a cycle finding says which new dependency closes the cycle and th
   So no rule could see where `transaction.atomic` is used, and `atomic-outside-views` never fired.
 - A use counts when its name resolves to a listed one, also through an alias or a re-export.
   A third-party name resolves only when `[discovery] external` reads its package.
+  A declared package with no directory in the site-packages of the interpreter Hoglint runs under is an unknown of the run-level rule `config:missing-external`, which names it (D190, Dec 8); like a stale name, it blocks only the change that adds it.
 - The position of the use is not recorded: `use` is `attribute` when the code reads an attribute of the name, else `other`.
   A decorator's use sits at its module, with the decorated function in the `header` attr.
 - A use whose name resolves to nothing makes no edge; the import's own unresolved edge is what other rules read (model repository `NS16`).
@@ -201,6 +202,12 @@ The same holds for a rule cover's column (`rules.<id>.<column>`), read on each w
 A test reads every attribute the model repository's edges carry and fails on one no declaration names.
 - Why: a name no edge carries reads none on every edge, so a typo (`edge.resolutoin`) made a rule or a watched cover a no-op that exits 0. `src.` and `dst.` were closed already.
 - Considered and rejected: declaring each attribute's type and values (an enum would catch `edge.how == 'conect'` too). Attribute values come from code, and many are free text; names are the typo that empties a rule.
+
+**No edge attribute takes the name of an edge field** (builder, Dec 8, on the Dec 8 review, wave 2; D208).
+A Django relation's kind (`fk`, `o2o`, `m2m`, `generic`) is the attribute `field_kind`, and the label a registered hook names is `target_label`, as on a relation; both were `kind` and `label`, which `edge.kind` and `edge.label` shadowed, so no selector could read them.
+A `[vocabulary] edge_attributes` name that is an edge field is a config error, and the model repository's drift test fails on an emitted attribute named like one.
+- Why rename at the producers, not a way to reach a shadowed attribute (`edge.attrs.kind`): nothing could read the old names, so no preset line changes, and one name per value needs no second syntax in both selector dialects.
+- Rows: the edge rows of relations and registered hooks, and the evidence of a finding on such an edge, carry the new attribute name; nothing else moves.
 
 **A policy glob that matches no file is a stale name** (builder, D194, Dec 8, on the Dec 8 review).
 Each glob of an `[[assign]]` (`match` and `except_paths`), of an export's `paths` (read inside its `within`) and of a zone's `paths` (inside `[zones] within`) must match a graph module's path; one that matches none is an incomplete item of `config:stale-name`, `<glob> is named by <entry> but matches no file`.
@@ -322,6 +329,9 @@ A string that names a module is a `dotted-path` edge in a sink or a path place, 
   A string there is an edge when it names a module.
 - Why: the old product lint's data and its tests (`frozenset({"products.warehouse_sources"})`, parametrized product names) read as couplings and failed two products' level.
 - The written limit: the facts hold no flow from a name to where the code uses it, so a file that patches or loads through a name keeps every string of it that names a module, data too.
+- A computed value is anything but a string literal or a name bound to an object (a class, a function, a module, a container): a subscript, a call, an f-string, a `+`, a `%`, a `.format`, a name of the file's own scope, an imported name whose value the link cannot read. An imported string constant (`patch(TARGET)`, `from m import TARGET`) is read as its text, a sink. A call through an import alias of a patch callee (`from unittest.mock import patch as p`) is a patch callee (Dec 8, D195).
+- A computed value's literal head (`f"a.b.{x}"`, `"a.b." + x`, `"a.b.{}".format(x)`), cut at its last dot, is a `dotted-path` edge with `literal = "head"` to what it names, so a closure holds that module even when the leaf is unknown. The tach map does not count it (Dec 8, D195).
+- Unknown is never clean: a computed value the file cannot answer is an unresolved `dynamic-import` edge at the call, as a loader's is, so `dynamic-imports` goes incomplete. It cannot answer when the value is built at run time (no list, tuple, set or dict: their items are read one by one) or imported with a value it cannot read, its head names no first-party module file and no third-party name, no string of the file names a module, and the callee is a name the module binds, imports or has as a builtin, not a method of a local value (`self.client.patch(url)`); a patch callee must resolve to `unittest.mock.patch` or `mock.patch` (Dec 8, D195).
 
 **Unresolved names:** the default is a `finding` with an `unresolved-*` kind, after a `not-applicable` state.
 A producer failure makes the rule incomplete.

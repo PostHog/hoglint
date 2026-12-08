@@ -131,6 +131,7 @@ pub mod heap {
                 Argument::Literal(s) | Argument::Name(s) | Argument::Opaque(s) => text(s),
                 Argument::Missing | Argument::Expr => 0,
             };
+            calls += c.head.as_deref().map_or(0, text);
         }
         let mut keys = vec(&f.keys) + text(&f.path) + text(&f.status) + text(&f.error);
         keys += f.keys.iter().map(|(k, _)| text(k)).sum::<usize>();
@@ -196,6 +197,9 @@ pub struct LinkConfig {
     pub dataclass_bases: Vec<String>,
     #[serde(default)]
     pub patch_callees: Vec<String>,
+    /// The full names of the patch callees an import alias may call (`unittest.mock.patch`).
+    #[serde(default)]
+    pub patch_aliases: Vec<String>,
     /// Callees whose first argument is a dotted path: by last name, or by last dotted parts.
     #[serde(default)]
     pub path_callees: Vec<String>,

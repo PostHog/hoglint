@@ -168,8 +168,21 @@ impl ModuleNamer {
     }
 }
 
+/// Whether the package file `package` (`a/b/__init__.py`) shadows the module file `module`
+/// (`a/b.py`): both sit in one directory under one name, with the same suffix.
+fn shadows(package: &str, module: &str) -> bool {
+    [".py", ".pyi"].iter().any(|suffix| {
+        let init = format!("/__init__{suffix}");
+        match (package.strip_suffix(&init), module.strip_suffix(suffix)) {
+            (Some(directory), Some(stem)) => directory == stem,
+            _ => false,
+        }
+    })
+}
+
 /// Module name <-> file over repo and site-packages files. Repo files win over site-packages,
-/// `.py` over `.pyi`; a directory with modules but no `__init__` is a namespace package.
+/// `.py` over `.pyi`, a package over a module of the same name in its directory, as `CPython`
+/// imports it; a directory with modules but no `__init__` is a namespace package.
 pub struct ModuleIndex {
     pub path_of: FxHashMap<Sid, u32>,
     /// Modules with a file, in the order they were indexed: repo before site-packages, `.py`
@@ -230,7 +243,16 @@ impl ModuleIndex {
             if let Some(&current) = index.path_of.get(&module) {
                 let current_path = &*facts.files[current as usize].path;
                 if path.ends_with(".pyi") && !current_path.ends_with(".pyi") {
-                    index.stub_of.entry(module).or_insert(file);
+                    // The stub follows the source, so both describe one module: a package takes
+                    // its `__init__.pyi`, never the stub of the module it shadows, and a module
+                    // never takes a package's stub.
+                    if index.package.get(&module) == Some(&is_package) {
+                        index.stub_of.entry(module).or_insert(file);
+                    }
+                } else if is_package && shadows(path, current_path) {
+                    // CPython imports `a/b/__init__.py` before `a/b.py`: the package wins.
+                    index.path_of.insert(module, file);
+                    index.package.insert(module, true);
                 }
                 continue;
             }

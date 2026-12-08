@@ -65,6 +65,7 @@ def claim_value(path: str, text: str, key: str) -> bool:
 class YamlKeyAdapter:
     name = "yaml-key"
     allowed_options = frozenset({"file", "key"})
+    path_options = frozenset({"file"})
     # A missing watched file is not fixed by adding it to a list a person keeps: there is none.
     adds_paths = False
     claims_only = True
