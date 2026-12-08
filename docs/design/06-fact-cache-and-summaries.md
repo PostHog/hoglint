@@ -44,7 +44,8 @@ There are no checkouts.
 
 **One cached artifact type above facts: the run summary** (architect, D3; refined in D16 and D34).
 - Key: (input set digest, engine id, policy hash, framework digest).
-  The input set is (path, blob oid) over the discovered sources, the declared side inputs and the policy files.
+  The input set is (path, blob oid) over the discovered sources, the declared side inputs, the ledger and the policy's data files (a rule's `classify` file, a pack's policy files).
+  A run reads those data files from its snapshot, as every other input, and a `classify` file the snapshot lacks is a config error (D-NEXT, Dec 8: a working-tree run read it from an empty scratch root, so `check` and `check --index` stored two answers under one key).
   D34 replaced the whole-repo tree oid with this digest.
 - Readers: the `check` baseline (new findings against inherited ones), the base and head of `compare`, the run memo, `query`, `explain`, and a summary published by CI.
 - Only an exact key match counts.

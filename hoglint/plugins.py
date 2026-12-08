@@ -352,6 +352,16 @@ class PluginRoots:
         tree = self.tree(root)
         return "" if tree is None else tree.inputs_key(declared_inputs(plugin, options))
 
+    def file(self, root: Path, path: str) -> Path | None:
+        """Where the snapshot behind `root` holds the file `path`, written into a directory of its
+        own; None when it holds no such file. An absolute path is a file of its own policy root
+        (`PolicyFiles.anchored`), read as it is."""
+        tree = self.tree(root)
+        if tree is not None and not Path(path).is_absolute():
+            root = tree.plugin_root((path,))
+        found = root / path
+        return found if found.is_file() else None
+
     def holds(self, root: Path, path: str) -> bool:
         """Whether the snapshot behind `root` holds `path`, a file or a directory."""
         tree = self.tree(root)

@@ -245,6 +245,40 @@ def test_a_policy_data_file_belongs_to_the_policy(tmp_path: Path, code_text: str
     assert policy_digest(config, [], [], policy_root) != before
 
 
+CLASSIFIED_REPO = {
+    "hoglint.toml": CLASSIFY + '\n[discovery]\nfirst_party = ["app"]\n',
+    "policy/flags.toml": 'entry = [{ identity = ["app.a", "app.b"] }]\n',
+    "app/__init__.py": "",
+    "app/a.py": "import app.b\n",
+    "app/b.py": "x = 1\n",
+}
+
+
+@needs_extractor
+@pytest.mark.parametrize("first", [(), ("--index",)])
+def test_a_classify_file_is_read_from_the_snapshot_whichever_run_stores_the_summary(
+    tmp_path: Path, first: tuple[str, ...]
+) -> None:
+    """The run of the working tree and the run of the index share a summary key; both read the
+    classify file from their snapshot, so whichever stores the summary first, both pass. An
+    uncommitted edit to the file is a run input: the working tree's answer, and HEAD's after."""
+    repo = tmp_path / "repo"
+    write_files(repo, CLASSIFIED_REPO)
+    git_in(repo, "init", "-q")
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "init")
+    second = () if first else ("--index",)
+    assert [hoglint(repo, "check", *args, "--all").returncode for args in (first, second)] == [0, 0]
+    (repo / "policy/flags.toml").write_text("entry = []\n")
+    assert hoglint(repo, "check", "--all").returncode == 1
+    (repo / "policy/flags.toml").unlink()
+    missing = hoglint(repo, "check", "--all")
+    assert missing.returncode == 2
+    assert "the classification file policy/flags.toml does not exist" in missing.stderr
+    git_in(repo, "checkout", "-q", "policy/flags.toml")
+    assert hoglint(repo, "check", "--all").returncode == 0
+
+
 def test_a_summary_holds_no_absolute_path_and_no_day(tmp_path: Path) -> None:
     policy_root, code_root = tmp_path / "policy", tmp_path / "code"
     config = config_from(policy_root, CLASSIFY, {"policy/flags.toml": "entry = []"})
