@@ -6996,6 +6996,7 @@ impl<'p> Producers<'p> {
     /// go incomplete, unless:
     /// - the callee is a loader: `dynamic_imports` records its call;
     /// - the head names a module file, or a name inside one: the leaf is a name in that file;
+    /// - the head names a library path (`os.path.`): no first-party file is behind it;
     /// - the value has no head that names anything, and a string of the file names a module
     ///   (`named`): that string is a place, and may be what the call takes;
     /// - the callee is a method of a local value (`self.client.patch(url)`), not a name the
@@ -7039,9 +7040,9 @@ impl<'p> Producers<'p> {
     }
 
     /// The dotted-path edge to what a call's literal head names, the head cut at its last dot
-    /// (`a.b.` and `a.b.c_` both name `a.b`). None when the head names no repo code; else whether
-    /// the leaf is a name inside one file the edge names: the head resolves to a name, or to a
-    /// module that is no package.
+    /// (`a.b.` and `a.b.c_` both name `a.b`). None when the head is no dotted name; else whether
+    /// the leaf is known: under a library (no edge), a name inside one file the edge names (the
+    /// head resolves to a name, or to a module that is no package).
     fn head_edge(&mut self, owner: usize, row: &CallRow) -> Option<bool> {
         let head = row.head.as_deref()?;
         let (prefix, _) = head.rsplit_once('.')?;
@@ -7051,6 +7052,11 @@ impl<'p> Producers<'p> {
         let k = &self.settings.k;
         let core = &mut *self.core;
         let dotted = core.it.intern(prefix);
+        if core.is_external(dotted) {
+            // A library path (`os.path.`, `django.contrib.`): the leaf is its attribute, and no
+            // first-party file is behind it.
+            return Some(true);
+        }
         let (resolved, rest) = core.string_dotted(dotted)?;
         if resolved.res == Res::External {
             // A name a first-party module takes from a library: the leaf is its attribute.

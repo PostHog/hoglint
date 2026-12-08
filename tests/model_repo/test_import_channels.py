@@ -134,6 +134,12 @@ SHAPES: dict[str, tuple[dict[str, str], str]] = {
         {"backend/cached.py": "from django.core.cache import cache\n"},
         'from unittest.mock import patch\n\n\ndef check(m):\n    with patch(f"products.{p}.backend.cached.cache.{m}"):\n        pass\n',
     ),
+    # 2a, no unknown: a literal head under a library names a library path, nothing to watch.
+    "ch_osp": (
+        {},
+        'from unittest.mock import patch\n\n\ndef check(name):\n    with patch(f"os.path.{name}"):\n        pass\n',
+    ),
+    "ch_djx": ({}, IMPORT_STRING + 'def load(x):\n    return import_string(f"django.contrib.{x}")\n'),
     "ch_http": (
         {},
         "from posthog.channels.table import session\n\n\ndef send(url):\n    return session.patch(url())\n",
@@ -264,6 +270,8 @@ def test_a_computed_path_watches_what_it_can_read(
         ("ch_dict", False),
         ("ch_ext", False),
         ("ch_http", False),
+        ("ch_osp", False),
+        ("ch_djx", False),
     ],
 )
 def test_a_computed_path_with_no_candidate_is_an_unresolved_load(
