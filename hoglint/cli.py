@@ -1210,11 +1210,13 @@ class RunMemo:
 
 
 def core_symbols(graph: Graph) -> CoreSymbols:
-    """The core's symbols (def, async def, class) and the modules of a native graph."""
+    """The core's symbols (def, async def, class), the modules and the package initializers of a
+    native graph."""
     symbols = graph.symbols
     if not isinstance(symbols, NativeSymbols):
         raise TypeError("core symbols are read from the native link; this graph has none")
-    return CoreSymbols(frozenset(symbols.names), frozenset(graph.modules))
+    packages = frozenset(module for module, path in graph.modules.items() if Path(path).stem == "__init__")
+    return CoreSymbols(frozenset(symbols.names), frozenset(graph.modules), packages)
 
 
 # ── commands ──────────────────────────────────────────────────────

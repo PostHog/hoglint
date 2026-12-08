@@ -48,11 +48,12 @@ Retarget admission: code growth passes, listed for a person's review, when the c
 names was renamed or split on the target side. It reads the lines of rules whose identity holds
 `dst.symbol` and `src.module`: a line with no source module cannot show that the lines it gained and
 the lines it lost are the same importer's, and the witnesses that would name it are cut to the
-renamed modules, so such a rule's growth fails as code growth. A grown line is a retarget when its target is a core symbol (def, async def, class) of
-the head code that the base code does not have, and the same source module lost lines, under the same
-rule and the same other identity columns, to core symbols of the base code that the head code no
-longer has. Old and new target sit in modules of one package directory (the same parent module,
-after git's module renames), and the lines the source gained on new targets are no more than the
+renamed modules, so such a rule's growth fails as code growth. A grown line is a retarget when its
+target is a core symbol (def, async def, class) of the head code that the base code does not have,
+and the same source module lost lines, under the same rule and the same other identity columns, to
+core symbols of the base code that the head code no longer has. Old and new target sit in one
+package directory, after git's module renames: a package initializer's own module (a def in
+`billing/__init__.py` lives in `billing`), else the parent module. And the lines the source gained on new targets are no more than the
 lines it lost on gone ones. A rename with the old name kept as an alias (`charge = charge_card`) is
 one: the alias is no core symbol. A target that existed before, a target outside the old one's
 package directory, a gone target of another source module, and more uses than before all still
@@ -167,10 +168,12 @@ class Renames:
 
 @dataclass(frozen=True, slots=True)
 class CoreSymbols:
-    """The core's symbols (def, async def, class) of one snapshot by full name, and its modules."""
+    """The core's symbols (def, async def, class) of one snapshot by full name, its modules, and
+    the modules that are package initializers (`__init__.py`)."""
 
     names: frozenset[str]
     modules: frozenset[str]
+    packages: frozenset[str] = frozenset()
 
     def module_of(self, name: str) -> str:
         """The module that defines `name`: its longest prefix that is a module, "" for none."""
@@ -396,7 +399,8 @@ class AttributionCheck:
         target = self.target(line)
         if target is None or target not in head.names or self.renames.back(target) in base.names:
             return None
-        return self.target_group(line, self.renames.back(head.module_of(target)))
+        module = head.module_of(target)
+        return self.target_group(line, self.renames.back(module), module in head.packages)
 
     def old_target_group(self, line: LineKey, base: CoreSymbols, head: CoreSymbols) -> RetargetGroup | None:
         """The group of a base line whose target is a core symbol of the base code that the head
@@ -404,12 +408,15 @@ class AttributionCheck:
         target = self.target(line)
         if target is None or target not in base.names or self.renames.forward(target) in head.names:
             return None
-        return self.target_group(line, base.module_of(target))
+        module = base.module_of(target)
+        return self.target_group(line, module, module in base.packages)
 
-    def target_group(self, line: LineKey, module: str) -> RetargetGroup | None:
+    def target_group(self, line: LineKey, module: str, package: bool) -> RetargetGroup | None:
         """(rule, the other identity columns in base names, the target module's package directory);
-        None for a target module with no parent, whose directory is the whole repo."""
-        directory = module.rpartition(".")[0]
+        None for a plain module with no parent, whose directory is the whole repo. A package
+        initializer's directory is its own module: `billing/__init__.py` is `billing`, never the
+        parent that holds `payments` too."""
+        directory = module if package else module.rpartition(".")[0]
         others = self.other_columns(*line)
         if not directory or others is None:
             return None

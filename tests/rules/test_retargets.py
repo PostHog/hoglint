@@ -17,8 +17,13 @@ from rules.test_compare import FILES, finding, git_in, hoglint, needs_extractor,
 RULE = "public-surface"
 IDENTITY = ("dst.symbol", "src.module", "edge.kind")
 MODULES = frozenset(
-    {"logic", "billing", "billing.logic", "billing.cards", "payments", "payments.secret", "alerts.logic", "crm.x"}
+    {
+        *("logic", "billing", "billing.logic", "billing.cards", "payments", "payments.secret", "alerts.logic", "crm.x"),
+        *("products", "products.billing", "products.billing.logic", "products.payments"),
+    }
 )
+# Modules defined by an `__init__.py`.
+PACKAGES = frozenset({"products", "products.billing", "products.payments"})
 CHARGE, CARD, BANK = "billing.logic.charge", "billing.logic.charge_card", "billing.logic.charge_bank"
 ALERTS, CRM = "alerts.logic", "crm.x"
 
@@ -40,7 +45,10 @@ def judge(
     identity: tuple[str, ...] = IDENTITY,
 ) -> tuple[int, int]:
     """(code growth keys, retarget keys) of the change from `base` to `head`."""
-    symbols = (CoreSymbols(frozenset(base_names), MODULES), CoreSymbols(frozenset(head_names), MODULES))
+    symbols = (
+        CoreSymbols(frozenset(base_names), MODULES, PACKAGES),
+        CoreSymbols(frozenset(head_names), MODULES, PACKAGES),
+    )
     retargets = Retargets({RULE: identity}, lambda: symbols)
     head_scan = scan(head)
     result = AttributionCheck(scan(base), head_scan, head_scan, Renames(renames or {}), None, retargets).run()
@@ -72,6 +80,15 @@ def judge(
             {},
             (0, 1),
         ),
+        # moved from the package initializer into a module of that package
+        (
+            {("products.billing.charge", ALERTS, "import"): 1},
+            {("products.billing.logic.charge", ALERTS, "import"): 1},
+            {"products.billing.charge"},
+            {"products.billing.logic.charge"},
+            {},
+            (0, 1),
+        ),
         # renamed in a file git renamed too
         (
             {(CHARGE, ALERTS, "import"): 1},
@@ -87,6 +104,7 @@ def judge(
         "split, one half used",
         "split, both halves",
         "sibling module",
+        "out of the package initializer",
         "file renamed",
     ],
 )
@@ -158,6 +176,15 @@ def test_a_target_renamed_or_split_is_a_retarget(
             {"payments.secret.charge_card"},
             {"payments.secret": "payments.logic"},
         ),
+        # defs of two package initializers: `products/billing/__init__.py` and
+        # `products/payments/__init__.py` share the parent `products`, not a package directory
+        (
+            {("products.billing.charge", ALERTS, "import"): 1},
+            {("products.payments.charge_card", ALERTS, "import"): 1},
+            {"products.billing.charge"},
+            {"products.payments.charge_card"},
+            {},
+        ),
     ],
     ids=[
         "unrelated deletion pays for a new import",
@@ -171,6 +198,7 @@ def test_a_target_renamed_or_split_is_a_retarget(
         "other edge kind",
         "top-level module",
         "renamed file elsewhere",
+        "another package initializer",
     ],
 )
 def test_a_new_crossing_never_passes_as_a_retarget(
