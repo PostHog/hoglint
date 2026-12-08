@@ -30,8 +30,8 @@
 //! an unwritable output exit non-zero.
 
 use hoglint_facts::{
-    ENGINE_ID, ExtractConfig, FACTS_ID, Facts, FileRecord, Kinds, NATIVE_ID, Status, extract,
-    record_line, sha256_hex,
+    ENGINE_ID, ExtractConfig, FACTS_ID, FileRecord, Kinds, NATIVE_ID, Status, extract, record_line,
+    sha256_hex,
 };
 use rayon::prelude::*;
 use std::collections::HashSet;
@@ -337,12 +337,7 @@ impl<'o> Runner<'o> {
     }
 
     fn unreadable() -> FileRecord {
-        FileRecord {
-            sha256: String::new(),
-            bytes: 0,
-            status: Status::ReadError,
-            facts: Facts::default(),
-        }
+        FileRecord::failed(String::new(), 0, Status::ReadError, String::new())
     }
 
     fn extract(&self, raw: &[u8], sha256: String, profile: &Profile) -> FileRecord {

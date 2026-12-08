@@ -23,9 +23,7 @@ use crate::factdb::{DbError, FactDb, NewEntry, Row, checksum, move_aside, pack};
 use hoglint_facts::link::facts::{FactSet, FileFacts, RecordText, decode_record};
 use hoglint_facts::link::intern::{Interner, Sid};
 use hoglint_facts::link::store::{MAGIC, decode_body, encode_facts, facts_strings};
-use hoglint_facts::{
-    ExtractConfig, Facts, FileRecord, Kinds, Status, extract, record_line, sha256_hex,
-};
+use hoglint_facts::{ExtractConfig, FileRecord, Kinds, Status, extract, record_line, sha256_hex};
 use rayon::prelude::*;
 use serde_json::value::RawValue;
 use sha1::{Digest, Sha1};
@@ -173,12 +171,7 @@ impl<'c> Profile<'c> {
     fn record(&self, raw: Option<&[u8]>) -> Result<String, String> {
         let record = match raw {
             Some(raw) => extract(raw, sha256_hex(raw), self.config),
-            None => FileRecord {
-                sha256: String::new(),
-                bytes: 0,
-                status: Status::ReadError,
-                facts: Facts::default(),
-            },
+            None => FileRecord::failed(String::new(), 0, Status::ReadError, String::new()),
         };
         record_line(&record, &self.id, "").map_err(|e| format!("encode a record: {e}"))
     }

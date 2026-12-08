@@ -60,8 +60,8 @@ CAUSE_WHY = {
 # Why a file hoglint cannot read blocks. It carries the extractor cause, but the fault is in the
 # file: a link that leads nowhere, or bytes that cannot be read, so `CAUSE_WHY` does not fit it.
 UNREADABLE_WHY = (
-    "hoglint cannot read the bytes of this file: it is a link that leads nowhere or out of the repository, "
-    "or a file that cannot be read. The fault is in the file, not in hoglint."
+    "hoglint cannot read this file: it does not decode or parse as Python, it is a link that leads nowhere "
+    "or out of the repository, or it cannot be read. The fault is in the file, not in hoglint."
 )
 # The most the hook's view prints, under a harness's cap on hook output. Problems stop at
 # `PROBLEMS_BUDGET`, so a first finding starts in a harness's short preview; findings stop where
@@ -127,8 +127,13 @@ KIND_WORDS: dict[IncompleteKind, tuple[str, list[tuple[str, str]]]] = {
     IncompleteKind.UNREADABLE: (
         "has no facts, because hoglint cannot read the file",
         [
+            ("safe", "If the file does not parse, fix it where the message says."),
             ("care", "If the file is a link, point it at a file in the repository, or remove the link."),
-            ("person", "If you did not add or change the file, stop and tell the person."),
+            (
+                "person",
+                "If the file is broken on purpose, or you did not add or change it, stop and tell the person. "
+                "The config's `[discovery] exclude` keeps a file out.",
+            ),
         ],
     ),
     IncompleteKind.STALE_NAME: (

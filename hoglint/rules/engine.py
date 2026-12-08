@@ -40,10 +40,27 @@ from hoglint.rules.levels import LevelEvaluator, LevelResult
 if TYPE_CHECKING:
     from hoglint.native.labels import NativeLabeler
 
-# Every source the run could not read is an incomplete item of this rule, keyed on its path: the
-# result holds none of the file's facts. The `unparsed` edge with a read error stands for the file.
+# Every source the run has no facts of is an incomplete item of this rule, keyed on its path: one
+# the shell could not read (`read_error`), one that is not valid source text (`decode_error`), one
+# the parser rejects (`syntax_error`), one that nests deeper than the extractor walks (`too_deep`).
+# The file's `unparsed` edge stands for it, with the status and the parser's words. A repo keeps a
+# deliberately broken file out with `[discovery] exclude`.
 UNREADABLE = "source:unreadable"
-READ_ERROR = ("status", "read_error")
+READ_ERROR = "read_error"
+TOO_DEEP = "too_deep"
+
+
+def unreadable_reason(path: str, attrs: dict[str, str]) -> str:
+    """Why a file has no facts, from its `unparsed` edge's attrs."""
+    status = attrs.get("status", "")
+    if status == READ_ERROR:
+        return f"{path} could not be read, so its facts are missing"
+    error = attrs.get("error", "")
+    if status == TOO_DEEP:
+        return f"{path} nests too deep to walk ({error}), so its facts are missing"
+    detail = f"{status}, {error}" if error else status
+    return f"{path} could not be parsed ({detail}), so its facts are missing"
+
 
 # Every literal path of an assignment that no file has, and every symbol an assignment or an export
 # names that no symbol has, is an incomplete item of this rule: the labels it sets are missing. So is
@@ -438,11 +455,11 @@ class Engine:
         registry_calls = RegistryCalls(self.labeler).items()
         if registry_calls:
             self.add_incomplete_run(ctx, UNDECLARED_REGISTRIES, registry_calls)
-        unread = sorted({edge.site.path for edge in self.graph.by_kind("unparsed") if READ_ERROR in edge.attrs})
+        unread = {edge.site.path: dict(edge.attrs) for edge in self.graph.by_kind("unparsed")}
         if unread:
             items: list[IncompleteItem] = []
-            for path in unread:
-                reason = f"{path} could not be read, so its facts are missing"
+            for path, attrs in sorted(unread.items()):
+                reason = unreadable_reason(path, attrs)
                 items.append(
                     IncompleteItem(
                         UNREADABLE, path, reason, (), IncompleteCause.EXTRACTOR, kind=IncompleteKind.UNREADABLE
