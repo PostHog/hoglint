@@ -46,7 +46,7 @@ There are no checkouts.
 - Key: (input set digest, engine id, policy hash, framework digest).
   The input set is (path, blob oid) over the discovered sources, the declared side inputs, the ledger and the policy's data files (a rule's `classify` file, a pack's policy files).
   A run reads those data files from its snapshot, as every other input, and a `classify` file the snapshot lacks is a config error (D189, Dec 8: a working-tree run read it from an empty scratch root, so `check` and `check --index` stored two answers under one key).
-  A run of a git tree reads them from its policy root instead, as it reads the policy: a plain check's HEAD baseline judges HEAD's tree under the working tree's policy, so it reads the working tree's files, which the policy digest hashes (D193, Dec 8: it read HEAD's, and a new `classify` file made the check exit 2).
+  A run of a git tree reads them from its policy root instead, as it reads the policy: a plain check's HEAD baseline judges HEAD's tree under the working tree's policy, so it reads the working tree's files, which the policy digest hashes (D205, Dec 8: it read HEAD's, and a new `classify` file made the check exit 2).
   D34 replaced the whole-repo tree oid with this digest.
 - Readers: the `check` baseline (new findings against inherited ones), the base and head of `compare`, the run memo, `query`, `explain`, and a summary published by CI.
 - Only an exact key match counts.
