@@ -18,6 +18,7 @@ import sys
 import json
 import shlex
 import shutil
+import signal
 import tomllib
 import argparse
 import datetime
@@ -259,8 +260,9 @@ class Snapshots:
     def commit(self, ref: str) -> Path:
         """A detached git worktree of the commit, so discovery can list files with git."""
         target = Path(tempfile.mkdtemp(prefix="base-", dir=self.work_dir)) / "tree"
-        git(self.repo, "worktree", "add", "--quiet", "--detach", str(target), ref)
+        # Listed before git makes it, so a run stopped while git works still removes it.
         self.worktrees.append(target)
+        git(self.repo, "worktree", "add", "--quiet", "--detach", str(target), ref)
         return target
 
     def close(self) -> None:
@@ -2545,24 +2547,45 @@ def show_engine_id() -> int:
     return 0
 
 
+class Terminated(BaseException):
+    """SIGTERM, raised in the main thread so the run unwinds: its checkouts and work directory are
+    removed on the way out. A BaseException, so no `except Exception` on the way swallows it."""
+
+
+def terminate(signum: int, frame: object) -> None:
+    """The SIGTERM handler `main` installs. A second TERM while the run unwinds is ignored, so the
+    cleanup finishes; a watchdog that cannot wait sends KILL."""
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    raise Terminated
+
+
 def main(argv: list[str] | None = None) -> int:
     """Exit 1 means violations, so a run that could not finish exits 3, never 1: an engine error, a
-    crash, and a Rust panic, which PyO3 raises as a BaseException."""
+    crash, a Rust panic, which PyO3 raises as a BaseException, and a SIGTERM, such as a hook's
+    watchdog sends at its deadline. Python's own SIGTERM handling ends the process on the spot,
+    and leaves a base checkout (a full copy of the repo) and its `.git/worktrees` entry behind."""
     commands = parser()
     args = commands.parse_args(argv)
     refuse_flag_conflicts(commands, args)
     if args.command == "help":
         return show_page(args.topic)
+    in_main_thread = threading.current_thread() is threading.main_thread()
+    previous = signal.signal(signal.SIGTERM, terminate) if in_main_thread else None
     try:
         if args.command == "engine-id":
             return show_engine_id()
         return command(args)
+    except Terminated:
+        return could_not_run(args, "stopped by SIGTERM")
     except (KeyboardInterrupt, SystemExit):
         raise
     except EngineError as error:
         return could_not_run(args, str(error))
     except BaseException as error:  # noqa: BLE001 - a crash or a panic must exit 3, never 1
         return could_not_run(args, f"{type(error).__name__}: {error}", traceback.format_exc())
+    finally:
+        if in_main_thread:
+            signal.signal(signal.SIGTERM, signal.SIG_DFL if previous is None else previous)
 
 
 def entry() -> int:

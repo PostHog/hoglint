@@ -3,8 +3,10 @@ from __future__ import annotations
 import os
 import sys
 import json
+import time
 import shlex
 import shutil
+import signal
 import textwrap
 import subprocess
 from pathlib import Path
@@ -1217,3 +1219,56 @@ def test_check_index_reads_the_index_git_hands_the_hook(tmp_path: Path) -> None:
     assert hoglint(repo, "check", "--index").returncode == 0
     blocked = hoglint(repo, "check", "--index", env={"GIT_INDEX_FILE": str(staged)})
     assert blocked.returncode == 1, blocked.stdout + blocked.stderr
+
+
+@needs_extractor
+def test_a_compare_stopped_by_sigterm_removes_its_base_checkout(tmp_path: Path) -> None:
+    """A hook's watchdog sends TERM at its deadline. The run unwinds: the base checkout, its
+    `.git/worktrees` entry and the work directory go, and it exits 3, not judged."""
+    repo = tmp_path / "repo"
+    write_files(repo, FILES)
+    git_in(repo, "init", "-q")
+    assert hoglint(repo, "check", "--write-ledger", "--record-growth").returncode == 0
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "base")
+    git_in(repo, "branch", "base")
+    git_in(repo, "checkout", "-qb", "work")
+    (repo / "products/billing/extra.py").write_text("def extra():\n    return 1\n")
+    git_in(repo, "add", "products/billing/extra.py")
+    git_in(repo, "commit", "-qm", "work")
+    # A git that holds still once the base checkout exists, so the TERM lands while it does.
+    tools, checked_out, temp = tmp_path / "tools", tmp_path / "checked-out", tmp_path / "tmp"
+    tools.mkdir()
+    temp.mkdir()
+    real_git = shutil.which("git")
+    assert real_git is not None
+    (tools / "git").write_text(
+        "#!/bin/sh\n"
+        f'"{real_git}" "$@" || exit $?\n'
+        f'case "$*" in *"worktree add"*) : > "{checked_out}"; exec sleep 60;; esac\n'
+    )
+    (tools / "git").chmod(0o755)
+    env = {
+        **os.environ,
+        "PYTHONPATH": str(Path(__file__).resolve().parents[2]),
+        "XDG_CACHE_HOME": str(tmp_path / "cache"),
+        "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}",
+        "TMPDIR": str(temp),
+    }
+    command = [sys.executable, "-m", "hoglint", "--repo", str(repo), "compare", "--base", "base", "--head", "work"]
+    run = subprocess.Popen(command, env=env, cwd=tmp_path, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        for _ in range(600):
+            if checked_out.exists() or run.poll() is not None:
+                break
+            time.sleep(0.1)
+        assert checked_out.exists(), run.communicate()
+        run.send_signal(signal.SIGTERM)
+        _, stderr = run.communicate(timeout=60)
+    finally:
+        run.kill()
+    assert run.returncode == 3, stderr
+    assert "hoglint could not run: stopped by SIGTERM." in stderr
+    assert git_in(repo, "worktree", "list", "--porcelain").count("worktree ") == 1
+    assert not list((repo / ".git" / "worktrees").glob("*"))
+    assert not list(temp.iterdir())
