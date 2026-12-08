@@ -56,6 +56,17 @@ def test_the_hook_blocks_a_staged_file_that_does_not_parse(tmp_path: Path) -> No
 
 
 @needs_extractor
+def test_a_file_in_the_encoding_its_cookie_names_is_read(tmp_path: Path) -> None:
+    """A latin-1 file with a non-UTF-8 byte is valid Python: its import is a finding, not an unknown."""
+    repo = tmp_path / "repo"
+    committed(repo, b"# -*- coding: latin-1 -*-\n" + IMPORT + b"NAME = '\xe9'\n")
+    run = hoglint(repo, "check", "--all")
+    assert run.returncode == 1, run.stdout + run.stderr
+    assert "products.alerts.logic names products.billing.logic.charge" in run.stdout
+    assert "unreadable" not in run.stdout
+
+
+@needs_extractor
 def test_discovery_exclude_keeps_a_broken_file_out(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     committed(repo, BROKEN["syntax_error"][0])

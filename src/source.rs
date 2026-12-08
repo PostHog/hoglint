@@ -48,21 +48,180 @@ fn raw_line(raw: &[u8], offset: usize) -> usize {
     raw[..offset].split(|&b| b == b'\n').count()
 }
 
-/// UTF-8 text without a BOM and with `\n` line breaks, or why `CPython` rejects the file.
-pub(crate) fn source_text(raw: &[u8]) -> Result<Cow<'_, str>, Failure> {
-    let text = match std::str::from_utf8(raw) {
-        Ok(text) => text,
-        Err(error) => {
-            let at = error.valid_up_to();
-            let words = format!(
-                "line {}: byte 0x{:02x} is not UTF-8",
-                raw_line(raw, at),
-                raw[at]
-            );
-            return Err(Failure::new(Status::DecodeError, words));
+/// A source encoding a PEP 263 coding cookie can name, of those that matter in practice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Encoding {
+    Utf8,
+    Latin1,
+    Cp1252,
+    Ascii,
+}
+
+impl Encoding {
+    /// The encoding of a cookie's name, after `CPython`'s normalization: case and runs of
+    /// punctuation do not count, and `utf-8-*` and `latin-1-*` read as their base. None for a name
+    /// this reader does not decode.
+    fn named(name: &str) -> Option<Encoding> {
+        let mut normal = String::new();
+        for part in name
+            .to_ascii_lowercase()
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '.')
+        {
+            if !part.is_empty() {
+                if !normal.is_empty() {
+                    normal.push('_');
+                }
+                normal.push_str(part);
+            }
         }
+        if normal.starts_with("utf_8_") {
+            return Some(Encoding::Utf8);
+        }
+        if ["latin_1_", "iso_8859_1_", "iso_latin_1_"]
+            .iter()
+            .any(|p| normal.starts_with(p))
+        {
+            return Some(Encoding::Latin1);
+        }
+        match normal.as_str() {
+            "utf_8" | "utf8" | "u8" | "utf" | "cp65001" => Some(Encoding::Utf8),
+            "latin_1" | "latin1" | "latin" | "l1" | "iso_8859_1" | "iso8859_1" | "8859"
+            | "cp819" | "ibm819" | "iso_latin_1" | "iso_ir_100" | "csisolatin1" => {
+                Some(Encoding::Latin1)
+            }
+            "cp1252" | "windows_1252" | "1252" => Some(Encoding::Cp1252),
+            "ascii" | "us_ascii" | "646" | "us" | "cp367" | "ibm367" | "csascii" | "iso646_us" => {
+                Some(Encoding::Ascii)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// What cp1252 reads for the bytes 0x80 to 0x9f; `\0` for the five bytes it leaves undefined.
+const CP1252_HIGH: [char; 32] = [
+    '\u{20ac}', '\0', '\u{201a}', '\u{0192}', '\u{201e}', '\u{2026}', '\u{2020}', '\u{2021}',
+    '\u{02c6}', '\u{2030}', '\u{0160}', '\u{2039}', '\u{0152}', '\0', '\u{017d}', '\0', '\0',
+    '\u{2018}', '\u{2019}', '\u{201c}', '\u{201d}', '\u{2022}', '\u{2013}', '\u{2014}', '\u{02dc}',
+    '\u{2122}', '\u{0161}', '\u{203a}', '\u{0153}', '\0', '\u{017e}', '\u{0178}',
+];
+
+/// The name a PEP 263 cookie gives on one line, as `CPython`'s tokenizer reads it: the line holds
+/// only a comment, and the comment holds `coding:` or `coding=`, then the name.
+fn cookie(line: &[u8]) -> Option<&[u8]> {
+    let start = line
+        .iter()
+        .position(|&b| !matches!(b, b' ' | b'\t' | b'\x0c'))?;
+    if line[start] != b'#' {
+        return None;
+    }
+    let comment = &line[start..];
+    let at = comment.windows(6).enumerate().find_map(|(i, w)| {
+        let after = comment.get(i + 6)?;
+        (w == b"coding" && matches!(after, b':' | b'=')).then_some(i + 7)
+    })?;
+    let rest = &comment[at..];
+    let begin = rest
+        .iter()
+        .position(|&b| !matches!(b, b' ' | b'\t'))
+        .unwrap_or(rest.len());
+    let rest = &rest[begin..];
+    let end = (rest.iter())
+        .position(|&b| !(b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')))
+        .unwrap_or(rest.len());
+    (end > 0).then(|| &rest[..end])
+}
+
+/// Whether a line holds code: anything but blanks and a comment. `CPython` stops looking for a
+/// cookie after such a line.
+fn holds_code(line: &[u8]) -> bool {
+    (line.iter())
+        .find(|&&b| !matches!(b, b' ' | b'\t' | b'\x0c' | b'\r'))
+        .is_some_and(|&b| b != b'#')
+}
+
+/// The cookie of a file: on its first line, or on its second when the first holds no code.
+fn coding_cookie(raw: &[u8]) -> Option<&[u8]> {
+    let mut lines = raw.split(|&b| b == b'\n');
+    let first = lines.next()?;
+    if let Some(name) = cookie(first) {
+        return Some(name);
+    }
+    if holds_code(first) {
+        return None;
+    }
+    cookie(lines.next()?)
+}
+
+impl Encoding {
+    /// The text of `raw` in this encoding, or the line and byte it cannot decode.
+    fn decode(self, raw: &[u8]) -> Result<Cow<'_, str>, (usize, u8, &'static str)> {
+        let bad = |at: usize, name| (at, raw[at], name);
+        match self {
+            Encoding::Utf8 => std::str::from_utf8(raw)
+                .map(Cow::Borrowed)
+                .map_err(|error| bad(error.valid_up_to(), "UTF-8")),
+            Encoding::Ascii => match raw.iter().position(|b| !b.is_ascii()) {
+                Some(at) => Err(bad(at, "ASCII")),
+                None => Ok(Cow::Borrowed(std::str::from_utf8(raw).unwrap_or_default())),
+            },
+            Encoding::Latin1 => Ok(raw
+                .iter()
+                .map(|&b| char::from(b))
+                .collect::<String>()
+                .into()),
+            Encoding::Cp1252 => {
+                let mut text = String::with_capacity(raw.len());
+                for (at, &b) in raw.iter().enumerate() {
+                    let c = match b {
+                        0x80..=0x9f => CP1252_HIGH[usize::from(b - 0x80)],
+                        _ => char::from(b),
+                    };
+                    if c == '\0' && b != 0 {
+                        return Err(bad(at, "cp1252"));
+                    }
+                    text.push(c);
+                }
+                Ok(text.into())
+            }
+        }
+    }
+}
+
+/// The encoding a file's bytes are in: UTF-8 unless a PEP 263 cookie names another. A cookie this
+/// reader does not decode, or one that contradicts a UTF-8 BOM, is a decode error.
+fn encoding_of(raw: &[u8], bom: bool) -> Result<Encoding, Failure> {
+    let Some(name) = coding_cookie(raw) else {
+        return Ok(Encoding::Utf8);
     };
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let name = String::from_utf8_lossy(name);
+    let words = match Encoding::named(&name) {
+        Some(Encoding::Utf8) => return Ok(Encoding::Utf8),
+        Some(_) if bom => {
+            format!("the coding cookie names {name}, and the file starts with a UTF-8 BOM")
+        }
+        Some(encoding) => return Ok(encoding),
+        None => format!("the coding cookie names {name}, an encoding hoglint does not decode"),
+    };
+    Err(Failure::new(Status::DecodeError, words))
+}
+
+/// Text with `\n` line breaks, decoded as `CPython` decodes the file (a UTF-8 BOM, else a PEP 263
+/// cookie, else UTF-8), or why `CPython` rejects it. Positions in the text are UTF-8 byte offsets,
+/// as `CPython`'s `ast` columns are, whatever the file's encoding.
+pub(crate) fn source_text(raw: &[u8]) -> Result<Cow<'_, str>, Failure> {
+    let (raw, bom) = match raw.strip_prefix(b"\xef\xbb\xbf") {
+        Some(rest) => (rest, true),
+        None => (raw, false),
+    };
+    let encoding = encoding_of(raw, bom)?;
+    let text = encoding.decode(raw).map_err(|(at, byte, name)| {
+        let words = format!(
+            "line {}: byte 0x{byte:02x} is not {name}",
+            raw_line(raw, at)
+        );
+        Failure::new(Status::DecodeError, words)
+    })?;
     if let Some(at) = text.find('\0') {
         let words = format!("line {}: a null byte", raw_line(text.as_bytes(), at));
         return Err(Failure::new(Status::SyntaxError, words));
@@ -71,7 +230,7 @@ pub(crate) fn source_text(raw: &[u8]) -> Result<Cow<'_, str>, Failure> {
     if text.contains('\r') {
         return Ok(Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n")));
     }
-    Ok(Cow::Borrowed(text))
+    Ok(text)
 }
 
 pub(crate) struct LineIndex {

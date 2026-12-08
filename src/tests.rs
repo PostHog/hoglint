@@ -677,6 +677,75 @@ fn files_cpython_rejects_get_a_status_words_and_no_facts() {
     assert!(!line.contains("\"error\""));
 }
 
+/// Each case as `CPython` 3.12 `ast.parse` reads it: a PEP 263 cookie on the first line, or on the
+/// second after a line with no code, names the encoding; columns are UTF-8 byte offsets (the
+/// `os` alias's `col_offset`: `é` takes two bytes, `€` three).
+#[test]
+fn a_coding_cookie_names_the_encoding_as_cpython_reads_it() {
+    let ok: [(&[u8], (i64, i64)); 5] = [
+        (
+            b"# -*- coding: latin-1 -*-\nN = '\xe9'; import os\n",
+            (2, 17),
+        ),
+        (
+            b"# vim: set fileencoding=ISO-8859-1 :\nN = '\xe9'; import os\n",
+            (2, 17),
+        ),
+        (
+            b"#!/usr/bin/env python\n# coding=latin1\nN = '\xe9'; import os\n",
+            (3, 17),
+        ),
+        (b"# coding: windows-1252\nN = '\x80'; import os\n", (2, 18)),
+        (
+            b"\xef\xbb\xbf# coding: utf-8-unix\nN = '\xc3\xa9'; import os\n",
+            (2, 17),
+        ),
+    ];
+    for (raw, place) in ok {
+        let record = record(raw);
+        assert_eq!((record.status, record.error.as_str()), (Status::Ok, ""));
+        let import = &record.facts.imports[0];
+        assert_eq!((import.l, import.c), place);
+    }
+    let rejected: [(&[u8], &str); 7] = [
+        (
+            b"x = 1\n# coding: latin-1\nN = '\xe9'\n",
+            "line 3: byte 0xe9 is not UTF-8",
+        ),
+        (
+            b"x = 1  # coding: latin-1\nN = '\xe9'\n",
+            "line 2: byte 0xe9 is not UTF-8",
+        ),
+        (
+            b"# coding: utf-8\nN = '\xe9'\n",
+            "line 2: byte 0xe9 is not UTF-8",
+        ),
+        (
+            b"# coding: cp1252\nN = '\x81'\n",
+            "line 2: byte 0x81 is not cp1252",
+        ),
+        (
+            b"# coding: ascii\nN = '\xe9'\n",
+            "line 2: byte 0xe9 is not ASCII",
+        ),
+        (
+            b"# coding: klingon\nN = 1\n",
+            "the coding cookie names klingon, an encoding hoglint does not decode",
+        ),
+        (
+            b"\xef\xbb\xbf# coding: latin-1\nN = 1\n",
+            "the coding cookie names latin-1, and the file starts with a UTF-8 BOM",
+        ),
+    ];
+    for (raw, error) in rejected {
+        let record = record(raw);
+        assert_eq!(
+            (record.status, record.error.as_str()),
+            (Status::DecodeError, error)
+        );
+    }
+}
+
 #[test]
 fn binds_counts_every_binding_of_a_module_level_name_and_no_other_scope() {
     let source = r#"from app.base import *
