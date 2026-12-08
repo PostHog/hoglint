@@ -9,7 +9,7 @@ use crate::facts::{
 };
 use crate::loops::Sequences;
 use crate::self_attrs::self_attrs;
-use crate::source::{LineIndex, parse_py314, source_text};
+use crate::source::{LineIndex, WALK_STACK, parse_source, source_text};
 use crate::value::{Encoder, Keyword, MAX_HEADER_NODES, Value, keyword_name};
 use crate::walker::{Counts, TypedDictClass, Walk, Walker, module_bindings};
 use ruff_python_ast::{self as ast, Expr, Parameters};
@@ -18,30 +18,34 @@ use std::collections::HashSet;
 
 /// Builds the record for one file's bytes and their `sha256_hex`. Never fails: a file `CPython`
 /// rejects gets a status.
+///
+/// The walkers recurse as deep as the tree, which `parse_source` caps at `MAX_DEPTH`; they run on
+/// a stack of `WALK_STACK` bytes whatever thread calls (a worker's 2 MB, a macOS thread's 512 KB),
+/// so the cap holds the same on every platform.
 pub fn extract(raw: &[u8], sha256: String, config: &ExtractConfig) -> FileRecord {
+    stacker::maybe_grow(WALK_STACK, WALK_STACK, || extract_here(raw, sha256, config))
+}
+
+fn extract_here(raw: &[u8], sha256: String, config: &ExtractConfig) -> FileRecord {
     let bytes = raw.len();
-    let failed = |status: Status| FileRecord {
-        sha256: sha256.clone(),
-        bytes,
-        status,
-        facts: Facts::default(),
-    };
     let text = match source_text(raw) {
         Ok(text) => text,
-        Err(status) => return failed(status),
+        Err(failure) => return FileRecord::failed(sha256, bytes, failure.status, failure.error),
     };
-    let parsed = parse_py314(&text, Mode::Module);
-    if parsed.has_syntax_errors() {
-        return failed(Status::SyntaxError);
-    }
+    let parsed = match parse_source(&text, Mode::Module) {
+        Ok(parsed) => parsed,
+        Err(failure) => return FileRecord::failed(sha256, bytes, failure.status, failure.error),
+    };
     let Some(module) = parsed.syntax().as_module() else {
-        return failed(Status::SyntaxError);
+        let error = "the parser read no module".to_string();
+        return FileRecord::failed(sha256, bytes, Status::SyntaxError, error);
     };
     let facts = FileFacts::new(&text, config).collect(&module.body);
     FileRecord {
         sha256,
         bytes,
         status: Status::Ok,
+        error: String::new(),
         facts,
     }
 }
@@ -49,11 +53,12 @@ pub fn extract(raw: &[u8], sha256: String, config: &ExtractConfig) -> FileRecord
 /// The use reading's inventory of one file's bytes (`Walker::inventory`), for the test against
 /// `CPython`'s symbol table; None when the file does not parse.
 pub fn inventory(raw: &[u8]) -> Option<Vec<(String, String)>> {
+    stacker::maybe_grow(WALK_STACK, WALK_STACK, || inventory_here(raw))
+}
+
+fn inventory_here(raw: &[u8]) -> Option<Vec<(String, String)>> {
     let text = source_text(raw).ok()?;
-    let parsed = parse_py314(&text, Mode::Module);
-    if parsed.has_syntax_errors() {
-        return None;
-    }
+    let parsed = parse_source(&text, Mode::Module).ok()?;
     let module = parsed.syntax().as_module()?;
     let config = ExtractConfig::new(Vec::new());
     let lines = LineIndex::new(&text);

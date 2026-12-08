@@ -38,6 +38,8 @@ pub enum Status {
     Ok,
     DecodeError,
     SyntaxError,
+    /// The file parses, but nests deeper than the extractor walks (`source::MAX_DEPTH`).
+    TooDeep,
     /// The shell could not read the file.
     ReadError,
 }
@@ -284,7 +286,23 @@ pub struct FileRecord {
     pub sha256: String,
     pub bytes: usize,
     pub status: Status,
+    /// Why a file with another status than `Ok` has no facts, in words (where the parser stopped,
+    /// say); empty when the status says it all.
+    pub error: String,
     pub facts: Facts,
+}
+
+impl FileRecord {
+    /// The record of a file the engine has no facts of.
+    pub fn failed(sha256: String, bytes: usize, status: Status, error: String) -> FileRecord {
+        FileRecord {
+            sha256,
+            bytes,
+            status,
+            error,
+            facts: Facts::default(),
+        }
+    }
 }
 
 #[expect(

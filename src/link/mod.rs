@@ -132,7 +132,7 @@ pub mod heap {
                 Argument::Missing | Argument::Expr => 0,
             };
         }
-        let mut keys = vec(&f.keys) + text(&f.path) + text(&f.status);
+        let mut keys = vec(&f.keys) + text(&f.path) + text(&f.status) + text(&f.error);
         keys += f.keys.iter().map(|(k, _)| text(k)).sum::<usize>();
         [
             vec(&f.imports),

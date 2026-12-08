@@ -649,17 +649,131 @@ fn lite_kinds_get_their_own_cfg() {
 }
 
 #[test]
-fn files_cpython_rejects_get_a_status_and_no_facts() {
-    let cases: [(&[u8], Status); 3] = [
-        (b"def broken(:\n    pass\n", Status::SyntaxError),
-        (b"NAME = \"\xff\"\n", Status::DecodeError),
-        (b"x = 1\0\n", Status::SyntaxError),
+fn files_cpython_rejects_get_a_status_words_and_no_facts() {
+    let cases: [(&[u8], Status, &str); 3] = [
+        (
+            b"import os\ndef broken(:\n    pass\n",
+            Status::SyntaxError,
+            "line 2, column 12: Expected a parameter or the end of the parameter list",
+        ),
+        (
+            b"x = 1\nNAME = \"\xff\"\n",
+            Status::DecodeError,
+            "line 2: byte 0xff is not UTF-8",
+        ),
+        (b"x = 1\0\n", Status::SyntaxError, "line 1: a null byte"),
     ];
-    for (raw, status) in cases {
+    for (raw, status, error) in cases {
         let record = record(raw);
-        assert_eq!(record.status, status);
-        assert!(record.facts.defs.is_empty() && record.facts.assigns.is_empty());
+        assert_eq!((record.status, record.error.as_str()), (status, error));
+        assert!(record.facts.imports.is_empty() && record.facts.assigns.is_empty());
+        let line = record_line(&record, "cfg", "f.py").unwrap();
+        assert!(line.contains(&format!(
+            "\"error\":{}",
+            serde_json::to_string(error).unwrap()
+        )));
     }
+    let line = record_line(&record(b"x = 1\n"), "cfg", "f.py").unwrap();
+    assert!(!line.contains("\"error\""));
+}
+
+/// Each case as `CPython` 3.12 `ast.parse` reads it: a PEP 263 cookie on the first line, or on the
+/// second after a line with no code, names the encoding; columns are UTF-8 byte offsets (the
+/// `os` alias's `col_offset`: `é` takes two bytes, `€` three).
+#[test]
+fn a_coding_cookie_names_the_encoding_as_cpython_reads_it() {
+    let ok: [(&[u8], (i64, i64)); 8] = [
+        (
+            b"# -*- coding: latin-1 -*-\nN = '\xe9'; import os\n",
+            (2, 17),
+        ),
+        (
+            b"# vim: set fileencoding=ISO-8859-1 :\nN = '\xe9'; import os\n",
+            (2, 17),
+        ),
+        (
+            b"#!/usr/bin/env python\n# coding=latin1\nN = '\xe9'; import os\n",
+            (3, 17),
+        ),
+        (b"# coding: windows-1252\nN = '\x80'; import os\n", (2, 18)),
+        (
+            b"\xef\xbb\xbf# coding: utf-8-unix\nN = '\xc3\xa9'; import os\n",
+            (2, 17),
+        ),
+        // A lone `\r` ends a line, so the cookie on the second line counts, and text after the
+        // first line is not a cookie on it.
+        (b"# a\r# coding: latin-1\rN = '\xe9'; import os\r", (3, 17)),
+        (
+            b"# header\rVALUE = 'coding: ascii'\rN = '\xc3\xa9'; import os\r",
+            (3, 17),
+        ),
+        (b"# header\rimport os\r# coding: klingon\r", (2, 7)),
+    ];
+    for (raw, place) in ok {
+        let record = record(raw);
+        assert_eq!((record.status, record.error.as_str()), (Status::Ok, ""));
+        let import = &record.facts.imports[0];
+        assert_eq!((import.l, import.c), place);
+    }
+    let rejected: [(&[u8], &str); 8] = [
+        (
+            b"x = 1\n# coding: latin-1\nN = '\xe9'\n",
+            "line 3: byte 0xe9 is not UTF-8",
+        ),
+        (
+            b"x = 1  # coding: latin-1\nN = '\xe9'\n",
+            "line 2: byte 0xe9 is not UTF-8",
+        ),
+        (
+            b"# coding: utf-8\nN = '\xe9'\n",
+            "line 2: byte 0xe9 is not UTF-8",
+        ),
+        (
+            b"# coding: cp1252\nN = '\x81'\n",
+            "line 2: byte 0x81 is not cp1252",
+        ),
+        (
+            b"# coding: ascii\nN = '\xe9'\n",
+            "line 2: byte 0xe9 is not ASCII",
+        ),
+        (
+            b"# a\r\n# coding: ascii\rN = 1\r\nN = '\xe9'\n",
+            "line 4: byte 0xe9 is not ASCII",
+        ),
+        (
+            b"# coding: klingon\nN = 1\n",
+            "the coding cookie names klingon, an encoding hoglint does not decode",
+        ),
+        (
+            b"\xef\xbb\xbf# coding: latin-1\nN = 1\n",
+            "the coding cookie names latin-1, and the file starts with a UTF-8 BOM",
+        ),
+    ];
+    for (raw, error) in rejected {
+        let record = record(raw);
+        assert_eq!(
+            (record.status, record.error.as_str()),
+            (Status::DecodeError, error)
+        );
+    }
+}
+
+/// PEP 810: a lazy import runs the module at the name's first use, so it is the same import row as
+/// an eager one (`x=1; ` takes the five columns `lazy ` does).
+#[test]
+fn a_lazy_import_is_an_import() {
+    let lazy = "lazy import app.models\nlazy from app.views import page as p\nlazy import a, b.c\n";
+    let eager =
+        "x=1; import app.models\nx=1; from app.views import page as p\nx=1; import a, b.c\n";
+    let record = record(lazy.as_bytes());
+    assert_eq!((record.status, record.error.as_str()), (Status::Ok, ""));
+    assert_eq!(facts(lazy, "imports"), facts(eager, "imports"));
+    assert_eq!(record.facts.imports.len(), 4);
+    // `lazy` stays a soft keyword: a name of that spelling is a name.
+    assert_eq!(
+        record_with(b"lazy = 1\nlazy.x = 2\n", &config()).status,
+        Status::Ok
+    );
 }
 
 #[test]
@@ -683,4 +797,113 @@ ITEMS = [name for name in []]
         facts(source, "binds"),
         r#"[[-1,-1,"HANDLER",3,2,0],[-1,-1,"Config",1,6,0],[-1,-1,"rebind",1,9,0],[-1,-1,"ITEMS",1,14,0]]"#
     );
+}
+
+/// `levels` lines of `head`, each indented one more than the last, then `pass`.
+fn indented(head: &str, levels: usize) -> String {
+    let mut text = String::new();
+    for i in 0..levels {
+        text += &" ".repeat(i);
+        text += head;
+        text += "\n";
+    }
+    text + &" ".repeat(levels) + "pass\n"
+}
+
+/// A file of one nesting shape, `levels` deep.
+fn nested(shape: &str, levels: usize) -> String {
+    match shape {
+        "attribute" => format!("x = app{}\n", ".b".repeat(levels)),
+        "plus" => format!("x = {}\n", vec!["a"; levels + 1].join(" + ")),
+        "power" => format!("x = {}\n", vec!["a"; levels + 1].join(" ** ")),
+        "not" => format!("x = {}a\n", "not ".repeat(levels)),
+        "minus" => format!("x = {}a\n", "-".repeat(levels)),
+        "list" => format!("x = {}a{}\n", "[".repeat(levels), "]".repeat(levels)),
+        "call" => format!("x = {}a{}\n", "f(".repeat(levels), ")".repeat(levels)),
+        "calls" => format!("x = a{}\n", "()".repeat(levels)),
+        "subscript" => format!("x = a{}\n", "[0]".repeat(levels)),
+        "lambda" => format!("x = {}a\n", "lambda: ".repeat(levels)),
+        "ternary" => format!("x = {}a\n", "a if b else ".repeat(levels)),
+        "if" => indented("if a:", levels),
+        "def" => indented("def f():", levels),
+        _ => unreachable!("no shape {shape}"),
+    }
+}
+
+const SHAPES: [&str; 13] = [
+    "attribute",
+    "plus",
+    "power",
+    "not",
+    "minus",
+    "list",
+    "call",
+    "calls",
+    "subscript",
+    "lambda",
+    "ternary",
+    "if",
+    "def",
+];
+
+/// Finding 6c of the Dec 8 review: 20,000 `.b` steps overflowed the stack and killed the run with
+/// a signal. Per shape, the deepest file the cap lets through is extracted on a 2 MB stack (a
+/// worker thread's), and a file far deeper is `too_deep`, an unreadable file, not a crash.
+#[test]
+fn a_file_too_deep_to_walk_is_unreadable_and_the_deepest_walked_one_fits_a_worker_stack() {
+    for shape in SHAPES {
+        let (mut walked, mut deep) = (1, 4 * crate::source::MAX_DEPTH as usize);
+        assert_eq!(
+            record(nested(shape, walked).as_bytes()).status,
+            Status::Ok,
+            "{shape}"
+        );
+        while deep - walked > 1 {
+            let middle = usize::midpoint(walked, deep);
+            match record(nested(shape, middle).as_bytes()).status {
+                Status::Ok => walked = middle,
+                _ => deep = middle,
+            }
+        }
+        let source = nested(shape, walked);
+        let small = std::thread::Builder::new().stack_size(2 << 20);
+        let status = small
+            .spawn(move || record(source.as_bytes()).status)
+            .unwrap()
+            .join()
+            .unwrap();
+        assert_eq!(status, Status::Ok, "{shape} at {walked} levels");
+        // An indented shape grows as the square of its depth, so it stops at four times the cap.
+        let deeper = if matches!(shape, "if" | "def") {
+            4 * walked
+        } else {
+            100_000
+        };
+        let source = nested(shape, deeper);
+        let small = std::thread::Builder::new().stack_size(2 << 20);
+        let record = small
+            .spawn(move || record(source.as_bytes()))
+            .unwrap()
+            .join()
+            .unwrap();
+        let error = format!("nests deeper than {} levels", crate::source::MAX_DEPTH);
+        assert_eq!(record.status, Status::TooDeep, "{shape}: {}", record.error);
+        assert!(record.error.ends_with(&error), "{shape}: {}", record.error);
+    }
+    // A string annotation is parsed apart: one too deep reads as an annotation that does not
+    // parse, and the file stays readable.
+    let source = format!("x: \"{}a\" = 1\n", "-".repeat(100_000));
+    let small = std::thread::Builder::new().stack_size(2 << 20);
+    let status = small.spawn(move || record(source.as_bytes()).status);
+    assert_eq!(status.unwrap().join().unwrap(), Status::Ok);
+}
+
+/// A conditional's kind reads each branch once: reading the other branch again for each one
+/// doubled the work per nested conditional, so 22 levels took 1.8 s and 30 took minutes.
+#[test]
+fn a_nested_conditional_is_read_in_linear_time() {
+    let source = format!("x = {}a\n", "a if b else ".repeat(60));
+    let started = std::time::Instant::now();
+    assert_eq!(record(source.as_bytes()).status, Status::Ok);
+    assert!(started.elapsed().as_secs() < 10, "{:?}", started.elapsed());
 }
