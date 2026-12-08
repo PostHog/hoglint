@@ -61,8 +61,9 @@ def without_provenance(text: str) -> str:
 
 def json_without_provenance(text: str) -> dict[str, Any]:
     data = json.loads(text)
-    data["base"]["source"] = ""
-    data["head"]["source"] = ""
+    for side in ("base", "head"):
+        data[side]["source"] = ""
+        data[side]["from_store"] = None
     return data
 
 

@@ -1,6 +1,7 @@
 {
   "base": {
     "failure": "",
+    "from_store": true,
     "growth_skipped": "",
     "note": "",
     "reference": "base code under the base policy",
@@ -3308,6 +3309,7 @@
   "exit_code": 1,
   "format": 1,
   "head": {
+    "from_store": false,
     "source": ""
   },
   "headline": "hoglint compare: the change fails: 55 growth keys grew from code.",

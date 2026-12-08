@@ -131,8 +131,8 @@ STAGED_KEYS = {"ledger", "exceptions"}
 DELTA_KEYS = {"added", "removed"}
 ALLOWING_KEYS = {"exception", "rule", "allows", "widens"}
 CHECK_COUNTS = {"new", "advisory", "moved", "accepted", "old_unknowns", "advisory_unknowns"}
-BASE_KEYS = {"reference", "failure", "source", "note", "growth_skipped"}
-HEAD_KEYS = {"source"}
+BASE_KEYS = {"reference", "failure", "source", "from_store", "note", "growth_skipped"}
+HEAD_KEYS = {"source", "from_store"}
 SECTION_KEYS = {"title", "fails", "review", "rows", "items"}
 COMPARE_COUNTS = {
     "findings_new",
@@ -450,6 +450,7 @@ def test_a_compare_that_judged_nothing_holds_the_keys_of_a_judged_one() -> None:
     assert set(data) == COMPARE_KEYS
     assert set(data["base"]) == BASE_KEYS
     assert set(data["head"]) == HEAD_KEYS
+    assert (data["base"]["from_store"], data["head"]["from_store"]) == (None, None)
     check_check(data["check"])
 
 
@@ -466,6 +467,11 @@ def test_every_output_holds_the_keys_of_format_1(outputs: dict[str, tuple[str, s
         assert data["verdict"] == VERDICTS[data["exit_code"]]
         assert set(data["base"]) == BASE_KEYS
         assert set(data["head"]) == HEAD_KEYS
+        # `from_store` says in a boolean what `source` says in words.
+        base = data["base"]
+        if base["from_store"] is not None:
+            assert base["from_store"] == (not base["source"].endswith("so the full base scan ran")), base
+        assert data["head"]["from_store"] == bool(data["head"]["source"]), data["head"]
         assert set(data["sections"]) == SECTIONS, set(data["sections"]) ^ SECTIONS
         assert all(set(section) == SECTION_KEYS for section in data["sections"].values())
         assert set(data["counts"]) == COMPARE_COUNTS
@@ -994,6 +1000,7 @@ def test_the_base_of_compare_says_why_it_was_not_scanned(
     data = report.to_json(code, CheckReport(ScanSummary(), OWNERS, DAY, POLICY, View()).to_json())
     assert (data["verdict"], data["base"]["failure"], data["base"]["note"]) == (verdict, failure, note)
     assert data["base"]["growth_skipped"] == skipped
+    assert data["base"]["from_store"] is None
     assert data["headline"] == report.render(code, "hoglint compare --base base").splitlines()[0]
     assert ("the base scan failed" in data["headline"]) == (bool(failure) and not not_judged)
     assert ("the base engine could not run" in data["headline"]) == not_judged

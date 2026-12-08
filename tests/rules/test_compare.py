@@ -1272,3 +1272,33 @@ def test_a_compare_stopped_by_sigterm_removes_its_base_checkout(tmp_path: Path) 
     assert git_in(repo, "worktree", "list", "--porcelain").count("worktree ") == 1
     assert not list((repo / ".git" / "worktrees").glob("*"))
     assert not list(temp.iterdir())
+
+
+@needs_extractor
+def test_compare_json_says_when_a_stored_summary_stood_in(tmp_path: Path) -> None:
+    """`from_store` of `base` and `head`: false when the scan ran, true when a stored summary stood
+    in, null when there is no base scan."""
+    repo = tmp_path / "repo"
+    write_files(repo, {"products/__init__.py": "", "products/billing/__init__.py": ""})
+    git_in(repo, "init", "-q")
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "before hoglint")
+    git_in(repo, "branch", "predates")
+    write_files(repo, FILES)
+    assert hoglint(repo, "check", "--write-ledger", "--record-growth").returncode == 0
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "base")
+    git_in(repo, "branch", "base")
+    git_in(repo, "checkout", "-qb", "work")
+    (repo / "products/billing/extra.py").write_text("def extra():\n    return 1\n")
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "work")
+
+    def from_store(base: str) -> tuple[bool | None, bool | None]:
+        done = hoglint(repo, "compare", "--base", base, "--head", "work", "--json")
+        data = json.loads(done.stdout)
+        return data["base"]["from_store"], data["head"]["from_store"]
+
+    assert from_store("base") == (False, False)
+    assert from_store("base") == (True, True)
+    assert from_store("predates") == (None, True)

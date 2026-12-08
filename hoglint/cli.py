@@ -2001,7 +2001,7 @@ class Commands:
             base_policy = policy_digest(base_config, base_exceptions.raw, base_exceptions.problems, base.policy)
             same_policy = base_policy == scans.head.envelope.policy
             try:
-                scans.base, scans.head_base, scans.base_source = self.base_scans(
+                scans.base, scans.head_base, scans.base_source, scans.base_from_store = self.base_scans(
                     base, base_config, base_policy, head_tree, scans.head, same_policy
                 )
                 if scans.base is None:
@@ -2038,6 +2038,7 @@ class Commands:
         ).report()
         report.unwatched = self.unwatched(head.config, head.result, head_tree, base, base_head, policy_root)
         report.head_source = head.source
+        report.head_from_store = head.result is None
         owners = ReadTimeOwners(
             PolicyFiles(head.config).anchored(policy_root, self.repo), scans.head.modules, head.files_root
         )
@@ -2162,9 +2163,10 @@ class Commands:
         head_tree: str,
         head: ScanSummary,
         same_policy: bool,
-    ) -> tuple[ScanSummary | None, ScanSummary | None, str]:
+    ) -> tuple[ScanSummary | None, ScanSummary | None, str, bool | None]:
         """Base code and head code, both under the base engine and the base policy; (None, None)
-        when the base predates hoglint, and where the base summary came from. Raises EngineError
+        when the base predates hoglint, where the base summary came from, and whether a stored
+        summary stood in for the base scan (None when there is no base scan). Raises EngineError
         when the base engine cannot run. `head_tree` is HEAD's tree when the working tree holds
         HEAD's inputs, else empty. Keys name inputs under the base policy's patterns.
 
@@ -2176,11 +2178,12 @@ class Commands:
         """
         engine = self.base_engines.of(base.engine_root(self.base_engines), base_config)
         if engine is None:
-            return None, None, ""
+            return None, None, "", None
         scope, framework = head.scope, head.envelope.framework
         base_key = Envelope(self.engine.inputs(self.repo, base.tree, base_config), engine.id, base_policy, framework)
         found = self.summaries.get(base_key)
         base_scan = found if found is not None and found.covers(scope, triples=True) else None
+        from_store = base_scan is not None
         source = f"the stored summary {base_key.key()}"
         if base_scan is None:
             if found is not None:
@@ -2196,7 +2199,7 @@ class Commands:
                 base_scan = self.base_engines.scan(engine, base.checkout(), base.checkout(), base.tree, scope)
             self.summaries.put(base_scan.envelope, base_scan)
         if same_policy and engine.in_process:
-            return base_scan, head, source
+            return base_scan, head, source, from_store
         head_inputs = self.engine.inputs(self.repo, head_tree, base_config)
         head_base_key = Envelope(head_inputs, engine.id, base_policy, framework)
         head_base = self.stored(head_base_key, scope)
@@ -2207,7 +2210,7 @@ class Commands:
             else:
                 head_base = self.base_engines.scan(engine, base.checkout(), self.repo, head_tree, scope)
             self.summaries.put(head_base.envelope, head_base)
-        return base_scan, head_base, source
+        return base_scan, head_base, source, from_store
 
     def scan(self, code_root: Path, out: Path, tree: str, scope_file: Path | None) -> int:
         """One summary of code under this repo's policy and this engine: what a newer engine asks
