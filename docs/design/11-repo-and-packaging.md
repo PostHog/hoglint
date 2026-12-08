@@ -11,7 +11,7 @@
 - PostHog's preset lives in the PostHog monorepo; the copy here is the model repository's test data.
 - A release is a version commit and a `v<version>` tag the owner pushes; CI then builds the wheels and publishes them to PyPI.
 - When the base pins another version, `compare` installs it under the cache root without dependencies and runs it under the head's interpreter.
-- A base scan with a producer failure the head lacks, or a pinned engine this run cannot scan, makes `compare` exit 2.
+- A base scan with a producer failure the head lacks, a pinned engine this run cannot scan, or a base with a config that pins no Hoglint, makes `compare` exit 2.
 - The Rust toolchain is pinned; both crates share one strict lint table, and CI runs `cargo deny`.
 - `ty` reports zero diagnostics, and CI tests Python 3.14 and 3.15.
 - Pushes and pull requests happen under the owner's go; each release tag needs the owner's go.
@@ -43,6 +43,10 @@
   Such a base is no reference for the head's unknowns.
 - An installed engine runs the base pin wherever it is installed, also from a virtual environment inside the checkout (fix, Dec 2).
   Only a source checkout whose crate sits inside the repo runs the base's own sources; when the base holds no engine there but pins one, `compare` fails closed (exit 2, "base scan failed") with the reason and the remedy: run an installed engine outside the repo, as CI does, or pass `--base-engine current` (fix, Dec 3).
+
+**A base with a config but no pin is undecided** (builder, Dec 8, on the Dec 8 review; D-NEXT).
+- `compare` exits 2 ("base scan failed") when the base has a config but its lock pins no Hoglint, and names the way out: pin it, or `--base-engine current`. Only a base with no config predates Hoglint and skips the growth check.
+- Considered and rejected: scanning such a base with the current engine unasked. It would decide where the base's own engine is unknown; `--base-engine current` already does it when a person asks, as for a pinned engine a source checkout cannot find.
 
 **Packaging** (a separate crate; owner, Nov 9):
 - A prebuilt, pinned wheel.

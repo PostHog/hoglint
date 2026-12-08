@@ -913,9 +913,9 @@ class BaseEngines:
         return None if pinned is None else pinned.id
 
     def of(self, base_root: Path, config: Config) -> BaseEngine | None:
-        """None when the base predates the engine: it holds no engine package of the repo, or it
-        pins no version of the installed engine. With `current`, this process's engine, whatever
-        the base pins."""
+        """None when the base's engine is not found: it holds no engine package of the repo, or it
+        pins no version of the installed engine (`unscanned` says why). With `current`, this
+        process's engine, whatever the base pins."""
         if self.current:
             return BaseEngine(self.local.id)
         package = self.package()
@@ -933,15 +933,20 @@ class BaseEngines:
         return BaseEngine(engine_id, (sys.executable, "-m", "hoglint"), env)
 
     def unscanned(self, base_root: Path, config: Config) -> str:
-        """Why `of` found no engine for a base that pins one; empty when the base pins none, so
-        it predates hoglint. Only a source checkout inside the repo gets here with a pin: it
-        looks for its own package in the base, while an installed engine runs the pin."""
+        """Why `of` found no engine for a base that has a config, so compare cannot decide (exit
+        2). A base that pins no version has an unknown engine, which is never a skip: it pins one,
+        or `--base-engine current` scans it with this engine. Only a source checkout inside the
+        repo gets here with a pin: it looks for its own package in the base, while an installed
+        engine runs the pin."""
         try:
             version = LockPin.read(base_root / config.engine.lock)
         except EngineError as error:
             return str(error)
         if version is None:
-            return ""
+            return (
+                f"the base has {CONFIG_FILE} but pins no {DISTRIBUTION} in {config.engine.lock}, so its engine is "
+                f"unknown. Pin {DISTRIBUTION} there, or pass --base-engine current to scan the base with this engine."
+            )
         return (
             f"the base pins {DISTRIBUTION} {version} in {config.engine.lock}, but this {DISTRIBUTION} is a source "
             f"checkout at {self.package()} in the repo, and the base holds no engine there. Run hoglint from an "

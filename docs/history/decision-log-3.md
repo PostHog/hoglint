@@ -1061,3 +1061,8 @@ From the review of Dec 8 (finding 7, 6a, S1, S2, S4, S5 and the levels gap). A b
 - Decided: each `[discovery] external` package with no directory in that site-packages is an incomplete item of the run-level rule `config:missing-external` (kind `producer-failed`), naming the package. It is attributed like a stale name: a change that adds it is its author's, one HEAD has too is inherited and shown.
 - Considered and rejected: an extractor failure (cause `extractor`). It blocks every run and keeps every summary out of the store, so a machine that lacks one optional package could judge nothing; the docs read an unread external as a narrower reading (04, 09), not a failed one.
 - Measured on PostHog: see the builder's report of Dec 8 (CI's venv against a venv with all eight externals).
+
+**D-NEXT (builder, Dec 8, on the Dec 8 review). A base with a config that pins no Hoglint makes `compare` undecided.**
+- What prompted it: `LockPin.read` gave None for such a base, and `compare` skipped the growth check with exit 0, as for a base that predates Hoglint.
+- Decided: exit 2, "base scan failed", with the way out: pin Hoglint in the lock, or pass `--base-engine current`. Only a base with no config predates Hoglint. See `11-repo-and-packaging.md`.
+- Considered and rejected: scanning such a base with the current engine unasked. It decides where the base's own engine is unknown; `--base-engine current` does it when a person asks, as for a pin a source checkout cannot find (Dec 3).

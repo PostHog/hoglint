@@ -605,6 +605,10 @@ FAKE_CRATE = {
 
 
 PREDATES = "note: the base commit predates hoglint, so it was not scanned."
+UNPINNED = (
+    "base scan failed (blocks): the base has hoglint.toml but pins no hoglint in uv.lock, so its engine is "
+    "unknown. Pin hoglint there, or pass --base-engine current to scan the base with this engine."
+)
 UNSCANNED = (
     "base scan failed (blocks): the base pins hoglint 0.1.0 in uv.lock, but this hoglint is a source checkout "
     "at tools/hoglint/hoglint in the repo, and the base holds no engine there. Run hoglint from an installed "
@@ -616,9 +620,11 @@ UNSCANNED = (
 @pytest.mark.parametrize(
     ("base_engine", "code", "says", "reason"),
     [
-        # the base commit has no engine and pins none: nothing to attribute against, the growth
-        # check is skipped, with a short note
+        # the base commit has no config: nothing to attribute against, the growth check is
+        # skipped, with a short note
         ("absent", 0, "growth check skipped: the base commit predates hoglint", PREDATES),
+        # the base has a config but no engine and pins none: its engine is unknown, never a skip
+        ("unpinned", 2, "growth check skipped: the base engine could not run", UNPINNED),
         # the base pins an engine this source checkout cannot find there: a local result could pass
         # where CI blocks, so compare cannot decide
         ("pinned", 2, "growth check skipped: the base engine could not run", UNSCANNED),
@@ -645,10 +651,15 @@ def test_compare_tells_a_base_without_engine_from_a_base_engine_that_fails(
         fake_binary.write_text(f"#!/bin/sh\necho {base_sources.digest(NATIVE)}\n")
         fake_binary.chmod(0o755)
         env["HOGLINT_BASE_FACTS_BIN"] = str(fake_binary)
+    if base_engine == "absent":
+        config = (repo / "hoglint.toml").read_text()
+        (repo / "hoglint.toml").unlink()
     git_in(repo, "init", "-q")
     git_in(repo, "add", "-A")
     git_in(repo, "commit", "-qm", "base")
     git_in(repo, "branch", "base")
+    if base_engine == "absent":
+        (repo / "hoglint.toml").write_text(config)
 
     # The head engine is a source checkout inside the repo: its crate sits next to its package.
     shutil.rmtree(repo / "tools", ignore_errors=True)
@@ -665,7 +676,7 @@ def test_compare_tells_a_base_without_engine_from_a_base_engine_that_fails(
     assert data["headline"] == compared.stdout.splitlines()[0]
     assert bool(data["base"]["failure"]) == (base_engine != "absent")
     assert data["base"]["note"] == (reason if base_engine == "absent" else "")
-    if base_engine == "pinned":
+    if base_engine in ("pinned", "unpinned"):
         assert reason in compared.stdout
         assert "the base scan failed" in compared.stdout.splitlines()[0]
         assert "predates hoglint" not in compared.stdout + compared.stderr
@@ -902,8 +913,8 @@ def test_compare_installs_the_pinned_engine_and_runs_it_under_this_interpreter(
         # an engine installed in a virtual environment inside the checkout is still an installed
         # engine: it runs the version the base pins, as CI does, never looks for itself in the base
         ("0.1.0", False, True, 1, "code growth (fails) (1)", ["install", "engine-id", "scan", "scan"]),
-        # no pin: the base predates hoglint
-        (None, False, False, 0, "growth check skipped: the base commit predates hoglint", []),
+        # no pin: the base's engine is unknown, so compare cannot decide
+        (None, False, False, 2, UNPINNED, []),
         # an engine that prints no summary is a base engine that failed
         (
             "0.1.0",
