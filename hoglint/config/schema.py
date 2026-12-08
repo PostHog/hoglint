@@ -830,7 +830,7 @@ class SchemaBuilder:
                     as_tuple(table.get("paths")),
                     bool(table.get("override", False)),
                     self.source(key),
-                    bool(table.get("expected", True)),
+                    self.check_bool(f"{key}.expected", table.get("expected", True)),
                 )
             )
         table = ZoneTable(as_tuple(zones_raw.get("within")), str(zones_raw.get("default", "internal")), tuple(specs))
@@ -854,7 +854,7 @@ class SchemaBuilder:
                 abstract if isinstance(abstract, bool) else None,
                 str(table.get("decl", "")),
                 self.source(key),
-                bool(table.get("expected", False)),
+                self.check_bool(f"{key}.expected", table.get("expected", False)),
             )
             if not (out[name].subclass_of or out[name].decorated_by or out[name].decl):
                 self.fail(key, "a kind needs subclass_of, decorated_by or decl")
@@ -952,7 +952,7 @@ class SchemaBuilder:
                 subclass_of,
                 symbols,
                 self.source(key),
-                bool(table.get("expected", True)),
+                self.check_bool(f"{key}.expected", table.get("expected", True)),
             )
         if len(out) > MAX_EXPORTS:
             first_over = list(out)[MAX_EXPORTS]
@@ -1065,7 +1065,7 @@ class SchemaBuilder:
                     as_tuple(table.get("except_paths")),
                     symbols,
                     str(table.get("__source__", "")),
-                    bool(table.get("expected", True)),
+                    self.check_bool(f"{key}.expected", table.get("expected", True)),
                 )
             )
         return tuple(out)

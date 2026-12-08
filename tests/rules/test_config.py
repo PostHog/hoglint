@@ -501,6 +501,23 @@ def test_config_errors_before_any_run(tmp_path: Path, root: str, problem: str) -
     assert problem in str(error.value)
 
 
+@pytest.mark.parametrize("value", ["[]", "0", "{}", "'no'"])
+@pytest.mark.parametrize(
+    ("entry", "key"),
+    [
+        ("[[assign]]\nmatch = 'x/**'\nset = { tier = 'core' }\n", "assign[1].expected"),
+        ("[zones.z]\npaths = ['z/**']\n", "zones.z.expected"),
+        ("[exports.e]\npaths = ['e/**']\n", "exports.e.expected"),
+    ],
+)
+def test_expected_is_a_boolean_or_a_config_error(tmp_path: Path, entry: str, key: str, value: str) -> None:
+    # `bool([])` is false: a malformed value must not turn the stale-path guard off unasked
+    with pytest.raises(ConfigError) as error:
+        config_from(tmp_path, BASE + entry + f"expected = {value}\n", {"preset.toml": PRESET})
+    assert f"{key}: " in str(error.value)
+    assert "is not true or false" in str(error.value)
+
+
 def test_every_rule_of_the_preset_says_why_and_what_to_do_instead() -> None:
     """Every rule prints a cause and at least one way out; a rule whose ways hold no safe or careful
     fix ends with stopping to tell the person, so a reader is never left without a next step."""
