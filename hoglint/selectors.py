@@ -365,12 +365,11 @@ class FieldInfo:
 class Catalog:
     """What a selector may name at one position.
 
-    `roots` maps a root (`src`, `dst`, `edge`, or "" for bare entity fields) to its fields.
-    `open_roots` accept any attribute name (producer-defined edge attributes).
+    `roots` maps a root (`src`, `dst`, `edge`, or "" for bare entity fields) to its fields. Every
+    root is closed: a name it does not hold is a config error, never a field that reads none.
     """
 
     roots: dict[str, dict[str, FieldInfo]] = field(default_factory=dict)
-    open_roots: frozenset[str] = frozenset()
 
     def lookup(self, ref: Ref) -> FieldInfo | None:
         if len(ref.path) == 1 and "" in self.roots:
@@ -378,9 +377,6 @@ class Catalog:
         if len(ref.path) != 2:
             return None
         root, name = ref.path
-        if root in self.open_roots:
-            fields = self.roots.get(root, {})
-            return fields.get(name, FieldInfo(FieldType.STRING))
         fields = self.roots.get(root)
         if fields is None:
             return None

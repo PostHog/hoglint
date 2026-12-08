@@ -221,6 +221,40 @@ def test_a_base_commits_config_with_facts_in_a_preset_still_reads(tmp_path: Path
             "did you mean 'product'",
         ),
         ("[rules.other]\nprimitive = 'edge'\nkinds = ['imprt']\nledger = false\n", "unknown edge kind 'imprt'"),
+        # an edge attribute no producer declares reads none on every edge: the rule would be a no-op
+        (
+            "[rules.other]\nprimitive = 'edge'\ndeny = \"edge.kindd == 'import'\"\nledger = false\n",
+            "unknown field 'edge.kindd' (did you mean 'edge.kind'?)",
+        ),
+        (
+            "[rules.other]\nprimitive = 'coverage'\ncovers = [\"edge.resolutoin == 'resolved': dst\"]\n"
+            "inputs = { adapter = 'turbo', task = 'x' }\nledger = false\n",
+            "unknown field 'edge.resolutoin' (did you mean 'edge.resolution'?)",
+        ),
+        (
+            "[rules.other]\nprimitive = 'edge'\ndeny = \"edge.bind == 'x'\"\nledger = false\n",
+            "unknown field 'edge.bind' (did you mean 'edge.binds'?)",
+        ),
+        (
+            "[rules.other]\nprimitive = 'edge'\nidentity = ['src.module', 'edge.calable']\n"
+            "growth_key = ['src.module']\n",
+            "identity column 'edge.calable' names nothing this rule can read",
+        ),
+        # a rule cover's column is read on each witness edge of that rule's findings
+        (
+            "[rules.other]\nprimitive = 'coverage'\ncovers = ['rules.cross.dst.patth']\n"
+            "inputs = { adapter = 'turbo', task = 'x' }\nledger = false\n",
+            "unknown field 'dst.patth' (did you mean 'dst.path'?)",
+        ),
+        (
+            "[rules.other]\nprimitive = 'coverage'\ncovers = ['rules.cross.calable']\n"
+            "inputs = { adapter = 'turbo', task = 'x' }\nledger = false\n",
+            "unknown field 'edge.calable' (did you mean 'edge.callable'?)",
+        ),
+        (
+            "[rules.other]\nprimitive = 'edge'\ndeny = \"src.pacakge == 'x'\"\nledger = false\n",
+            "unknown field 'src.pacakge' (did you mean 'src.package'?)",
+        ),
         ("[rules.other]\nprimitive = 'egde'\n", "unknown primitive 'egde'"),
         ("[rules.other]\nprimitive = 'edge'\ndenny = 'true'\nledger = false\n", "unknown key 'denny'"),
         ("[rules.other]\nprimitive = 'edge'\nidentity = 'module-pair'\n", "needs `growth_key`"),
@@ -465,6 +499,23 @@ def test_config_errors_before_any_run(tmp_path: Path, root: str, problem: str) -
     with pytest.raises(ConfigError) as error:
         config_from(tmp_path, BASE + root, {"preset.toml": PRESET})
     assert problem in str(error.value)
+
+
+@pytest.mark.parametrize("value", ["[]", "0", "{}", "'no'"])
+@pytest.mark.parametrize(
+    ("entry", "key"),
+    [
+        ("[[assign]]\nmatch = 'x/**'\nset = { tier = 'core' }\n", "assign[1].expected"),
+        ("[zones.z]\npaths = ['z/**']\n", "zones.z.expected"),
+        ("[exports.e]\npaths = ['e/**']\n", "exports.e.expected"),
+    ],
+)
+def test_expected_is_a_boolean_or_a_config_error(tmp_path: Path, entry: str, key: str, value: str) -> None:
+    # `bool([])` is false: a malformed value must not turn the stale-path guard off unasked
+    with pytest.raises(ConfigError) as error:
+        config_from(tmp_path, BASE + entry + f"expected = {value}\n", {"preset.toml": PRESET})
+    assert f"{key}: " in str(error.value)
+    assert "is not true or false" in str(error.value)
 
 
 def test_every_rule_of_the_preset_says_why_and_what_to_do_instead() -> None:

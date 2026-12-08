@@ -1,9 +1,20 @@
-# The Django pack's config: the edge kinds and use shapes its producers emit, and its section.
+# The Django pack's config: the edge kinds, edge attributes and use shapes its producers emit, and
+# its section.
 # Settings for one repo go in that repo's `[django]` table.
 schema = 1
 
 [vocabulary]
 edge_kinds = ["model-label", "relation", "reverse-accessor", "migration-parent", "signal", "installs", "loads"]
+# The attributes its producers give or add to an edge, Python and Rust (src/link/packs/django).
+# A relation's `kind` and a registered hook's `label` are attributes too, though `edge.kind` and
+# `edge.label` read the edge's own fields.
+edge_attributes = [
+  "accessor", "accessor_name", "app", "app_setup", "auto_created", "autodiscovered", "caller", "callback", "child",
+  "child_databases", "concrete_target", "count", "declaring_model", "explicit_query_name", "field", "flow_shape",
+  "form", "from_abstract", "from_concrete_parent", "hidden", "hook", "hook_callback", "how", "instance_write",
+  "model", "model_label", "parent", "parent_databases", "query_name", "receiver", "sealed", "setting", "signal",
+  "target_label", "target_module",
+]
 use_shapes = [
   "_meta", "annotation", "construct", "drf-field-queryset", "drf-model-serializer", "exception", "get_model",
   "in-collection", "instance-many", "instance-single", "isinstance", "lock", "nested-class-attr", "passed-as-class",
