@@ -3326,6 +3326,13 @@
       "rows": [],
       "title": "admitted moves (review)"
     },
+    "admitted_retargets": {
+      "fails": false,
+      "items": [],
+      "review": true,
+      "rows": [],
+      "title": "admitted retargets: a target renamed or split, its importers follow it (review)"
+    },
     "clean_package_hits": {
       "fails": true,
       "items": [],

@@ -148,7 +148,7 @@ The sections:
 | `removal_comebacks`, `removal_records_in_use`, `clean_package_hits` | Removal hits, which fail. |
 | `missing_removal_records` | Removal records the ledger must keep, which fail. |
 | `new_crossings` | New rows of a rule with removal records, by target, with the target's owners. |
-| `admitted_moves`, `admitted_exports`, `excepted_growth`, `policy_allowed_growth` | Growth that passes for a person's review. |
+| `admitted_moves`, `admitted_retargets`, `admitted_exports`, `excepted_growth`, `policy_allowed_growth` | Growth that passes for a person's review. `admitted_retargets` is growth of importers whose target was renamed or split on the target side. |
 | `rule_growth` | Growth from a rule or policy change, which passes. |
 | `shrink` | Debt the new scanner, policy or environment no longer sees. |
 | `incomplete_introduced`, `incomplete_ambiguous`, `incomplete_exposed` | Unknowns that block. |

@@ -10,7 +10,7 @@
 - Code-owner review gates every hand-written policy file; the ledger is generated, and its checks guard it.
 - The ledger holds one line per rule and identity, with a count; a scan that differs from it, a stale line included, fails.
 - Growth counts per growth key against the merge base; with the source package in the key, one product's fix pays for no other's.
-- Code growth fails unless a move, an exception, a new export or the change's own policy change admits it, listed for review.
+- Code growth fails unless a move, a target renamed or split on the target side, an exception, a new export or the change's own policy change admits it, listed for review.
 - A line growth admits still needs its ledger line: `check` and `compare`'s head check both call it `ledger-moved`, fixed by `check --write-ledger`, never a new finding.
 - A move never admits a package cycle that the base did not report.
 - A rule with `removals` and no ledger keeps removal records: a comeback of a removed coupling blocks, and a clean package stays clean.
@@ -145,6 +145,18 @@ A new caller sits in a touched file, so it fails.
 - What prompted it: in the timing job, a `facade-bypass` row in a file the change did not touch was "old couplings an export this change adds makes findings" (passes, for review) in `compare`'s sections, and a new finding that blocks in `compare`'s own head check. The pre-commit hook called it `ledger-moved`.
 - The record: D134 admits that growth and has `check --write-ledger` record the lines without `--record-growth`; `check` judges its moves "as compare judges growth" and reports each such line as `ledger-moved`, whose status is `moved`, not `new`, because it asks for `--write-ledger`, not for a fix (D156).
 - Decided: `compare` hands its head check the lines its growth check admits (every head line above the base whose growth key is not code growth), so the head check reports them as `check` does: a `ledger-moved` problem with the safe fix. The head check still fails until the ledger records them (the ledger then differs from the scan), so the exit code does not change; only the words and the JSON status of those rows do. Admitted moves had the same split and get the same fix.
+
+**A target renamed or split on the target side is a retarget, admitted for review** (builder, Dec 8, on the Dec 8 review, finding 5a; D-NEXT).
+- What prompted it: move admission maps whole-file git renames only. With `dst.symbol` in a growth key (about 20 PostHog rules), renaming `charge` to `charge_card` and fixing its importers failed `compare` for every importer, and `check --write-ledger` asked for a person.
+- Decided: a grown line of a rule whose identity holds `dst.symbol` is a retarget when all of these hold:
+  - its target is a core symbol (def, async def, class) of the head code, and the base code has no core symbol of that name (after git's module renames);
+  - the same source module lost lines of the same rule, with the same other identity columns (edge kind, shape label and so on), on core symbols of the base code that the head code no longer has;
+  - the old and the new target sit in modules with the same parent module (one package directory), after git's module renames;
+  - the lines the source module gained on new targets, per rule, other columns and directory, are no more than the lines it lost there; a group passes whole or not at all.
+- A rename, a rename that keeps the old name as an alias (`charge = charge_card` is no core symbol), a split whose importers use one half, a split whose importer used the old symbol at least as often as it uses the halves, and a symbol moved to a sibling module all pass, listed under `admitted_retargets`. `check --write-ledger` records them without `--record-growth`, as it does moves.
+- Still code growth: a target that existed in the base code; a new target in another package directory; a gone target of another source module paying for this one's import (an unrelated deletion in the same change); more uses than before; an old target that is still there; a constant or other name that is no core symbol, on either side; another edge kind or shape; a target in a top-level module; a rename together with a move to another directory.
+- The core symbols come from this engine's core graph of the base tree and the head tree (`build_core`), built only when a grown line's source module lost a line beside it, so a plain new import costs no extra graph.
+- Written limit: a package directory is the parent module, not a `package` label; a config that assigns two packages inside one directory lets a retarget cross between them, listed for review.
 
 **Move admission stays as it is; a product file moved into core is an admitted move** (architect, Dec 2; D135).
 0.3.0's lock D admitted a move only when the base row was core.

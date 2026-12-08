@@ -44,12 +44,25 @@ moves no debt off its key. Labels inside identity columns (a package-pair identi
 the head must also report fewer rows of the rule, by at least the rule's growth over these keys: a
 relabel or an identity change keeps the rule's total and still fails.
 
+Retarget admission: code growth passes, listed for a person's review, when the code a source module
+names was renamed or split on the target side. It reads the lines of rules whose identity holds
+`dst.symbol`. A grown line is a retarget when its target is a core symbol (def, async def, class) of
+the head code that the base code does not have, and the same source module lost lines, under the same
+rule and the same other identity columns, to core symbols of the base code that the head code no
+longer has. Old and new target sit in modules of one package directory (the same parent module,
+after git's module renames), and the lines the source gained on new targets are no more than the
+lines it lost on gone ones. A rename with the old name kept as an alias (`charge = charge_card`) is
+one: the alias is no core symbol. A target that existed before, a target outside the old one's
+package directory, a gone target of another source module, and more uses than before all still
+fail. The core symbols come from the head's engine, built only when growth is left to judge.
+
 `check` asks the same of a commit: HEAD's scan is the base, HEAD's ledger lines are its debt, and
 the lines `moved` names need no person, so `--write-ledger` records them and the hook passes them.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from hoglint.ledger.couplings import Coupling
@@ -58,6 +71,10 @@ from hoglint.ledger.file import LineKey, is_level_line, is_removal_line
 from hoglint.ledger.scan import GrowthColumns, ModuleLabels, ScanSummary
 
 GrowthKey = tuple[str, tuple[str, ...]]  # (rule, growth columns)
+DST_SYMBOL = "dst.symbol"
+SRC_MODULE = "src.module"
+# What a retarget's lines are pooled by: (rule, the other identity columns, the package directory).
+RetargetGroup = tuple[str, tuple[str, ...], str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +90,7 @@ class GrowthResult:
     code_growth: list[GrowthItem] = field(default_factory=list)
     rule_growth: list[GrowthItem] = field(default_factory=list)
     admitted_moves: list[GrowthItem] = field(default_factory=list)
+    retargets: list[GrowthItem] = field(default_factory=list)
     excepted: list[GrowthItem] = field(default_factory=list)
     admitted_exports: list[GrowthItem] = field(default_factory=list)
     policy_allowed: list[GrowthItem] = field(default_factory=list)
@@ -130,13 +148,57 @@ class Renames:
             head = head.rpartition(".")[0]
         return name
 
+    def forward(self, name: str) -> str:
+        """The head name of a base module or symbol (longest renamed module prefix)."""
+        base_to_head = {base: head for head, base in self.head_to_base.items()}
+        base = name
+        while base:
+            if base in base_to_head:
+                return base_to_head[base] + name[len(base) :]
+            base = base.rpartition(".")[0]
+        return name
+
     def modules(self) -> frozenset[str]:
         """Old and new names: the modules whose couplings move admission reads."""
         return frozenset({*self.head_to_base, *self.head_to_base.values()})
 
 
+@dataclass(frozen=True, slots=True)
+class CoreSymbols:
+    """The core's symbols (def, async def, class) of one snapshot by full name, and its modules."""
+
+    names: frozenset[str]
+    modules: frozenset[str]
+
+    def module_of(self, name: str) -> str:
+        """The module that defines `name`: its longest prefix that is a module, "" for none."""
+        module = name.rpartition(".")[0]
+        while module and module not in self.modules:
+            module = module.rpartition(".")[0]
+        return module
+
+
+class Retargets:
+    """What retarget admission reads: each ledgered rule's identity columns under the base policy,
+    and the core symbols of base code and of head code, which `symbols` builds when first asked."""
+
+    def __init__(
+        self, identities: dict[str, tuple[str, ...]], symbols: Callable[[], tuple[CoreSymbols, CoreSymbols]]
+    ) -> None:
+        self.identities = {rule: names for rule, names in identities.items() if DST_SYMBOL in names}
+        self.build = symbols
+        self.built: tuple[CoreSymbols, CoreSymbols] | None = None
+
+    def symbols(self) -> tuple[CoreSymbols, CoreSymbols]:
+        """(base code's, head code's)."""
+        if self.built is None:
+            self.built = self.build()
+        return self.built
+
+
 class AttributionCheck:
-    """`touched` holds the paths the change touches; None leaves export admission out."""
+    """`touched` holds the paths the change touches; None leaves export admission out. `retargets`
+    None leaves retarget admission out."""
 
     def __init__(
         self,
@@ -145,12 +207,14 @@ class AttributionCheck:
         head: ScanSummary,
         renames: Renames,
         touched: frozenset[str] | None = None,
+        retargets: Retargets | None = None,
     ) -> None:
         self.base = base
         self.head_base = head_base
         self.head = head
         self.renames = renames
         self.touched = touched
+        self.retargets = retargets
         # Per rule, the witness files of each of its lines: read once for every key of the rule.
         self.witness_paths: dict[str, dict[LineKey, set[str]]] = {}
         self.grown: dict[GrowthKey, list[LineKey]] = {}
@@ -186,6 +250,9 @@ class AttributionCheck:
                 result.policy_allowed.append(item)
             else:
                 result.code_growth.append(item)
+        retargeted = self.retargeted([(item.rule, item.key) for item in result.code_growth])
+        result.retargets = [item for item in result.code_growth if (item.rule, item.key) in retargeted]
+        result.code_growth = [item for item in result.code_growth if (item.rule, item.key) not in retargeted]
         result.code_growth.sort(key=lambda item: (item.rule, item.key))
         result.rule_growth, result.shrink = self.engine_and_policy_change()
         if result.shrink:
@@ -215,7 +282,7 @@ class AttributionCheck:
 
     def moved(self, result: GrowthResult | None = None) -> frozenset[LineKey]:
         """The head lines above their base count that only changed place: their growth key did not
-        grow, or it grew as an admitted move or export. `result` is this check's `run`, when the
+        grow, or it grew as an admitted move, retarget or export. `result` is this check's `run`, when the
         caller has it."""
         grew = {(item.rule, item.key) for item in (result or self.run()).code_growth}
         return frozenset(line for key, lines in self.grown.items() if key not in grew for line in lines)
@@ -259,6 +326,105 @@ class AttributionCheck:
         if count is None:
             raise EngineError(f"move admission: the head scan lists witness coupling {coupling} but did not count it")
         return self.base.couplings.get(original, 0) >= count
+
+    def retargeted(self, keys: list[GrowthKey]) -> set[GrowthKey]:
+        """The keys of `keys` whose every grown line is a retarget (see the module's docstring).
+        The lines a source gained and lost are pooled per group, and a group passes whole or not
+        at all, so a split (one old target, two new) passes when the counts allow it. The core
+        symbols are built only when a grown line's source lost a line beside it."""
+        if self.retargets is None:
+            return set()
+        identities = self.retargets.identities
+        still = self.head_base_lines_back()
+        lost_lines = {
+            line: count - still.get(line, 0)
+            for line, count in self.base.lines.items()
+            if line[0] in identities and count > still.get(line, 0)
+        }
+        beside = {(rule, self.other_columns(rule, identity)) for rule, identity in lost_lines}
+        lines = [
+            line
+            for key in keys
+            for line in self.grown.get(key, [])
+            if line[0] in identities and (line[0], self.other_columns(*line)) in beside
+        ]
+        if not lines:
+            return set()
+        base, head = self.retargets.symbols()
+        gained: dict[RetargetGroup, int] = {}
+        members: dict[RetargetGroup, list[LineKey]] = {}
+        for line in lines:
+            group = self.new_target_group(line, base, head)
+            if group is not None:
+                gained[group] = gained.get(group, 0) + self.head_base.lines[line] - self.base.lines.get(line, 0)
+                members.setdefault(group, []).append(line)
+        lost: dict[RetargetGroup, int] = {}
+        for line, count in lost_lines.items():
+            group = self.old_target_group(line, base, head)
+            if group is not None and group in gained:
+                lost[group] = lost.get(group, 0) + count
+        admitted = {line for group, grown in members.items() if gained[group] <= lost.get(group, 0) for line in grown}
+        return {key for key in keys if self.grown.get(key) and all(line in admitted for line in self.grown[key])}
+
+    def target(self, line: LineKey) -> str | None:
+        """The `dst.symbol` column of a line, None when its identity does not have the columns the
+        policy names."""
+        rule, identity = line
+        names = self.retargets.identities.get(rule, ()) if self.retargets is not None else ()
+        if len(names) != len(identity):
+            return None
+        return identity[names.index(DST_SYMBOL)]
+
+    def other_columns(self, rule: str, identity: tuple[str, ...]) -> tuple[str, ...] | None:
+        """A line's identity columns other than `dst.symbol`, with its source module in base names."""
+        names = self.retargets.identities.get(rule, ()) if self.retargets is not None else ()
+        if len(names) != len(identity):
+            return None
+        return tuple(
+            self.renames.back(value) if name == SRC_MODULE else value
+            for name, value in zip(names, identity, strict=True)
+            if name != DST_SYMBOL
+        )
+
+    def new_target_group(self, line: LineKey, base: CoreSymbols, head: CoreSymbols) -> RetargetGroup | None:
+        """The group of a grown line whose target is a core symbol new in the head code, else None."""
+        target = self.target(line)
+        if target is None or target not in head.names or self.renames.back(target) in base.names:
+            return None
+        return self.target_group(line, self.renames.back(head.module_of(target)))
+
+    def old_target_group(self, line: LineKey, base: CoreSymbols, head: CoreSymbols) -> RetargetGroup | None:
+        """The group of a base line whose target is a core symbol of the base code that the head
+        code no longer has, else None."""
+        target = self.target(line)
+        if target is None or target not in base.names or self.renames.forward(target) in head.names:
+            return None
+        return self.target_group(line, base.module_of(target))
+
+    def target_group(self, line: LineKey, module: str) -> RetargetGroup | None:
+        """(rule, the other identity columns in base names, the target module's package directory);
+        None for a target module with no parent, whose directory is the whole repo."""
+        directory = module.rpartition(".")[0]
+        others = self.other_columns(*line)
+        if not directory or others is None:
+            return None
+        return line[0], others, directory
+
+    def head_base_lines_back(self) -> dict[LineKey, int]:
+        """head_base's lines of rules with a target column, in base names: what of a base line the
+        head code still has."""
+        identities = self.retargets.identities if self.retargets is not None else {}
+        out: dict[LineKey, int] = {}
+        for (rule, identity), count in self.head_base.lines.items():
+            names = identities.get(rule)
+            if names is None or len(names) != len(identity):
+                continue
+            back = tuple(
+                self.renames.back(value) if name in (SRC_MODULE, DST_SYMBOL) else value
+                for name, value in zip(names, identity, strict=True)
+            )
+            out[rule, back] = out.get((rule, back), 0) + count
+        return out
 
     def engine_and_policy_change(self) -> tuple[list[GrowthItem], list[GrowthItem]]:
         """Head code under both engines and policies, per growth key of the head policy: debt only

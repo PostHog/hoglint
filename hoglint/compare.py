@@ -26,7 +26,7 @@ from typing import Any
 from hoglint.config.schema import canonical
 from hoglint.ledger.errors import EngineError
 from hoglint.ledger.file import LedgerFile, LineKey, render_key
-from hoglint.ledger.growth import AttributionCheck, GrowthItem, GrowthKey, GrowthResult, Renames, growth_key
+from hoglint.ledger.growth import AttributionCheck, GrowthItem, GrowthKey, GrowthResult, Renames, Retargets, growth_key
 from hoglint.ledger.obligations import BLOCKING, Attribution, Labels, attribute, expose, rows
 from hoglint.ledger.removals import NEW_ROWS_TITLE, RemovalResult, removal_sections
 from hoglint.ledger.scan import Obligation, ScanSummary, Triple
@@ -142,6 +142,7 @@ EXPORTS_TITLE = "old couplings an export this change adds makes findings, in fil
 POLICY_ALLOWED_TITLE = "code growth the change's own policy change allows (needs a person's review)"
 LIMITS_TITLE = "new or changed limit sites: the reading does not follow them (a person's review; never blocks)"
 UNWATCHED_TITLE = "files that stop being watched (advisory: a change to one no longer runs the full suite)"
+RETARGETS_TITLE = "admitted retargets: a target renamed or split, its importers follow it (review)"
 EXCEPTED_TITLE = "code growth a new exception allows (needs a person's review)"
 SHRINK_TITLE = "debt the new scanner, policy or environment no longer sees (review)"
 # The sections compare's short view prints when they have rows, in order; the review sections
@@ -158,6 +159,7 @@ SHORT_FAILING = (
 )
 SHORT_REVIEW = (
     "admitted_moves",
+    "admitted_retargets",
     "admitted_exports",
     "excepted_growth",
     "policy_allowed_growth",
@@ -186,6 +188,7 @@ ALL_AFTER_GROWTH = (
     "missing_removal_records",
     "new_crossings",
     "admitted_moves",
+    "admitted_retargets",
     "admitted_exports",
     "excepted_growth",
     "policy_allowed_growth",
@@ -335,6 +338,7 @@ class CompareReport:
                 lambda: [d for _, d in self.new_crossings],
             ),
             grown("admitted_moves", "admitted moves (review)", growth.admitted_moves, review=True),
+            grown("admitted_retargets", RETARGETS_TITLE, growth.retargets, review=True),
             grown("admitted_exports", EXPORTS_TITLE, growth.admitted_exports, review=True),
             grown("excepted_growth", EXCEPTED_TITLE, growth.excepted, review=True),
             grown("policy_allowed_growth", POLICY_ALLOWED_TITLE, growth.policy_allowed, review=True),
@@ -610,6 +614,7 @@ class Comparer:
         touched_modules: set[str],
         renames: Renames,
         touched_paths: frozenset[str] = frozenset(),
+        retargets: Retargets | None = None,
     ) -> None:
         self.scans = scans
         self.base_ledger = base_ledger
@@ -619,6 +624,7 @@ class Comparer:
         self.touched_modules = touched_modules
         self.renames = renames
         self.touched_paths = touched_paths
+        self.retargets = retargets
 
     def report(self) -> CompareReport:
         report = CompareReport(
@@ -718,7 +724,7 @@ class Comparer:
             report.growth = GrowthResult(skipped="the base commit predates hoglint")
             return
         check = AttributionCheck(
-            self.scans.base, self.scans.head_base, self.scans.head, self.renames, self.touched_paths
+            self.scans.base, self.scans.head_base, self.scans.head, self.renames, self.touched_paths, self.retargets
         )
         try:
             report.growth = check.run()

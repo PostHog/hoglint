@@ -160,6 +160,7 @@ SECTIONS = {
     "missing_removal_records",
     "new_crossings",
     "admitted_moves",
+    "admitted_retargets",
     "admitted_exports",
     "excepted_growth",
     "policy_allowed_growth",
