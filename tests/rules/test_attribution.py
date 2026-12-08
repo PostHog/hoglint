@@ -300,6 +300,26 @@ def test_a_declared_external_the_interpreter_lacks_is_an_unknown_that_names_it(t
     assert "external names yaml" not in checked.stdout
 
 
+@needs_extractor
+def test_a_new_classify_file_is_read_with_its_policy_in_the_head_baseline(tmp_path: Path) -> None:
+    """A plain check judges HEAD's tree under the working tree's policy (D40), so HEAD's baseline
+    reads the policy's classify file from the working tree, where the policy is, even when HEAD
+    has no such file yet. On a cold cache the baseline runs, so a read from HEAD's tree fails."""
+    repo = tmp_path / "repo"
+    write_files(repo, {**CLASSIFIED_REPO, "hoglint.toml": 'schema = 1\n\n[discovery]\nfirst_party = ["app"]\n'})
+    (repo / "policy/flags.toml").unlink()
+    git_in(repo, "init", "-q")
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "init")
+    write_files(
+        repo,
+        {"hoglint.toml": CLASSIFIED_REPO["hoglint.toml"], "policy/flags.toml": CLASSIFIED_REPO["policy/flags.toml"]},
+    )
+    done = hoglint(repo, "check", "--all")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert hoglint(repo, "check", "--all").returncode == 0
+
+
 def test_a_summary_holds_no_absolute_path_and_no_day(tmp_path: Path) -> None:
     policy_root, code_root = tmp_path / "policy", tmp_path / "code"
     config = config_from(policy_root, CLASSIFY, {"policy/flags.toml": "entry = []"})

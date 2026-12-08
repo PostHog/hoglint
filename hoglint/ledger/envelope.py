@@ -461,8 +461,10 @@ class PolicyFiles:
     def anchored(self, policy_root: Path, code_root: Path, always: bool = False) -> Config:
         """The config with every data file that differs between the two roots read from the
         policy root, so a run of one policy over other code reads that policy's files. With
-        `always`, every data file is: a run of a git tree reads no file of the working tree."""
-        if policy_root.resolve() == code_root.resolve():
+        `always` (a run of a git tree), every data file is, even when the policy root is the code
+        root: a plain check judges HEAD's tree under the working tree's policy (D40), and that
+        policy's data files are the working tree's, which the policy digest hashes, not HEAD's."""
+        if not always and policy_root.resolve() == code_root.resolve():
             return self.config
         differs = {
             path for path in self.paths() if always or file_digest(policy_root / path) != file_digest(code_root / path)

@@ -77,6 +77,7 @@ from hoglint.ledger.growth import AttributionCheck, Renames
 from hoglint.ledger.inputs import InputDigests, RunInputs, TreeFiles
 from hoglint.ledger.listing import LINK_MODE, BlobReader, TreeListing, WorktreeStatus, check_root, git, records
 from hoglint.ledger.obligations import attribute
+from hoglint.ledger.records import Portable
 from hoglint.ledger.removals import (
     RecordKey,
     RemovalCheck,
@@ -510,7 +511,12 @@ class Runner:
         if exceptions is None:
             exceptions = ExceptionsFile.read(policy_root / config.ledger.exceptions, config)
         engine = Engine(judged, graph, files_root, self.today, self.index_of(graph))
-        result = engine.evaluate(ledger, exceptions, rewrite_ledger)
+        try:
+            result = engine.evaluate(ledger, exceptions, rewrite_ledger)
+        except ConfigError as error:
+            # An anchored data file is an absolute path; the problem names it as the config does.
+            portable = Portable.of(policy_root)
+            raise ConfigError([portable.text(problem) for problem in error.problems]) from None
         return Run(code_root, config, graph, result, result.ledger or ledger, exceptions, policy_root, files_root)
 
 
