@@ -1,7 +1,8 @@
 //! Source text as `CPython` reads it, line positions, and the parser entry point.
 
 use crate::facts::Status;
-use ruff_python_ast::{Mod, PythonVersion};
+use ruff_python_ast::visitor::source_order::{SourceOrderVisitor, TraversalSignal};
+use ruff_python_ast::{AnyNodeRef, Mod, PythonVersion};
 use ruff_python_parser::{Mode, ParseOptions, Parsed};
 use ruff_text_size::{Ranged, TextSize};
 use std::borrow::Cow;
@@ -18,21 +19,89 @@ impl Failure {
     }
 }
 
+/// The deepest a tree may nest, in syntax nodes from the module down. The parser grows its own
+/// stack (ruff's `stacker` feature); the extractor's walkers recurse on `WALK_STACK`, so a deeper
+/// file is `too_deep`, an unreadable file, never a stack overflow. The deepest file in the `PostHog`
+/// monorepo nests 165 `ast` levels; `CPython` itself refuses 200 nested brackets and 100 indents.
+pub(crate) const MAX_DEPTH: u32 = 1000;
+
+/// The stack the extractor walks a file on (`extract`). A test walks the deepest tree of each shape
+/// that `MAX_DEPTH` lets through on it in a debug build, whose frames are the largest.
+pub(crate) const WALK_STACK: usize = 32 << 20;
+
+/// Stack per source byte to drop a tree of unknown depth: a tree is never deeper than its text is
+/// long, and dropping a node takes far less than this.
+const DROP_STACK_PER_BYTE: usize = 512;
+
 /// Parses with the newest grammar the pinned parser knows, Python 3.15: it takes all 3.14 syntax
 /// (the one removal ruff gates on, parenthesized keyword argument names, went in 3.8) plus PEP 810
 /// lazy imports, unpacking in comprehensions and a unary plus in a `match` pattern. A lazy import
 /// is an import like any other: the module runs at its first use, so it is a runtime edge.
 /// Syntax newer than the parser stays a syntax error, so such a file is unreadable, never clean.
-pub(crate) fn parse_source(text: &str, mode: Mode) -> Parsed<Mod> {
-    ruff_python_parser::parse_unchecked(
+///
+/// The tree comes back only when it parses and nests no deeper than `MAX_DEPTH`, so a caller can
+/// walk it and drop it on any thread.
+pub(crate) fn parse_source(text: &str, mode: Mode) -> Result<Parsed<Mod>, Failure> {
+    let parsed = ruff_python_parser::parse_unchecked(
         text,
         ParseOptions::from(mode).with_target_version(PythonVersion::PY315),
-    )
+    );
+    let deep = Depth::first_too_deep(parsed.syntax());
+    let failure = if let Some(error) = first_syntax_error(&parsed, text) {
+        Failure::new(Status::SyntaxError, error)
+    } else if let Some(offset) = deep {
+        let line = LineIndex::new(text).line(offset);
+        let words = format!("line {line}: nests deeper than {MAX_DEPTH} levels");
+        Failure::new(Status::TooDeep, words)
+    } else {
+        return Ok(parsed);
+    };
+    if deep.is_some() {
+        // Dropping a tree recurses as deep as the tree; give that its own stack.
+        let stack = DROP_STACK_PER_BYTE.saturating_mul(text.len()).max(1 << 20);
+        stacker::grow(stack, move || drop(parsed));
+    }
+    Err(failure)
+}
+
+/// Counts nesting on the way down a tree and stops going down at `MAX_DEPTH`, so the count itself
+/// never recurses deeper than that.
+#[derive(Default)]
+struct Depth {
+    depth: u32,
+    too_deep: Option<TextSize>,
+}
+
+impl Depth {
+    /// Where the tree first nests deeper than `MAX_DEPTH`; None when it never does.
+    fn first_too_deep(tree: &Mod) -> Option<TextSize> {
+        let mut depth = Depth::default();
+        depth.visit_mod(tree);
+        depth.too_deep
+    }
+}
+
+impl<'a> SourceOrderVisitor<'a> for Depth {
+    fn enter_node(&mut self, node: AnyNodeRef<'a>) -> TraversalSignal {
+        self.depth += 1;
+        if self.too_deep.is_some() {
+            return TraversalSignal::Skip;
+        }
+        if self.depth > MAX_DEPTH {
+            self.too_deep = Some(node.start());
+            return TraversalSignal::Skip;
+        }
+        TraversalSignal::Traverse
+    }
+
+    fn leave_node(&mut self, _node: AnyNodeRef<'a>) {
+        self.depth -= 1;
+    }
 }
 
 /// The first error the parser met, earliest in the file, as `line L, column C: words`; None when
 /// the text parses.
-pub(crate) fn first_syntax_error(parsed: &Parsed<Mod>, text: &str) -> Option<String> {
+fn first_syntax_error(parsed: &Parsed<Mod>, text: &str) -> Option<String> {
     let errors = parsed
         .errors()
         .iter()

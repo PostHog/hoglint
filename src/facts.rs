@@ -38,6 +38,8 @@ pub enum Status {
     Ok,
     DecodeError,
     SyntaxError,
+    /// The file parses, but nests deeper than the extractor walks (`source::MAX_DEPTH`).
+    TooDeep,
     /// The shell could not read the file.
     ReadError,
 }

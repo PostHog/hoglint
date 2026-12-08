@@ -10,7 +10,7 @@
 - Only what can make a skip miss tests blocks it: an unwatched file reached past the export, own presentation past the facade, unwatched wiring.
 - A level may say where a group claims it (`claimed_by`); a claiming group that fails the level fails `check`, which no ledger line accepts.
 - `hoglint watched` prints each group's verdict, watched files and closure and the group graph as one JSON document, stamped with the checkout it read.
-- A source the engine has no facts of (it does not read, decode or parse) makes the whole answer incomplete, for every group: its imports are unknown, so no group can be ruled out (D-NEXT, Dec 8).
+- A source the engine has no facts of (it does not read, decode or parse, or nests too deep to walk) makes the whole answer incomplete, for every group: its imports are unknown, so no group can be ruled out (D-NEXT, Dec 8).
 - A test selector treats any answer that is not complete as no product isolated: more tests, never fewer.
 - An incomplete result belongs to whoever caused it; a new unknown in code no product owns blocks the change that adds it.
 - Where the reading knowingly does not follow the code, it lists a limit site; `compare` shows new sites for a person and never blocks.

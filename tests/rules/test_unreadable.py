@@ -56,6 +56,20 @@ def test_the_hook_blocks_a_staged_file_that_does_not_parse(tmp_path: Path) -> No
 
 
 @needs_extractor
+def test_the_hook_blocks_a_staged_file_too_deep_to_walk(tmp_path: Path) -> None:
+    """Finding 6c of the Dec 8 review: 20,000 attribute steps, which CPython compiles, overflowed
+    the stack and killed the hook with a signal and no output, and the commit went through."""
+    repo = tmp_path / "repo"
+    committed(repo, IMPORT)
+    (repo / "products/alerts/views.py").write_bytes(b"x = app" + b".b" * 20_000 + b"\n")
+    git_in(repo, "add", "products/alerts/views.py")
+    hook = hoglint(repo, "check", "--index", "--lines")
+    assert hook.returncode == 2, hook.stdout + hook.stderr
+    reason = "products/alerts/views.py nests too deep to walk (line 1: nests deeper than 1000 levels)"
+    assert reason in hook.stdout
+
+
+@needs_extractor
 def test_a_file_in_the_encoding_its_cookie_names_is_read(tmp_path: Path) -> None:
     """A latin-1 file with a non-UTF-8 byte is valid Python: its import is a finding, not an unknown."""
     repo = tmp_path / "repo"

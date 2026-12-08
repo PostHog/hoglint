@@ -565,10 +565,10 @@ impl Encoder {
         let parsed = if starts_blank || s.contains('\0') {
             None
         } else {
-            Some(parse_source(&s, Mode::Expression))
+            parse_source(&s, Mode::Expression).ok()
         };
         let sa = match &parsed {
-            Some(p) if !p.has_syntax_errors() => match p.syntax() {
+            Some(p) => match p.syntax() {
                 ast::Mod::Expression(e) => self.tree(&e.body, true, 1, &s),
                 ast::Mod::Module(_) => Value::Null,
             },

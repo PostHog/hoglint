@@ -42,10 +42,12 @@ if TYPE_CHECKING:
 
 # Every source the run has no facts of is an incomplete item of this rule, keyed on its path: one
 # the shell could not read (`read_error`), one that is not valid source text (`decode_error`), one
-# the parser rejects (`syntax_error`). The file's `unparsed` edge stands for it, with the status and
-# the parser's words. A repo keeps a deliberately broken file out with `[discovery] exclude`.
+# the parser rejects (`syntax_error`), one that nests deeper than the extractor walks (`too_deep`).
+# The file's `unparsed` edge stands for it, with the status and the parser's words. A repo keeps a
+# deliberately broken file out with `[discovery] exclude`.
 UNREADABLE = "source:unreadable"
 READ_ERROR = "read_error"
+TOO_DEEP = "too_deep"
 
 
 def unreadable_reason(path: str, attrs: dict[str, str]) -> str:
@@ -54,6 +56,8 @@ def unreadable_reason(path: str, attrs: dict[str, str]) -> str:
     if status == READ_ERROR:
         return f"{path} could not be read, so its facts are missing"
     error = attrs.get("error", "")
+    if status == TOO_DEEP:
+        return f"{path} nests too deep to walk ({error}), so its facts are missing"
     detail = f"{status}, {error}" if error else status
     return f"{path} could not be parsed ({detail}), so its facts are missing"
 

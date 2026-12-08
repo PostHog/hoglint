@@ -787,6 +787,105 @@ ITEMS = [name for name in []]
     );
 }
 
+/// `levels` lines of `head`, each indented one more than the last, then `pass`.
+fn indented(head: &str, levels: usize) -> String {
+    let mut text = String::new();
+    for i in 0..levels {
+        text += &" ".repeat(i);
+        text += head;
+        text += "\n";
+    }
+    text + &" ".repeat(levels) + "pass\n"
+}
+
+/// A file of one nesting shape, `levels` deep.
+fn nested(shape: &str, levels: usize) -> String {
+    match shape {
+        "attribute" => format!("x = app{}\n", ".b".repeat(levels)),
+        "plus" => format!("x = {}\n", vec!["a"; levels + 1].join(" + ")),
+        "power" => format!("x = {}\n", vec!["a"; levels + 1].join(" ** ")),
+        "not" => format!("x = {}a\n", "not ".repeat(levels)),
+        "minus" => format!("x = {}a\n", "-".repeat(levels)),
+        "list" => format!("x = {}a{}\n", "[".repeat(levels), "]".repeat(levels)),
+        "call" => format!("x = {}a{}\n", "f(".repeat(levels), ")".repeat(levels)),
+        "calls" => format!("x = a{}\n", "()".repeat(levels)),
+        "subscript" => format!("x = a{}\n", "[0]".repeat(levels)),
+        "lambda" => format!("x = {}a\n", "lambda: ".repeat(levels)),
+        "ternary" => format!("x = {}a\n", "a if b else ".repeat(levels)),
+        "if" => indented("if a:", levels),
+        "def" => indented("def f():", levels),
+        _ => unreachable!("no shape {shape}"),
+    }
+}
+
+const SHAPES: [&str; 13] = [
+    "attribute",
+    "plus",
+    "power",
+    "not",
+    "minus",
+    "list",
+    "call",
+    "calls",
+    "subscript",
+    "lambda",
+    "ternary",
+    "if",
+    "def",
+];
+
+/// Finding 6c of the Dec 8 review: 20,000 `.b` steps overflowed the stack and killed the run with
+/// a signal. Per shape, the deepest file the cap lets through is extracted on a 2 MB stack (a
+/// worker thread's), and a file far deeper is `too_deep`, an unreadable file, not a crash.
+#[test]
+fn a_file_too_deep_to_walk_is_unreadable_and_the_deepest_walked_one_fits_a_worker_stack() {
+    for shape in SHAPES {
+        let (mut walked, mut deep) = (1, 4 * crate::source::MAX_DEPTH as usize);
+        assert_eq!(
+            record(nested(shape, walked).as_bytes()).status,
+            Status::Ok,
+            "{shape}"
+        );
+        while deep - walked > 1 {
+            let middle = usize::midpoint(walked, deep);
+            match record(nested(shape, middle).as_bytes()).status {
+                Status::Ok => walked = middle,
+                _ => deep = middle,
+            }
+        }
+        let source = nested(shape, walked);
+        let small = std::thread::Builder::new().stack_size(2 << 20);
+        let status = small
+            .spawn(move || record(source.as_bytes()).status)
+            .unwrap()
+            .join()
+            .unwrap();
+        assert_eq!(status, Status::Ok, "{shape} at {walked} levels");
+        // An indented shape grows as the square of its depth, so it stops at four times the cap.
+        let deeper = if matches!(shape, "if" | "def") {
+            4 * walked
+        } else {
+            100_000
+        };
+        let source = nested(shape, deeper);
+        let small = std::thread::Builder::new().stack_size(2 << 20);
+        let record = small
+            .spawn(move || record(source.as_bytes()))
+            .unwrap()
+            .join()
+            .unwrap();
+        let error = format!("nests deeper than {} levels", crate::source::MAX_DEPTH);
+        assert_eq!(record.status, Status::TooDeep, "{shape}: {}", record.error);
+        assert!(record.error.ends_with(&error), "{shape}: {}", record.error);
+    }
+    // A string annotation is parsed apart: one too deep reads as an annotation that does not
+    // parse, and the file stays readable.
+    let source = format!("x: \"{}a\" = 1\n", "-".repeat(100_000));
+    let small = std::thread::Builder::new().stack_size(2 << 20);
+    let status = small.spawn(move || record(source.as_bytes()).status);
+    assert_eq!(status.unwrap().join().unwrap(), Status::Ok);
+}
+
 /// A conditional's kind reads each branch once: reading the other branch again for each one
 /// doubled the work per nested conditional, so 22 levels took 1.8 s and 30 took minutes.
 #[test]
