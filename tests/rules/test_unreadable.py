@@ -67,6 +67,16 @@ def test_a_file_in_the_encoding_its_cookie_names_is_read(tmp_path: Path) -> None
 
 
 @needs_extractor
+def test_a_lazy_import_is_an_import(tmp_path: Path) -> None:
+    """PEP 810 (Python 3.15): the module runs at the name's first use, so the edge is a runtime one."""
+    repo = tmp_path / "repo"
+    committed(repo, b"lazy " + IMPORT)
+    run = hoglint(repo, "check", "--all")
+    assert run.returncode == 1, run.stdout + run.stderr
+    assert "products.alerts.logic names products.billing.logic.charge" in run.stdout
+
+
+@needs_extractor
 def test_discovery_exclude_keeps_a_broken_file_out(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     committed(repo, BROKEN["syntax_error"][0])

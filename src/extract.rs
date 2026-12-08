@@ -9,7 +9,7 @@ use crate::facts::{
 };
 use crate::loops::Sequences;
 use crate::self_attrs::self_attrs;
-use crate::source::{LineIndex, first_syntax_error, parse_py314, source_text};
+use crate::source::{LineIndex, first_syntax_error, parse_source, source_text};
 use crate::value::{Encoder, Keyword, MAX_HEADER_NODES, Value, keyword_name};
 use crate::walker::{Counts, TypedDictClass, Walk, Walker, module_bindings};
 use ruff_python_ast::{self as ast, Expr, Parameters};
@@ -24,7 +24,7 @@ pub fn extract(raw: &[u8], sha256: String, config: &ExtractConfig) -> FileRecord
         Ok(text) => text,
         Err(failure) => return FileRecord::failed(sha256, bytes, failure.status, failure.error),
     };
-    let parsed = parse_py314(&text, Mode::Module);
+    let parsed = parse_source(&text, Mode::Module);
     if let Some(error) = first_syntax_error(&parsed, &text) {
         return FileRecord::failed(sha256, bytes, Status::SyntaxError, error);
     }
@@ -46,7 +46,7 @@ pub fn extract(raw: &[u8], sha256: String, config: &ExtractConfig) -> FileRecord
 /// `CPython`'s symbol table; None when the file does not parse.
 pub fn inventory(raw: &[u8]) -> Option<Vec<(String, String)>> {
     let text = source_text(raw).ok()?;
-    let parsed = parse_py314(&text, Mode::Module);
+    let parsed = parse_source(&text, Mode::Module);
     if parsed.has_syntax_errors() {
         return None;
     }

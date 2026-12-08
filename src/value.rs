@@ -3,7 +3,7 @@
 //! Each struct serializes to one JSON object form. Fields are declared in key order, because
 //! records sort object keys by code point.
 
-use crate::source::parse_py314;
+use crate::source::parse_source;
 use ruff_python_ast::{self as ast, BoolOp, CmpOp, Expr, Number, Operator, UnaryOp};
 use ruff_python_parser::Mode;
 use ruff_text_size::Ranged;
@@ -565,7 +565,7 @@ impl Encoder {
         let parsed = if starts_blank || s.contains('\0') {
             None
         } else {
-            Some(parse_py314(&s, Mode::Expression))
+            Some(parse_source(&s, Mode::Expression))
         };
         let sa = match &parsed {
             Some(p) if !p.has_syntax_errors() => match p.syntax() {

@@ -746,6 +746,24 @@ fn a_coding_cookie_names_the_encoding_as_cpython_reads_it() {
     }
 }
 
+/// PEP 810: a lazy import runs the module at the name's first use, so it is the same import row as
+/// an eager one (`x=1; ` takes the five columns `lazy ` does).
+#[test]
+fn a_lazy_import_is_an_import() {
+    let lazy = "lazy import app.models\nlazy from app.views import page as p\nlazy import a, b.c\n";
+    let eager =
+        "x=1; import app.models\nx=1; from app.views import page as p\nx=1; import a, b.c\n";
+    let record = record(lazy.as_bytes());
+    assert_eq!((record.status, record.error.as_str()), (Status::Ok, ""));
+    assert_eq!(facts(lazy, "imports"), facts(eager, "imports"));
+    assert_eq!(record.facts.imports.len(), 4);
+    // `lazy` stays a soft keyword: a name of that spelling is a name.
+    assert_eq!(
+        record_with(b"lazy = 1\nlazy.x = 2\n", &config()).status,
+        Status::Ok
+    );
+}
+
 #[test]
 fn binds_counts_every_binding_of_a_module_level_name_and_no_other_scope() {
     let source = r#"from app.base import *

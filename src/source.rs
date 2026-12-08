@@ -18,12 +18,15 @@ impl Failure {
     }
 }
 
-/// The oracle is `CPython` 3.14 `ast`: syntax that ruff gates on a newer version (lazy imports,
-/// unpacking in comprehensions) is a syntax error here too.
-pub(crate) fn parse_py314(text: &str, mode: Mode) -> Parsed<Mod> {
+/// Parses with the newest grammar the pinned parser knows, Python 3.15: it takes all 3.14 syntax
+/// (the one removal ruff gates on, parenthesized keyword argument names, went in 3.8) plus PEP 810
+/// lazy imports, unpacking in comprehensions and a unary plus in a `match` pattern. A lazy import
+/// is an import like any other: the module runs at its first use, so it is a runtime edge.
+/// Syntax newer than the parser stays a syntax error, so such a file is unreadable, never clean.
+pub(crate) fn parse_source(text: &str, mode: Mode) -> Parsed<Mod> {
     ruff_python_parser::parse_unchecked(
         text,
-        ParseOptions::from(mode).with_target_version(PythonVersion::PY314),
+        ParseOptions::from(mode).with_target_version(PythonVersion::PY315),
     )
 }
 

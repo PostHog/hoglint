@@ -1040,3 +1040,8 @@ From the measurements M2, M4 and M6 of Dec 7. The brief asked for zero delta, me
 - `watched`: the item has no subject, so `complete` goes false for the whole answer, every group. The file's imports are unknown, so no group can be told apart as one it could not reach; a narrower scope would have to read the file it cannot read.
 - The hook: as for a read error, a broken file is the commit's when the commit adds it or changes its bytes, and then blocks with exit 2 and the parser's line and column. One the commit leaves alone is counted under "outside your staged lines will fail CI".
 - Kept: a summary that holds such an item is still never stored (D32 amended). A syntax error is a function of the bytes, so storing would be exact, but a repo with such a file fails `check` until it excludes it, so the cost is only time and only until then.
+
+**D-NEXT (builder, Dec 8, on the Dec 8 review). The extractor parses with the newest grammar the pinned parser knows, Python 3.15.**
+- What prompted it: finding 1. The parser was pinned to the 3.14 grammar on purpose, so a PEP 810 `lazy import` was a syntax error, and with the change above an unreadable file: safe, but a monorepo on 3.15 would fail every run.
+- Decided: `ruff_python_parser` 0.0.20 already knows 3.15; parse with it. A lazy import gives the same import row as an eager one: the module runs at the name's first use, so the edge is a runtime edge. 3.15 removes nothing that 3.14 accepts (the one removal ruff gates on went in 3.8), so no file that parsed before stops parsing.
+- Syntax newer than the parser stays a syntax error, so such a file is unreadable, never clean. A newer grammar needs a parser bump, which moves no row it does not name only if the stored rows say so.
