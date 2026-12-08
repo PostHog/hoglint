@@ -206,20 +206,36 @@ def findings_of(out: Path, rule: str) -> list[list[str]]:
 
 
 # A handed-out def is read from the file whose binding the module table holds, never from a stub
-# twin or a module of the same name that the table does not read.
+# twin. A package and a module of the same name are read as CPython imports them: the package.
+HANDED_CHARGE = [
+    ("charge", "param:amount", "builtins.int", "external", "alias"),
+    ("charge", "return", "builtins.str", "external", "alias"),
+]
 TWIN_CASES = {
-    "stub twin with fewer defs": {
-        f"{LOGIC}.py": "def helper(x: bytes) -> None:\n    pass\n\n\n" + CHARGE,
-        f"{LOGIC}.pyi": "def charge(amount: int) -> str: ...\n",
-    },
-    "stub twin in another order": {
-        f"{LOGIC}.py": "def refund(x: float) -> None:\n    pass\n\n\n" + CHARGE,
-        f"{LOGIC}.pyi": "def charge(amount: int) -> str: ...\ndef refund(x: float) -> None: ...\n",
-    },
-    "package of the same name": {
-        f"{LOGIC}.py": "def refund(x: float) -> None:\n    pass\n\n\n" + CHARGE,
-        f"{LOGIC}/__init__.py": "def charge(total: bytes) -> bytes:\n    return b''\n\n\ndef other() -> None:\n    pass\n",
-    },
+    "stub twin with fewer defs": (
+        {
+            f"{LOGIC}.py": "def helper(x: bytes) -> None:\n    pass\n\n\n" + CHARGE,
+            f"{LOGIC}.pyi": "def charge(amount: int) -> str: ...\n",
+        },
+        HANDED_CHARGE,
+    ),
+    "stub twin in another order": (
+        {
+            f"{LOGIC}.py": "def refund(x: float) -> None:\n    pass\n\n\n" + CHARGE,
+            f"{LOGIC}.pyi": "def charge(amount: int) -> str: ...\ndef refund(x: float) -> None: ...\n",
+        },
+        HANDED_CHARGE,
+    ),
+    "package of the same name": (
+        {
+            f"{LOGIC}.py": "def refund(x: float) -> None:\n    pass\n\n\n" + CHARGE,
+            f"{LOGIC}/__init__.py": "def charge(total: bytes) -> bytes:\n    return b''\n\n\ndef other() -> None:\n    pass\n",
+        },
+        [
+            ("charge", "param:total", "builtins.bytes", "external", "alias"),
+            ("charge", "return", "builtins.bytes", "external", "alias"),
+        ],
+    ),
 }
 
 
@@ -227,13 +243,10 @@ TWIN_CASES = {
 def test_a_handed_out_def_is_read_from_the_file_the_module_table_reads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
-    files = {**TWIN_CASES[case], "products/shop/backend/facade/api.py": HANDS_OUT_CHARGE}
-    out = clean_dump(tmp_path, BASE, files, monkeypatch)
+    files, expected = TWIN_CASES[case]
+    out = clean_dump(tmp_path, BASE, {**files, "products/shop/backend/facade/api.py": HANDS_OUT_CHARGE}, monkeypatch)
     handed = [row for row in slot_rows(out, FACADE) if row[4]]
-    assert handed == [
-        ("charge", "param:amount", "builtins.int", "external", "alias"),
-        ("charge", "return", "builtins.str", "external", "alias"),
-    ]
+    assert handed == expected
 
 
 MODELS = {"products/shop/backend/models.py": "class OrderModel:\n    pass\n"}
@@ -418,16 +431,23 @@ def test_a_module_with_no_function_hands_out_only_the_imports_it_does_not_use(
 
 
 TOTALS_IN_PY = "Totals = dict[str, int]\n\n\ndef charge(amount: Totals) -> None:\n    pass\n"
-# The slots of `charge` in a file whose `Totals` is the module table's (`dict[str, int]`).
-CHARGE_WITH_TOTALS = [
-    ("charge", "param:amount", f"{FACADE}.Totals", "resolved", ""),
-    ("charge", "param:amount", "builtins.dict", "external", ""),
-    ("charge", "param:amount", "builtins.int", "external", ""),
-    ("charge", "param:amount", "builtins.str", "external", ""),
-    ("charge", "return", "builtins.None", "external", ""),
-]
+
+
+def charge_with_totals(value: str) -> list[tuple[str, str, str, str, str]]:
+    """The slots of `charge` in a file whose `Totals` is the module table's `dict[str, value]`."""
+    return [
+        ("charge", "param:amount", f"{FACADE}.Totals", "resolved", ""),
+        ("charge", "param:amount", "builtins.dict", "external", ""),
+        ("charge", "param:amount", f"builtins.{value}", "external", ""),
+        ("charge", "param:amount", "builtins.str", "external", ""),
+        ("charge", "return", "builtins.None", "external", ""),
+    ]
+
+
+CHARGE_WITH_TOTALS = charge_with_totals("int")
 # A type alias is read from the file whose binding the module table holds: the `.py` for a name it
-# binds, the stub for a name only the stub binds; a package of the same name is never read.
+# binds, the stub for a name only the stub binds; of a package and a module of the same name, the
+# package, as CPython imports it, for the defs of both files.
 ALIAS_FILE_CASES = {
     "stub twin": (
         {
@@ -451,7 +471,7 @@ ALIAS_FILE_CASES = {
             "products/shop/backend/facade/api.py": TOTALS_IN_PY,
             "products/shop/backend/facade/api/__init__.py": TOTALS_IN_PY.replace("int", "bytes", 1),
         },
-        [*CHARGE_WITH_TOTALS, *CHARGE_WITH_TOTALS],
+        [*charge_with_totals("bytes"), *charge_with_totals("bytes")],
     ),
 }
 
