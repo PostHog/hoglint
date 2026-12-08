@@ -249,6 +249,19 @@ def test_a_new_target_an_exception_allows_still_spends_the_lost_lines() -> None:
     assert result.retargets == []
 
 
+def test_forward_reads_the_rename_map_once_per_renames() -> None:
+    """`old_target_group` asks `forward` per lost line; each call rebuilt the inverse map, 3 CPU s
+    for 30,000 lookups over 3,000 renames (PR #41 review round 1, item 5). The inverse is built
+    with the object, so `forward` never reads `head_to_base` again."""
+    renames = Renames({"billing.cards": "billing.logic"})
+    renames.head_to_base = {}
+    assert [renames.forward(name) for name in (CHARGE, "billing.logic", "crm.x.y")] == [
+        "billing.cards.charge",
+        "billing.cards",
+        "crm.x.y",
+    ]
+
+
 def test_the_symbols_are_built_only_when_a_grown_line_has_a_lost_line_beside_it() -> None:
     """A new import with no lost line of its source module needs no graph."""
 

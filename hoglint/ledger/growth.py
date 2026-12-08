@@ -141,6 +141,8 @@ class Renames:
 
     def __init__(self, head_to_base: dict[str, str]) -> None:
         self.head_to_base = head_to_base
+        # Built once: `forward` runs per lost line, and a map per call costs seconds at real size.
+        self.base_to_head = {base: head for head, base in head_to_base.items()}
 
     def back(self, name: str) -> str:
         """The base name of a head module or symbol (longest renamed module prefix)."""
@@ -153,11 +155,10 @@ class Renames:
 
     def forward(self, name: str) -> str:
         """The head name of a base module or symbol (longest renamed module prefix)."""
-        base_to_head = {base: head for head, base in self.head_to_base.items()}
         base = name
         while base:
-            if base in base_to_head:
-                return base_to_head[base] + name[len(base) :]
+            if base in self.base_to_head:
+                return self.base_to_head[base] + name[len(base) :]
             base = base.rpartition(".")[0]
         return name
 
