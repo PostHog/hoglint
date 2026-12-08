@@ -786,3 +786,13 @@ ITEMS = [name for name in []]
         r#"[[-1,-1,"HANDLER",3,2,0],[-1,-1,"Config",1,6,0],[-1,-1,"rebind",1,9,0],[-1,-1,"ITEMS",1,14,0]]"#
     );
 }
+
+/// A conditional's kind reads each branch once: reading the other branch again for each one
+/// doubled the work per nested conditional, so 22 levels took 1.8 s and 30 took minutes.
+#[test]
+fn a_nested_conditional_is_read_in_linear_time() {
+    let source = format!("x = {}a\n", "a if b else ".repeat(60));
+    let started = std::time::Instant::now();
+    assert_eq!(record(source.as_bytes()).status, Status::Ok);
+    assert!(started.elapsed().as_secs() < 10, "{:?}", started.elapsed());
+}
