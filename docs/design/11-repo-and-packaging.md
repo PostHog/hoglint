@@ -52,7 +52,7 @@
 - Why: a repo pinning 9.9.9 judged by 0.3.6 passed with no notice, and a stale venv in a pre-commit hook judged commits that pin a newer engine.
 - Considered and rejected: HEAD's lock for a plain `check` of HEAD's tree. The lock is no run input, so after a bump and `uv sync` the working tree's lock names the installed engine and HEAD's does not.
 
-**A base engine that cannot run leaves the change not judged: exit 3** (builder, Dec 8, on the Dec 8 review, wave 2; D-NEXT).
+**A base engine that cannot run leaves the change not judged: exit 3** (builder, Dec 8, on the Dec 8 review, wave 2; D206).
 - Every base-engine failure exits 3 with its message and the full report: an install that fails or leaves a file out, an engine that does not start, gives no id, fails its scan or writes a summary this engine cannot read, a lock this run cannot read, a pin a source checkout cannot find in the base, a base scan with a producer failure the head lacks, and a base scan of the head that cannot judge moves.
 - Exit 2 stays for a real incomplete answer about the code: a blocking unknown of the head's own run comes first, and then exit 2 wins over a failed base engine. A base with a config that pins no Hoglint stays exit 2 (D191): it is the base's config, not an engine that failed.
 - The text says `base engine could not run (not judged): <reason>` and the verdict `the change was not judged: the base engine could not run`; JSON keeps the reason in `base.failure`, with `verdict` `not-judged`.
