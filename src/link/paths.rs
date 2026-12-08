@@ -243,7 +243,12 @@ impl ModuleIndex {
             if let Some(&current) = index.path_of.get(&module) {
                 let current_path = &*facts.files[current as usize].path;
                 if path.ends_with(".pyi") && !current_path.ends_with(".pyi") {
-                    index.stub_of.entry(module).or_insert(file);
+                    // The stub follows the source, so both describe one module: a package takes
+                    // its `__init__.pyi`, never the stub of the module it shadows, and a module
+                    // never takes a package's stub.
+                    if index.package.get(&module) == Some(&is_package) {
+                        index.stub_of.entry(module).or_insert(file);
+                    }
                 } else if is_package && shadows(path, current_path) {
                     // CPython imports `a/b/__init__.py` before `a/b.py`: the package wins.
                     index.path_of.insert(module, file);
