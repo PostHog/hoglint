@@ -471,9 +471,30 @@ class CompareReport:
             section(key)
         return "\n".join(out) + "\n"
 
+    def review_rows(self) -> list[dict[str, Any]]:
+        """The growth that passes only because a person reviews it, as one list for CI to surface:
+        `rule`, `key`, `from` and `to` (the debt on the key at the base and at the head) and `why`
+        it passed."""
+        growth = self.growth
+        reasons = (
+            ("move", growth.admitted_moves),
+            ("retarget", growth.retargets),
+            ("export", growth.admitted_exports),
+            ("exception", growth.excepted),
+            ("policy", growth.policy_allowed),
+            ("shrink", growth.shrink),
+        )
+        return [
+            {"rule": item.rule, "key": list(item.key), "from": item.before, "to": item.after, "why": why}
+            for why, items in reasons
+            for item in items
+        ]
+
     def to_json(self, code: int, check: dict[str, Any]) -> dict[str, Any]:
         """The report as format 1 of the JSON contract, every section whole, with the head's
-        `check` report."""
+        `check` report. `review_required` says whether any section a person reviews has a row,
+        whatever the exit code: a passing change can still need one."""
+        sections = self.sections()
         return {
             "format": FORMAT,
             "command": "compare",
@@ -488,8 +509,10 @@ class CompareReport:
                 "growth_skipped": self.growth.skipped,
             },
             "head": {"source": self.head_source},
-            "sections": {key: section.to_json() for key, section in self.sections().items()},
+            "sections": {key: section.to_json() for key, section in sections.items()},
             "counts": self.counts(),
+            "review_required": any(section.review and section.rows for section in sections.values()),
+            "review": self.review_rows(),
             "check": check,
         }
 

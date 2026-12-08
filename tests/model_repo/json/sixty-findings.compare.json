@@ -3311,6 +3311,8 @@
     "source": ""
   },
   "headline": "hoglint compare: the change fails: 55 growth keys grew from code.",
+  "review": [],
+  "review_required": false,
   "sections": {
     "admitted_exports": {
       "fails": false,

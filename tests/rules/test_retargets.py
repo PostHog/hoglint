@@ -256,3 +256,29 @@ def test_a_new_crossing_beside_a_rename_still_fails_compare(tmp_path: Path) -> N
     compared = hoglint(repo, "compare", "--base", "base")
     assert compared.returncode == 1
     assert "code growth (fails) (1)\n  public-surface products.payments.logic.secret: 0 -> 1" in compared.stdout
+
+
+@needs_extractor
+def test_compare_json_lists_the_rows_a_person_reviews_when_the_change_passes(tmp_path: Path) -> None:
+    """A file moved into another product passes compare, and CI must still find its row (the
+    Dec 8 review, finding 8); a retarget the same."""
+    repo = tmp_path / "repo"
+    committed_base(repo)
+    git_in(repo, "mv", "products/billing/util.py", "products/alerts/util.py")
+    assert hoglint(repo, "check", "--write-ledger").returncode == 0
+    git_in(repo, "add", "-A")
+    moved = json.loads(hoglint(repo, "compare", "--base", "base", "--json").stdout)
+    assert (moved["exit_code"], moved["review_required"]) == (0, True)
+    assert moved["review"] == [
+        {"rule": "public-surface", "key": ["products.billing.logic.charge"], "from": 1, "to": 2, "why": "move"}
+    ]
+    git_in(repo, "reset", "-q", "--hard")
+    write_files(repo, RENAMED)
+    assert hoglint(repo, "check", "--write-ledger").returncode == 0
+    git_in(repo, "add", "-A")
+    retargeted = json.loads(hoglint(repo, "compare", "--base", "base", "--json").stdout)
+    assert (retargeted["exit_code"], retargeted["review_required"]) == (0, True)
+    assert [row["why"] for row in retargeted["review"]] == ["retarget"]
+    git_in(repo, "commit", "-qm", "retarget")
+    clean = json.loads(hoglint(repo, "compare", "--base", "HEAD", "--json").stdout)
+    assert (clean["review_required"], clean["review"]) == (False, [])

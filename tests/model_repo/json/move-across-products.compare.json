@@ -1092,6 +1092,20 @@
     "source": ""
   },
   "headline": "hoglint compare: the change passes.",
+  "review": [
+    {
+      "from": 0,
+      "key": [
+        "products.shelf.backend.logic.count.shelf_count",
+        "import",
+        "legacy"
+      ],
+      "rule": "public-surface",
+      "to": 1,
+      "why": "move"
+    }
+  ],
+  "review_required": true,
   "sections": {
     "admitted_exports": {
       "fails": false,

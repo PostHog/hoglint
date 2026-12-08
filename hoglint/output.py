@@ -74,6 +74,8 @@ def unjudged_json(command: str, kind: str, problems: list[str], code: int, headl
         "head": {"source": ""},
         "sections": {},
         "counts": {},
+        "review_required": False,
+        "review": [],
         "check": check,
     }
 
