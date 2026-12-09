@@ -194,6 +194,27 @@ class TestCommand:
             "fact database), so Hoglint starts cold"
         ]
 
+    def test_an_archive_s_text_in_a_warning_runs_no_workflow_command(self, tmp_path: Path) -> None:
+        staging = tmp_path / "staging"
+        staged = staging / "facts" / DATABASE
+        staged.parent.mkdir(parents=True)
+        with closing(sqlite3.connect(staged)) as connection:
+            connection.execute('CREATE TABLE "t\n::error::forged" (x)')
+            connection.execute("PRAGMA writable_schema = ON")
+            connection.execute("UPDATE sqlite_master SET sql = 'CREATE TABLE broken('")
+            connection.commit()
+        out = io.StringIO()
+        command = FactsCommand(FactCache(tmp_path / "root", staging), out, github=True)
+
+        command.cache.install()
+        for line in command.cache.warnings:
+            command.warn(line)
+
+        assert out.getvalue().splitlines() == [
+            f"::warning::The fact database {DATABASE} is damaged (malformed database schema "
+            "(t%0A::error::forged)), so Hoglint extracts every file again"
+        ]
+
     def test_an_archive_that_is_no_zip_exits_0(self, tmp_path: Path) -> None:
         archive = tmp_path / "artifact.zip"
         archive.write_bytes(b"not a zip")

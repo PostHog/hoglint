@@ -35,6 +35,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import TextIO
 
+from hoglint.ci.github import workflow_command
 from hoglint.ledger.cache import FACTS
 from hoglint.native.factdb import DATABASE_NAME
 
@@ -190,7 +191,8 @@ class FactsCommand:
         self.out.write(line + "\n")
 
     def warn(self, line: str) -> None:
-        self.say(f"::warning::{line}" if self.github else f"warning: {line}")
+        # The line can hold an archive's text, such as a table name in a damaged database.
+        self.say(workflow_command("warning", line) if self.github else f"warning: {line}")
 
     def stage(self) -> int:
         """1 when there is nothing to upload, so the workflow can skip the upload."""

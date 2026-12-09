@@ -23,6 +23,7 @@ from pathlib import Path
 
 import pytest
 
+from hoglint.ci.github import workflow_command
 from hoglint.ci.report import ChangedLines, CiReport, GitDiff, GitHubReport, run_report
 from hoglint.cli import main
 
@@ -263,6 +264,12 @@ class TestGitHubReport:
         monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
         GitHubReport(io.StringIO()).publish(compare_report())
         assert summary.read_text() == golden("compare.summary.md")
+
+
+class TestWorkflowCommand:
+    def test_a_line_break_in_a_message_or_a_property_is_escaped(self) -> None:
+        line = workflow_command("notice", "50%\r\n::error::forged", {"file": "a,b:c.py", "line": "3"})
+        assert line == "::notice file=a%2Cb%3Ac.py,line=3::50%25%0D%0A::error::forged"
 
 
 class TestCommand:

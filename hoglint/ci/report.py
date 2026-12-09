@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TextIO
 
+from hoglint.ci.github import workflow_command
 from hoglint.output import FORMAT
 from hoglint.rules.page import SAFETY_LABELS
 
@@ -235,20 +236,12 @@ class GitDiff:
         return self.run("-c", "core.quotePath=false", "diff", *self.DIFF_FLAGS, *args)
 
 
-def escape_data(value: str) -> str:
-    return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-
-
-def escape_property(value: str) -> str:
-    return escape_data(value).replace(":", "%3A").replace(",", "%2C")
-
-
 def annotation(level: str, row: Row, title: str, message: str) -> str:
-    properties = [f"file={escape_property(row.path or '')}"]
+    properties = {"file": row.path or ""}
     if row.line:
-        properties.append(f"line={row.line}")
-    properties.append(f"title={escape_property(title)}")
-    return f"::{level} {','.join(properties)}::{escape_data(message)}"
+        properties["line"] = str(row.line)
+    properties["title"] = title
+    return workflow_command(level, message, properties)
 
 
 def guidance(why: str, ways: list[dict[str, str]], explain: str | None) -> list[str]:
