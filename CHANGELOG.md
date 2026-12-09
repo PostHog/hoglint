@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.3.7
+
+**Hooks and CI get their own commands.** `hoglint hook warm` checks a merge base in the background
+under a lock, so a later push reads it from the store; `hoglint hook pre-push` judges one pushed
+commit, waits a bounded time for a running warm, and writes a versioned outcome. `hoglint ci report`
+renders check or compare JSON as GitHub annotations on changed lines, a step summary and a readable
+log, and `hoglint ci facts stage` and `install` carry the fact databases between CI runs, checking
+an untrusted archive member by member. A repository's hooks and workflow keep only what is theirs:
+the per-commit pin, transfer, credentials and provenance. `hoglint help hook` and `hoglint help ci`
+document them.
+
+**A file the engine cannot read is never clean.** A syntax error, a decode error and a file nested
+deeper than 1,000 levels are each an unreadable file that makes the run incomplete. The extractor
+parses with the Python 3.15 grammar and honors a source encoding declaration.
+
+**More import channels reach the closure.** A computed path or patch target the link cannot read is
+an unresolved `dynamic-import` edge, a name bound in several runtime branches follows every binding,
+and the closure follows the run's import pairs, the `else` branch of `if TYPE_CHECKING:` included.
+
+**Policy mistakes are reported, not silently empty.** A selector that reads an undeclared
+`edge.<name>` is refused, and a policy glob that matches no file is a stale name (`expected = false`
+opts an entry out). The edge attributes that shadowed `kind` and `label` are now `field_kind` and
+`target_label`. `query --json` carries a format key.
+
+**Runs read exactly their inputs.** Policy data files are run inputs, read from the snapshot. An
+installed engine refuses a tree that pins another version, a base whose config pins no Hoglint
+leaves `compare` undecided, and a declared external package the interpreter lacks is an unknown that
+names it. An exception never makes a level pass. A module and a package with one name resolve to the
+package, as Python imports it. Providers read only inside the scanned tree.
+
+**The ledger merges more easily.** Its header no longer names the policy (an older `policy=` token
+is read and ignored), so two branches that change the policy no longer conflict on it. A ledger with
+conflict markers is one problem, `ledger-conflict`, fixed by taking the base branch's ledger and
+running `hoglint check --write-ledger`, which starts from HEAD's ledger. A target renamed or split
+on its own side is a retarget, admitted for review, and `compare --json` lists the rows a person
+reviews.
+
+**`compare` fails the right way.** A base engine that cannot run leaves the change not judged (exit
+3, not 2). SIGTERM unwinds the run, removes the base checkout and exits 3. The base checkout gets
+neither git's hook environment nor the repository's git hooks. Compare's JSON says when a stored
+summary stood in for a scan.
+
+**The cache prune keeps engine installs and extractors whole**, and the glob dialect lives in one
+table both implementations answer, so Rust no longer reads a non-name brace as a capture.
+
 ## 0.3.6
 
 **A repeat push of a policy change reads the base scan from the store.** When the head changes the
