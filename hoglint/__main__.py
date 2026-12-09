@@ -1,5 +1,5 @@
 import sys
 
-from hoglint.cli import entry
+from hoglint.launch import entry
 
 sys.exit(entry())

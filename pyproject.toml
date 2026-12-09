@@ -30,7 +30,7 @@ dependencies = [
 ]
 
 [project.scripts]
-hoglint = "hoglint.cli:entry"
+hoglint = "hoglint.launch:entry"
 
 [project.urls]
 Repository = "https://github.com/PostHog/hoglint"

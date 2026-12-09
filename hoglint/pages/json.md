@@ -1,6 +1,6 @@
 # hoglint JSON output
 
-`hoglint check --json` and `hoglint compare --json` print one JSON object on stdout instead of the text report; `hoglint query --json` prints its groups as one (see the end).
+`hoglint check --json` and `hoglint compare --json` print one JSON object on stdout instead of the text report; `hoglint query --json` prints its groups as one. `hoglint hook warm` writes an outcome object with `--json-out` (see the end).
 CI and other programs read it; a person reads the text.
 
 - The object holds every row. The limits of the text view do not apply: nothing is cut, and `--all` changes nothing.
@@ -163,3 +163,23 @@ The sections:
 | `format`, `command` | As for `check`; `command` is `query`. |
 | `by` | The grouping: `owners`, `target` or `package`. |
 | `groups` | One row per group, sorted by `key`: `key` (the group) and `counts`, per status (`new`, `advisory` or `accepted`) per rule, the number of rows. |
+
+## `hook warm --json-out`
+
+`hoglint hook warm --json-out <path>` writes one outcome object to the file, whatever the outcome. It prints none on stdout. With `--background`, the warm in the background writes it when it ends.
+The hook object has a `format` of its own, now `1`, under the same rule as above: a key that changes meaning or goes away moves it.
+
+| Key | What it holds |
+|---|---|
+| `format` | `1`. |
+| `command` | `hook warm`. |
+| `merge_base` | The merge base of HEAD and `--upstream`; `null` when there is none. |
+| `engine` | The id of the engine that warmed, as `hoglint engine-id` prints it; `null` when the warm stopped before it asked. |
+| `outcome` | `stored` (the summary was stored already, nothing ran), `warmed` (the compare ran and the summary is stored now, whatever the merge base's own findings), `running-elsewhere` (another warm of this merge base and engine runs on this machine), `no-merge-base`, `timeout` (the deadline stopped the compare) or `could-not-run`. |
+| `reason` | Why, in words, for every outcome but `stored` and `warmed`; else empty. |
+| `exit_code` | The exit code of `hook warm`: 0 for `stored`, `warmed`, `running-elsewhere` and `no-merge-base`; 3 for `timeout` and `could-not-run`. |
+| `compare_exit` | The exit status of the compare of the merge base against itself; a negative number is the signal that ended it (`-9` after the KILL); `null` when no compare ran. |
+| `duration_seconds` | The wall time of the warm, in seconds. |
+| `base_from_store` | `base.from_store` of the compare's own JSON: `true` when the compare read the base from the store; `null` when no compare ran or it wrote none. |
+| `head_from_store` | `head.from_store` of the compare's own JSON; `null` when no compare ran or it wrote none. |
+

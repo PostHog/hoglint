@@ -1,0 +1,284 @@
+"""`hoglint hook warm` on a small repository with real git and the native engine: the warm lock,
+the stored lookup, the deadline and the outcome object (`hoglint help json`)."""
+
+from __future__ import annotations
+
+import os
+import sys
+import json
+import time
+import shutil
+import signal
+import subprocess
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
+from pathlib import Path
+
+import pytest
+
+from hoglint import hook
+
+from rules.test_compare import FILES, git_in, needs_extractor, write_files
+
+ROOT = Path(__file__).resolve().parents[2]
+JSON_PAGE = ROOT / "hoglint" / "pages" / "json.md"
+
+WARM_KEYS = {
+    "format",
+    "command",
+    "merge_base",
+    "engine",
+    "outcome",
+    "reason",
+    "exit_code",
+    "compare_exit",
+    "duration_seconds",
+    "base_from_store",
+    "head_from_store",
+}
+# The commit compare judges with `--head`: only the child compare asks git for it this way.
+COMPARE_HEAD = "^{commit}"
+BASE_CHECKOUT = "worktree add"
+
+
+class Repo:
+    """A repository with `main` (the upstream) and a checked-out branch `work` one commit ahead,
+    its own cache, and a git on PATH that can hold still (`gate`)."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.path = root / "repo"
+        self.cache = root / "cache"
+        self.tools = root / "tools"
+        self.gate_dir = root / "gate"
+        self.temp = root / "tmp"
+        self.log = root / "git.log"
+        for directory in (self.tools, self.gate_dir, self.temp):
+            directory.mkdir(parents=True)
+        write_files(self.path, FILES)
+        git_in(self.path, "init", "-q", "-b", "main")
+        assert self.hoglint("check", "--write-ledger", "--record-growth").returncode == 0
+        git_in(self.path, "add", "-A")
+        git_in(self.path, "commit", "-qm", "base")
+        git_in(self.path, "checkout", "-qb", "work")
+        self.commit("products/billing/extra.py", "def extra():\n    return 1\n")
+        real_git = shutil.which("git")
+        assert real_git is not None
+        # Runs git, logs the call, and when its arguments hold GATE_MATCH, marks `reached` and
+        # waits for `open` before it returns.
+        (self.tools / "git").write_text(
+            "#!/bin/sh\n"
+            f'echo "$*" >> "{self.log}"\n'
+            f'"{real_git}" "$@"\n'
+            "status=$?\n"
+            'if [ -n "$GATE_MATCH" ]; then\n'
+            '  case "$*" in *"$GATE_MATCH"*)\n'
+            f'    : > "{self.gate_dir}/reached"\n'
+            f'    while [ ! -e "{self.gate_dir}/open" ]; do sleep 0.05; done;;\n'
+            "  esac\n"
+            "fi\n"
+            "exit $status\n"
+        )
+        (self.tools / "git").chmod(0o755)
+
+    def commit(self, path: str, text: str) -> str:
+        (self.path / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.path / path).write_text(text)
+        git_in(self.path, "add", "-A")
+        git_in(self.path, "commit", "-qm", path)
+        return git_in(self.path, "rev-parse", "HEAD").strip()
+
+    def env(self, gate: str = "", extra: dict[str, str] | None = None) -> dict[str, str]:
+        env = {
+            **os.environ,
+            "PYTHONPATH": str(ROOT),
+            "XDG_CACHE_HOME": str(self.cache),
+            "PATH": f"{self.tools}{os.pathsep}{os.environ['PATH']}",
+            "TMPDIR": str(self.temp),
+            "GATE_MATCH": gate,
+        }
+        return {**env, **(extra or {})}
+
+    def command(self, *args: str) -> list[str]:
+        return [sys.executable, "-m", "hoglint", "--repo", str(self.path), *args]
+
+    def hoglint(
+        self, *args: str, gate: str = "", env: dict[str, str] | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            self.command(*args),
+            capture_output=True,
+            text=True,
+            env=self.env(gate, env),
+            cwd=self.root,
+            check=False,
+            timeout=300,
+        )
+
+    def warm(self, out: str, *args: str, gate: str = "", env: dict[str, str] | None = None) -> tuple[int, dict]:
+        done = self.hoglint(
+            "hook", "warm", "--upstream", "main", "--json-out", str(self.root / out), *args, gate=gate, env=env
+        )
+        return done.returncode, json.loads((self.root / out).read_text())
+
+    def pre_push(
+        self, out: str, head: str = "work", *args: str, gate: str = "", env: dict[str, str] | None = None
+    ) -> tuple[subprocess.CompletedProcess[str], dict]:
+        done = self.hoglint(
+            "hook",
+            "pre-push",
+            "--head",
+            head,
+            "--upstream",
+            "main",
+            "--json-out",
+            str(self.root / out),
+            *args,
+            gate=gate,
+            env=env,
+        )
+        return done, json.loads((self.root / out).read_text())
+
+    def start(self, *args: str, gate: str = "", stderr: Path | None = None) -> subprocess.Popen[bytes]:
+        """A hook command in its own session, so a test can end it and all it started."""
+        return subprocess.Popen(
+            self.command(*args),
+            env=self.env(gate),
+            cwd=self.root,
+            stdout=subprocess.DEVNULL,
+            stderr=stderr.open("wb") if stderr is not None else subprocess.DEVNULL,
+            start_new_session=True,
+        )
+
+    def wait_for(self, done: Callable[[], bool], seconds: float = 120) -> None:
+        until = time.monotonic() + seconds
+        while not done():
+            assert time.monotonic() < until, "timed out"
+            time.sleep(0.05)
+
+    def reached(self) -> bool:
+        return (self.gate_dir / "reached").exists()
+
+    def open_gate(self) -> None:
+        (self.gate_dir / "open").touch()
+
+    def git_calls(self) -> list[str]:
+        return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def no_checkout_left(self) -> None:
+        assert git_in(self.path, "worktree", "list", "--porcelain").count("worktree ") == 1
+        assert not list((self.path / ".git" / "worktrees").glob("*"))
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Repo:
+    return Repo(tmp_path)
+
+
+@contextmanager
+def ended(process: subprocess.Popen[bytes]) -> Iterator[subprocess.Popen[bytes]]:
+    """Ends the process's session when the test leaves, whatever it left running."""
+    try:
+        yield process
+    finally:
+        with suppress(ProcessLookupError, PermissionError):
+            os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+
+
+@needs_extractor
+def test_concurrent_warms_one_scans_the_other_runs_elsewhere(repo: Repo) -> None:
+    with ended(
+        repo.start("hook", "warm", "--upstream", "main", "--json-out", str(repo.root / "a.json"), gate=COMPARE_HEAD)
+    ) as first:
+        repo.wait_for(repo.reached)
+        code, second = repo.warm("b.json")
+        assert (code, second["outcome"], second["compare_exit"]) == (0, "running-elsewhere", None)
+        repo.open_gate()
+        assert first.wait(120) == 0
+    outcome = json.loads((repo.root / "a.json").read_text())
+    assert (outcome["outcome"], outcome["compare_exit"]) == ("warmed", 0)
+
+
+@needs_extractor
+def test_a_warm_killed_with_sigkill_leaves_no_lock_that_blocks_the_next(repo: Repo) -> None:
+    with ended(repo.start("hook", "warm", "--upstream", "main", gate=COMPARE_HEAD)) as first:
+        repo.wait_for(repo.reached)
+        os.kill(first.pid, signal.SIGKILL)
+        assert first.wait(30) == -signal.SIGKILL
+        # Its compare lives on; the lock went with the warm, which the kernel releases.
+        repo.open_gate()
+        code, second = repo.warm("b.json")
+        assert (code, second["outcome"]) in ((0, "warmed"), (0, "stored"))
+
+
+@needs_extractor
+def test_a_stored_merge_base_makes_the_next_warm_stored_with_no_scan(repo: Repo) -> None:
+    assert repo.warm("a.json")[1]["outcome"] == "warmed"
+    repo.log.unlink()
+    code, outcome = repo.warm("b.json")
+    assert (code, outcome["outcome"], outcome["compare_exit"], outcome["base_from_store"]) == (0, "stored", None, None)
+    assert not [call for call in repo.git_calls() if COMPARE_HEAD in call or BASE_CHECKOUT in call]
+
+
+@needs_extractor
+def test_a_warm_that_hits_its_deadline_times_out(repo: Repo) -> None:
+    started = time.monotonic()
+    code, outcome = repo.warm("w.json", "--deadline", "1", gate=COMPARE_HEAD)
+    assert (code, outcome["outcome"], outcome["compare_exit"]) == (3, "timeout", 3)
+    assert time.monotonic() - started < 30
+    repo.no_checkout_left()
+    assert not list(repo.temp.iterdir())
+
+
+@needs_extractor
+def test_hook_warm_leaves_a_foreign_git_index_file_unchanged(repo: Repo) -> None:
+    foreign = repo.root / "hook-index"
+    shutil.copyfile(repo.path / ".git" / "index", foreign)
+    before, own = foreign.read_bytes(), (repo.path / ".git" / "index").read_bytes()
+    assert repo.warm("w.json", env={"GIT_INDEX_FILE": str(foreign)})[1]["outcome"] == "warmed"
+    assert foreign.read_bytes() == before
+    assert (repo.path / ".git" / "index").read_bytes() == own
+    assert git_in(repo.path, "status", "--porcelain") == ""
+
+
+@needs_extractor
+def test_background_returns_at_once_with_no_output_and_warms(repo: Repo) -> None:
+    out = repo.root / "w.json"
+    started = time.monotonic()
+    done = repo.hoglint("hook", "warm", "--upstream", "main", "--background", "--json-out", str(out))
+    took = time.monotonic() - started
+    assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
+    assert took < 1.0, took
+    repo.wait_for(lambda: out.exists() and out.stat().st_size > 0)
+    repo.wait_for(lambda: json.loads(out.read_text() or "{}").get("outcome") is not None)
+    assert json.loads(out.read_text())["outcome"] == "warmed"
+
+
+def test_hook_warm_is_not_supported_without_posix(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(hook, "posix", lambda: False)
+    assert hook.main(["hook", "warm", "--upstream", "main"]) == 3
+    assert "not supported" in capsys.readouterr().err
+
+
+@needs_extractor
+def test_the_outcome_object_holds_the_documented_keys(repo: Repo) -> None:
+    """The contract of `hoglint help json`: each key of the object, and no other."""
+    code, warm = repo.warm("w.json")
+    assert code == 0
+    assert set(warm) == WARM_KEYS
+    assert (warm["format"], warm["command"]) == (1, "hook warm")
+    page = JSON_PAGE.read_text()
+    section = page[page.index("## `hook warm --json-out`") :]
+    for key in WARM_KEYS:
+        assert f"| `{key}` |" in section, key
+
+
+def test_is_hook_reads_past_the_global_options() -> None:
+    assert hook.is_hook(["hook", "warm"])
+    assert hook.is_hook(["--repo", "x", "hook", "pre-push"])
+    assert hook.is_hook(["--repo=x", "--engine", "native", "hook"])
+    assert not hook.is_hook(["compare", "--base", "hook"])
+    assert not hook.is_hook([])

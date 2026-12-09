@@ -44,6 +44,7 @@ from hoglint.config.loader import PACK_PREFIX
 from hoglint.config.model import PYTHON_SLOT, TARGET_SLOT, VERSION_SLOT, RuleSpec
 from hoglint.config.schema import as_tuple
 from hoglint.facts import find_binary
+from hoglint.hook import add_hook_parser, run_hook
 from hoglint.index import GraphIndex, index_of
 from hoglint.ledger.cache import ENGINES, RunStores
 from hoglint.ledger.couplings import CouplingScan
@@ -2072,8 +2073,7 @@ class Commands:
         base_exceptions = ExceptionsFile()
         same_policy = False
         if base_config is not None:
-            base_exceptions = ExceptionsFile.read(base.policy / base_config.ledger.exceptions, base_config)
-            base_policy = policy_digest(base_config, base_exceptions.raw, base_exceptions.problems, base.policy)
+            base_exceptions, base_policy = self.base_policy(base, base_config)
             same_policy = base_policy == scans.head.envelope.policy
             try:
                 scans.base, scans.head_base, scans.base_source, scans.base_from_store = self.base_scans(
@@ -2230,6 +2230,39 @@ class Commands:
         summary = self.summaries.get(key)
         return summary if summary is not None and summary.covers(scope, triples) else None
 
+    @staticmethod
+    def base_policy(base: CompareBase, config: Config) -> tuple[ExceptionsFile, str]:
+        """The base's exceptions file and its policy digest, as the base's key names it."""
+        exceptions = ExceptionsFile.read(base.policy / config.ledger.exceptions, config)
+        return exceptions, policy_digest(config, exceptions.raw, exceptions.problems, base.policy)
+
+    def base_key(self, base: CompareBase, config: Config, policy: str, engine: BaseEngine, framework: str) -> Envelope:
+        """The key of the base scan: base code under the base engine and the base policy, with the
+        head's framework. `compare` reads it before it scans the base; `hook warm` reads it to
+        tell whether a warm is needed."""
+        return Envelope(self.engine.inputs(self.repo, base.tree, config), engine.id, policy, framework)
+
+    def warmed(self, base_sha: str) -> bool:
+        """Whether the store holds the base summary that `compare --base <base_sha> --head <rev>`
+        reads before it scans the base: the same key and the same check as `base_scans`, for the
+        rename scope a compare of the base against itself writes, which is empty. The head is the
+        base here, so the framework is the base config's. It checks nothing out unless the engine
+        is a source checkout inside the repo, and it scans nothing. It reads the summary's envelope
+        section, which holds the scope and whether it lists triples, and the incompletes every read
+        takes; a section compare reads besides that went bad costs the push a scan, never a wrong
+        answer."""
+        self.base_engines.current = os.environ.get(BASE_ENGINE_ENV, BASE_ENGINE_PINNED) == BASE_ENGINE_CURRENT
+        base = CompareBase(self.snapshots, base_sha, self.snapshots.tree_of(base_sha))
+        if base.config is None:
+            return False
+        engine = self.base_engines.of(base.engine_root(self.base_engines), base.config)
+        if engine is None:
+            return False
+        _, policy = self.base_policy(base, base.config)
+        key = self.base_key(base, base.config, policy, engine, self.engine.framework(base.config))
+        found = self.summaries.get(key, frozenset({"envelope"}))
+        return found is not None and found.covers(frozenset(), triples=True)
+
     def base_scans(
         self,
         base: CompareBase,
@@ -2254,8 +2287,8 @@ class Commands:
         engine = self.base_engines.of(base.engine_root(self.base_engines), base_config)
         if engine is None:
             return None, None, "", None
-        scope, framework = head.scope, head.envelope.framework
-        base_key = Envelope(self.engine.inputs(self.repo, base.tree, base_config), engine.id, base_policy, framework)
+        scope = head.scope
+        base_key = self.base_key(base, base_config, base_policy, engine, head.envelope.framework)
         found = self.summaries.get(base_key)
         base_scan = found if found is not None and found.covers(scope, triples=True) else None
         from_store = base_scan is not None
@@ -2276,7 +2309,7 @@ class Commands:
         if same_policy and engine.in_process:
             return base_scan, head, source, from_store
         head_inputs = self.engine.inputs(self.repo, head_tree, base_config)
-        head_base_key = Envelope(head_inputs, engine.id, base_policy, framework)
+        head_base_key = Envelope(head_inputs, engine.id, base_policy, head.envelope.framework)
         head_base = self.stored(head_base_key, scope)
         if head_base is None:
             if engine.in_process:
@@ -2568,6 +2601,7 @@ def parser() -> argparse.ArgumentParser:
         handler=lambda commands, args: commands.scan(args.code_root.resolve(), args.out, args.tree, args.scope)
     )
     sub.add_parser("engine-id", help="print this engine's id, which names the summaries it stores")
+    add_hook_parser(sub)
     summary = sub.add_parser("summary", help="the run summary cache for CI: print a commit's key, export or import")
     summary.add_argument("action", choices=("key", "export", "import"))
     summary.add_argument("--ref", default="HEAD", help="the commit whose inputs the key names (key, export)")
@@ -2610,6 +2644,23 @@ def command(args: argparse.Namespace) -> int:
             work.cleanup()
 
 
+def base_warmed(repo: Path, base_sha: str) -> bool:
+    """`Commands.warmed` in a run of its own: `hook warm` asks it before and after its compare."""
+    with tempfile.TemporaryDirectory(prefix="hoglint-") as work:
+        commands = Commands(repo, Path(work))
+        try:
+            with commands.stores.as_current():
+                return commands.warmed(base_sha)
+        finally:
+            commands.snapshots.close()
+            BlobReader.close_all()
+
+
+def engine_id() -> str:
+    """This engine's id, as `hoglint engine-id` prints it."""
+    return LocalEngine().id
+
+
 def could_not_run(args: argparse.Namespace, reason: str, trace: str = "") -> int:
     """The one line of a command that could not run at all; the hook's command says that the
     commit goes on. HOGLINT_TRACEBACK=1 adds the traceback of a crash."""
@@ -2634,7 +2685,7 @@ def show_page(topic: str) -> int:
 def show_engine_id() -> int:
     """Prints this engine's id. It needs no repo: `compare` asks a pinned engine for it before
     that engine's scan, so it finds the summary that engine stored."""
-    sys.stdout.write(LocalEngine().id + "\n")
+    sys.stdout.write(engine_id() + "\n")
     return 0
 
 
@@ -2656,6 +2707,8 @@ def main(argv: list[str] | None = None) -> int:
     refuse_flag_conflicts(commands, args)
     if args.command == "help":
         return show_page(args.topic)
+    if args.command == "hook":
+        return run_hook(args)
     in_main_thread = threading.current_thread() is threading.main_thread()
     previous = signal.signal(signal.SIGTERM, terminate) if in_main_thread else None
     try:

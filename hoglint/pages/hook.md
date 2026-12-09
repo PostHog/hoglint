@@ -103,6 +103,26 @@ It is slower than the next checks, and it says so in one line:
 
     hoglint: the pack memo is empty, so this check fills it. This check is slower than the next ones.
 
+## The hook commands
+
+The pre-commit hook stays `hoglint check --index --lines` (or `hoglint check --index`). One more command serves a repository's other git hooks. It writes one outcome object with `--json-out` (`hoglint help json`). The hook decides when to run them, with which engine, and against which upstream.
+
+### `hoglint hook warm --upstream <rev>`
+
+It stores the summary of the merge base of HEAD and the upstream, so a later `hoglint compare --base <merge base> --head <commit>` reads it from the store and does not scan the merge base. A hook runs it after a checkout, a merge, a rebase or a commit.
+
+- One warm per merge base and engine runs on a machine at a time. It holds a lock under hoglint's cache. The lock goes when the warm ends, however it ends, so a warm that was killed never blocks the next.
+- When the store holds the summary already, it runs nothing: outcome `stored`.
+- Else it runs `hoglint compare --base <merge base> --head <merge base>` at the lowest CPU priority, with no input. At the deadline (`--deadline`, 300 seconds by default) it sends TERM, and KILL 5 seconds later. The compare then removes its base checkout.
+- `--background` starts the warm in its own session, with no output, and returns at once. git waits for its hooks; this does not make it wait. It is not supported on Windows (exit 3).
+
+| Exit | Outcome |
+|---|---|
+| 0 | `stored`, `warmed` (the summary is stored now, whatever the findings of the merge base), `running-elsewhere` (another warm of this merge base runs), `no-merge-base`. |
+| 3 | `timeout`, `could-not-run`. One line says why. |
+
+A warm never exits 1 or 2: it judges nothing.
+
 ## Where the full check runs
 
 CI runs `hoglint compare --base <merge base>` as a required check.
