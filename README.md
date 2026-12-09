@@ -42,6 +42,8 @@ A preset holds policy only (fields, assignments, zones, exports, rules, levels a
 | `hoglint query --by owners` | Lists open findings and accepted debt, grouped by owners, by target or by package (`--by package`, the package label of the module a line comes from). `--json` prints the counts per group, status and rule as one JSON object. A status is `new` (it blocks), `advisory` (its rule never blocks) or `accepted` (in the ledger). |
 | `hoglint map` | Prints the dependents map of the repo's Python files. It runs no rule. |
 | `hoglint watched` | Prints, for each group of a level, whether it claims and passes the level and which files it watches, as one JSON object, with each limit site: a place where a written limit means the reading does not follow the code. `covers` names, as patterns, the files the run analyzes at all. `--map` adds the dependents map from the same run. |
+| `hoglint ci report <json file> --stderr <file> --status <exit> [--base <rev>]` | Shows the JSON of `check` or `compare` in a GitHub Actions step: annotations on the lines a pull request changes, a step summary and the full log. Always exits 0; the check's own exit decides the step. |
+| `hoglint ci facts stage <dir>`, `hoglint ci facts install <archive> <staging dir>` | Copy the fact databases out for upload, and install a downloaded zip of them after checking it as untrusted input, so a pull request's run does not extract every file again. `hoglint help ci` describes both commands and what a workflow keeps for itself. |
 | `hoglint --version` | Prints the installed version. |
 
 ## Exit codes

@@ -84,7 +84,8 @@ class Scans:
     its engine could not run fully (`base_failure` says which; a base that pins an engine this run
     cannot find, or pins none, is a failure too; a base with no config predates hoglint).
     `base_not_judged`: the failure is the base engine's, which could not install, start or answer
-    (exit 3); else the base pins no engine and compare cannot decide (exit 2)."""
+    (exit 3); else the base pins no engine and compare cannot decide (exit 2).
+    `base_from_store`: a stored summary stood in for the base scan; None when there is none."""
 
     head: ScanSummary
     base_head: ScanSummary | None = None
@@ -93,11 +94,13 @@ class Scans:
     base_failure: str = ""
     base_not_judged: bool = False
     base_source: str = ""
+    base_from_store: bool | None = None
 
     def fail_base_engine(self, reason: str) -> None:
         """The base engine could not run: compare did not judge the change (exit 3)."""
         self.base_failure = reason
         self.base_not_judged = True
+        self.base_from_store = None
 
     def drop_incomplete_base(self) -> None:
         """A scan of the base engine with a producer failure that the head scan does not have is
@@ -222,8 +225,11 @@ class CompareReport:
     # The base failure is the base engine's: compare did not judge the change (exit 3).
     base_not_judged: bool = False
     base_source: str = ""
+    # Whether a stored summary stood in for the base scan; None when there is no base scan.
+    base_from_store: bool | None = None
     # Where the head's summary came from when a stored one stood in for the run; empty for a run.
     head_source: str = ""
+    head_from_store: bool | None = None
     # BASE_PREDATES when the base has no hoglint; else empty.
     base_note: str = ""
     resolved: list[LineKey] = field(default_factory=list)
@@ -557,10 +563,11 @@ class CompareReport:
                 "reference": self.reference,
                 "failure": self.base_failure,
                 "source": self.base_source,
+                "from_store": self.base_from_store,
                 "note": self.base_note,
                 "growth_skipped": self.growth.skipped,
             },
-            "head": {"source": self.head_source},
+            "head": {"source": self.head_source, "from_store": self.head_from_store},
             "sections": {key: section.to_json() for key, section in sections.items()},
             "counts": self.counts(),
             "review_required": any(section.review and section.rows for section in sections.values()),
@@ -707,6 +714,7 @@ class Comparer:
             base_failure=self.scans.base_failure,
             base_not_judged=self.scans.base_not_judged,
             base_source=self.scans.base_source,
+            base_from_store=self.scans.base_from_store,
         )
         self.findings(report)
         self.ledger_lines(report)

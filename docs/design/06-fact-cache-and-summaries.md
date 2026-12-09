@@ -123,6 +123,7 @@ Only `facts/` is a portable store.
 A checksum finds damage, not the writer.
 A copied store is only as trustworthy as the run that wrote it.
 Restore one only from a writer you trust, such as a main-branch CI run that no pull request can write to; otherwise run cold.
+`hoglint ci facts stage` and `install` do the copy and the checks of an untrusted archive; the workflow keeps the transfer and the provenance (`hoglint help ci`).
 
 ## Why
 

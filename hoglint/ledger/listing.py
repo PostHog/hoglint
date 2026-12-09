@@ -55,15 +55,52 @@ FIELDS_BEFORE_PATH = {"1": 8, "2": 9, "u": 10}
 WORKTREE_MODE_FIELD = {"1": 5, "2": 5, "u": 6}
 
 
-def git(repo: Path, *args: str, stdin: str | None = None) -> str:
+# The variables that tie a git process to one repository: git's `local_repo_env`, as
+# `git rev-parse --local-env-vars` prints it, without GIT_CONFIG_PARAMETERS and GIT_CONFIG_COUNT,
+# which carry `git -c` settings and name no repository. git sets some of them for its hooks
+# (GIT_INDEX_FILE, GIT_DIR, GIT_PREFIX), so a hoglint a hook starts inherits them.
+REPO_ENV = frozenset(
+    {
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_COMMON_DIR",
+        "GIT_CONFIG",
+        "GIT_DIR",
+        "GIT_GRAFT_FILE",
+        "GIT_IMPLICIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_NO_REPLACE_OBJECTS",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_PREFIX",
+        "GIT_REPLACE_REF_BASE",
+        "GIT_SHALLOW_FILE",
+        "GIT_WORK_TREE",
+    }
+)
+INDEX_ENV = "GIT_INDEX_FILE"
+
+
+def git_env(index: bool = False) -> dict[str, str]:
+    """This process's environment without `REPO_ENV`, so a git command works on the repository
+    `-C` names and nothing else. A checkout made with an inherited GIT_INDEX_FILE writes its files
+    into that index: the developer's, when a hook started hoglint.
+
+    With `index`, GIT_INDEX_FILE stays: the readers of the index and the working tree of the
+    repo hoglint runs on (`check --index`, `git status`) read the index git hands a hook on
+    purpose. Nothing that makes, reads or removes a checkout, or reads a commit or a tree, keeps it."""
+    kept = {INDEX_ENV} if index else set()
+    return {name: value for name, value in os.environ.items() if name not in REPO_ENV or name in kept}
+
+
+def git(repo: Path, *args: str, stdin: str | None = None, index: bool = False) -> str:
+    """git's output in `repo`; `index` keeps GIT_INDEX_FILE (`git_env`)."""
     return subprocess.run(
-        ["git", "-C", str(repo), *args], input=stdin, capture_output=True, text=True, check=True
+        ["git", "-C", str(repo), *args], input=stdin, capture_output=True, text=True, check=True, env=git_env(index)
     ).stdout
 
 
 def git_bytes(repo: Path, *args: str) -> bytes:
     """`git` for output that is read as bytes, such as a patch whose lines need not be UTF-8."""
-    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, check=True).stdout
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, check=True, env=git_env()).stdout
 
 
 def records(output: str) -> list[str]:
@@ -139,7 +176,11 @@ class BlobReader:
     def started(self) -> subprocess.Popen[bytes]:
         if self.process is None or self.process.poll() is not None:
             self.process = subprocess.Popen(
-                self.command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+                self.command,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                env=git_env(),
             )
         return self.process
 
@@ -424,7 +465,11 @@ def check_root(repo: Path) -> None:
     """The repo root must be the top of a git working tree: `git status` names paths from the
     top, `git ls-files` from where it runs, and the working tree's listing mixes the two."""
     done = subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False
+        ["git", "-C", str(repo), "rev-parse", "--show-toplevel"],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=git_env(),
     )
     top = done.stdout.strip()
     if done.returncode != 0 or not top:
@@ -446,7 +491,7 @@ class WorktreeListing(Listing):
         file to read from disk."""
         return {
             record.path: (record.mode, record.oid)
-            for record in parse_index(git(repo, "ls-files", "-s", "-z"))
+            for record in parse_index(git(repo, "ls-files", "-s", "-z", index=True))
             if record.stage == "0" and record.mode != SUBMODULE_MODE
         }
 
@@ -503,7 +548,9 @@ class WorktreeStatus:
         if status is not None:
             return status
         check_root(repo)
-        status = WorktreeStatus.taken[key] = WorktreeStatus(repo, records(git(repo, *WorktreeStatus.COMMAND)))
+        status = WorktreeStatus.taken[key] = WorktreeStatus(
+            repo, records(git(repo, *WorktreeStatus.COMMAND, index=True))
+        )
         return status
 
     @cached_property

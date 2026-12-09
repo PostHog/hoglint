@@ -1,6 +1,6 @@
 # hoglint JSON output
 
-`hoglint check --json` and `hoglint compare --json` print one JSON object on stdout instead of the text report; `hoglint query --json` prints its groups as one (see the end).
+`hoglint check --json` and `hoglint compare --json` print one JSON object on stdout instead of the text report; `hoglint query --json` prints its groups as one. `hoglint hook warm` and `hoglint hook pre-push` write an outcome object with `--json-out` (see the end).
 CI and other programs read it; a person reads the text.
 
 - The object holds every row. The limits of the text view do not apply: nothing is cut, and `--all` changes nothing.
@@ -125,8 +125,8 @@ With `check --index --lines`:
 | Key | What it holds |
 |---|---|
 | `format`, `command`, `exit_code`, `verdict`, `headline` | As for `check`; `command` is `compare`, and `headline` is compare's verdict line. |
-| `base` | `reference` (what findings and new pairs are against), `failure` (why the base scan failed: it blocks with exit 2 when the base pins no Hoglint, and leaves the change not judged, exit 3, when the base engine could not run), `source` (where the base summary came from), `note` (the base predates hoglint) and `growth_skipped` (why the growth check was skipped). Empty when none. |
-| `head` | `source`: where the head's summary came from when a stored summary stood in for the run of the head. Empty when the head ran. |
+| `base` | `reference` (what findings and new pairs are against), `failure` (why the base scan failed: it blocks with exit 2 when the base pins no Hoglint, and leaves the change not judged, exit 3, when the base engine could not run), `source` (where the base summary came from, in words), `from_store` (`true` when a stored summary stood in for the base scan, `false` when the base scan ran, `null` when there is no base scan: the base predates hoglint, pins no engine, or its engine could not run), `note` (the base predates hoglint) and `growth_skipped` (why the growth check was skipped). Empty when none. |
+| `head` | `source`: where the head's summary came from when a stored summary stood in for the run of the head, in words; empty when the head ran. `from_store`: `true` when a stored summary stood in for the run of the head, `false` when the head ran. `null` only in an object of a compare that judged nothing. |
 | `sections` | Every section, by key, each with `title`, `fails` (its rows fail the change), `review` (a person reviews it), `rows` (as the full text view prints them; a ledger line keeps its tabs) and `items` (the rows as data). A section with no row is there with empty lists. |
 | `counts` | `findings_new`, `findings_resolved`, `ledger_lines_added`, `ledger_lines_removed`, `zero_net_swaps`, `rule_growth`, `new_group_edges` and `old_unknowns`. |
 | `review_required` | `true` when a section a person reviews (`review` true) has a row, whatever the exit code. A change that passes can still need a person: surface it where the owners of the target see it, not only in a green job's summary. |
@@ -177,3 +177,39 @@ The sections:
 | `format`, `command` | As for `check`; `command` is `query`. |
 | `by` | The grouping: `owners`, `target` or `package`. |
 | `groups` | One row per group, sorted by `key`: `key` (the group) and `counts`, per status (`new`, `advisory` or `accepted`) per rule, the number of rows. |
+
+## `hook warm --json-out`
+
+`hoglint hook warm --json-out <path>` writes one outcome object to the file, whatever the outcome. It prints none on stdout. With `--background`, the warm in the background writes it when it ends.
+The hook objects have a `format` of their own, now `1`, under the same rule as above: a key that changes meaning or goes away moves it.
+
+| Key | What it holds |
+|---|---|
+| `format` | `1`. |
+| `command` | `hook warm`. |
+| `merge_base` | The merge base of HEAD and `--upstream`; `null` when there is none. |
+| `engine` | The id of the engine that runs `hook warm`, as `hoglint engine-id` prints it, which names its lock; `null` when the warm stopped before it asked. |
+| `base_engine` | The id of the engine the summary is stored under: the engine the merge base pins, which may be another version than `engine`; `null` unless the outcome is `stored` or `warmed`. |
+| `outcome` | `stored` (the summary was stored already, nothing was scanned), `warmed` (the merge base was scanned and its summary is stored now, whatever the merge base's own findings), `running-elsewhere` (another warm of this merge base and engine runs on this machine), `no-merge-base`, `timeout` (the deadline stopped the warm) or `could-not-run`. |
+| `reason` | Why, in words, for every outcome but `stored` and `warmed`; else empty. |
+| `exit_code` | The exit code of `hook warm`: 0 for `stored`, `warmed`, `running-elsewhere` and `no-merge-base`; 3 for `timeout` and `could-not-run`. |
+| `warm_exit` | The exit status of the warm's child (`hoglint warm-base`), which looks the summary up and scans the merge base on a miss; a negative number is the signal that ended it (`-9` after the KILL); `null` when no child ran. |
+| `duration_seconds` | The wall time of the warm, in seconds. |
+
+## `hook pre-push --json-out`
+
+`hoglint hook pre-push --json-out <path>` writes one outcome object to the file, whatever the outcome. A reader such as telemetry reads it, not the words of compare.
+
+| Key | What it holds |
+|---|---|
+| `format` | `1`. |
+| `command` | `hook pre-push`. |
+| `head` | `--head`, as given. |
+| `upstream` | `--upstream`, as given. |
+| `merge_base` | The merge base of the head and the upstream; `null` when there is none. |
+| `outcome` | `pass` (compare exit 0), `block` (compare exit 1 or 2) or `could-not-run` (hoglint did not judge the commit: no merge base, the deadline, compare exit 3, a crash, Ctrl-C). |
+| `reason` | Why, in words; empty for `pass`. |
+| `exit_code` | The exit code of `hook pre-push`: compare's own 0, 1 or 2; 3 when hoglint did not judge the commit; 130 after Ctrl-C. |
+| `waited_seconds` | How long it waited for a warm of the same merge base; 0 when none ran. |
+| `total_seconds` | The wall time of the whole command, the wait included. |
+| `compare` | The object `compare --json` prints (see above), as compare wrote it with `--json-out`; `null` when compare did not run or wrote none. |

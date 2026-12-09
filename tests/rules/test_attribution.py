@@ -708,10 +708,10 @@ def test_a_ledger_git_cannot_read_ends_the_run_and_a_missing_one_reads_as_absent
 
     real_git = cli_module.git
 
-    def git_that_cannot_read_the_ledger(root: Path, *args: str, stdin: str | None = None) -> str:
+    def git_that_cannot_read_the_ledger(root: Path, *args: str, stdin: str | None = None, index: bool = False) -> str:
         if args[0] == "show" and args[-1].endswith(":hoglint.ledger"):
             raise subprocess.CalledProcessError(128, ["git", *args], stderr="fatal: unable to read 1f2e: I/O error")
-        return real_git(root, *args, stdin=stdin)
+        return real_git(root, *args, stdin=stdin, index=index)
 
     monkeypatch.setattr(cli_module, "git", git_that_cannot_read_the_ledger)
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
@@ -745,11 +745,11 @@ def test_a_commit_git_cannot_read_ends_the_run_and_an_unborn_head_reads_as_absen
     git_in(repo, "add", "-A")
     real_git = cli_module.git
 
-    def git_that_cannot_read_head(root: Path, *args: str, stdin: str | None = None) -> str:
+    def git_that_cannot_read_head(root: Path, *args: str, stdin: str | None = None, index: bool = False) -> str:
         if args[:2] == ("rev-parse", "--verify") and args[-1] == "HEAD^{tree}":
             stderr = "fatal: loose object 2e98 (stored in .git/objects/2e/98) is corrupt"
             raise subprocess.CalledProcessError(128, ["git", *args], stderr=stderr)
-        return real_git(root, *args, stdin=stdin)
+        return real_git(root, *args, stdin=stdin, index=index)
 
     monkeypatch.setattr(cli_module, "git", git_that_cannot_read_head)
     capfd.readouterr()

@@ -23,7 +23,15 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from hoglint.ledger.listing import SOURCE_SUFFIXES, SUBMODULE_MODE, TreeListing, WorktreeListing, git, parse_index
+from hoglint.ledger.listing import (
+    SOURCE_SUFFIXES,
+    SUBMODULE_MODE,
+    TreeListing,
+    WorktreeListing,
+    git,
+    git_env,
+    parse_index,
+)
 
 NULL_OID = "0" * 40  # no blob has it, so no stored facts answer for it
 
@@ -34,7 +42,11 @@ def is_source(path: str) -> bool:
 
 def hash_one(repo: Path, path: str) -> str:
     done = subprocess.run(
-        ["git", "-C", str(repo), "hash-object", "--no-filters", "--", path], capture_output=True, text=True, check=False
+        ["git", "-C", str(repo), "hash-object", "--no-filters", "--", path],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=git_env(),
     )
     return done.stdout.strip() if done.returncode == 0 else NULL_OID
 
@@ -71,7 +83,7 @@ class BlobSnapshot:
     @staticmethod
     def index(repo: Path) -> BlobSnapshot:
         snapshot = BlobSnapshot(repo)
-        for record in parse_index(git(repo, "ls-files", "-s", "-z")):
+        for record in parse_index(git(repo, "ls-files", "-s", "-z", index=True)):
             if not is_source(record.path) or record.mode == SUBMODULE_MODE:
                 continue
             if record.stage != "0":
