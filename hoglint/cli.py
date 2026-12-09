@@ -18,6 +18,7 @@ import sys
 import json
 import shlex
 import shutil
+import signal
 import tomllib
 import argparse
 import datetime
@@ -76,7 +77,7 @@ from hoglint.ledger.file import (
 )
 from hoglint.ledger.growth import AttributionCheck, Renames
 from hoglint.ledger.inputs import InputDigests, RunInputs, TreeFiles
-from hoglint.ledger.listing import LINK_MODE, BlobReader, TreeListing, WorktreeStatus, check_root, git, records
+from hoglint.ledger.listing import LINK_MODE, BlobReader, TreeListing, WorktreeStatus, check_root, git, git_env, records
 from hoglint.ledger.obligations import attribute
 from hoglint.ledger.records import Portable
 from hoglint.ledger.removals import (
@@ -195,11 +196,11 @@ class Snapshots:
         `git write-tree` takes the index's lock, which another git process or a parallel hoglint
         run may hold, so it runs on a copy of the index. Git replaces the index by renaming a
         new file over it, so the copy is one whole index."""
-        index = Path(git(self.repo, "rev-parse", "--path-format=absolute", "--git-path", "index").strip())
+        index = Path(git(self.repo, "rev-parse", "--path-format=absolute", "--git-path", "index", index=True).strip())
         copy = Path(tempfile.mkdtemp(prefix="index-", dir=self.work_dir)) / "index"
         if index.is_file():
             shutil.copyfile(index, copy)
-        env = {**os.environ, "GIT_INDEX_FILE": str(copy)}
+        env = {**git_env(), "GIT_INDEX_FILE": str(copy)}
         command = ["git", "-C", str(self.repo), "write-tree"]
         completed = subprocess.run(command, capture_output=True, text=True, env=env, check=False)
         if completed.returncode == 0:
@@ -259,18 +260,33 @@ class Snapshots:
     def commit(self, ref: str) -> Path:
         """A detached git worktree of the commit, so discovery can list files with git."""
         target = Path(tempfile.mkdtemp(prefix="base-", dir=self.work_dir)) / "tree"
-        git(self.repo, "worktree", "add", "--quiet", "--detach", str(target), ref)
+        # Listed before git makes it, so a run stopped while git works still removes it.
         self.worktrees.append(target)
+        git(self.repo, "worktree", "add", "--quiet", "--detach", str(target), ref)
         return target
+
+    def remove_worktree(self, target: Path) -> None:
+        """Removes a checkout this run made, and its `.git/worktrees` entry. Forced twice: a run
+        stopped while `git worktree add` fills the checkout leaves it locked as `initializing`,
+        and git refuses one `--force` on a locked worktree. When git cannot remove it, the
+        directory is deleted and `git worktree prune` drops the entry that points at it."""
+        removed = subprocess.run(
+            ["git", "-C", str(self.repo), "worktree", "remove", "-f", "-f", str(target)],
+            capture_output=True,
+            check=False,
+            env=git_env(),
+        )
+        if removed.returncode == 0 and not target.exists():
+            return
+        shutil.rmtree(target, ignore_errors=True)
+        subprocess.run(
+            ["git", "-C", str(self.repo), "worktree", "prune"], capture_output=True, check=False, env=git_env()
+        )
 
     def close(self) -> None:
         self.calls.close()
         for target in self.worktrees:
-            subprocess.run(
-                ["git", "-C", str(self.repo), "worktree", "remove", "--force", str(target)],
-                capture_output=True,
-                check=False,
-            )
+            self.remove_worktree(target)
         self.worktrees.clear()
 
     def text_at(self, ref: str, path: str) -> str | None:
@@ -333,9 +349,9 @@ class Snapshots:
                 return sorted(TreeListing.of(self.repo, tree).paths)
             return records(git(self.repo, "diff-tree", "-r", "-z", "--name-only", head, tree))
         if ref is not None:
-            return records(git(self.repo, "diff", "-z", "--name-only", ref))
-        tracked = records(git(self.repo, "diff", "-z", "--name-only", "HEAD"))
-        untracked = records(git(self.repo, "ls-files", "-z", "--others", "--exclude-standard"))
+            return records(git(self.repo, "diff", "-z", "--name-only", ref, index=True))
+        tracked = records(git(self.repo, "diff", "-z", "--name-only", "HEAD", index=True))
+        untracked = records(git(self.repo, "ls-files", "-z", "--others", "--exclude-standard", index=True))
         return tracked + untracked
 
     def renames(self, ref: str, tree: str = "") -> list[tuple[str, str]]:
@@ -804,7 +820,9 @@ class EngineInstalls:
         """An install that does not run, fails or leaves a file out is an EngineError."""
         command = self.command(template, version, target)
         try:
-            completed = subprocess.run(command, cwd=self.repo, capture_output=True, text=True, check=False)
+            completed = subprocess.run(
+                command, cwd=self.repo, capture_output=True, text=True, check=False, env=git_env()
+            )
         except OSError as error:
             shutil.rmtree(target, ignore_errors=True)
             raise EngineError(
@@ -849,6 +867,40 @@ class EngineInstalls:
         return self.keep(version, fresh)
 
 
+class Terminated(BaseException):
+    """SIGTERM, raised in the main thread so the run unwinds: its checkouts and work directory are
+    removed on the way out. A BaseException, so no `except Exception` on the way swallows it."""
+
+
+class SigtermDeferred:
+    """Holds back a SIGTERM while the run removes its checkouts or its work directory: a
+    `Terminated` raised inside `git worktree remove` would leave the `.git/worktrees` entry
+    registered and skip the checkouts after it. A TERM that arrives meanwhile is recorded; on exit
+    the previous handler is back and the TERM is sent again, so it acts through that handler.
+    Outside the main thread, where no handler can be set, nothing changes."""
+
+    def __init__(self) -> None:
+        self.held = False
+        self.received = False
+        self.previous: Any = None
+
+    def record(self, signum: int, frame: object) -> None:
+        self.received = True
+
+    def __enter__(self) -> SigtermDeferred:
+        if threading.current_thread() is threading.main_thread():
+            self.previous = signal.signal(signal.SIGTERM, self.record)
+            self.held = True
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        if not self.held:
+            return
+        signal.signal(signal.SIGTERM, signal.SIG_DFL if self.previous is None else self.previous)
+        if self.received:
+            signal.raise_signal(signal.SIGTERM)
+
+
 class BaseEngines:
     """Pins the engine a base commit's scan runs. A source checkout inside the repo runs the base's
     own Python sources with an extractor built from the base's own extractor sources. An installed
@@ -881,23 +933,51 @@ class BaseEngines:
         run from outside the repo has a crate, and no version a lock file could name."""
         return EngineId.crate_of(PACKAGE_DIR) is None
 
+    # How long a base engine stopped by a forwarded TERM gets to remove its checkouts and exit. A
+    # hook's watchdog sends KILL a few seconds after its TERM (PostHog's after five), and this run
+    # still has its own checkout to remove after the base engine exits.
+    STOP_GRACE_SECONDS = 3
+
     @staticmethod
     def run(engine: BaseEngine, args: list[str]) -> subprocess.CompletedProcess[str]:
-        """Runs the base engine's `hoglint` with `args`; a command that does not start is an EngineError."""
+        """Runs the base engine's `hoglint` with `args`; a command that does not start is an EngineError.
+        A TERM to this run (`Terminated`) is passed on to the base engine, which unwinds through its
+        own handler and removes its work directory and checkouts; it is killed only when it does not
+        exit in time. `subprocess.run` would kill it at once and leave them behind."""
         command = [*engine.command, *args]
         try:
-            return subprocess.run(
-                command, env=dict(engine.env), cwd=engine.cwd, capture_output=True, text=True, check=False
+            process = subprocess.Popen(
+                command,
+                env=dict(engine.env),
+                cwd=engine.cwd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
             )
         except OSError as error:
             raise EngineError(f"the base engine did not start ({' '.join(engine.command)}): {error}") from error
+        with process:
+            try:
+                stdout, stderr = process.communicate()
+            except Terminated:
+                process.terminate()
+                try:
+                    process.communicate(timeout=BaseEngines.STOP_GRACE_SECONDS)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.communicate()
+                raise
+            except BaseException:
+                process.kill()
+                raise
+        return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
     @staticmethod
     def installed_engine(target: Path) -> BaseEngine:
         """The engine installed in `target`, run by this interpreter with `target` first on its
         path and without this engine's locators, so it finds its own module and extractor and this
         environment's packages. It runs in `target`, so no package in the repo shadows it."""
-        env = {name: value for name, value in os.environ.items() if name not in ENGINE_LOCATORS}
+        env = {name: value for name, value in git_env().items() if name not in ENGINE_LOCATORS}
         env["PYTHONPATH"] = str(target)
         return BaseEngine("", (sys.executable, "-m", "hoglint"), env, target)
 
@@ -951,7 +1031,7 @@ class BaseEngines:
         if engine_id == self.local.id:
             return BaseEngine(engine_id)
         binary = self.binary(native_id_of(base_root / crate), crate)
-        env = {**os.environ, "PYTHONPATH": str(base_root / crate), "HOGLINT_FACTS_BIN": str(binary)}
+        env = {**git_env(), "PYTHONPATH": str(base_root / crate), "HOGLINT_FACTS_BIN": str(binary)}
         return BaseEngine(engine_id, (sys.executable, "-m", "hoglint"), env)
 
     def unscanned(self, base_root: Path, config: Config) -> str:
@@ -1996,7 +2076,7 @@ class Commands:
             base_policy = policy_digest(base_config, base_exceptions.raw, base_exceptions.problems, base.policy)
             same_policy = base_policy == scans.head.envelope.policy
             try:
-                scans.base, scans.head_base, scans.base_source = self.base_scans(
+                scans.base, scans.head_base, scans.base_source, scans.base_from_store = self.base_scans(
                     base, base_config, base_policy, head_tree, scans.head, same_policy
                 )
                 if scans.base is None:
@@ -2033,6 +2113,7 @@ class Commands:
         ).report()
         report.unwatched = self.unwatched(head.config, head.result, head_tree, base, base_head, policy_root)
         report.head_source = head.source
+        report.head_from_store = head.result is None
         owners = ReadTimeOwners(
             PolicyFiles(head.config).anchored(policy_root, self.repo), scans.head.modules, head.files_root
         )
@@ -2157,9 +2238,10 @@ class Commands:
         head_tree: str,
         head: ScanSummary,
         same_policy: bool,
-    ) -> tuple[ScanSummary | None, ScanSummary | None, str]:
+    ) -> tuple[ScanSummary | None, ScanSummary | None, str, bool | None]:
         """Base code and head code, both under the base engine and the base policy; (None, None)
-        when the base predates hoglint, and where the base summary came from. Raises EngineError
+        when the base predates hoglint, where the base summary came from, and whether a stored
+        summary stood in for the base scan (None when there is no base scan). Raises EngineError
         when the base engine cannot run. `head_tree` is HEAD's tree when the working tree holds
         HEAD's inputs, else empty. Keys name inputs under the base policy's patterns.
 
@@ -2171,11 +2253,12 @@ class Commands:
         """
         engine = self.base_engines.of(base.engine_root(self.base_engines), base_config)
         if engine is None:
-            return None, None, ""
+            return None, None, "", None
         scope, framework = head.scope, head.envelope.framework
         base_key = Envelope(self.engine.inputs(self.repo, base.tree, base_config), engine.id, base_policy, framework)
         found = self.summaries.get(base_key)
         base_scan = found if found is not None and found.covers(scope, triples=True) else None
+        from_store = base_scan is not None
         source = f"the stored summary {base_key.key()}"
         if base_scan is None:
             if found is not None:
@@ -2191,7 +2274,7 @@ class Commands:
                 base_scan = self.base_engines.scan(engine, base.checkout(), base.checkout(), base.tree, scope)
             self.summaries.put(base_scan.envelope, base_scan)
         if same_policy and engine.in_process:
-            return base_scan, head, source
+            return base_scan, head, source, from_store
         head_inputs = self.engine.inputs(self.repo, head_tree, base_config)
         head_base_key = Envelope(head_inputs, engine.id, base_policy, framework)
         head_base = self.stored(head_base_key, scope)
@@ -2202,7 +2285,7 @@ class Commands:
             else:
                 head_base = self.base_engines.scan(engine, base.checkout(), self.repo, head_tree, scope)
             self.summaries.put(head_base.envelope, head_base)
-        return base_scan, head_base, source
+        return base_scan, head_base, source, from_store
 
     def scan(self, code_root: Path, out: Path, tree: str, scope_file: Path | None) -> int:
         """One summary of code under this repo's policy and this engine: what a newer engine asks
@@ -2493,25 +2576,38 @@ def parser() -> argparse.ArgumentParser:
     return main
 
 
-def command(args: argparse.Namespace) -> int:
+def run_in(args: argparse.Namespace, work: Path) -> int:
+    """Runs the command; its checkouts go on the way out, also when the run is stopped. A TERM
+    while they are removed waits until they are gone (`SigtermDeferred`)."""
     repo = args.repo.resolve()
-    batch_mode()
-    with tempfile.TemporaryDirectory(prefix="hoglint-") as work:
-        commands = Commands(repo, Path(work))
-        try:
-            check_root(repo)
-            with commands.stores.as_current():
-                return args.handler(commands, args)
-        except (ConfigError, RepoRootError) as error:
-            problems = error.problems
-            sys.stderr.write("config error:\n" + "".join(f"  {problem}\n" for problem in problems))
-            if args.command in ("check", "compare"):
-                view = View(json=args.json, json_out=args.json_out)
-                view.publish(lambda: unjudged_json(args.command, "config", problems, 2, CONFIG_ERROR))
-            return 2
-        finally:
+    commands = Commands(repo, work)
+    try:
+        check_root(repo)
+        with commands.stores.as_current():
+            return args.handler(commands, args)
+    except (ConfigError, RepoRootError) as error:
+        problems = error.problems
+        sys.stderr.write("config error:\n" + "".join(f"  {problem}\n" for problem in problems))
+        if args.command in ("check", "compare"):
+            view = View(json=args.json, json_out=args.json_out)
+            view.publish(lambda: unjudged_json(args.command, "config", problems, 2, CONFIG_ERROR))
+        return 2
+    finally:
+        with SigtermDeferred():
             commands.snapshots.close()
             BlobReader.close_all()
+
+
+def command(args: argparse.Namespace) -> int:
+    """Runs the command in a work directory, which goes with the run. A TERM while it is removed
+    waits until it is gone (`SigtermDeferred`)."""
+    batch_mode()
+    work = tempfile.TemporaryDirectory(prefix="hoglint-")
+    try:
+        return run_in(args, Path(work.name))
+    finally:
+        with SigtermDeferred():
+            work.cleanup()
 
 
 def could_not_run(args: argparse.Namespace, reason: str, trace: str = "") -> int:
@@ -2542,24 +2638,41 @@ def show_engine_id() -> int:
     return 0
 
 
+def terminate(signum: int, frame: object) -> None:
+    """The SIGTERM handler `main` installs. A second TERM while the run unwinds is ignored, so the
+    cleanup finishes; a watchdog that cannot wait sends KILL. A first TERM while the checkouts are
+    removed waits for the removal (`SigtermDeferred`)."""
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    raise Terminated
+
+
 def main(argv: list[str] | None = None) -> int:
     """Exit 1 means violations, so a run that could not finish exits 3, never 1: an engine error, a
-    crash, and a Rust panic, which PyO3 raises as a BaseException."""
+    crash, a Rust panic, which PyO3 raises as a BaseException, and a SIGTERM, such as a hook's
+    watchdog sends at its deadline. Python's own SIGTERM handling ends the process on the spot,
+    and leaves a base checkout (a full copy of the repo) and its `.git/worktrees` entry behind."""
     commands = parser()
     args = commands.parse_args(argv)
     refuse_flag_conflicts(commands, args)
     if args.command == "help":
         return show_page(args.topic)
+    in_main_thread = threading.current_thread() is threading.main_thread()
+    previous = signal.signal(signal.SIGTERM, terminate) if in_main_thread else None
     try:
         if args.command == "engine-id":
             return show_engine_id()
         return command(args)
+    except Terminated:
+        return could_not_run(args, "stopped by SIGTERM")
     except (KeyboardInterrupt, SystemExit):
         raise
     except EngineError as error:
         return could_not_run(args, str(error))
     except BaseException as error:  # noqa: BLE001 - a crash or a panic must exit 3, never 1
         return could_not_run(args, f"{type(error).__name__}: {error}", traceback.format_exc())
+    finally:
+        if in_main_thread:
+            signal.signal(signal.SIGTERM, signal.SIG_DFL if previous is None else previous)
 
 
 def entry() -> int:

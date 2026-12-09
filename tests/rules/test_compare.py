@@ -3,8 +3,10 @@ from __future__ import annotations
 import os
 import sys
 import json
+import time
 import shlex
 import shutil
+import signal
 import textwrap
 import subprocess
 from pathlib import Path
@@ -905,15 +907,16 @@ def installed_engine(root: Path) -> Path:
     return site
 
 
-def stub_install(root: Path, site: Path, silent: bool) -> str:
-    """An install template for `[engine] install`, and the stub it runs; both log to root/engine.log."""
+def stub_install(root: Path, site: Path, silent: bool, main: str | None = None) -> str:
+    """An install template for `[engine] install`, and the stub it runs; both log to root/engine.log.
+    `main` replaces the installed engine's `__main__.py` (`PINNED_MAIN`)."""
     pinned_binary = root / "pinned-facts"
     pinned_binary.write_text(
         f'#!/bin/sh\n[ "$1" = "--build-id" ] && echo pinned-build && exit 0\nexec {find_binary()} "$@"\n'
     )
     pinned_binary.chmod(0o755)
     log, native = str(root / "engine.log"), str(bridge.built_module_dir())
-    main = PINNED_MAIN.format(log=log, silent=silent, locators=ENGINE_LOCATORS)
+    main = main or PINNED_MAIN.format(log=log, silent=silent, locators=ENGINE_LOCATORS)
     stub = root / "install.py"
     stub.write_text(STUB_INSTALL.format(log=log, site=str(site), native=native, main=main, binary=str(pinned_binary)))
     return f"{shlex.quote(sys.executable)} {shlex.quote(str(stub))} {{version}} {{target}}"
@@ -1171,3 +1174,252 @@ def test_compare_reads_a_ci_summary_by_its_key(tmp_path: Path, imported: str, co
         assert "code growth (fails) (1)" in compared.stdout
         return
     assert compared.stdout.startswith("hoglint compare: the change cannot be decided: the base scan failed.\n")
+
+
+@needs_extractor
+def test_compare_in_a_hook_never_writes_its_base_checkout_into_the_index_git_hands_the_hook(tmp_path: Path) -> None:
+    """git hands its hooks GIT_INDEX_FILE. A base checkout made with it writes the base's files
+    into the developer's index: a file the branch added shows as a staged deletion."""
+    repo = tmp_path / "repo"
+    write_files(repo, FILES)
+    git_in(repo, "init", "-q")
+    assert hoglint(repo, "check", "--write-ledger", "--record-growth").returncode == 0
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "base")
+    git_in(repo, "branch", "base")
+    linked = tmp_path / "linked"
+    git_in(repo, "worktree", "add", "-qb", "work", str(linked))
+    (linked / "products/billing/extra.py").write_text("def extra():\n    return 1\n")
+    git_in(linked, "add", "products/billing/extra.py")
+    git_in(linked, "commit", "-qm", "work")
+    index = Path(git_in(linked, "rev-parse", "--path-format=absolute", "--git-path", "index").strip())
+    before = index.read_bytes()
+    hook_env = {"GIT_INDEX_FILE": str(index), "GIT_PREFIX": "", "GIT_DIR": str(index.parent)}
+    compared = hoglint(linked, "compare", "--base", "base", "--head", "work", env=hook_env)
+    assert compared.returncode == 0, compared.stdout + compared.stderr
+    assert index.read_bytes() == before
+    assert git_in(linked, "status", "--porcelain") == ""
+    assert git_in(repo, "worktree", "list", "--porcelain").count("worktree ") == 2
+
+
+@needs_extractor
+def test_check_index_reads_the_index_git_hands_the_hook(tmp_path: Path) -> None:
+    """`git commit -a` and a commit of named paths hand the pre-commit hook an index of their own
+    in GIT_INDEX_FILE: `check --index` judges that one, not the repository's."""
+    repo = tmp_path / "repo"
+    write_files(repo, FILES)
+    git_in(repo, "init", "-q")
+    assert hoglint(repo, "check", "--write-ledger", "--record-growth").returncode == 0
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "base")
+    staged = tmp_path / "hook-index"
+    shutil.copyfile(repo / ".git" / "index", staged)
+    (repo / "core/api.py").write_text("from products.billing.logic import charge\n")
+    env = {**os.environ, "GIT_INDEX_FILE": str(staged)}
+    subprocess.run(["git", "-C", str(repo), "add", "core/api.py"], check=True, env=env)
+    assert hoglint(repo, "check", "--index").returncode == 0
+    blocked = hoglint(repo, "check", "--index", env={"GIT_INDEX_FILE": str(staged)})
+    assert blocked.returncode == 1, blocked.stdout + blocked.stderr
+
+
+def branched_repo(repo: Path, files: dict[str, str]) -> None:
+    """A repo with a ledger, a `base` branch and a `work` branch one commit ahead of it."""
+    write_files(repo, files)
+    git_in(repo, "init", "-q")
+    assert hoglint(repo, "check", "--write-ledger", "--record-growth").returncode == 0
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "base")
+    git_in(repo, "branch", "base")
+    git_in(repo, "checkout", "-qb", "work")
+    (repo / "products/billing/extra.py").write_text("def extra():\n    return 1\n")
+    git_in(repo, "add", "products/billing/extra.py")
+    git_in(repo, "commit", "-qm", "work")
+
+
+def terminated_at(marker: Path, command: list[str], env: dict[str, str], cwd: Path) -> tuple[int, str]:
+    """Runs `command`, sends it TERM once `marker` exists, and returns its exit code and stderr."""
+    run = subprocess.Popen(command, env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        for _ in range(600):
+            if marker.exists() or run.poll() is not None:
+                break
+            time.sleep(0.1)
+        assert marker.exists(), run.communicate()
+        run.send_signal(signal.SIGTERM)
+        _, stderr = run.communicate(timeout=60)
+    finally:
+        run.kill()
+    return run.returncode, stderr
+
+
+def compare_env(
+    tmp_path: Path, temp: Path, path: str | None = None, package_root: Path | None = None
+) -> dict[str, str]:
+    return {
+        **os.environ,
+        "PYTHONPATH": str(package_root or Path(__file__).resolve().parents[2]),
+        "XDG_CACHE_HOME": str(tmp_path / "cache"),
+        "PATH": path or os.environ["PATH"],
+        "TMPDIR": str(temp),
+    }
+
+
+COMPARE = ["compare", "--base", "base", "--head", "work"]
+
+
+@needs_extractor
+def test_a_compare_stopped_by_sigterm_removes_its_base_checkout(tmp_path: Path) -> None:
+    """A hook's watchdog sends TERM at its deadline. The run unwinds: the base checkout, its
+    `.git/worktrees` entry and the work directory go, and it exits 3, not judged."""
+    repo = tmp_path / "repo"
+    branched_repo(repo, FILES)
+    # A git that holds still once the base checkout exists, so the TERM lands while it does.
+    tools, checked_out, temp = tmp_path / "tools", tmp_path / "checked-out", tmp_path / "tmp"
+    tools.mkdir()
+    temp.mkdir()
+    real_git = shutil.which("git")
+    assert real_git is not None
+    (tools / "git").write_text(
+        "#!/bin/sh\n"
+        f'"{real_git}" "$@" || exit $?\n'
+        f'case "$*" in *"worktree add"*) : > "{checked_out}"; exec sleep 60;; esac\n'
+    )
+    (tools / "git").chmod(0o755)
+    env = compare_env(tmp_path, temp, f"{tools}{os.pathsep}{os.environ['PATH']}")
+    command = [sys.executable, "-m", "hoglint", "--repo", str(repo), *COMPARE]
+    code, stderr = terminated_at(checked_out, command, env, tmp_path)
+    assert code == 3, stderr
+    assert "hoglint could not run: stopped by SIGTERM." in stderr
+    assert git_in(repo, "worktree", "list", "--porcelain").count("worktree ") == 1
+    assert not list((repo / ".git" / "worktrees").glob("*"))
+    assert not list(temp.iterdir())
+
+
+@needs_extractor
+def test_a_compare_stopped_during_its_cleanup_finishes_the_cleanup(tmp_path: Path) -> None:
+    """A TERM while the run removes its base checkout waits for the removal: the checkout, its
+    `.git/worktrees` entry and the work directory go, and the run still ends as stopped (exit 3)."""
+    repo = tmp_path / "repo"
+    branched_repo(repo, FILES)
+    # A git that holds still before it removes the checkout, so the TERM lands inside the removal.
+    tools, removing, temp = tmp_path / "tools", tmp_path / "removing", tmp_path / "tmp"
+    tools.mkdir()
+    temp.mkdir()
+    real_git = shutil.which("git")
+    assert real_git is not None
+    script = [
+        "#!/bin/sh",
+        f'case "$*" in *"worktree remove"*) : > "{removing}"; sleep 2;; esac',
+        f'exec "{real_git}" "$@"',
+    ]
+    (tools / "git").write_text("\n".join(script) + "\n")
+    (tools / "git").chmod(0o755)
+    env = compare_env(tmp_path, temp, f"{tools}{os.pathsep}{os.environ['PATH']}")
+    command = [sys.executable, "-m", "hoglint", "--repo", str(repo), *COMPARE]
+    code, stderr = terminated_at(removing, command, env, tmp_path)
+    assert code == 3, stderr
+    assert "hoglint could not run: stopped by SIGTERM." in stderr
+    assert git_in(repo, "worktree", "list", "--porcelain").count("worktree ") == 1
+    assert not list((repo / ".git" / "worktrees").glob("*"))
+    assert not list(temp.iterdir())
+
+
+@needs_extractor
+def test_a_compare_stopped_during_worktree_add_removes_the_locked_checkout(tmp_path: Path) -> None:
+    """A TERM while `git worktree add` fills the checkout kills git before it drops the
+    worktree's `initializing` lock, and git refuses to remove a locked worktree with one
+    `--force`. The run still removes the checkout and its `.git/worktrees` entry."""
+    repo = tmp_path / "repo"
+    # A smudge filter that holds still, so the TERM lands while git fills the checkout.
+    smudging, temp = tmp_path / "smudging", tmp_path / "tmp"
+    temp.mkdir()
+    branched_repo(repo, {**FILES, ".gitattributes": "*.py filter=slow\n"})
+    git_in(repo, "config", "filter.slow.smudge", f': > "{smudging}"; sleep 20; cat')
+    command = [sys.executable, "-m", "hoglint", "--repo", str(repo), *COMPARE]
+    code, stderr = terminated_at(smudging, command, compare_env(tmp_path, temp), tmp_path)
+    assert code == 3, stderr
+    assert "hoglint could not run: stopped by SIGTERM." in stderr
+    assert git_in(repo, "worktree", "list", "--porcelain").count("worktree ") == 1
+    assert not list((repo / ".git" / "worktrees").glob("*"))
+    assert not list(temp.iterdir())
+
+
+@needs_extractor
+def test_compare_json_says_when_a_stored_summary_stood_in(tmp_path: Path) -> None:
+    """`from_store` of `base` and `head`: false when the scan ran, true when a stored summary stood
+    in, null when there is no base scan."""
+    repo = tmp_path / "repo"
+    write_files(repo, {"products/__init__.py": "", "products/billing/__init__.py": ""})
+    git_in(repo, "init", "-q")
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "before hoglint")
+    git_in(repo, "branch", "predates")
+    write_files(repo, FILES)
+    assert hoglint(repo, "check", "--write-ledger", "--record-growth").returncode == 0
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "base")
+    git_in(repo, "branch", "base")
+    git_in(repo, "checkout", "-qb", "work")
+    (repo / "products/billing/extra.py").write_text("def extra():\n    return 1\n")
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "work")
+
+    def from_store(base: str) -> tuple[bool | None, bool | None]:
+        done = hoglint(repo, "compare", "--base", base, "--head", "work", "--json")
+        data = json.loads(done.stdout)
+        return data["base"]["from_store"], data["head"]["from_store"]
+
+    assert from_store("base") == (False, False)
+    assert from_store("base") == (True, True)
+    assert from_store("predates") == (None, True)
+
+
+# The `hoglint/__main__.py` of a pinned engine whose scan holds a work directory and waits: it runs
+# the engine's own `main`, so a TERM unwinds it through its own handler (D212).
+HOLDING_MAIN = """\
+import sys
+import time
+import tempfile
+from pathlib import Path
+
+import hoglint.cli
+
+
+def hold(args):
+    with tempfile.TemporaryDirectory(prefix="hoglint-") as work:
+        Path({held!r}).write_text(work)
+        time.sleep(60)
+    return 0
+
+
+if "scan" in sys.argv:
+    hoglint.cli.command = hold
+sys.exit(hoglint.cli.entry())
+"""
+
+
+@needs_extractor
+def test_a_compare_stopped_during_a_base_engine_run_lets_the_engine_clean_up(tmp_path: Path) -> None:
+    """A TERM while the base engine scans in its own process reaches that process, which unwinds
+    through its own handler and removes its work directory before the compare exits."""
+    repo, temp, held = tmp_path / "repo", tmp_path / "tmp", tmp_path / "held"
+    temp.mkdir()
+    site = installed_engine(tmp_path)
+    install = stub_install(tmp_path, site, silent=False, main=HOLDING_MAIN.format(held=str(held)))
+    config = CONFIG + f"\n[engine]\ninstall = '{install}'\n"
+    write_files(repo, {**FILES, "uv.lock": lock_pinning(None), "hoglint.toml": config})
+    git_in(repo, "init", "-q")
+    assert hoglint(repo, "check", "--write-ledger", "--record-growth", package_root=site).returncode == 0
+    (repo / "uv.lock").write_text(lock_pinning("0.1.0"))
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "base")
+    git_in(repo, "branch", "base")
+    (repo / "uv.lock").write_text(lock_pinning(RUNNING_VERSION))
+    git_in(repo, "commit", "-qam", "head")
+    command = [sys.executable, "-m", "hoglint", "--repo", str(repo), "compare", "--base", "base"]
+    env = compare_env(tmp_path, temp, package_root=site)
+    code, stderr = terminated_at(held, command, env, tmp_path)
+    assert code == 3, stderr
+    assert "hoglint could not run: stopped by SIGTERM." in stderr
+    assert not Path(held.read_text()).exists()
+    assert not list(temp.iterdir())

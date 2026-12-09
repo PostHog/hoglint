@@ -49,7 +49,7 @@ The exit codes are the same as below. CI runs the full check without the line sc
 | 0 | No new problem. | Continues. |
 | 1 | A new problem. The output names each problem and what to do. | Stops. |
 | 2 | hoglint cannot decide: new code that it cannot judge, a config error, or a file that it cannot read. | Stops. |
-| 3 | hoglint could not run. It prints one line. With `--lines`, also: a config error that the commit does not cause (it stages no config file, and HEAD has the same error), or code on a staged line that a part of hoglint failed on. A file that hoglint cannot read, such as a link that leads nowhere, is no such failure: it exits 2. With `compare`, also: a base engine that cannot install, start or answer; the full output follows. | Continues. CI runs the full check. |
+| 3 | hoglint could not run. It prints one line. With `--lines`, also: a config error that the commit does not cause (it stages no config file, and HEAD has the same error), or code on a staged line that a part of hoglint failed on. A file that hoglint cannot read, such as a link that leads nowhere, is no such failure: it exits 2. With `compare`, also: a base engine that cannot install, start or answer; the full output follows. A run stopped by SIGTERM, such as a hook's watchdog sends at its deadline, exits 3 too, after it removes its base checkout and work directory. | Continues. CI runs the full check. |
 
 ## What to do
 
