@@ -123,6 +123,8 @@ from hoglint.watched import WatchedError, WatchedSets, claimed_level, pick_level
 PACKAGE_DIR = Path(__file__).resolve().parent
 # The pages `hoglint help <topic>` prints; they ship in the package, so they match its version.
 PAGES = PACKAGE_DIR / "pages"
+# git options that turn off every hook, the ones a `core.hooksPath` names too.
+NO_HOOKS = ("-c", "core.hooksPath=/dev/null")
 
 
 # ── snapshots ─────────────────────────────────────────────────────
@@ -261,11 +263,14 @@ class Snapshots:
         return target, [*paths, *named]
 
     def commit(self, ref: str) -> Path:
-        """A detached git worktree of the commit, so discovery can list files with git."""
+        """A detached git worktree of the commit, so discovery can list files with git. git runs
+        no hook in it: a `post-checkout` hook that installs packages or links a venv would work on
+        a checkout this run deletes a moment later. `-c` on the command line wins over the
+        repository's own `core.hooksPath`; a path with no hook in it turns them all off."""
         target = Path(tempfile.mkdtemp(prefix="base-", dir=self.work_dir)) / "tree"
         # Listed before git makes it, so a run stopped while git works still removes it.
         self.worktrees.append(target)
-        git(self.repo, "worktree", "add", "--quiet", "--detach", str(target), ref)
+        git(self.repo, *NO_HOOKS, "worktree", "add", "--quiet", "--detach", str(target), ref)
         return target
 
     def remove_worktree(self, target: Path) -> None:

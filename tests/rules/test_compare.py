@@ -1280,6 +1280,26 @@ COMPARE = ["compare", "--base", "base", "--head", "work"]
 
 
 @needs_extractor
+@pytest.mark.parametrize("hooks_path", [False, True])
+def test_a_base_checkout_runs_no_git_hook(tmp_path: Path, hooks_path: bool) -> None:
+    """git runs `post-checkout` in a checkout `git worktree add` makes; in a monorepo that hook
+    installs packages into a checkout the run deletes a moment later. Neither the repo's own
+    hooks nor the ones a `core.hooksPath` names run in a base checkout."""
+    repo = tmp_path / "repo"
+    branched_repo(repo, FILES)
+    hooks = tmp_path / "hooks" if hooks_path else repo / ".git" / "hooks"
+    hooks.mkdir(exist_ok=True)
+    marker = tmp_path / "hook-ran"
+    (hooks / "post-checkout").write_text(f'#!/bin/sh\n: > "{marker}"\n')
+    (hooks / "post-checkout").chmod(0o755)
+    if hooks_path:
+        git_in(repo, "config", "core.hooksPath", str(hooks))
+    compared = hoglint(repo, *COMPARE)
+    assert compared.returncode == 0, compared.stdout + compared.stderr
+    assert not marker.exists()
+
+
+@needs_extractor
 def test_a_compare_stopped_by_sigterm_removes_its_base_checkout(tmp_path: Path) -> None:
     """A hook's watchdog sends TERM at its deadline. The run unwinds: the base checkout, its
     `.git/worktrees` entry and the work directory go, and it exits 3, not judged."""
