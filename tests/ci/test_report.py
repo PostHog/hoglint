@@ -207,6 +207,32 @@ class TestCiReport:
         assert "These rows block as well. Each one is reached through other files, or comes from the base." in others
         assert f"contracts-no-django at {CONTRACTS}:21: " in others
 
+    def test_a_new_row_that_does_not_block_is_apart_from_the_rows_that_block(self) -> None:
+        # `check --lines --json`: a new finding off the staged lines carries `blocking: false`.
+        check = json.loads(fixture("compare.json"))["check"]
+        for row in [*check["findings"], *check["unknowns"]]:
+            row["blocking"] = False
+        ci = report(json.dumps(check), fixture("compare.diff"), status=0)
+
+        summary = ci.summary()
+        assert summary.split("\n")[0] == "`hoglint check` exited 0: nothing blocks."
+        assert "block as well" not in summary
+        assert (
+            section(summary, "**From this PR: blocks**", "**From this PR: reports only**").strip().endswith("- None.")
+        )
+        quiet = summary.split("\n**New rows that do not block in this run**\n")[1]
+        assert f"  at {CONTRACTS}:21  [team-devex]" in quiet.splitlines()
+        assert "dynamic-imports [introduced, not-modelled] " in quiet
+        heads = [line.split("::")[1] for line in ci.annotations()]
+        assert heads[:3] == [
+            f"notice file={CONTRACTS},line=21,title=hoglint contracts-no-django",
+            f"notice file={PROBE},line=7,title=hoglint model-crossings",
+            f"notice file={PROBE},line=7,title=hoglint dynamic-imports",
+        ]
+        assert (
+            "Does not block in this run.%0Awhy: A contracts module must import without Django." in ci.annotations()[0]
+        )
+
     @pytest.mark.parametrize(
         ("output", "status", "base", "intro"),
         [

@@ -7,7 +7,9 @@ always exits 0.
 
 A row belongs to the pull request only when its place is a line the pull request adds or edits, so
 the command reads the diff against `--base` at zero context. Each new finding or new unknown on
-such a line becomes a warning annotation with the rule's why and ways out, and each advisory row
+such a line that blocks becomes a warning annotation with the rule's why and ways out; one whose
+`blocking` is false (off the staged lines of `check --lines`, an extractor unknown) becomes a
+notice with the same words. Each advisory row
 on such a line (a finding or an unknown of an advisory rule) becomes a notice with the rule's ways
 out, because an advisory rule never blocks. The check lists every advisory row of the repo, so only
 the ones on changed lines are shown.
@@ -15,7 +17,7 @@ the ones on changed lines are shown.
 The step summary opens with the problems that block and have no row, such as a stale ledger line
 or a failed base scan, each with its fix. It then splits what the pull request adds into what
 blocks, what only reports and what a person reviews, and lists the rows on other lines, which
-block as well. It ends with the count of advisory rows. When the checker printed no JSON (it could
+block as well, and the new rows that do not block in this run. It ends with the count of advisory rows. When the checker printed no JSON (it could
 not run, or the step's timeout killed it), the summary shows the first line it wrote on stderr.
 """
 
@@ -56,6 +58,7 @@ SUMMARY_ROWS = 50
 PROBLEMS_HEADING = "**Problems that block**"
 BLOCKS_HEADING = "**From this PR: blocks**"
 OTHERS_HEADING = "**Not on lines this PR changes**"
+QUIET_HEADING = "**New rows that do not block in this run**"
 # What an advisory row says when its rule has no ways out in the policy.
 NO_WAYS_ADVICE = "CI records it. `hoglint explain {rule}` says what it reports."
 
@@ -68,12 +71,14 @@ def way_line(way: dict[str, str]) -> str:
 @dataclass(frozen=True)
 class Row:
     """A new finding, an advisory row or an unknown. `cause` is empty for a finding. A row without
-    a path or without a line has no place on a changed line."""
+    a path or without a line has no place on a changed line. `blocking` is the JSON's own word:
+    with `check --lines`, a new finding off the staged lines does not block."""
 
     rule: str
     message: str
     path: str | None
     line: int | None
+    blocking: bool
     module: str | None = None
     owners: tuple[str, ...] = ()
     cause: str = ""
@@ -87,6 +92,7 @@ class Row:
             message=finding["message"],
             path=finding.get("path"),
             line=finding.get("line"),
+            blocking=finding["blocking"],
             module=finding.get("module"),
             owners=tuple(finding.get("owners") or ()),
         )
@@ -98,6 +104,7 @@ class Row:
             message=unknown["reason"],
             path=unknown.get("path"),
             line=unknown.get("line"),
+            blocking=unknown["blocking"],
             cause=unknown["cause"],
             kind=unknown.get("kind", ""),
             key=unknown.get("key", ""),
@@ -329,10 +336,17 @@ class CiReport:
         return f"{counts.get('advisory', 0)}" + (f", and {unknowns} advisory unknowns" if unknowns else "")
 
     def own_rows(self) -> list[Row]:
-        return [row for row in self.rows() if self.changed.covers(row)]
+        """The rows that block, on the lines this pull request changes."""
+        return [row for row in self.rows() if row.blocking and self.changed.covers(row)]
 
     def other_rows(self) -> list[Row]:
-        return [row for row in self.rows() if not self.changed.covers(row)]
+        """The rows that block, on other lines."""
+        return [row for row in self.rows() if row.blocking and not self.changed.covers(row)]
+
+    def quiet_rows(self) -> list[Row]:
+        """The rows that do not block in this run, wherever they are: a new finding off the staged
+        lines of `check --lines`, an extractor unknown, every row when the checker exits 3."""
+        return [row for row in self.rows() if not row.blocking]
 
     def own_advisory_rows(self) -> list[Row]:
         return [row for row in self.advisory_rows() if self.changed.covers(row)]
@@ -386,12 +400,19 @@ class CiReport:
                 out.append(f"  see: hoglint explain {row.rule}")
         return out
 
+    def advice_lines(self, row: Row) -> list[str]:
+        return [line.strip() for line in self.row_guidance(row) if not line.strip().startswith("see: ")]
+
     def annotations(self) -> list[str]:
         # A blocking row carries the rule's why and ways out, because the diff is where the author reads it.
-        out = []
-        for row in self.own_rows():
-            advice_lines = [line.strip() for line in self.row_guidance(row) if not line.strip().startswith("see: ")]
-            out.append(annotation("warning", row, f"hoglint {row.rule}", "\n".join([row.message, *advice_lines])))
+        out = [
+            annotation("warning", row, f"hoglint {row.rule}", "\n".join([row.message, *self.advice_lines(row)]))
+            for row in self.own_rows()
+        ]
+        for row in self.quiet_rows():
+            if self.changed.covers(row):
+                message = "\n".join([f"{row.message}. Does not block in this run.", *self.advice_lines(row)])
+                out.append(annotation("notice", row, f"hoglint {row.rule}", message))
         for row in self.own_advisory_rows():
             message = "\n".join([f"{row.message}. Does not block.", *self.advice(row)])
             out.append(annotation("notice", row, f"hoglint {row.rule} (advisory)", message))
@@ -504,6 +525,11 @@ class CiReport:
         if others:
             parts += ["These rows block as well. Each one is reached through other files, or comes from the base.", ""]
         parts += fenced(first_rows(others)) if others else ["- None."]
+        quiet = self.quiet_rows()
+        if quiet:
+            rendered = [*self.render(quiet[:SUMMARY_ROWS]), *more_rows(len(quiet))]
+            parts += ["", QUIET_HEADING, "", "hoglint reports these rows and does not block on them in this run.", ""]
+            parts += fenced(rendered)
         parts += ["", f"Advisory rows, which never block: {self.advisory_count()}.", ""]
         return "\n".join(line.replace("\t", " ") for line in parts)
 
