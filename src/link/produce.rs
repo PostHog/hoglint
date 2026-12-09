@@ -4,11 +4,12 @@
 use super::LinkConfig;
 use super::facts::{
     Argument, Assign, COPY_CALLEES, CallRow, ComputedRow, Def, DefKind, FactSet, FileFacts, Import,
-    LoadForm, Op, StrRow, V, value as value_tree,
+    LoadForm, Op, Piece, StrRow, V, value as value_tree,
 };
 use super::intern::{EMPTY, Interner, Sid};
 use super::resolve::{
     Binding, CLASS, Core, Ent, FUNC, HitId, HitKind, OrderedMap, import_surface, module_assigns,
+    unpacked_names,
 };
 use super::rules::glob::{ExportPaths, Glob};
 use super::scope::{Lookup, LookupNames, Res, Resolved, Scope, UNRESOLVED, ctx};
@@ -784,6 +785,17 @@ enum Imported {
     Unknown,
     /// At the call the name is no import: a parameter, a local or a module-level assignment.
     Local,
+}
+
+/// The builtins whose call builds a container, an object and no path (`dict(KINDS)`), unless the
+/// module binds the name itself.
+const CONTAINER_BUILDERS: [&str; 5] = ["dict", "list", "set", "frozenset", "tuple"];
+
+/// What the link reads of an f-string that starts with a field (`Piece`): the whole text, or the
+/// text before the first piece it cannot read.
+enum ReadValue {
+    Whole(String),
+    Head(String),
 }
 
 /// The values a call argument builds that are no path: their items are read one by one.
@@ -6736,6 +6748,18 @@ impl<'p> Producers<'p> {
     /// a module (a constant). A name of the file's own scope is read as today: each string the
     /// file holds that names a module is a place.
     fn unread_argument(&mut self, owner: usize, row: &CallRow) -> bool {
+        if let Some(branches) = &row.branches {
+            // A conditional is read when each branch is an object read: a local value or an
+            // imported object (`config.auth if test else config`).
+            return branches.iter().any(|branch| {
+                branch.as_deref().is_none_or(|chain| {
+                    !matches!(
+                        self.imported_value(owner, row, chain),
+                        Imported::Local | Imported::Object
+                    )
+                })
+            });
+        }
         match &row.argument {
             Argument::Missing | Argument::Literal(_) => false,
             Argument::Name(chain) => self.imported_value(owner, row, chain) == Imported::Unknown,
@@ -6809,8 +6833,89 @@ impl<'p> Producers<'p> {
         match &facts.files[file as usize].assigns[*at as usize].value {
             Some(V::Str(text, _)) => Imported::Text(self.core.it.s(*text).to_string()),
             Some(V::List(_) | V::Tuple(_) | V::Set(_) | V::Dict(_)) => Imported::Object,
+            Some(V::Call(callee, ..)) if self.builds_container(origin.m, callee) => {
+                Imported::Object
+            }
             _ => Imported::Unknown,
         }
+    }
+
+    /// Whether a callee is a builtin that builds a container (`dict(KINDS)`), in a module that
+    /// binds no such name itself and whose star imports cannot bind it: each star source's names
+    /// are read, and none is the callee's (`from helpers import *` may hand out a `dict`).
+    fn builds_container(&mut self, module: Sid, callee: &V) -> bool {
+        let V::Chain(name) = *callee else {
+            return false;
+        };
+        CONTAINER_BUILDERS.contains(&self.core.it.s(name))
+            && self.module_bindings(module, name) == 0
+            && self.stars_cannot_bind(module, name)
+    }
+
+    /// Whether no star import of a module can bind a name: each star source's names are read,
+    /// and none is the name. False when the link has no table for the module.
+    fn stars_cannot_bind(&mut self, module: Sid, name: Sid) -> bool {
+        let Some(table) = self.core.table(module) else {
+            return false;
+        };
+        self.core.rec.read(Kind::Stars, module, EMPTY);
+        let stars = self.core.table_at(table).star_imports.clone();
+        stars
+            .into_iter()
+            .all(|source| star_names(self.core, source).is_some_and(|names| !names.contains(&name)))
+    }
+
+    /// Whether a module's `__name__` is its canonical path: nothing in it writes `__name__` (no
+    /// assignment, augmented assignment or `global` write) and no star import may bind it. A
+    /// class takes its `__module__` from this name when Python creates it, so the predicate holds
+    /// for the module's own `__name__`, an imported module's and a class's `__module__` alike.
+    fn name_is_path(&mut self, module: Sid) -> bool {
+        let name = self.core.it.intern("__name__");
+        self.module_bindings(module, name) == 0 && self.stars_cannot_bind(module, name)
+    }
+
+    /// How many times a module binds a name at module level: each binding its table keeps, in
+    /// every branch, each augmented assignment to it in the module body (`NAME += "x"`), and each
+    /// assignment a function or a class body makes to it through `global`. The read is recorded
+    /// as the name's: its interface entry holds each row counted.
+    fn module_bindings(&mut self, module: Sid, name: Sid) -> usize {
+        // Records the read of the name; the count comes from every row below.
+        self.core.binding_of(module, name);
+        let Some(table) = self.core.table(module) else {
+            return 0;
+        };
+        let table = self.core.table_at(table);
+        let bound = table.bindings.get(&name).map_or(0, Vec::len);
+        let Some(record) = table.record else {
+            return bound;
+        };
+        let writes = (self.core.facts.files[record as usize].assigns.iter())
+            .filter(|row| {
+                let augmented =
+                    row.s == -1 && matches!(row.op, Op::AddAssign | Op::OrAssign | Op::Other);
+                (row.op == Op::Global || augmented)
+                    && (row.targets.iter())
+                        .any(|target| matches!(target, V::Chain(bound) if *bound == name))
+            })
+            .count();
+        bound + writes
+    }
+
+    /// Whether a class body binds a name itself (`__module__ = "elsewhere"`): an assignment in
+    /// the body's own scope that targets it. True when the link cannot find the class's def.
+    fn class_body_binds(&mut self, class: Ent, name: &str) -> bool {
+        let Some((owner, idx)) = self.def_of(class.m, class.s, HitKind::Class) else {
+            return true;
+        };
+        let facts = self.core.facts.clone();
+        let record = &facts.files[self.scopes[owner].file as usize];
+        let mut names = Vec::new();
+        for row in record.assigns.iter().filter(|row| row.s == idx as i32) {
+            for target in &row.targets {
+                unpacked_names(&self.core.it, target, &mut names);
+            }
+        }
+        names.iter().any(|bound| self.core.it.s(*bound) == name)
     }
 
     /// Whether a name read in a scope reads an import there. The extractor decides it by Python
@@ -7024,9 +7129,22 @@ impl<'p> Producers<'p> {
             if listed.is_some_and(|load| self.names_paths(owner, load)) {
                 continue;
             }
-            let head = self.head_edge(owner, row);
             let loader = names_callee(&row.callee, &self.settings.loader_last_names)
                 || self.aliased_loader(owner, row);
+            let value = if loader {
+                None
+            } else {
+                self.read_pieces(owner, row)
+            };
+            let head = match value {
+                Some(ReadValue::Whole(text)) if self.read_path_edge(owner, row, &text) => continue,
+                Some(ReadValue::Whole(_)) => None,
+                Some(ReadValue::Head(text)) => self.head_edge(owner, row, &text),
+                None => match row.head.as_deref() {
+                    Some(text) => self.head_edge(owner, row, text),
+                    None => None,
+                },
+            };
             let read = match head {
                 Some(leaf_known) => leaf_known,
                 None => named,
@@ -7045,8 +7163,7 @@ impl<'p> Producers<'p> {
     /// (`a.b.` and `a.b.c_` both name `a.b`). None when the head is no dotted name; else whether
     /// the leaf is known: under a library (no edge), a name inside one file the edge names (the
     /// head resolves to a name, or to a module that is no package).
-    fn head_edge(&mut self, owner: usize, row: &CallRow) -> Option<bool> {
-        let head = row.head.as_deref()?;
+    fn head_edge(&mut self, owner: usize, row: &CallRow, head: &str) -> Option<bool> {
         let (prefix, _) = head.rsplit_once('.')?;
         if prefix.is_empty() || !prefix.split('.').all(is_identifier) {
             return None;
@@ -7090,6 +7207,156 @@ impl<'p> Producers<'p> {
             DOTTED, owner, row.scope, row.line, row.col, ctx, dotted, resolved, EMPTY, &attrs,
         );
         Some(leaf_known)
+    }
+
+    /// What the link reads of an f-string argument that starts with a field (`row.pieces`): each
+    /// literal text, and each field whose text it knows statically (`known_text`). The whole text
+    /// when it reads every piece, else the text before the first piece it cannot read; None when
+    /// it reads none.
+    fn read_pieces(&mut self, owner: usize, row: &CallRow) -> Option<ReadValue> {
+        let pieces = row.pieces.as_ref()?;
+        let mut text = String::new();
+        for piece in pieces {
+            let read = match piece {
+                Piece::Text(literal) => Some(literal.to_string()),
+                Piece::Chain(chain) => self.known_text(owner, row.scope, row.line, chain, true),
+                Piece::Unread => None,
+            };
+            let Some(read) = read else {
+                return (!text.is_empty()).then_some(ReadValue::Head(text));
+            };
+            text.push_str(&read);
+        }
+        Some(ReadValue::Whole(text))
+    }
+
+    /// The text a chain holds that the link knows statically, read at a site whose scope the
+    /// extractor found reads the chain's root at module level:
+    /// - `__name__`: the file's own module, when its `__name__` is its path (`name_is_path`);
+    /// - `X.__name__`: X resolves to a first-party module whose `__name__` is its path, and
+    ///   each module along the import chain binds its step once;
+    /// - `C.__module__`: C resolves to a first-party class whose body does not bind
+    ///   `__module__` and whose module's `__name__` is its path, and each module along the
+    ///   import chain binds its step once;
+    /// - `NAME` (with `constant`): a module-level assignment the file holds once, of one of the
+    ///   reads above (`MODULE = mod.__name__`).
+    ///
+    /// A binding through `global` counts as a module-level one. None for anything else: a
+    /// function's or a class's `__name__`, a module's `__module__`, a third-party class, a name
+    /// bound in more than one branch.
+    fn known_text(
+        &mut self,
+        owner: usize,
+        scope: i32,
+        line: u32,
+        chain: &str,
+        constant: bool,
+    ) -> Option<String> {
+        let module = self.scopes[owner].module;
+        if chain == "__name__" {
+            return self
+                .name_is_path(module)
+                .then(|| self.core.it.s(module).to_string());
+        }
+        if let Some(base) = chain.strip_suffix(".__name__") {
+            let (kind, origin) = self.bound_once(owner, scope, line, base)?;
+            let read = kind == HitKind::Module && origin.s == EMPTY && self.name_is_path(origin.m);
+            return read.then(|| self.core.it.s(origin.m).to_string());
+        }
+        if let Some(base) = chain.strip_suffix(".__module__") {
+            let (kind, origin) = self.bound_once(owner, scope, line, base)?;
+            let read = kind == HitKind::Class
+                && !self.class_body_binds(origin, "__module__")
+                && self.name_is_path(origin.m);
+            return read.then(|| self.core.it.s(origin.m).to_string());
+        }
+        if !constant || chain.contains('.') {
+            return None;
+        }
+        let name = self.core.it.get(chain)?;
+        if self.module_bindings(module, name) != 1 {
+            return None;
+        }
+        let table = self.core.table(module)?;
+        let bindings = self.core.table_at(table).bindings.get(&name)?;
+        let [(_, Binding::Alias(value), Some(at))] = bindings.as_slice() else {
+            return None;
+        };
+        let (value, at) = (*value, *at);
+        let assign_line =
+            self.core.facts.files[self.scopes[owner].file as usize].assigns[at as usize].l;
+        let value = self.core.it.s(value).to_string();
+        self.known_text(owner, -1, assign_line, &value, false)
+    }
+
+    /// What a chain resolves to at a site, as its kind and its origin, when the origin is a
+    /// first-party module or a name in one, the module binds the chain's root at most once, and
+    /// each module along the import chain binds its step once (a name bound in more than one
+    /// branch, here or in a module it imports from, may be either).
+    fn bound_once(
+        &mut self,
+        owner: usize,
+        scope: i32,
+        line: u32,
+        chain: &str,
+    ) -> Option<(HitKind, Ent)> {
+        let module = self.scopes[owner].module;
+        let root = self.core.it.get(chain.split('.').next().unwrap_or(""))?;
+        if self.module_bindings(module, root) > 1 {
+            return None;
+        }
+        let core = &mut *self.core;
+        let chain = core.it.intern(chain);
+        let names = &self.settings.names;
+        let (found, rest) = core.chain_lookup(names, &mut self.scopes[owner], chain, scope, line);
+        let hit = found.hit.filter(|_| rest.is_empty())?;
+        let origin = core.origin(hit);
+        if core.is_external(origin.m) || !core.exists(origin.m) {
+            return None;
+        }
+        let kind = core.kind(hit);
+        let steps = core.chain(hit).to_vec();
+        for step in steps {
+            if step.s != EMPTY && self.module_bindings(step.m, step.s) > 1 {
+                return None;
+            }
+        }
+        Some((kind, origin))
+    }
+
+    /// The dotted-path edge to a path the link reads whole off a computed argument (`f"{MODULE}.x"`),
+    /// a sink as a literal would be. It keeps `literal = "head"`: the run counts it, and the map
+    /// stays tach's, which reads no f-string. False, and no edge, for a library path.
+    fn read_path_edge(&mut self, owner: usize, row: &CallRow, text: &str) -> bool {
+        let patch = self.patch_call(owner, row);
+        let k = &self.settings.k;
+        let role = if patch {
+            k.patch_target
+        } else {
+            k.literal_role
+        };
+        let core = &mut *self.core;
+        let dotted = core.it.intern(text);
+        let Some((resolved, rest)) = core.string_dotted(dotted) else {
+            return false;
+        };
+        let up = core.it.intern(&format!("arg:0:{}", row.callee));
+        let mut attrs = vec![(k.literal, k.head), (k.role, role), (k.up, up)];
+        let member = core.it.from_segs(&rest);
+        if member != EMPTY {
+            attrs.push((k.member, member));
+        }
+        if resolved.target.is_some()
+            && resolved.res != Res::Unresolved
+            && let Some((module, _)) = core.longest_module(dotted)
+        {
+            attrs.push((k.module, module));
+        }
+        let ctx = core.contexts(&mut self.scopes[owner], row.flags, row.scope);
+        self.push(
+            DOTTED, owner, row.scope, row.line, row.col, ctx, dotted, resolved, EMPTY, &attrs,
+        );
+        true
     }
 
     /// An unresolved `dynamic-import` edge at a call that loads or patches by a path the link
