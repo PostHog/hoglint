@@ -786,6 +786,10 @@ enum Imported {
     Local,
 }
 
+/// The builtins whose call builds a container, an object and no path (`dict(KINDS)`), unless the
+/// module binds the name itself.
+const CONTAINER_BUILDERS: [&str; 5] = ["dict", "list", "set", "frozenset", "tuple"];
+
 /// What the link reads of an f-string that starts with a field (`Piece`): the whole text, or the
 /// text before the first piece it cannot read.
 enum ReadValue {
@@ -6743,6 +6747,18 @@ impl<'p> Producers<'p> {
     /// a module (a constant). A name of the file's own scope is read as today: each string the
     /// file holds that names a module is a place.
     fn unread_argument(&mut self, owner: usize, row: &CallRow) -> bool {
+        if let Some(branches) = &row.branches {
+            // A conditional is read when each branch is an object read: a local value or an
+            // imported object (`config.auth if test else config`).
+            return branches.iter().any(|branch| {
+                branch.as_deref().is_none_or(|chain| {
+                    !matches!(
+                        self.imported_value(owner, row, chain),
+                        Imported::Local | Imported::Object
+                    )
+                })
+            });
+        }
         match &row.argument {
             Argument::Missing | Argument::Literal(_) => false,
             Argument::Name(chain) => self.imported_value(owner, row, chain) == Imported::Unknown,
@@ -6816,8 +6832,21 @@ impl<'p> Producers<'p> {
         match &facts.files[file as usize].assigns[*at as usize].value {
             Some(V::Str(text, _)) => Imported::Text(self.core.it.s(*text).to_string()),
             Some(V::List(_) | V::Tuple(_) | V::Set(_) | V::Dict(_)) => Imported::Object,
+            Some(V::Call(callee, ..)) if self.builds_container(origin.m, callee) => {
+                Imported::Object
+            }
             _ => Imported::Unknown,
         }
+    }
+
+    /// Whether a callee is a builtin that builds a container (`dict(KINDS)`), in a module that
+    /// does not bind its name.
+    fn builds_container(&mut self, module: Sid, callee: &V) -> bool {
+        let V::Chain(name) = *callee else {
+            return false;
+        };
+        CONTAINER_BUILDERS.contains(&self.core.it.s(name))
+            && self.core.binding_of(module, name).is_none()
     }
 
     /// Whether a name read in a scope reads an import there. The extractor decides it by Python

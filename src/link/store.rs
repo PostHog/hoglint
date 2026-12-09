@@ -302,6 +302,21 @@ impl Enc<'_> {
                     }
                 }
             }
+            match &r.branches {
+                None => self.u8(0),
+                Some(branches) => {
+                    self.u8(1);
+                    for branch in branches {
+                        match branch {
+                            None => self.u8(0),
+                            Some(chain) => {
+                                self.u8(1);
+                                self.text(chain);
+                            }
+                        }
+                    }
+                }
+            }
         }
         self.u32(f.uses.len() as u32);
         for r in &f.uses {
@@ -772,6 +787,17 @@ pub fn decode_body(
             }
             Some(pieces)
         };
+        let branches = if d.u8()? == 0 {
+            None
+        } else {
+            let mut branches: [Option<Box<str>>; 2] = [None, None];
+            for branch in &mut branches {
+                if d.u8()? != 0 {
+                    *branch = Some(d.text()?);
+                }
+            }
+            Some(branches)
+        };
         calls.push(CallRow {
             scope,
             line,
@@ -781,6 +807,7 @@ pub fn decode_body(
             argument,
             head,
             pieces,
+            branches,
         });
     }
     let n = d.count()?;

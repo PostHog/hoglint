@@ -194,6 +194,8 @@ pub struct CallRow {
     pub head: Option<Box<str>>,
     /// The pieces of an f-string argument that starts with a field (`f"{mod.__name__}.x"`).
     pub pieces: Option<Vec<Piece>>,
+    /// The two branches of a conditional argument (`a.b if test else c`), each a chain or None.
+    pub branches: Option<[Option<Box<str>>; 2]>,
 }
 
 /// A piece of an f-string a watched call takes first: a literal text, a name or attribute chain
@@ -662,6 +664,14 @@ fn argument_pieces(args: &J) -> Option<Vec<Piece>> {
     Some(pieces.iter().map(piece).collect())
 }
 
+/// The branches the walk keeps of a conditional first positional argument (`b`).
+fn argument_branches(args: &J) -> Option<[Option<Box<str>>; 2]> {
+    let first = args.as_array()?.first()?;
+    let branches = first.get("b")?.as_array()?;
+    let branch = |at: usize| branches.get(at).and_then(J::as_str).map(Into::into);
+    Some([branch(0), branch(1)])
+}
+
 /// The first positional argument, else the `name` keyword.
 fn module_argument(args: &J, kws: &J) -> Argument {
     if let Some(first) = args.as_array().and_then(|items| items.first()) {
@@ -930,6 +940,7 @@ fn convert(it: &mut Interner, parsed: Parsed, line: Range<usize>) -> FileFacts {
             argument: module_argument(row(r, 6), row(r, 7)),
             head: argument_head(row(r, 6)),
             pieces: argument_pieces(row(r, 6)),
+            branches: argument_branches(row(r, 6)),
         })
         .collect();
     let uses = rows(&parsed.uses)

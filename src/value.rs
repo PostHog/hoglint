@@ -54,8 +54,8 @@ pub struct StrConst {
 /// `{"o": what}`: a constant or node the tree does not spell out (`float`, `longstr`, `Lambda`).
 /// The first argument of a watched call also keeps the literal text it starts with, when it
 /// builds a string from one (`f"a.b.{x}"`, `"a.b." + x`, `"a.b.{}".format(x)`, `"a.b.%s" % x`):
-/// `{"o": what, "h": head}`. An f-string that starts with a field also keeps its pieces (`p`), so
-/// the link can read what the value is (`Piece`).
+/// `{"o": what, "h": head}`. An f-string that starts with a field also keeps its pieces (`p`), and
+/// a conditional its two branches (`b`), so the link can read what the value is (`Piece`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Opaque {
     pub o: &'static str,
@@ -63,6 +63,8 @@ pub struct Opaque {
     pub h: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub p: Option<Vec<Option<Piece>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub b: Option<[Option<String>; 2]>,
 }
 
 /// A piece of a value the first argument of a watched call builds: a literal text (`{"s":
@@ -194,6 +196,7 @@ impl Value {
             o: what,
             h: None,
             p: None,
+            b: None,
         })
     }
 

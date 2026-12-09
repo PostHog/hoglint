@@ -5704,6 +5704,7 @@ impl<'a, 'w> Walker<'a, 'w> {
         {
             opaque.h = literal_head(first);
             opaque.p = self.fstring_pieces(first, at.scope);
+            opaque.b = branch_chains(first);
         }
         let row = WatchedCall {
             site: at.site((l, c)),
@@ -6480,6 +6481,15 @@ fn module_argument(call: &ast::ExprCall) -> Option<&Expr> {
         .iter()
         .find(|k| k.arg.as_ref().is_some_and(|name| name.as_str() == "name"));
     keyword.map(|k| &k.value)
+}
+
+/// The two branches of a conditional (`a.b if test else c`), each a name or attribute chain or
+/// null; None for anything else.
+fn branch_chains(expr: &Expr) -> Option<[Option<String>; 2]> {
+    let Expr::If(branches) = expr else {
+        return None;
+    };
+    Some([chain_text(&branches.body), chain_text(&branches.orelse)])
 }
 
 /// The literal text a string built at run time starts with: the literal head of an f-string, the

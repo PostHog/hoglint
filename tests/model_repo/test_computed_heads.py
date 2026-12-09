@@ -1,7 +1,9 @@
 """A computed path whose head the link can read statically is no unknown (D-NEXT, on the 0.3.7 pin):
 `X.__name__` of an imported module, a file-scope constant assigned once from such a read,
-`C.__module__` of an imported first-party class, and the file's own `__name__`. Each read gives the
-dotted-path edge D195 gives a path it can read. Every shape that only looks like one of these stays an unresolved `dynamic-import` edge."""
+`C.__module__` of an imported first-party class, the file's own `__name__`, and an argument that is
+an object, not a path (an imported container built by a builtin constructor, a conditional whose
+branches are object reads). Each read gives the dotted-path edge D195 gives a path it can read.
+Every shape that only looks like one of these stays an unresolved `dynamic-import` edge."""
 
 from __future__ import annotations
 
@@ -15,6 +17,7 @@ from hoglint.outputs.tach_map import TachMap
 from model_repo.test_import_channels import CORE, answer_of, unresolved_loads
 
 PATCH = "from unittest import mock\nfrom unittest.mock import patch\n\n"
+KINDS = "BASE = {}\nKINDS: dict[str, int] = dict(BASE)\nNAME = str(1)\nCOPY = BASE.copy()\n"
 JOBS = {"backend/jobs/__init__.py": "", "backend/jobs/a.py": "def run():\n    return 1\n"}
 
 # product -> (its files over the skeleton, the core file that reads it)
@@ -55,6 +58,17 @@ SHAPES: dict[str, tuple[dict[str, str], str]] = {
         {},
         PATCH + "from products.{p}.backend import logic\n\n\n"
         'def check(name):\n    with patch(f"{logic.__name__}.{name}"):\n        pass\n',
+    ),
+    # 5: an imported container a builtin constructor builds is an object, not a path.
+    "hd_dict": (
+        {"backend/kinds.py": KINDS},
+        PATCH + "from products.{p}.backend import kinds\n\n\n"
+        "def check():\n    with patch.dict(kinds.KINDS):\n        pass\n",
+    ),
+    # 5: a conditional whose branches are object reads.
+    "hd_ifx": (
+        {},
+        "def check(config, name, value):\n    setattr(config.auth if hasattr(config.auth, name) else config, name, value)\n",
     ),
     # Near-misses: each stays unresolved.
     # A read head with a tail, where the head names a package: the leaf is unknown.
@@ -121,8 +135,25 @@ SHAPES: dict[str, tuple[dict[str, str], str]] = {
         PATCH + "from products.{p}.backend import logic\n\n\n"
         'def check():\n    with patch(f"{logic.__name__!s}.run"):\n        pass\n',
     ),
+    # An imported constant whose value is built by a call the link cannot read, and a copy.
+    "hd_call": (
+        {"backend/kinds.py": KINDS},
+        PATCH + "from products.{p}.backend import kinds\n\n\n"
+        "def check():\n    with patch.dict(kinds.NAME):\n        pass\n",
+    ),
+    "hd_copy": (
+        {"backend/kinds.py": KINDS},
+        PATCH + "from products.{p}.backend import kinds\n\n\n"
+        "def check():\n    with patch.dict(kinds.COPY):\n        pass\n",
+    ),
+    # A conditional with a branch the link cannot read.
+    "hd_ifxn": (
+        {"backend/kinds.py": KINDS},
+        "from products.{p}.backend.kinds import NAME\n\n\n"
+        "def check(config, name, value):\n    setattr(NAME if name else config, name, value)\n",
+    ),
 }
-READ = ["hd_name", "hd_alias", "hd_const", "hd_cls", "hd_own", "hd_tail"]
+READ = ["hd_name", "hd_alias", "hd_const", "hd_cls", "hd_own", "hd_tail", "hd_dict", "hd_ifx"]
 UNREAD = [p for p in SHAPES if p not in READ]
 
 
@@ -158,6 +189,8 @@ def test_a_head_that_only_looks_readable_stays_unresolved(heads: tuple[dict[str,
         ("hd_own", {"posthog.channels.hd_own.helper"}),
         ("hd_tail", {"products.hd_tail.backend.logic"}),
         ("hd_pkg", {"products.hd_pkg.backend.jobs"}),
+        ("hd_dict", set()),
+        ("hd_ifx", set()),
         ("hd_par", set()),
         ("hd_twice", set()),
         ("hd_ghost", set()),
