@@ -421,6 +421,24 @@ class TestChangedLines:
         git(tmp_path, "add", ".")
         assert ChangedLines.of(GitDiff(tmp_path).diff("--cached")).lines == {"m.py": {1, 4}, "z.py": {1}}
 
+    def test_lines_are_read_from_the_merge_base(self, tmp_path: Path) -> None:
+        git(tmp_path, "init", "-q", "-b", "main")
+        (tmp_path / "m.py").write_text("a\nb\nc\n")
+        git(tmp_path, "add", ".")
+        git(tmp_path, "commit", "-qm", "fork")
+        git(tmp_path, "checkout", "-qb", "pr")
+        (tmp_path / "m.py").write_text("a\npr\nc\n")
+        git(tmp_path, "commit", "-qam", "pr edits line 2")
+        git(tmp_path, "checkout", "-q", "main")
+        (tmp_path / "m.py").write_text("upstream\nmain\nc\n")
+        (tmp_path / "up.py").write_text("x\n")
+        git(tmp_path, "add", ".")
+        git(tmp_path, "commit", "-qm", "main edits lines 1 and 2, adds up.py")
+        git(tmp_path, "checkout", "-q", "pr")
+        changed = ChangedLines.since("main", tmp_path)
+        assert changed.lines == {"m.py": {2}}
+        assert changed.new_files == set()
+
     def test_an_empty_new_file_counts_whole(self, tmp_path: Path) -> None:
         git(tmp_path, "init", "-q")
         (tmp_path / "a.py").write_text("a\n")

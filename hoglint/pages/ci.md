@@ -11,7 +11,7 @@ Both need no config and no engine, and run where `hoglint` is installed.
 
 The CI step runs `hoglint compare --base <rev> --json` on a pull request, else `hoglint check --json`, with stdout and stderr in files, and keeps the exit code.
 It then hands the two files and the exit code to `hoglint ci report`.
-Pass the same `--base` to both: the report reads the diff from `--base` to `HEAD` at zero context, in the repo of `--repo` (default: the current directory), to find the lines the pull request adds or edits.
+Pass the same `--base` to both: the report reads the diff from the merge base of `--base` and `HEAD` to `HEAD` at zero context, as compare does, in the repo of `--repo` (default: the current directory), to find the lines the pull request adds or edits.
 Without `--base`, no line counts as changed.
 
 What it prints, with `--format github` (the default and, for now, the only format):

@@ -204,9 +204,12 @@ class ChangedLines:
 
     @staticmethod
     def since(base: str, repo: Path) -> ChangedLines:
-        """The lines HEAD adds or edits against `base`, in the repo at `repo`."""
+        """The lines HEAD adds or edits since it forked from `base`, in the repo at `repo`. The diff
+        starts at the merge base, as `hoglint compare --base` does, so a change made only upstream
+        is not counted and a line both sides edited still is."""
         git = GitDiff(repo)
-        return ChangedLines.of(git.diff(base, "HEAD"), git.names("--diff-filter=A", base, "HEAD"))
+        fork = git.merge_base(base)
+        return ChangedLines.of(git.diff(fork, "HEAD"), git.names("--diff-filter=A", fork, "HEAD"))
 
     def covers(self, row: Row) -> bool:
         """A whole-module finding sits on a changed line only when its module's file is new."""
@@ -236,6 +239,14 @@ class GitDiff:
 
     def run(self, *args: str) -> str:
         return subprocess.run(["git", "-C", str(self.repo), *args], capture_output=True, text=True, check=True).stdout
+
+    def merge_base(self, base: str) -> str:
+        """The commit HEAD forked from `base`, or `base` itself when they share none, the same
+        fallback `hoglint compare` takes."""
+        try:
+            return self.run("merge-base", base, "HEAD").strip()
+        except subprocess.CalledProcessError:
+            return self.run("rev-parse", base).strip()
 
     def names(self, *args: str) -> list[str]:
         return [name for name in self.run("diff", "--name-only", "-z", *args).split("\0") if name]
