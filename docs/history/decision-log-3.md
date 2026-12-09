@@ -1260,7 +1260,7 @@ From the Dec 8 review (S3, S6, S8 and three smaller findings). A builder built t
 
 From pinning 0.3.7 in PostHog: compare blocked the pin on 45 exposed `dynamic-imports` unknowns in code master already had, and about 24 of them were values the link could know statically.
 
-**D-NEXT (builder, Dec 9, on the 0.3.7 pin). An f-string that starts with a module's or a class's name is read, not unknown.**
+**D217 (builder, Dec 9, on the 0.3.7 pin). An f-string that starts with a module's or a class's name is read, not unknown.**
 - What prompted it: D195 meant `patch(f"{MODULE}.x")` next to the module's own string not to become an unresolved edge, but the link read only a literal head. `patch(f"{formbricks.__name__}._is_host_safe")`, `MODULE = google_play_console.__name__` then `mock.patch(f"{MODULE}._today")`, `patch(f"{InsightCorrespondence.__module__}.ALERTS_PER_QUERY")` and `pytest.register_assert_rewrite(f"{__name__}.conformance_suite")` were 22 unknowns on PostHog master, each with its target named in the file.
 - Decided: the extractor keeps an f-string first argument that starts with a field as pieces (`p`): each literal text, each plain field whose root a load at the call reads at module level, null for any other field. The link reads a field as `X.__name__` of a first-party module, `C.__module__` of a first-party class, `__name__` of the file itself, or a constant the file binds once to one of those. All pieces read: a `dotted-path` sink edge to the whole text, as D195's imported constant gives, and no unknown. Some read: that text is the head, judged as D195 judges a literal head (a module file: the leaf is a name in it; a package: still unknown).
 - The edge keeps `literal = "head"`: the closure counts it (`runs`), the tach map does not, since tach reads no f-string (D197).
@@ -1269,7 +1269,7 @@ From pinning 0.3.7 in PostHog: compare blocked the pin on 45 exposed `dynamic-im
 - Kept: `hands_computed_path` still counts such a call, so the file's strings stay path places; a change there would move rows of files no unknown is in.
 - Measured on PostHog private/master 2167751a with the next entry (`hoglint check --all --json`, 0.3.7 against the build of both): these shapes are 22 of the 24 `dynamic-imports` unknowns that go; none is new.
 
-**D-NEXT (builder, Dec 9, on the 0.3.7 pin). An imported container and a conditional of object reads are objects, not paths.**
+**D218 (builder, Dec 9, on the 0.3.7 pin). An imported container and a conditional of object reads are objects, not paths.**
 - What prompted it: `patch.dict(auth_types._KIND_AUTH_TYPES)` with `_KIND_AUTH_TYPES: dict[str, KindSpec] = dict(KINDS)`, and `setattr(config.aws_auth if hasattr(config.aws_auth, field_name) else config, field_name, value)`, each an unknown though neither hands a path.
 - Decided: an imported name bound once to a call of `dict`, `list`, `set`, `frozenset` or `tuple`, in a module that does not bind that name, is an object, like a display is (D195). The extractor keeps a conditional first argument's two branches (`b`), each a chain or null; the argument is read when each branch is a local value or an imported object, and stays unknown when a branch is anything else (a call, a literal, an imported constant).
 - Rejected: reading the annotation (`dict[str, KindSpec]`): Python does not enforce it. A copy (`BASE.copy()`) stays unknown: the method is the value's own.

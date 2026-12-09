@@ -1,4 +1,4 @@
-"""A computed path whose head the link can read statically is no unknown (D-NEXT, on the 0.3.7 pin):
+"""A computed path whose head the link can read statically is no unknown (D217 and D218, on the 0.3.7 pin):
 `X.__name__` of an imported module, a file-scope constant assigned once from such a read,
 `C.__module__` of an imported first-party class, the file's own `__name__`, and an argument that is
 an object, not a path (an imported container built by a builtin constructor, a conditional whose
