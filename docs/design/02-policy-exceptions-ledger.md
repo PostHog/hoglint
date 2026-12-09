@@ -10,7 +10,7 @@
 - Code-owner review gates every hand-written policy file; the ledger is generated, and its checks guard it.
 - The ledger holds one line per rule and identity, with a count; a scan that differs from it, a stale line included, fails.
 - Growth counts per growth key against the merge base; with the source package in the key, one product's fix pays for no other's.
-- Code growth fails unless a move, an exception, a new export or the change's own policy change admits it, listed for review.
+- Code growth fails unless a move, a target renamed or split on the target side, an exception, a new export or the change's own policy change admits it, listed for review.
 - A line growth admits still needs its ledger line: `check` and `compare`'s head check both call it `ledger-moved`, fixed by `check --write-ledger`, never a new finding.
 - A move never admits a package cycle that the base did not report.
 - A rule with `removals` and no ledger keeps removal records: a comeback of a removed coupling blocks, and a clean package stays clean.
@@ -147,6 +147,25 @@ A new caller sits in a touched file, so it fails.
 - The record: D134 admits that growth and has `check --write-ledger` record the lines without `--record-growth`; `check` judges its moves "as compare judges growth" and reports each such line as `ledger-moved`, whose status is `moved`, not `new`, because it asks for `--write-ledger`, not for a fix (D156).
 - Decided: `compare` hands its head check the lines its growth check admits (every head line above the base whose growth key is not code growth), so the head check reports them as `check` does: a `ledger-moved` problem with the safe fix. The head check still fails until the ledger records them (the ledger then differs from the scan), so the exit code does not change; only the words and the JSON status of those rows do. Admitted moves had the same split and get the same fix.
 
+**The ledger names no policy; a conflicted ledger is written again** (builder, Dec 8, on the Dec 8 review, finding 5b; D203).
+- What prompted it: the ledger's second line was `# schema=1 policy=<hash>`. Two branches that each change the policy conflict on that line, and the right hash is a third value. A `git merge-file` simulation over PostHog's ledger history found 36 of about 100 ledger commits conflicting at a branch age of 24 h, 23 without the header line.
+- Decided: the header is `# schema=<n>`. `check` asks whether the policy changed from HEAD's config (`Commands.head_ledger`), not from the ledger. A `policy=` token an older version wrote is read and ignored.
+- Why no guarantee is lost: the hash had two readers. Equality failed a ledger whose hash differed from the config's, which forced a rewrite after every policy change; line equality already proves the ledger is the scan under the current policy. `head_ledger` skipped move judgment against HEAD after a policy change; HEAD's config gives the same answer whenever HEAD's ledger was written under HEAD's policy, which HEAD's own check enforces, and a stale HEAD ledger makes the judgment stricter, not looser. `compare` judges growth from scans and never read the hash.
+- A ledger with git's conflict markers is one problem, `ledger-conflict`, whose way out is one line: take master's ledger, then run `hoglint check --write-ledger`. Equality judges nothing else of it.
+- `check --write-ledger` on a conflicted file starts from HEAD's ledger, never from the conflicted text: it writes the scan, keeps the level lines and removal records HEAD's ledger holds and the records the change owes, and refuses debt HEAD's ledger does not hold. Neither side of a conflict is a state anyone reviewed, and a hunk can be edited.
+
+**A target renamed or split on the target side is a retarget, admitted for review** (builder, Dec 8, on the Dec 8 review, finding 5a; D202).
+- What prompted it: move admission maps whole-file git renames only. With `dst.symbol` in a growth key (about 20 PostHog rules), renaming `charge` to `charge_card` and fixing its importers failed `compare` for every importer, and `check --write-ledger` asked for a person.
+- Decided: a grown line of a rule whose identity holds `dst.symbol` and `src.module` is a retarget when all of these hold:
+  - its target is a core symbol (def, async def, class) of the head code, and the base code has no core symbol of that name (after git's module renames);
+  - the same source module lost lines of the same rule, with the same other identity columns (edge kind, shape label and so on), on core symbols of the base code that the head code no longer has;
+  - the old and the new target sit in one package directory, after git's module renames: a package initializer's own module (a def in `billing/__init__.py` lives in `billing`), else the module's parent;
+  - the lines the source module gained on new targets, per rule, other columns and directory, are no more than the lines it lost there; a group passes whole or not at all. The gain counts every new-target line, also one an exception, a move or another allowance already passes.
+- A rename, a rename that keeps the old name as an alias (`charge = charge_card` is no core symbol), a split whose importers use one half, a split whose importer used the old symbol at least as often as it uses the halves, a symbol moved to a sibling module, and a symbol moved out of its package initializer into a module of that package all pass, listed under `admitted_retargets`. `check --write-ledger` records them without `--record-growth`, as it does moves.
+- Still code growth: a target that existed in the base code; a new target in another package directory; a gone target of another source module paying for this one's import (an unrelated deletion in the same change); more uses than before; an old target that is still there; a constant or other name that is no core symbol, on either side; any line of a rule whose identity has no `src.module`; another edge kind or shape; a target in a top-level plain module; defs of two package initializers under one parent (`billing/__init__.py` and `payments/__init__.py`); a rename together with a move to another directory.
+- The core symbols come from this engine's core graph of the base tree and the head tree (`build_core`), built only when a grown line's source module lost a line beside it, so a plain new import costs no extra graph.
+- Written limit: a package directory is the parent module, not a `package` label; a config that assigns two packages inside one directory lets a retarget cross between them, listed for review.
+
 **Move admission stays as it is; a product file moved into core is an admitted move** (architect, Dec 2; D135).
 0.3.0's lock D admitted a move only when the base row was core.
 Ordinary move admission counts every edge a rule's kinds and contexts read, reported or not, so a product file moved into core is admitted for `core-internals` and listed under "admitted moves (review)".
@@ -226,6 +245,8 @@ The commit's tree id comes first, from `git rev-parse --verify --quiet`: only gi
   The second opinion: one logical ledger, stored in files per product, never per file or per team.
   The Nov 4 default was one central file.
   Not decided.
+  Data (Dec 8 review): 104 master commits by 29 authors touched PostHog's ledger in 18 days; a `git merge-file` simulation at a branch age of 24 h found 36 of about 100 commits conflicting, 23 without the policy line, 0 when merged by line key. The policy line is gone (D203); a key-wise merge removes the rest, so shards are not needed for conflicts.
+- **A key-wise `hoglint ledger merge <base> <ours> <theirs>`, or a git merge driver** that calls it: the architect is asking the owner.
 - **An `experimental` rule state** (own report, no ledger, no blocking) is the second opinion's proposal.
   Only `off` is decided.
 - **Ledger identity grain.**

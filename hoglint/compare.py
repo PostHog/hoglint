@@ -26,7 +26,7 @@ from typing import Any
 from hoglint.config.schema import canonical
 from hoglint.ledger.errors import EngineError
 from hoglint.ledger.file import LedgerFile, LineKey, render_key
-from hoglint.ledger.growth import AttributionCheck, GrowthItem, GrowthKey, GrowthResult, Renames, growth_key
+from hoglint.ledger.growth import AttributionCheck, GrowthItem, GrowthKey, GrowthResult, Renames, Retargets, growth_key
 from hoglint.ledger.obligations import BLOCKING, Attribution, Labels, attribute, expose, rows
 from hoglint.ledger.removals import NEW_ROWS_TITLE, RemovalResult, removal_sections
 from hoglint.ledger.scan import Obligation, ScanSummary, Triple
@@ -153,6 +153,7 @@ EXPORTS_TITLE = "old couplings an export this change adds makes findings, in fil
 POLICY_ALLOWED_TITLE = "code growth the change's own policy change allows (needs a person's review)"
 LIMITS_TITLE = "new or changed limit sites: the reading does not follow them (a person's review; never blocks)"
 UNWATCHED_TITLE = "files that stop being watched (advisory: a change to one no longer runs the full suite)"
+RETARGETS_TITLE = "admitted retargets: a target renamed or split, its importers follow it (review)"
 EXCEPTED_TITLE = "code growth a new exception allows (needs a person's review)"
 SHRINK_TITLE = "debt the new scanner, policy or environment no longer sees (review)"
 # The sections compare's short view prints when they have rows, in order; the review sections
@@ -169,6 +170,7 @@ SHORT_FAILING = (
 )
 SHORT_REVIEW = (
     "admitted_moves",
+    "admitted_retargets",
     "admitted_exports",
     "excepted_growth",
     "policy_allowed_growth",
@@ -197,6 +199,7 @@ ALL_AFTER_GROWTH = (
     "missing_removal_records",
     "new_crossings",
     "admitted_moves",
+    "admitted_retargets",
     "admitted_exports",
     "excepted_growth",
     "policy_allowed_growth",
@@ -354,6 +357,7 @@ class CompareReport:
                 lambda: [d for _, d in self.new_crossings],
             ),
             grown("admitted_moves", "admitted moves (review)", growth.admitted_moves, review=True),
+            grown("admitted_retargets", RETARGETS_TITLE, growth.retargets, review=True),
             grown("admitted_exports", EXPORTS_TITLE, growth.admitted_exports, review=True),
             grown("excepted_growth", EXCEPTED_TITLE, growth.excepted, review=True),
             grown("policy_allowed_growth", POLICY_ALLOWED_TITLE, growth.policy_allowed, review=True),
@@ -509,9 +513,46 @@ class CompareReport:
             section(key)
         return "\n".join(out) + "\n"
 
+    def review_rows(self) -> list[dict[str, Any]]:
+        """The growth that passes only because a person reviews it, as one list for CI to surface:
+        `rule`, `key`, `from` and `to` (the base scan's debt on the key, base code under the base
+        policy, and the head scan's, head code under the head policy) and `why` it passed."""
+        growth = self.growth
+        reasons = (
+            ("move", growth.admitted_moves),
+            ("retarget", growth.retargets),
+            ("export", growth.admitted_exports),
+            ("exception", growth.excepted),
+            ("policy", growth.policy_allowed),
+        )
+        rows = [
+            {
+                "rule": item.rule,
+                "key": list(item.key),
+                "from": item.before,
+                "to": growth.head_debt.get((item.rule, item.key), 0),
+                "why": why,
+            }
+            for why, items in reasons
+            for item in items
+        ]
+        rows += [
+            {
+                "rule": item.rule,
+                "key": list(item.key),
+                "from": growth.base_debt.get((item.rule, item.key), 0),
+                "to": item.after,
+                "why": "shrink",
+            }
+            for item in growth.shrink
+        ]
+        return rows
+
     def to_json(self, code: int, check: dict[str, Any]) -> dict[str, Any]:
         """The report as format 1 of the JSON contract, every section whole, with the head's
-        `check` report."""
+        `check` report. `review_required` says whether any section a person reviews has a row,
+        whatever the exit code: a passing change can still need one."""
+        sections = self.sections()
         return {
             "format": FORMAT,
             "command": "compare",
@@ -527,8 +568,10 @@ class CompareReport:
                 "growth_skipped": self.growth.skipped,
             },
             "head": {"source": self.head_source, "from_store": self.head_from_store},
-            "sections": {key: section.to_json() for key, section in self.sections().items()},
+            "sections": {key: section.to_json() for key, section in sections.items()},
             "counts": self.counts(),
+            "review_required": any(section.review and section.rows for section in sections.values()),
+            "review": self.review_rows(),
             "check": check,
         }
 
@@ -653,6 +696,7 @@ class Comparer:
         touched_modules: set[str],
         renames: Renames,
         touched_paths: frozenset[str] = frozenset(),
+        retargets: Retargets | None = None,
     ) -> None:
         self.scans = scans
         self.base_ledger = base_ledger
@@ -662,6 +706,7 @@ class Comparer:
         self.touched_modules = touched_modules
         self.renames = renames
         self.touched_paths = touched_paths
+        self.retargets = retargets
 
     def report(self) -> CompareReport:
         report = CompareReport(
@@ -765,7 +810,7 @@ class Comparer:
             report.growth = GrowthResult(skipped="the base commit predates hoglint")
             return
         check = AttributionCheck(
-            self.scans.base, self.scans.head_base, self.scans.head, self.renames, self.touched_paths
+            self.scans.base, self.scans.head_base, self.scans.head, self.renames, self.touched_paths, self.retargets
         )
         try:
             report.growth = check.run()

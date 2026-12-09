@@ -1094,6 +1094,20 @@
     "source": ""
   },
   "headline": "hoglint compare: the change passes.",
+  "review": [
+    {
+      "from": 0,
+      "key": [
+        "products.shelf.backend.logic.count.shelf_count",
+        "import",
+        "legacy"
+      ],
+      "rule": "public-surface",
+      "to": 1,
+      "why": "move"
+    }
+  ],
+  "review_required": true,
   "sections": {
     "admitted_exports": {
       "fails": false,
@@ -1121,6 +1135,13 @@
         "public-surface products.shelf.backend.logic.count.shelf_count import legacy: 0 -> 1"
       ],
       "title": "admitted moves (review)"
+    },
+    "admitted_retargets": {
+      "fails": false,
+      "items": [],
+      "review": true,
+      "rows": [],
+      "title": "admitted retargets: a target renamed or split, its importers follow it (review)"
     },
     "clean_package_hits": {
       "fails": true,

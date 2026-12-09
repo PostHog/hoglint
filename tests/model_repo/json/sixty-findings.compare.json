@@ -3313,6 +3313,8 @@
     "source": ""
   },
   "headline": "hoglint compare: the change fails: 55 growth keys grew from code.",
+  "review": [],
+  "review_required": false,
   "sections": {
     "admitted_exports": {
       "fails": false,
@@ -3327,6 +3329,13 @@
       "review": true,
       "rows": [],
       "title": "admitted moves (review)"
+    },
+    "admitted_retargets": {
+      "fails": false,
+      "items": [],
+      "review": true,
+      "rows": [],
+      "title": "admitted retargets: a target renamed or split, its importers follow it (review)"
     },
     "clean_package_hits": {
       "fails": true,

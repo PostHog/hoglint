@@ -92,7 +92,8 @@ The kinds:
 - `unknowns`: blocking unknowns of one rule, kind and cause; `items` are the unknowns, without `blocking` and `staged` (the problem's own `blocking` says it).
 - `removal-comeback`, `removal-record`, `removal-clean`: a removed coupling comes back, a record this change adds names a coupling the code still has, a clean package takes its first row.
 - `removal-records-missing`: removal records the ledger must keep.
-- `ledger-header`: the ledger's schema or policy line.
+- `ledger-header`: the ledger's schema line, or a line it cannot read.
+- `ledger-conflict`: the ledger holds git conflict markers. The way out: take master's ledger, then run `hoglint check --write-ledger`.
 - `ledger-moved`: findings that moved, and the ledger records the old place.
 - `ledger-stale`: ledger lines of findings the code no longer has; `items` hold `recorded` and `scanned`.
 - `ledger-growth`: lines this change adds to the ledger; `items` hold `before` and `after`.
@@ -128,9 +129,22 @@ With `check --index --lines`:
 | `head` | `source`: where the head's summary came from when a stored summary stood in for the run of the head, in words; empty when the head ran. `from_store`: `true` when a stored summary stood in for the run of the head, `false` when the head ran. `null` only in an object of a compare that judged nothing. |
 | `sections` | Every section, by key, each with `title`, `fails` (its rows fail the change), `review` (a person reviews it), `rows` (as the full text view prints them; a ledger line keeps its tabs) and `items` (the rows as data). A section with no row is there with empty lists. |
 | `counts` | `findings_new`, `findings_resolved`, `ledger_lines_added`, `ledger_lines_removed`, `zero_net_swaps`, `rule_growth`, `new_group_edges` and `old_unknowns`. |
+| `review_required` | `true` when a section a person reviews (`review` true) has a row, whatever the exit code. A change that passes can still need a person: surface it where the owners of the target see it, not only in a green job's summary. |
+| `review` | The growth that passes only because a person reviews it, one row per growth key (see below). |
 | `check` | The head's `check` report, as `check --json` prints it. |
 
-On a config error, `sections` and `counts` are empty, and `check` holds the problems.
+On a config error, `sections`, `counts` and `review` are empty, `review_required` is `false`, and `check` holds the problems.
+
+### A review row
+
+| Key | What it holds |
+|---|---|
+| `rule` | The rule. |
+| `key` | The growth key's columns. |
+| `from`, `to` | The debt on the key at the base and at the head: `from` is the base scan's (base code under the base policy), `to` the head scan's (head code under the head policy). When the change's own policy change allows the growth, `to` can be lower than `from`. |
+| `why` | Why it passed: `move` (an admitted move), `retarget` (a target renamed or split on the target side), `export` (old couplings an export the change adds makes findings), `exception` (a new exception allows it), `policy` (the change's own policy change allows it) or `shrink` (debt the new scanner, policy or environment no longer sees). |
+
+The same rows are in the sections `admitted_moves`, `admitted_retargets`, `admitted_exports`, `excepted_growth`, `policy_allowed_growth` and `shrink`. The review sections `policy_changes` and `new_limit_sites` are not growth; they count for `review_required` and keep their own rows.
 
 The sections:
 
@@ -148,7 +162,7 @@ The sections:
 | `removal_comebacks`, `removal_records_in_use`, `clean_package_hits` | Removal hits, which fail. |
 | `missing_removal_records` | Removal records the ledger must keep, which fail. |
 | `new_crossings` | New rows of a rule with removal records, by target, with the target's owners. |
-| `admitted_moves`, `admitted_exports`, `excepted_growth`, `policy_allowed_growth` | Growth that passes for a person's review. |
+| `admitted_moves`, `admitted_retargets`, `admitted_exports`, `excepted_growth`, `policy_allowed_growth` | Growth that passes for a person's review. `admitted_retargets` is growth of importers whose target was renamed or split on the target side. |
 | `rule_growth` | Growth from a rule or policy change, which passes. |
 | `shrink` | Debt the new scanner, policy or environment no longer sees. |
 | `incomplete_introduced`, `incomplete_ambiguous`, `incomplete_exposed` | Unknowns that block. |

@@ -6,9 +6,11 @@ from typing import Any, cast
 
 import pytest
 
+from hoglint.cli import core_symbols
 from hoglint.config import load_config
 from hoglint.config.model import Config
 from hoglint.facts import FACT_KINDS, FactNeeds
+from hoglint.native.analysis import NativeAnalysis
 from hoglint.native.config import link_config
 from hoglint.native.source import NativeGraphSource
 from hoglint.plugins import PackReader, PackSink, ProducerFailure
@@ -196,3 +198,33 @@ def test_a_bare_string_and_a_list_in_discovery_parse_to_one_value_on_every_side(
         parsed.append((core, core.dataclass_kinds, link_config(core, (), {})))
     assert parsed[0] == parsed[1]
     assert parsed[0][1].make == parsed[0][1].freeze == frozenset({"pkg.frozen"})
+
+
+def test_build_core_reuses_a_graph_of_the_same_snapshot_and_core(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Compare's scans already built the graphs retarget admission reads: `build_core` of the same
+    tree takes the built graph, with no second discovery and link, and its core symbols equal a
+    link of its own (PR #41 review round 1, item 4)."""
+    repo = tmp_path / "repo"
+    write_files(
+        repo,
+        {
+            "hoglint.toml": 'schema = 1\n\n[discovery]\nsource_roots = ["."]\n',
+            "app/__init__.py": "def setup():\n    return 0\n",
+            "app/logic.py": "def charge():\n    return 1\n",
+        },
+    )
+    git_in(repo, "init", "-q")
+    git_in(repo, "add", "-A")
+    tree = git_in(repo, "write-tree").strip()
+    config = load_config(repo)
+    (tmp_path / "work").mkdir()
+    linked = core_symbols(NativeGraphSource(tmp_path / "work").build_core(repo, config, tree))
+    source = NativeGraphSource(tmp_path / "work")
+    full = source.build(repo, config, tree=tree)
+    monkeypatch.setattr(NativeAnalysis, "run", lambda _: pytest.fail("linked the snapshot again"))
+    assert source.build_core(repo, config, tree) is full
+    assert core_symbols(full) == linked
+    assert "app.logic.charge" in linked.names
+    assert linked.packages == frozenset({"app"})

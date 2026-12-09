@@ -511,7 +511,7 @@ class Engine:
             result.exceptions = apply_exceptions(result.runs, exceptions, self.today)
         result.scan = self.scan_lines(result)
         if rewrite_ledger:
-            ledger = LedgerFile(SCHEMA_VERSION, self.config.policy_hash, exists=True)
+            ledger = LedgerFile(SCHEMA_VERSION, exists=True)
         if ledger is not None:
             self.mark_accepted(result, ledger.lines if not rewrite_ledger else result.scan)
         for name, spec in self.config.levels.items():
@@ -524,7 +524,7 @@ class Engine:
             ledger.lines = dict(result.scan)
             result.ledger = ledger
         if ledger is not None:
-            result.equality = check_equality(result.scan, ledger, SCHEMA_VERSION, self.config.policy_hash)
+            result.equality = check_equality(result.scan, ledger, SCHEMA_VERSION)
         return result
 
     def scan_lines(self, result: RunResult) -> dict[LineKey, int]:

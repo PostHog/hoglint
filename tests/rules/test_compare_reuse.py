@@ -158,7 +158,8 @@ def test_a_second_push_of_a_policy_change_reruns_nothing_and_prints_what_a_full_
         full.append(hoglint_in(repo, *COMPARE, *flags))
     assert runs.count("evaluate") == 2
     assert "core-reads-products" in full[0][1]
-    assert first[0] == reused[0] == full[0][0] == reused_json[0] == full[1][0] == 1
+    # The ledger names no policy, so a policy change that moves no line passes the head check.
+    assert first[0] == reused[0] == full[0][0] == reused_json[0] == full[1][0] == 0
     assert without_provenance(first[1]) == without_provenance(reused[1]) == without_provenance(full[0][1])
     assert json_without_provenance(reused_json[1]) == json_without_provenance(full[1][1])
 

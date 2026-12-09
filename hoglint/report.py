@@ -89,6 +89,7 @@ RECORD_REMOVALS = (
 )
 CLAIM_NOTE = "No ledger line or exception accepts a failed claim."
 NO_NEW_PROBLEMS = "hoglint: no new problems."
+CONFLICT_WAY = "take master's {ledger}, then run `{program} check --write-ledger`, then stage {ledger}."
 WRITE_MOVES = (
     "run `{program} check --write-ledger`, then stage {ledger}. It records the new places and removes stale lines. "
     "It refuses new debt."
@@ -511,6 +512,16 @@ class CheckReport:
         equality = self.summary.equality
         if equality is None:
             return []
+        if equality.conflicted:
+            ledger = self.policy.ledger
+            return [
+                Problem(
+                    "ledger-conflict",
+                    f"{ledger} holds git conflict markers.",
+                    why="the ledger is generated, so a conflict in it is resolved by writing it again, not by hand.",
+                    ways=(("safe", CONFLICT_WAY.format(ledger=ledger, program=self.program)),),
+                )
+            ]
         return [
             Problem(
                 "ledger-header", f"{self.policy.ledger}: {header}.", ways=(("person", "stop and tell the person."),)

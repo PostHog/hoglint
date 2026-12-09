@@ -66,7 +66,12 @@ class NativeGraphSource(GraphSource):
     def build_core(self, code_root: Path, config: Config, tree: str = "") -> Graph:
         """Core's edges of one snapshot. No pack produces, so no pack reads a provider or a policy
         file; the packs' path modules still shape core's edges. The facts are extracted as a full
-        build extracts them, so a check's cached facts serve this build and the other way round."""
+        build extracts them, so a check's cached facts serve this build and the other way round.
+        A graph of the snapshot this source already built with the same core serves instead, with
+        no second discovery and link."""
+        built = self.built_core(code_root, config, tree)
+        if built is not None:
+            return built
         work = Path(tempfile.mkdtemp(dir=self.work_dir))
         needs = self.fact_needs(active_packs(config))
         options = AnalysisOptions(

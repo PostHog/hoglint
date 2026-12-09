@@ -77,7 +77,7 @@ from hoglint.ledger.file import (
     render_key,
     shrunk_lines,
 )
-from hoglint.ledger.growth import AttributionCheck, Renames
+from hoglint.ledger.growth import AttributionCheck, CoreSymbols, Renames, Retargets
 from hoglint.ledger.inputs import InputDigests, RunInputs, TreeFiles
 from hoglint.ledger.listing import LINK_MODE, BlobReader, TreeListing, WorktreeStatus, check_root, git, git_env, records
 from hoglint.ledger.obligations import attribute
@@ -106,6 +106,7 @@ from hoglint.lines import (
 from hoglint.model import Finding, FindingStatus, Graph
 from hoglint.native import bridge
 from hoglint.native.bridge import engine_errors
+from hoglint.native.graph import NativeSymbols
 from hoglint.native.labels import NativeLabeler
 from hoglint.native.source import NativeGraphSource, batch_mode
 from hoglint.output import FORMAT, unjudged_json
@@ -1315,6 +1316,16 @@ class RunMemo:
         return summary
 
 
+def core_symbols(graph: Graph) -> CoreSymbols:
+    """The core's symbols (def, async def, class), the modules and the package initializers of a
+    native graph."""
+    symbols = graph.symbols
+    if not isinstance(symbols, NativeSymbols):
+        raise TypeError("core symbols are read from the native link; this graph has none")
+    packages = frozenset(module for module, path in graph.modules.items() if Path(path).stem == "__init__")
+    return CoreSymbols(frozenset(symbols.names), frozenset(graph.modules), packages)
+
+
 # ── commands ──────────────────────────────────────────────────────
 
 
@@ -1357,12 +1368,42 @@ class Commands:
         return self.snapshots.head_tree_in_worktree(config)
 
     def head_ledger(self, config: Config) -> LedgerFile | None:
-        """HEAD's ledger when HEAD wrote it under `config`'s policy, else None. A policy change can
-        move lines, so its lines go to compare's growth check."""
+        """HEAD's ledger when HEAD's config has `config`'s policy, else None. A policy change can
+        move lines, so its lines go to compare's growth check. The ledger file names no policy:
+        two branches that each change it would conflict on the name (file.py)."""
         head = self.snapshots.ledger_at("HEAD", config.ledger.file)
-        if not head.exists or head.policy != config.policy_hash:
+        if not head.exists or self.head_policy_hash() != config.policy_hash:
             return None
         return head
+
+    def head_policy_hash(self) -> str:
+        """The policy hash of HEAD's config; empty when HEAD has no config or it does not load,
+        which reads as a policy change."""
+        tree = self.snapshots.tree_of("HEAD")
+        if not tree:
+            return ""
+        _, root, _ = self.snapshots.config_of(tree)
+        if not (root / CONFIG_FILE).is_file():
+            return ""
+        try:
+            return load_config(root, root / CONFIG_FILE).policy_hash
+        except ConfigError:
+            return ""
+
+    def retargets(self, config: Config, base_tree: str, head_tree: str, head: Graph | None = None) -> Retargets:
+        """What retarget admission reads (growth.py): the identities of `config`'s rules, which
+        judge both scans, and the core symbols of the base tree and the head tree under this engine
+        and `config`'s discovery, built only when asked. `head` is the head's graph when a run
+        built it; an empty `head_tree` is the working tree. `build_core` takes a graph the scans
+        already built of either tree, and links one only when none is there."""
+
+        def symbols() -> tuple[CoreSymbols, CoreSymbols]:
+            base = core_symbols(self.source.build_core(self.repo, config, base_tree))
+            built = head if head is not None else self.source.build_core(self.repo, config, head_tree)
+            return base, core_symbols(built)
+
+        identities = {rule.id: rule.identity for rule in config.rules.values() if rule.ledger}
+        return Retargets(identities, symbols)
 
     def move_renames(
         self, head: LedgerFile | None, ledger: LedgerFile, scan: dict[LineKey, int], config: Config, tree: str
@@ -1384,13 +1425,14 @@ class Commands:
         scope: frozenset[str],
         staged: bool,
         touched: frozenset[str],
+        retargets: Retargets,
     ) -> AttributionCheck:
         """Compare's growth check of the run against HEAD, with the couplings of `scope`;
         `touched` are the paths the run's tree changes against HEAD."""
         base = self.baselines.head_scan(policy_root, scope, staged)
         # HEAD's ledger lines stand in for HEAD's scan lines, so a line is judged against the recorded debt.
         recorded = dataclasses.replace(base, lines=head.lines)
-        return AttributionCheck(recorded, summary, summary, renames, touched)
+        return AttributionCheck(recorded, summary, summary, renames, touched, retargets)
 
     def moved_lines(
         self,
@@ -1401,17 +1443,19 @@ class Commands:
         staged: bool,
         run: Run | None,
         tree: str,
+        config: Config,
     ) -> frozenset[LineKey]:
         """The lines of the run's scan above HEAD's ledger that only changed place, or that an
         export the change adds explains, judged as compare judges growth. Growth keys judge first.
         Only growth that is left, with a rename, needs move admission, which reads the couplings
         of the renamed modules in `run` and in HEAD's scan: a walk over every edge of both. A check
         that the memo serves has no rename. `tree` is the tree the run read, empty for the working
-        tree."""
+        tree; `config` the run's."""
         if head is None or renames is None:
             return frozenset()
         touched = frozenset(self.snapshots.changed_paths(None, tree))
-        check = self.attribution(policy_root, head, summary, renames, frozenset(), staged, touched)
+        retargets = self.retargets(config, self.snapshots.tree_of("HEAD"), tree, run.graph if run else None)
+        check = self.attribution(policy_root, head, summary, renames, frozenset(), staged, touched, retargets)
         moved = check.moved()
         grown = {line for lines in check.grown.values() for line in lines}
         if moved == grown or not renames.head_to_base or run is None:
@@ -1421,7 +1465,7 @@ class Commands:
         scoped = dataclasses.replace(
             summary, scope=scope, couplings=couplings.counts(), witnesses=couplings.witnesses()
         )
-        return self.attribution(policy_root, head, scoped, renames, scope, staged, touched).moved()
+        return self.attribution(policy_root, head, scoped, renames, scope, staged, touched, retargets).moved()
 
     @staticmethod
     def ledger_growth(head: LedgerFile | None, ledger: LedgerFile, moved: frozenset[LineKey]) -> list[LineChange]:
@@ -1445,9 +1489,14 @@ class Commands:
         passes the level, as `ledger shrink` does: a group that loses a level needs a person. It
         writes the rest, says which lines it kept, and returns 1. It writes `records`, the removal
         records the change owes (removals.py), and keeps every record the file holds: no tool drops
-        one."""
+        one. A file with conflict markers is replaced: it is judged as HEAD's ledger would be."""
         path = self.repo / run.config.ledger.file
         before = LedgerFile.read(path)
+        if before.conflicted:
+            # Neither side of a conflict is a state anyone reviewed, and its hunks can be edited:
+            # start from HEAD's ledger, so no line of either side is kept that this scan does not write.
+            sys.stdout.write(f"{run.config.ledger.file} holds git conflict markers: judged against HEAD's ledger\n")
+            before = self.snapshots.ledger_at("HEAD", run.config.ledger.file)
         grown = grown_lines(before, run.ledger)
         debt = [change for change in grown if change[0] not in moved]
         if debt and not record_growth:
@@ -1460,7 +1509,7 @@ class Commands:
         ledger = run.ledger
         if held or kept:
             lines = {**run.ledger.lines, **{change[0]: change[1] for change in held}, **kept}
-            ledger = LedgerFile(run.ledger.schema, run.ledger.policy, lines, exists=True)
+            ledger = LedgerFile(run.ledger.schema, lines, exists=True)
         shrunk = shrunk_lines(before, ledger)
         added = sorted(set(kept) - set(before.lines))
         ledger.write(path)
@@ -1670,7 +1719,7 @@ class Commands:
                 baseline = self.line_baseline(baseline, policy_root, stored, view.staged)
                 moved = frozenset()
                 if not baseline.deferred:
-                    moved = self.moved_lines(policy_root, head, stored, renames, index, None, tree)
+                    moved = self.moved_lines(policy_root, head, stored, renames, index, None, tree, config)
                 attributed = self.baselines.attribute(baseline, stored)
                 grown = self.ledger_growth(head, ledger, moved)
                 removals = None
@@ -1707,7 +1756,7 @@ class Commands:
             baseline = self.line_baseline(baseline, policy_root, summary, view.staged)
             if not baseline.deferred:
                 renames = self.move_renames(head, ledger, run.result.scan, config, tree)
-                moved = self.moved_lines(policy_root, head, summary, renames, index, run, tree)
+                moved = self.moved_lines(policy_root, head, summary, renames, index, run, tree, run.config)
             if judge_removals:
                 removals = self.check_removals(policy_root, run.config, summary, ledger, tree, index, base)
         if write_ledger:
@@ -2111,6 +2160,7 @@ class Commands:
             touched,
             renames,
             frozenset(touched_paths),
+            self.retargets(base_config, base.tree, head_tree) if base_config is not None else None,
         ).report()
         report.unwatched = self.unwatched(head.config, head.result, head_tree, base, base_head, policy_root)
         report.head_source = head.source

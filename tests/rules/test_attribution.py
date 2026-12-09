@@ -429,7 +429,7 @@ def test_a_stored_summary_keeps_what_check_prints_and_names_other_findings_by_ke
         .graph
     )
     accepted = ("cross", ("core.a", "products.billing.logic"))
-    ledger = LedgerFile(schema=1, policy=config.policy_hash, lines={accepted: 1}, exists=True)
+    ledger = LedgerFile(schema=1, lines={accepted: 1}, exists=True)
     result = Engine(config, native_graph(graph), tmp_path).evaluate(ledger)
     envelope = Envelope("t" * 40, "engine", "policy", "framework")
     store = SummaryStore(tmp_path / "cache")

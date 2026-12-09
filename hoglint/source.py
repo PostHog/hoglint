@@ -106,6 +106,9 @@ class GraphSource:
         self.work_dir = work_dir
         self.stores = stores or RunStores.current()
         self.cache: dict[tuple[str, str], Graph] = {}
+        # The same graphs by what their core reads (`core_key`): `build_core` reuses one, as the
+        # packs a full build runs add edges and symbol facts but no core symbol or module.
+        self.cores: dict[tuple[str, CoreConfig, FactNeeds], Graph] = {}
 
     @staticmethod
     def listing_of(code_root: Path, tree: str = "") -> Listing:
@@ -123,7 +126,20 @@ class GraphSource:
         key = self.key(code_root, config, staged, tree)
         if key not in self.cache:
             self.cache[key] = self.build_fresh(code_root, config, staged, tree)
+            self.cores[self.core_key(code_root, config, staged, tree)] = self.cache[key]
         return self.cache[key]
+
+    def core_key(
+        self, code_root: Path, config: Config, staged: bool = False, tree: str = ""
+    ) -> tuple[str, CoreConfig, FactNeeds]:
+        """What a build's core reads: the snapshot, the core config and the facts extracted. A git
+        tree is the same snapshot whichever clone reads it; the working tree is its root's."""
+        snapshot = f"tree={tree}" if tree else f"{code_root}:staged" if staged else str(code_root)
+        return snapshot, self.core_config(config), self.fact_needs(active_packs(config))
+
+    def built_core(self, code_root: Path, config: Config, tree: str = "") -> Graph | None:
+        """A graph this source already built whose core is what `build_core` would link, or None."""
+        return self.cores.get(self.core_key(code_root, config, tree=tree))
 
     @staticmethod
     def core_config(config: Config) -> CoreConfig:
