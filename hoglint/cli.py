@@ -37,6 +37,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any
 
+from hoglint.ci.cli import add_ci_parser, run_ci
 from hoglint.compare import Comparer, CompareReport, RawPolicy, Scans, new_limit_sites
 from hoglint.config import CONFIG_FILE, Config, ConfigError, load_config
 from hoglint.config.explain import ConfigExplainer
@@ -2527,9 +2528,10 @@ def parser() -> argparse.ArgumentParser:
     )
     page = sub.add_parser(
         "help",
-        help="print a page: hook, what the pre-commit hook checks and what to do; json, the keys of `--json`",
+        help="print a page: hook, what the pre-commit hook checks and what to do; json, the keys of `--json`; "
+        "ci, the `hoglint ci` commands for a CI workflow",
     )
-    page.add_argument("topic", choices=("hook", "json"))
+    page.add_argument("topic", choices=("hook", "json", "ci"))
     ledger = sub.add_parser(
         "ledger", help="shrink: remove stale ledger lines; it never adds a line, and keeps level lines"
     )
@@ -2641,6 +2643,7 @@ def parser() -> argparse.ArgumentParser:
     summary.add_argument("--ref", default="HEAD", help="the commit whose inputs the key names (key, export)")
     summary.add_argument("--file", type=Path, help="the summary file to write (export) or read (import)")
     summary.set_defaults(handler=lambda commands, args: commands.summary(args.action, args.ref, args.file))
+    add_ci_parser(sub)
     return main
 
 
@@ -2731,6 +2734,8 @@ def main(argv: list[str] | None = None) -> int:
         return show_page(args.topic)
     if args.command == "hook":
         return run_hook(args)
+    if args.command == "ci":
+        return run_ci(args)
     in_main_thread = threading.current_thread() is threading.main_thread()
     previous = signal.signal(signal.SIGTERM, terminate) if in_main_thread else None
     try:

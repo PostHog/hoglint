@@ -49,6 +49,9 @@ MAX_BYTES = 1024**3
 MAX_AGE_DAYS = 30
 IN_USE_DAYS = 1
 DATABASE = ".sqlite"
+# The name `FactDatabase.path` gives a database. Its `-wal`, `-shm`, `.opened` and `.pruned` files,
+# and a database moved aside as corrupt (`.corrupt-<time>`), do not match.
+DATABASE_NAME = re.compile(r"[0-9a-f]+-l\d+\.sqlite")
 UNIT_SUFFIXES = ("", "-wal", "-shm", ".opened", ".pruned")
 EPOCH = datetime.date(1970, 1, 1)
 CORRUPT = (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
