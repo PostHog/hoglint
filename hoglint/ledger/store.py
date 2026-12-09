@@ -65,6 +65,7 @@ from hoglint.ledger.cache import (
     STORES,
     SUMMARIES,
     SUMMARY_STORE,
+    WARM_LOCKS,
     RunStores,
     StoreList,
     cache_root,
@@ -245,9 +246,10 @@ class CacheRoot:
         """Deletes the files and units (`Unit`) older than the age bound, then the least recently
         used until the root is within the size bound, then the empty directories made before the
         age bound. A unit counts its whole size, and goes whole; one that cannot be removed counts
-        on, so the prune goes on to the next. The marks stay."""
+        on, so the prune goes on to the next. The marks stay, and so do the warm locks
+        (`WARM_LOCKS`)."""
         cutoff = (now or time.time()) - self.max_age.total_seconds()
-        skipped = (*self.listed.pruned_apart(), *WHOLE_UNITS)
+        skipped = (*self.listed.pruned_apart(), *WHOLE_UNITS, WARM_LOCKS)
         walk = Walk.of(self.root, skipped=tuple(self.root / directory for directory in skipped))
         entries = [
             Unit(path, modified, size)

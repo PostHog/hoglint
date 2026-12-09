@@ -44,8 +44,6 @@ POLL_SECONDS = 0.2
 PASS = 0
 COULD_NOT_RUN = 3
 INTERRUPTED = 130
-# Where the warm locks live under hoglint's cache root.
-WARM_DIR = "warm"
 
 # Outcomes of `hook warm`.
 STORED = "stored"
@@ -124,9 +122,9 @@ class WarmLock:
     process put at its path is an error, never a file elsewhere. The files stay: each is empty."""
 
     def __init__(self, base: str, engine: str) -> None:
-        from hoglint.ledger.cache import cache_root  # noqa: PLC0415 - kept off the --background path
+        from hoglint.ledger.cache import WARM_LOCKS, cache_root  # noqa: PLC0415 - kept off the --background path
 
-        self.path = cache_root() / WARM_DIR / f"{base}-{engine}.lock"
+        self.path = cache_root() / WARM_LOCKS / f"{base}-{engine}.lock"
         self.fd: int | None = None
 
     def open(self) -> int:

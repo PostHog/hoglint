@@ -11,6 +11,7 @@ from hoglint.ledger.cache import (
     OWN_PRUNE,
     STORES,
     SUMMARY_STORE,
+    WARM_LOCKS,
     AnswerStore,
     Recording,
     RunStores,
@@ -45,6 +46,19 @@ def test_a_store_added_to_the_list_reaches_every_view_with_no_other_edit(tmp_pat
     CacheRoot(tmp_path, listed=listed).prune()
     assert (tmp_path / "new" / "entry").exists()
     assert not (tmp_path / "summaries" / "entry").exists()
+
+
+def test_the_prune_leaves_the_warm_locks_alone(tmp_path: Path) -> None:
+    """A lock file a warm holds must keep its inode: one the prune unlinked would let the next warm
+    lock a new file while the first still runs. The files are empty, so they cost no bytes."""
+    lock = tmp_path / WARM_LOCKS / "base-engine.lock"
+    lock.parent.mkdir()
+    lock.touch()
+    os.utime(lock, (OLD, OLD))
+    os.utime(lock.parent, (OLD, OLD))
+    inode = lock.stat().st_ino
+    CacheRoot(tmp_path, max_bytes=0).prune()
+    assert lock.stat().st_ino == inode
 
 
 def test_the_replay_switches_are_the_views_of_the_store_list() -> None:
