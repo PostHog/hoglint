@@ -6847,11 +6847,14 @@ impl<'p> Producers<'p> {
         let V::Chain(name) = *callee else {
             return false;
         };
-        if !CONTAINER_BUILDERS.contains(&self.core.it.s(name))
-            || self.module_bindings(module, name) > 0
-        {
-            return false;
-        }
+        CONTAINER_BUILDERS.contains(&self.core.it.s(name))
+            && self.module_bindings(module, name) == 0
+            && self.stars_cannot_bind(module, name)
+    }
+
+    /// Whether no star import of a module can bind a name: each star source's names are read,
+    /// and none is the name. False when the link has no table for the module.
+    fn stars_cannot_bind(&mut self, module: Sid, name: Sid) -> bool {
         let Some(table) = self.core.table(module) else {
             return false;
         };
@@ -6862,9 +6865,19 @@ impl<'p> Producers<'p> {
             .all(|source| star_names(self.core, source).is_some_and(|names| !names.contains(&name)))
     }
 
+    /// Whether a module's `__name__` is its canonical path: nothing in it writes `__name__` (no
+    /// assignment, augmented assignment or `global` write) and no star import may bind it. A
+    /// class takes its `__module__` from this name when Python creates it, so the predicate holds
+    /// for the module's own `__name__`, an imported module's and a class's `__module__` alike.
+    fn name_is_path(&mut self, module: Sid) -> bool {
+        let name = self.core.it.intern("__name__");
+        self.module_bindings(module, name) == 0 && self.stars_cannot_bind(module, name)
+    }
+
     /// How many times a module binds a name at module level: each binding its table keeps, in
-    /// every branch, and each assignment a function or a class body makes to it through
-    /// `global`. The read is recorded as the name's: its interface entry holds each row counted.
+    /// every branch, each augmented assignment to it in the module body (`NAME += "x"`), and each
+    /// assignment a function or a class body makes to it through `global`. The read is recorded
+    /// as the name's: its interface entry holds each row counted.
     fn module_bindings(&mut self, module: Sid, name: Sid) -> usize {
         // Records the read of the name; the count comes from every row below.
         self.core.binding_of(module, name);
@@ -6876,14 +6889,16 @@ impl<'p> Producers<'p> {
         let Some(record) = table.record else {
             return bound;
         };
-        let globals = (self.core.facts.files[record as usize].assigns.iter())
+        let writes = (self.core.facts.files[record as usize].assigns.iter())
             .filter(|row| {
-                row.op == Op::Global
+                let augmented =
+                    row.s == -1 && matches!(row.op, Op::AddAssign | Op::OrAssign | Op::Other);
+                (row.op == Op::Global || augmented)
                     && (row.targets.iter())
                         .any(|target| matches!(target, V::Chain(bound) if *bound == name))
             })
             .count();
-        bound + globals
+        bound + writes
     }
 
     /// Whether a class body binds a name itself (`__module__ = "elsewhere"`): an assignment in
@@ -7217,11 +7232,12 @@ impl<'p> Producers<'p> {
 
     /// The text a chain holds that the link knows statically, read at a site whose scope the
     /// extractor found reads the chain's root at module level:
-    /// - `__name__`: the file's own module, when the module does not bind the name;
-    /// - `X.__name__`: X resolves to a first-party module that does not bind `__name__`, and
+    /// - `__name__`: the file's own module, when its `__name__` is its path (`name_is_path`);
+    /// - `X.__name__`: X resolves to a first-party module whose `__name__` is its path, and
     ///   each module along the import chain binds its step once;
     /// - `C.__module__`: C resolves to a first-party class whose body does not bind
-    ///   `__module__`, and each module along the import chain binds its step once;
+    ///   `__module__` and whose module's `__name__` is its path, and each module along the
+    ///   import chain binds its step once;
     /// - `NAME` (with `constant`): a module-level assignment the file holds once, of one of the
     ///   reads above (`MODULE = mod.__name__`).
     ///
@@ -7237,21 +7253,21 @@ impl<'p> Producers<'p> {
         constant: bool,
     ) -> Option<String> {
         let module = self.scopes[owner].module;
-        let own_name = self.core.it.intern("__name__");
         if chain == "__name__" {
-            return (self.module_bindings(module, own_name) == 0)
+            return self
+                .name_is_path(module)
                 .then(|| self.core.it.s(module).to_string());
         }
         if let Some(base) = chain.strip_suffix(".__name__") {
             let (kind, origin) = self.bound_once(owner, scope, line, base)?;
-            let read = kind == HitKind::Module
-                && origin.s == EMPTY
-                && self.module_bindings(origin.m, own_name) == 0;
+            let read = kind == HitKind::Module && origin.s == EMPTY && self.name_is_path(origin.m);
             return read.then(|| self.core.it.s(origin.m).to_string());
         }
         if let Some(base) = chain.strip_suffix(".__module__") {
             let (kind, origin) = self.bound_once(owner, scope, line, base)?;
-            let read = kind == HitKind::Class && !self.class_body_binds(origin, "__module__");
+            let read = kind == HitKind::Class
+                && !self.class_body_binds(origin, "__module__")
+                && self.name_is_path(origin.m);
             return read.then(|| self.core.it.s(origin.m).to_string());
         }
         if !constant || chain.contains('.') {

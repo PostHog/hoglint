@@ -215,6 +215,28 @@ SHAPES: dict[str, tuple[dict[str, str], str]] = {
         PATCH + "from products.{p}.backend.moved import Thing\n\n\n"
         'def check():\n    with patch(f"{Thing.__module__}.run"):\n        pass\n',
     ),
+    # The imported module's `__name__` comes from a star import whose `__all__` lists it, or is
+    # changed by an augmented assignment.
+    "hd_modst": (
+        {
+            "backend/names.py": '__all__ = ["__name__"]\n__name__ = "elsewhere"\n',
+            "backend/renamed.py": "from products.{p}.backend.names import *\n\n\ndef run():\n    return 1\n",
+        },
+        PATCH + "from products.{p}.backend import renamed\n\n\n"
+        'def check():\n    with patch(f"{renamed.__name__}.run"):\n        pass\n',
+    ),
+    "hd_moda": (
+        {"backend/renamed.py": '__name__ += ".elsewhere"\n\n\ndef run():\n    return 1\n'},
+        PATCH + "from products.{p}.backend import renamed\n\n\n"
+        'def check():\n    with patch(f"{renamed.__name__}.run"):\n        pass\n',
+    ),
+    # A class whose body binds no `__module__`, in a module that binds its own `__name__`: Python
+    # sets `__module__` from that name when it creates the class.
+    "hd_clsmn": (
+        {"backend/moved.py": '__name__ = "elsewhere"\n\n\nclass Thing:\n    pass\n'},
+        PATCH + "from products.{p}.backend.moved import Thing\n\n\n"
+        'def check():\n    with patch(f"{Thing.__module__}.run"):\n        pass\n',
+    ),
 }
 READ = ["hd_name", "hd_alias", "hd_const", "hd_cls", "hd_own", "hd_tail", "hd_dict", "hd_ifx"]
 UNREAD = [p for p in SHAPES if p not in READ]
