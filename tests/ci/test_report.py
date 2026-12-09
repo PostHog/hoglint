@@ -106,6 +106,40 @@ class TestCiReport:
             notice[1] == "fix (safe): If the facade of the product exports the same object, import it from the facade."
         )
 
+    def test_an_advisory_unknown_on_a_changed_line_is_a_notice_a_row_and_a_count(self) -> None:
+        data = json.loads(fixture("compare.json"))
+        unknown = {
+            "rule": "public-surface",
+            "key": "products.visual_review.backend.logic.ci_probe|unresolved|thing",
+            "kind": "unresolved",
+            "cause": "advisory",
+            "blocking": False,
+            "staged": None,
+            "reason": "name 'thing' did not resolve",
+            "path": PROBE,
+            "line": 5,
+            "subjects": [],
+        }
+        data["check"]["advisory_unknowns"] = [unknown, {**unknown, "path": "products/other.py", "line": 9}]
+        data["check"]["counts"]["advisory_unknowns"] = 2
+        ci = report(json.dumps(data), fixture("compare.diff"), status=2, base=BASE)
+
+        notices = [line for line in ci.annotations() if line.startswith(f"::notice file={PROBE},line=5,")]
+        assert len(notices) == 1
+        assert notices[0].split("::", 2)[2].split("%0A")[:2] == [
+            "name 'thing' did not resolve. Does not block.",
+            "fix (safe): If the facade of the product exports the same object, import it from the facade.",
+        ]
+        summary = ci.summary()
+        reports = section(summary, "**From this PR: reports only**", "**From this PR: for a person's review**")
+        row = f"public-surface [advisory, unresolved] {PROBE}:5: name 'thing' did not resolve"
+        assert row in reports.splitlines()
+        assert "products/other.py" not in summary
+        assert summary.rstrip().endswith("Advisory rows, which never block: 4864, and 2 advisory unknowns.")
+        log = ci.log().splitlines()
+        assert f"  {row}" in log
+        assert log[-1] == "advisory rows in the repo: 4864, and 2 advisory unknowns"
+
     def test_an_advisory_rule_with_no_ways_out_says_ci_records_the_row(self) -> None:
         data = json.loads(fixture("compare.json"))
         data["check"]["rules"]["public-surface"]["ways"] = []

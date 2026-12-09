@@ -18,7 +18,7 @@ What it prints, with `--format github` (the default and, for now, the only forma
 
 - The log, in a collapsed group: the headline, compare's base, every section and problem, every new finding and unknown, and the advisory rows on changed lines. Nothing is cut. Then the checker's stderr. The runner reads no workflow command from the echo, so a path or a string literal in a row cannot run one.
 - The step summary, appended to `$GITHUB_STEP_SUMMARY` when it is set: what the exit means; the problems that block and have no row (a stale ledger line, a failed base scan), each with its ways out; what the pull request adds that blocks, that only reports, and that a person reviews; and the rows on other lines, which block as well. A long section shows its first 50 rows and a count; the log holds them all.
-- The annotations: a warning on each changed line that holds a new finding or a new unknown, with the rule's `why` and `ways`; a notice on each changed line that holds an advisory row, with the rule's `ways`. A rule with no `ways` gets a line that names `hoglint explain <rule>`.
+- The annotations: a warning on each changed line that holds a new finding or a new unknown, with the rule's `why` and `ways`; a notice on each changed line that holds an advisory row (a finding or an unknown of an advisory rule), with the rule's `ways`. A rule with no `ways` gets a line that names `hoglint explain <rule>`.
 
 The advice under an advisory row is the rule's `ways` in the policy, the same text `hoglint explain <rule>` prints. A preset that wants other words for its advisory rows in CI changes the rule's `ways`.
 

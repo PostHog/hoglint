@@ -8,8 +8,9 @@ always exits 0.
 A row belongs to the pull request only when its place is a line the pull request adds or edits, so
 the command reads the diff against `--base` at zero context. Each new finding or new unknown on
 such a line becomes a warning annotation with the rule's why and ways out, and each advisory row
-on such a line becomes a notice with the rule's ways out, because an advisory rule never blocks.
-The check lists every advisory row of the repo, so only the ones on changed lines are shown.
+on such a line (a finding or an unknown of an advisory rule) becomes a notice with the rule's ways
+out, because an advisory rule never blocks. The check lists every advisory row of the repo, so only
+the ones on changed lines are shown.
 
 The step summary opens with the problems that block and have no row, such as a stale ledger line
 or a failed base scan, each with its fix. It then splits what the pull request adds into what
@@ -314,9 +315,18 @@ class CiReport:
         return [*findings, *unknowns]
 
     def advisory_rows(self) -> list[Row]:
-        return [
+        """The advisory rules' findings and unknowns. Neither ever blocks."""
+        findings = [
             Row.of_finding(finding) for finding in self.check.get("findings", []) if finding["status"] == "advisory"
         ]
+        unknowns = [Row.of_unknown(unknown) for unknown in self.check.get("advisory_unknowns", [])]
+        return [*findings, *unknowns]
+
+    def advisory_count(self) -> str:
+        """The advisory rows of the repo, with the advisory unknowns when there are any."""
+        counts = self.check.get("counts", {})
+        unknowns = counts.get("advisory_unknowns", 0)
+        return f"{counts.get('advisory', 0)}" + (f", and {unknowns} advisory unknowns" if unknowns else "")
 
     def own_rows(self) -> list[Row]:
         return [row for row in self.rows() if self.changed.covers(row)]
@@ -494,8 +504,7 @@ class CiReport:
         if others:
             parts += ["These rows block as well. Each one is reached through other files, or comes from the base.", ""]
         parts += fenced(first_rows(others)) if others else ["- None."]
-        advisory_count = self.check.get("counts", {}).get("advisory", 0)
-        parts += ["", f"Advisory rows, which never block: {advisory_count}.", ""]
+        parts += ["", f"Advisory rows, which never block: {self.advisory_count()}.", ""]
         return "\n".join(line.replace("\t", " ") for line in parts)
 
     def log(self) -> str:
@@ -520,7 +529,7 @@ class CiReport:
         if own_advisory:
             lines = [line for row in own_advisory for line in row.lines()]
             out += [f"advisory rows on the changed lines ({len(own_advisory)})", *[f"  {line}" for line in lines]]
-        out.append(f"advisory rows in the repo: {self.check.get('counts', {}).get('advisory', 0)}")
+        out.append(f"advisory rows in the repo: {self.advisory_count()}")
         return "\n".join(line.replace("\t", " ") for line in out)
 
 
