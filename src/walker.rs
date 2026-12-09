@@ -3600,14 +3600,18 @@ impl<'a, 'w> Walker<'a, 'w> {
 
     /// A plain f-string field's chain (`{mod.__name__}`), when its root reads the module's
     /// binding at `scope`: no function scope around it, nor the class body it sits in, nor a loop
-    /// or comprehension around it binds the root. A bare name other than `__name__` (a constant)
-    /// must be bound exactly once in the file.
+    /// or comprehension around it binds the root, and no scope of the file declares it `global`
+    /// (`global mod` lets a function rebind `mod`). A bare name other than `__name__` (a
+    /// constant) must be bound exactly once in the file.
     fn field_chain(&self, field: &ast::InterpolatedElement, scope: i64) -> Option<Piece> {
         let plain = field.conversion == ast::ConversionFlag::None
             && field.format_spec.is_none()
             && field.debug_text.is_none();
         let chain = chain_text(&field.expression).filter(|_| plain)?;
         let root = chain.split('.').next().unwrap_or_default();
+        if self.sequences.declared_global(root) {
+            return None;
+        }
         if root == chain && root != "__name__" && !self.sequences.bound_once(root) {
             return None;
         }

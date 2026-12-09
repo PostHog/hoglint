@@ -32,11 +32,12 @@ pub(crate) fn literal_elements(expr: &Expr) -> Option<&[Expr]> {
     (!elts.iter().any(Expr::is_starred_expr)).then_some(elts)
 }
 
-/// The names of a file that a literal sequence binds, and nothing else; and the names the file
-/// binds exactly once, anywhere in it.
+/// The names of a file that a literal sequence binds, and nothing else; the names the file
+/// binds exactly once, anywhere in it; and the names any scope of it declares `global`.
 pub(crate) struct Sequences<'a> {
     found: HashMap<&'a str, Sequence<'a>>,
     once: HashSet<&'a str>,
+    globals: HashSet<&'a str>,
 }
 
 impl<'a> Sequences<'a> {
@@ -47,6 +48,7 @@ impl<'a> Sequences<'a> {
             return Sequences {
                 found: HashMap::new(),
                 once: HashSet::new(),
+                globals: bindings.globals,
             };
         }
         let once = (bindings.counts.iter())
@@ -61,7 +63,17 @@ impl<'a> Sequences<'a> {
                 !(bindings.lists.contains(name) && bindings.attributed.contains(name))
             })
             .collect();
-        Sequences { found, once }
+        Sequences {
+            found,
+            once,
+            globals: bindings.globals,
+        }
+    }
+
+    /// Whether any scope of the file declares `name` `global`, so a function or a class body
+    /// may rebind the module-level name, by any form of binding.
+    pub(crate) fn declared_global(&self, name: &str) -> bool {
+        self.globals.contains(name)
     }
 
     /// Whether the file binds `name` exactly once: one assignment, import, def or other binding,
@@ -93,6 +105,7 @@ struct Bindings<'a, 'd> {
     attributed: HashSet<&'a str>,
     literal: HashMap<&'a str, Sequence<'a>>,
     lists: HashSet<&'a str>,
+    globals: HashSet<&'a str>,
     star_import: bool,
 }
 
@@ -105,6 +118,7 @@ impl<'a, 'd> Bindings<'a, 'd> {
             attributed: HashSet::new(),
             literal: HashMap::new(),
             lists: HashSet::new(),
+            globals: HashSet::new(),
             star_import: false,
         }
     }
@@ -152,7 +166,12 @@ impl<'a> Visitor<'a> for Bindings<'a, '_> {
                     self.literal(stmt, &a.target, value);
                 }
             }
-            Stmt::Global(g) => g.names.iter().for_each(|n| self.bind(n.as_str())),
+            Stmt::Global(g) => {
+                for name in &g.names {
+                    self.bind(name.as_str());
+                    self.globals.insert(name.as_str());
+                }
+            }
             Stmt::Nonlocal(n) => n.names.iter().for_each(|n| self.bind(n.as_str())),
             _ => {}
         }

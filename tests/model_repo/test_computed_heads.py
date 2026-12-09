@@ -152,6 +152,69 @@ SHAPES: dict[str, tuple[dict[str, str], str]] = {
         "from products.{p}.backend.kinds import NAME\n\n\n"
         "def check(config, name, value):\n    setattr(NAME if name else config, name, value)\n",
     ),
+    # A constructor name a star import may bind: `dict` is the helper's, so the value is no container.
+    "hd_star": (
+        {
+            "backend/helpers.py": "def dict(value):\n    return value\n",
+            "backend/kinds.py": "from products.{p}.backend.helpers import *\n\nBASE = {}\nKINDS = dict(BASE)\n",
+        },
+        PATCH + "from products.{p}.backend import kinds\n\n\n"
+        "def check():\n    with patch.dict(kinds.KINDS):\n        pass\n",
+    ),
+    # A name bound in two branches down the import chain: the reader binds it once, the module it
+    # imports from binds it twice, so the value is either module's.
+    "hd_brcls": (
+        {
+            "backend/other.py": "class Thing:\n    pass\n",
+            "backend/pick.py": "try:\n    from products.{p}.backend.logic import Thing\n"
+            "except ImportError:\n    from products.{p}.backend.other import Thing\n",
+        },
+        PATCH + "from products.{p}.backend.pick import Thing\n\n\n"
+        'def check():\n    with patch(f"{Thing.__module__}.run"):\n        pass\n',
+    ),
+    "hd_brmod": (
+        {
+            "backend/other.py": "def run():\n    return 2\n",
+            "backend/pick.py": "try:\n    from products.{p}.backend import logic as impl\n"
+            "except ImportError:\n    from products.{p}.backend import other as impl\n",
+        },
+        PATCH + "from products.{p}.backend.pick import impl\n\n\n"
+        'def check():\n    with patch(f"{impl.__name__}.run"):\n        pass\n',
+    ),
+    # A function rebinds the module-level root, or the constant, through `global`.
+    "hd_glob": (
+        {},
+        PATCH + "import products.{p}.backend.logic as mod\n\n\n"
+        "def swap(value):\n    global mod\n    mod = value\n\n\n"
+        'def check():\n    with patch(f"{mod.__name__}.run"):\n        pass\n',
+    ),
+    "hd_globc": (
+        {},
+        PATCH + "from products.{p}.backend import logic\n\nMODULE = logic.__name__\n\n\n"
+        "def swap(value):\n    global MODULE\n    MODULE = value\n\n\n"
+        'def check():\n    with patch(f"{MODULE}.run"):\n        pass\n',
+    ),
+    # The imported module binds its own `__name__`, at module level or through `global`, and a
+    # class body binds its own `__module__`: neither is the path the file names.
+    "hd_modn": (
+        {"backend/renamed.py": '__name__ = "elsewhere"\n\n\ndef run():\n    return 1\n'},
+        PATCH + "from products.{p}.backend import renamed\n\n\n"
+        'def check():\n    with patch(f"{renamed.__name__}.run"):\n        pass\n',
+    ),
+    "hd_modg": (
+        {
+            "backend/renamed.py": (
+                'def rename():\n    global __name__\n    __name__ = "elsewhere"\n\n\ndef run():\n    return 1\n'
+            )
+        },
+        PATCH + "from products.{p}.backend import renamed\n\n\n"
+        'def check():\n    with patch(f"{renamed.__name__}.run"):\n        pass\n',
+    ),
+    "hd_clsm": (
+        {"backend/moved.py": 'class Thing:\n    __module__ = "elsewhere"\n'},
+        PATCH + "from products.{p}.backend.moved import Thing\n\n\n"
+        'def check():\n    with patch(f"{Thing.__module__}.run"):\n        pass\n',
+    ),
 }
 READ = ["hd_name", "hd_alias", "hd_const", "hd_cls", "hd_own", "hd_tail", "hd_dict", "hd_ifx"]
 UNREAD = [p for p in SHAPES if p not in READ]

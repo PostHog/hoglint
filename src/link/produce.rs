@@ -9,6 +9,7 @@ use super::facts::{
 use super::intern::{EMPTY, Interner, Sid};
 use super::resolve::{
     Binding, CLASS, Core, Ent, FUNC, HitId, HitKind, OrderedMap, import_surface, module_assigns,
+    unpacked_names,
 };
 use super::rules::glob::{ExportPaths, Glob};
 use super::scope::{Lookup, LookupNames, Res, Resolved, Scope, UNRESOLVED, ctx};
@@ -6840,13 +6841,66 @@ impl<'p> Producers<'p> {
     }
 
     /// Whether a callee is a builtin that builds a container (`dict(KINDS)`), in a module that
-    /// does not bind its name.
+    /// binds no such name itself and whose star imports cannot bind it: each star source's names
+    /// are read, and none is the callee's (`from helpers import *` may hand out a `dict`).
     fn builds_container(&mut self, module: Sid, callee: &V) -> bool {
         let V::Chain(name) = *callee else {
             return false;
         };
-        CONTAINER_BUILDERS.contains(&self.core.it.s(name))
-            && self.core.binding_of(module, name).is_none()
+        if !CONTAINER_BUILDERS.contains(&self.core.it.s(name))
+            || self.module_bindings(module, name) > 0
+        {
+            return false;
+        }
+        let Some(table) = self.core.table(module) else {
+            return false;
+        };
+        self.core.rec.read(Kind::Stars, module, EMPTY);
+        let stars = self.core.table_at(table).star_imports.clone();
+        stars
+            .into_iter()
+            .all(|source| star_names(self.core, source).is_some_and(|names| !names.contains(&name)))
+    }
+
+    /// How many times a module binds a name at module level: each binding its table keeps, in
+    /// every branch, and each assignment a function or a class body makes to it through
+    /// `global`. The read is recorded as the name's: its interface entry holds each row counted.
+    fn module_bindings(&mut self, module: Sid, name: Sid) -> usize {
+        // Records the read of the name; the count comes from every row below.
+        self.core.binding_of(module, name);
+        let Some(table) = self.core.table(module) else {
+            return 0;
+        };
+        let table = self.core.table_at(table);
+        let bound = table.bindings.get(&name).map_or(0, Vec::len);
+        let Some(record) = table.record else {
+            return bound;
+        };
+        let globals = (self.core.facts.files[record as usize].assigns.iter())
+            .filter(|row| {
+                row.op == Op::Global
+                    && (row.targets.iter())
+                        .any(|target| matches!(target, V::Chain(bound) if *bound == name))
+            })
+            .count();
+        bound + globals
+    }
+
+    /// Whether a class body binds a name itself (`__module__ = "elsewhere"`): an assignment in
+    /// the body's own scope that targets it. True when the link cannot find the class's def.
+    fn class_body_binds(&mut self, class: Ent, name: &str) -> bool {
+        let Some((owner, idx)) = self.def_of(class.m, class.s, HitKind::Class) else {
+            return true;
+        };
+        let facts = self.core.facts.clone();
+        let record = &facts.files[self.scopes[owner].file as usize];
+        let mut names = Vec::new();
+        for row in record.assigns.iter().filter(|row| row.s == idx as i32) {
+            for target in &row.targets {
+                unpacked_names(&self.core.it, target, &mut names);
+            }
+        }
+        names.iter().any(|bound| self.core.it.s(*bound) == name)
     }
 
     /// Whether a name read in a scope reads an import there. The extractor decides it by Python
@@ -7164,13 +7218,16 @@ impl<'p> Producers<'p> {
     /// The text a chain holds that the link knows statically, read at a site whose scope the
     /// extractor found reads the chain's root at module level:
     /// - `__name__`: the file's own module, when the module does not bind the name;
-    /// - `X.__name__`: X resolves to a first-party module, and the module binds X once;
-    /// - `C.__module__`: C resolves to a first-party class, and the module binds C once;
+    /// - `X.__name__`: X resolves to a first-party module that does not bind `__name__`, and
+    ///   each module along the import chain binds its step once;
+    /// - `C.__module__`: C resolves to a first-party class whose body does not bind
+    ///   `__module__`, and each module along the import chain binds its step once;
     /// - `NAME` (with `constant`): a module-level assignment the file holds once, of one of the
     ///   reads above (`MODULE = mod.__name__`).
     ///
-    /// None for anything else: a function's or a class's `__name__`, a module's `__module__`, a
-    /// third-party class, a name bound in more than one branch.
+    /// A binding through `global` counts as a module-level one. None for anything else: a
+    /// function's or a class's `__name__`, a module's `__module__`, a third-party class, a name
+    /// bound in more than one branch.
     fn known_text(
         &mut self,
         owner: usize,
@@ -7180,24 +7237,30 @@ impl<'p> Producers<'p> {
         constant: bool,
     ) -> Option<String> {
         let module = self.scopes[owner].module;
+        let own_name = self.core.it.intern("__name__");
         if chain == "__name__" {
-            let name = self.core.it.intern("__name__");
-            return (self.core.binding_of(module, name).is_none())
+            return (self.module_bindings(module, own_name) == 0)
                 .then(|| self.core.it.s(module).to_string());
         }
         if let Some(base) = chain.strip_suffix(".__name__") {
             let (kind, origin) = self.bound_once(owner, scope, line, base)?;
-            return (kind == HitKind::Module && origin.s == EMPTY)
-                .then(|| self.core.it.s(origin.m).to_string());
+            let read = kind == HitKind::Module
+                && origin.s == EMPTY
+                && self.module_bindings(origin.m, own_name) == 0;
+            return read.then(|| self.core.it.s(origin.m).to_string());
         }
         if let Some(base) = chain.strip_suffix(".__module__") {
             let (kind, origin) = self.bound_once(owner, scope, line, base)?;
-            return (kind == HitKind::Class).then(|| self.core.it.s(origin.m).to_string());
+            let read = kind == HitKind::Class && !self.class_body_binds(origin, "__module__");
+            return read.then(|| self.core.it.s(origin.m).to_string());
         }
         if !constant || chain.contains('.') {
             return None;
         }
         let name = self.core.it.get(chain)?;
+        if self.module_bindings(module, name) != 1 {
+            return None;
+        }
         let table = self.core.table(module)?;
         let bindings = self.core.table_at(table).bindings.get(&name)?;
         let [(_, Binding::Alias(value), Some(at))] = bindings.as_slice() else {
@@ -7211,8 +7274,9 @@ impl<'p> Producers<'p> {
     }
 
     /// What a chain resolves to at a site, as its kind and its origin, when the origin is a
-    /// first-party module or a name in one and the module binds the chain's root at most once
-    /// (a name bound in more than one branch may be either).
+    /// first-party module or a name in one, the module binds the chain's root at most once, and
+    /// each module along the import chain binds its step once (a name bound in more than one
+    /// branch, here or in a module it imports from, may be either).
     fn bound_once(
         &mut self,
         owner: usize,
@@ -7222,14 +7286,7 @@ impl<'p> Producers<'p> {
     ) -> Option<(HitKind, Ent)> {
         let module = self.scopes[owner].module;
         let root = self.core.it.get(chain.split('.').next().unwrap_or(""))?;
-        let table = self.core.table(module)?;
-        let bound = self
-            .core
-            .table_at(table)
-            .bindings
-            .get(&root)
-            .map_or(0, Vec::len);
-        if bound > 1 {
+        if self.module_bindings(module, root) > 1 {
             return None;
         }
         let core = &mut *self.core;
@@ -7241,7 +7298,14 @@ impl<'p> Producers<'p> {
         if core.is_external(origin.m) || !core.exists(origin.m) {
             return None;
         }
-        Some((core.kind(hit), origin))
+        let kind = core.kind(hit);
+        let steps = core.chain(hit).to_vec();
+        for step in steps {
+            if step.s != EMPTY && self.module_bindings(step.m, step.s) > 1 {
+                return None;
+            }
+        }
+        Some((kind, origin))
     }
 
     /// The dotted-path edge to a path the link reads whole off a computed argument (`f"{MODULE}.x"`),
