@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.8
+
+**A computed path whose head is a known name is read, not unknown.** An f-string that starts with an
+imported module's `__name__`, an imported class's `__module__`, a file-scope constant bound once to
+one of those, or the file's own `__name__` is read as its dotted path, so
+`patch(f"{MODULE}._today")` next to `MODULE = module.__name__` is an edge to that module. It stays
+unknown whenever the name may differ at run time: a parameter, local or loop variable of the same
+name, a rebound or `global`-written constant, a step of the import chain bound in more than one
+branch, or a module whose `__name__` is written or may come from a star import.
+
+**An object is not a path.** An imported container built with `dict(...)` or `list(...)` in a
+first-party module, and a conditional whose branches read objects, are objects, so
+`patch.dict(module.TABLE)` is no unknown.
+
+**The fact store layout moves to version 5**, so facts are extracted once more after the upgrade.
+
 ## 0.3.7
 
 **Hooks and CI get their own commands.** `hoglint hook warm` checks a merge base in the background
