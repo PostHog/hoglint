@@ -398,3 +398,28 @@ def test_is_hook_reads_past_the_global_options() -> None:
     assert hook.is_hook(["--repo=x", "--engine", "native", "hook"])
     assert not hook.is_hook(["compare", "--base", "hook"])
     assert not hook.is_hook([])
+
+
+@pytest.mark.parametrize("value", ["inf", "1e309", "nan", "0", "-1", "soon"])
+def test_a_deadline_is_a_finite_number_above_0(value: str, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exited:
+        hook.hook_parser().parse_args(["hook", "pre-push", "--head", "x", "--upstream", "y", "--deadline", value])
+    assert exited.value.code == 2
+    assert "a finite number of seconds above 0" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        hook.hook_parser().parse_args(["hook", "warm", "--upstream", "y", "--deadline", value])
+
+
+@pytest.mark.parametrize("value", ["inf", "1e309", "nan", "-1"])
+def test_a_wait_is_a_finite_number_of_0_or_more(value: str, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as exited:
+        hook.hook_parser().parse_args(["hook", "pre-push", "--head", "x", "--upstream", "y", "--wait", value])
+    assert exited.value.code == 2
+    assert "a finite number of seconds, 0 or more" in capsys.readouterr().err
+
+
+def test_finite_deadlines_and_waits_parse() -> None:
+    args = hook.hook_parser().parse_args(
+        ["hook", "pre-push", "--head", "x", "--upstream", "y", "--deadline", "1.5", "--wait", "0"]
+    )
+    assert (args.deadline, args.wait) == (1.5, 0.0)

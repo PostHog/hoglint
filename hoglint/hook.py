@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import sys
 import json
+import math
 import time
 import signal
 import argparse
@@ -513,23 +514,27 @@ class PrePush:
 # ── the command line ──────────────────────────────────────────────
 
 
-def seconds(value: str) -> float:
+def finite(value: str) -> float | None:
+    """The number `value` names; None when it names none, or no finite one (`inf`, `1e309`,
+    `nan`), which no deadline or wait can be."""
     try:
         number = float(value)
     except ValueError:
-        number = -1.0
-    if not number > 0:
-        raise argparse.ArgumentTypeError(f"{value}: a number of seconds above 0")
+        return None
+    return number if math.isfinite(number) else None
+
+
+def seconds(value: str) -> float:
+    number = finite(value)
+    if number is None or number <= 0:
+        raise argparse.ArgumentTypeError(f"{value}: a finite number of seconds above 0")
     return number
 
 
 def wait_seconds(value: str) -> float:
-    try:
-        number = float(value)
-    except ValueError:
-        number = -1.0
-    if not number >= 0:
-        raise argparse.ArgumentTypeError(f"{value}: a number of seconds, 0 or more")
+    number = finite(value)
+    if number is None or number < 0:
+        raise argparse.ArgumentTypeError(f"{value}: a finite number of seconds, 0 or more")
     return number
 
 
