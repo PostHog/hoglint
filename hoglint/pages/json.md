@@ -174,14 +174,13 @@ The hook objects have a `format` of their own, now `1`, under the same rule as a
 | `format` | `1`. |
 | `command` | `hook warm`. |
 | `merge_base` | The merge base of HEAD and `--upstream`; `null` when there is none. |
-| `engine` | The id of the engine that warmed, as `hoglint engine-id` prints it; `null` when the warm stopped before it asked. |
-| `outcome` | `stored` (the summary was stored already, nothing ran), `warmed` (the compare ran and the summary is stored now, whatever the merge base's own findings), `running-elsewhere` (another warm of this merge base and engine runs on this machine), `no-merge-base`, `timeout` (the deadline stopped the compare) or `could-not-run`. |
+| `engine` | The id of the engine that runs `hook warm`, as `hoglint engine-id` prints it, which names its lock; `null` when the warm stopped before it asked. |
+| `base_engine` | The id of the engine the summary is stored under: the engine the merge base pins, which may be another version than `engine`; `null` unless the outcome is `stored` or `warmed`. |
+| `outcome` | `stored` (the summary was stored already, nothing was scanned), `warmed` (the merge base was scanned and its summary is stored now, whatever the merge base's own findings), `running-elsewhere` (another warm of this merge base and engine runs on this machine), `no-merge-base`, `timeout` (the deadline stopped the warm) or `could-not-run`. |
 | `reason` | Why, in words, for every outcome but `stored` and `warmed`; else empty. |
 | `exit_code` | The exit code of `hook warm`: 0 for `stored`, `warmed`, `running-elsewhere` and `no-merge-base`; 3 for `timeout` and `could-not-run`. |
-| `compare_exit` | The exit status of the compare of the merge base against itself; a negative number is the signal that ended it (`-9` after the KILL); `null` when no compare ran. |
+| `warm_exit` | The exit status of the warm's child (`hoglint warm-base`), which looks the summary up and scans the merge base on a miss; a negative number is the signal that ended it (`-9` after the KILL); `null` when no child ran. |
 | `duration_seconds` | The wall time of the warm, in seconds. |
-| `base_from_store` | `base.from_store` of the compare's own JSON: `true` when the compare read the base from the store; `null` when no compare ran or it wrote none. |
-| `head_from_store` | `head.from_store` of the compare's own JSON; `null` when no compare ran or it wrote none. |
 
 ## `hook pre-push --json-out`
 

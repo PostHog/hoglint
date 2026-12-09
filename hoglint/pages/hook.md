@@ -112,8 +112,8 @@ The pre-commit hook stays `hoglint check --index --lines` (or `hoglint check --i
 It stores the summary of the merge base of HEAD and the upstream, so a later `hoglint compare --base <merge base> --head <commit>` reads it from the store and does not scan the merge base. A hook runs it after a checkout, a merge, a rebase or a commit.
 
 - One warm per merge base and engine runs on a machine at a time. It holds a lock under hoglint's cache. The lock goes when the warm ends, however it ends, so a warm that was killed never blocks the next.
-- When the store holds the summary already, it runs nothing: outcome `stored`.
-- Else it runs `hoglint compare --base <merge base> --head <merge base>` at the lowest CPU priority, with no input. At the deadline (`--deadline`, 300 seconds by default) it sends TERM, and KILL 5 seconds later. The compare then removes its base checkout.
+- It runs `hoglint warm-base --base <merge base>` at the lowest CPU priority, with no input. That looks up the summary that `compare` reads for the merge base: the merge base's code under the engine that the merge base pins, which may be another hoglint version than the branch's, and under its policy. When the store holds it, nothing is scanned: outcome `stored`. Else it scans the merge base as `compare` does, through the pinned engine: outcome `warmed`.
+- At the deadline (`--deadline`, 300 seconds by default) it sends TERM to `warm-base` and every process it started, such as an install of the pinned engine, and KILL to what is left 5 seconds later. The deadline covers the lookup too. `warm-base` then removes its base checkout.
 - `--background` starts the warm in its own session, with no output, and returns at once. git waits for its hooks; this does not make it wait. It is not supported on Windows (exit 3).
 
 | Exit | Outcome |

@@ -2238,30 +2238,56 @@ class Commands:
 
     def base_key(self, base: CompareBase, config: Config, policy: str, engine: BaseEngine, framework: str) -> Envelope:
         """The key of the base scan: base code under the base engine and the base policy, with the
-        head's framework. `compare` reads it before it scans the base; `hook warm` reads it to
-        tell whether a warm is needed."""
+        head's framework. `compare` reads it before it scans the base; `hook warm` stores the
+        summary under it (`warm_base`)."""
         return Envelope(self.engine.inputs(self.repo, base.tree, config), engine.id, policy, framework)
 
-    def warmed(self, base_sha: str) -> bool:
-        """Whether the store holds the base summary that `compare --base <base_sha> --head <rev>`
-        reads before it scans the base: the same key and the same check as `base_scans`, for the
-        rename scope a compare of the base against itself writes, which is empty. The head is the
-        base here, so the framework is the base config's. It checks nothing out unless the engine
-        is a source checkout inside the repo, and it scans nothing. It reads the summary's envelope
-        section, which holds the scope and whether it lists triples, and the incompletes every read
-        takes; a section compare reads besides that went bad costs the push a scan, never a wrong
-        answer."""
+    def warm_base(self, base_sha: str, out: Path) -> int:
+        """`hook warm`'s child: stores the base summary that `compare --base <base_sha>` reads
+        before it scans the base, and writes {"outcome": "stored" or "warmed", "base_engine": id}
+        to `out`. The key is `base_scans`' (`base_key`): the base code under the engine the base
+        pins and the base policy, with the framework of the base config, which a pushed commit
+        that keeps the config shares. A miss scans the base the way `base_scans` does
+        (`scan_base`), through the pinned engine when the base pins another version. The rename
+        scope is empty, as a branch that renames no module reads it; a branch that renames modules
+        scans the base at push. Raises EngineError when the base has no config, its engine cannot
+        run, or the store holds no summary after the scan."""
         self.base_engines.current = os.environ.get(BASE_ENGINE_ENV, BASE_ENGINE_PINNED) == BASE_ENGINE_CURRENT
         base = CompareBase(self.snapshots, base_sha, self.snapshots.tree_of(base_sha))
         if base.config is None:
-            return False
+            raise EngineError(f"the merge base {base_sha[:12]} has no {CONFIG_FILE}, so it has no summary to store")
         engine = self.base_engines.of(base.engine_root(self.base_engines), base.config)
         if engine is None:
-            return False
+            raise EngineError(self.base_engines.unscanned(base.engine_root(self.base_engines), base.config))
         _, policy = self.base_policy(base, base.config)
         key = self.base_key(base, base.config, policy, engine, self.engine.framework(base.config))
+        outcome = "stored"
+        if not self.base_stored(key):
+            self.scan_base(base, engine, key, frozenset())
+            if not self.base_stored(key):
+                raise EngineError(f"the base scan ran, but the store holds no summary {key.key()}")
+            outcome = "warmed"
+        out.write_text(json.dumps({"outcome": outcome, "base_engine": engine.id}), encoding="utf-8")
+        return 0
+
+    def base_stored(self, key: Envelope) -> bool:
+        """Whether the store holds the base summary `key` names, with the group edges compare
+        lists, for the empty rename scope. It reads the summary's envelope section, which holds
+        the scope and whether it lists triples, and the incompletes every read takes; a section
+        compare reads besides that went bad costs the push a scan, never a wrong answer."""
         found = self.summaries.get(key, frozenset({"envelope"}))
         return found is not None and found.covers(frozenset(), triples=True)
+
+    def scan_base(self, base: CompareBase, engine: BaseEngine, key: Envelope, scope: frozenset[str]) -> ScanSummary:
+        """Scans the base code under its engine and stores the summary: in this process when the
+        engine is this one, else in the base engine's own process. Both read the base checkout."""
+        if engine.in_process:
+            run = self.runner.run(base.checkout(), tree=base.tree, historical=True)
+            summary = summary_of(run, key, scope)
+        else:
+            summary = self.base_engines.scan(engine, base.checkout(), base.checkout(), base.tree, scope)
+        self.summaries.put(summary.envelope, summary)
+        return summary
 
     def base_scans(
         self,
@@ -2300,12 +2326,7 @@ class Commands:
             else:
                 missing = "no CI summary was found" if os.environ.get("CI") else "no stored summary was found"
                 source = f"{missing} for {base_key.key()}, so the full base scan ran"
-            if engine.in_process:
-                run = self.runner.run(base.checkout(), tree=base.tree, historical=True)
-                base_scan = summary_of(run, base_key, scope)
-            else:
-                base_scan = self.base_engines.scan(engine, base.checkout(), base.checkout(), base.tree, scope)
-            self.summaries.put(base_scan.envelope, base_scan)
+            base_scan = self.scan_base(base, engine, base_key, scope)
         if same_policy and engine.in_process:
             return base_scan, head, source, from_store
         head_inputs = self.engine.inputs(self.repo, head_tree, base_config)
@@ -2601,6 +2622,19 @@ def parser() -> argparse.ArgumentParser:
         handler=lambda commands, args: commands.scan(args.code_root.resolve(), args.out, args.tree, args.scope)
     )
     sub.add_parser("engine-id", help="print this engine's id, which names the summaries it stores")
+    warm_base = sub.add_parser(
+        "warm-base",
+        help="store the summary of a base commit that `compare --base` reads; what `hook warm` runs",
+        description=(
+            "Stores the summary of the base commit that `compare --base <commit>` reads before it scans "
+            "the base: the base code under the engine the base pins and the base policy. Scans the base "
+            'only when the store lacks it. Writes {"outcome": "stored" or "warmed", "base_engine": '
+            "<id>} to --out. Exit 0 when the summary is stored, 3 when it could not run."
+        ),
+    )
+    warm_base.add_argument("--base", required=True, metavar="SHA", help="the base commit")
+    warm_base.add_argument("--out", type=Path, required=True, help="the file the outcome goes to")
+    warm_base.set_defaults(handler=lambda commands, args: commands.warm_base(args.base, args.out))
     add_hook_parser(sub)
     summary = sub.add_parser("summary", help="the run summary cache for CI: print a commit's key, export or import")
     summary.add_argument("action", choices=("key", "export", "import"))
@@ -2642,18 +2676,6 @@ def command(args: argparse.Namespace) -> int:
     finally:
         with SigtermDeferred():
             work.cleanup()
-
-
-def base_warmed(repo: Path, base_sha: str) -> bool:
-    """`Commands.warmed` in a run of its own: `hook warm` asks it before and after its compare."""
-    with tempfile.TemporaryDirectory(prefix="hoglint-") as work:
-        commands = Commands(repo, Path(work))
-        try:
-            with commands.stores.as_current():
-                return commands.warmed(base_sha)
-        finally:
-            commands.snapshots.close()
-            BlobReader.close_all()
 
 
 def engine_id() -> str:

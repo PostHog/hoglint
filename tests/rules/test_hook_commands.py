@@ -43,10 +43,9 @@ WARM_KEYS = {
     "outcome",
     "reason",
     "exit_code",
-    "compare_exit",
+    "base_engine",
+    "warm_exit",
     "duration_seconds",
-    "base_from_store",
-    "head_from_store",
 }
 PRE_PUSH_KEYS = {
     "format",
@@ -61,8 +60,8 @@ PRE_PUSH_KEYS = {
     "total_seconds",
     "compare",
 }
-# The commit compare judges with `--head`: only the child compare asks git for it this way.
-COMPARE_HEAD = "^{commit}"
+# The checkout of the base a scan of the base makes; the warm makes it only when the store lacks
+# the summary.
 BASE_CHECKOUT = "worktree add"
 
 
@@ -265,24 +264,24 @@ def ended(process: subprocess.Popen[bytes]) -> Iterator[subprocess.Popen[bytes]]
 @needs_extractor
 def test_concurrent_warms_one_scans_the_other_runs_elsewhere(repo: Repo) -> None:
     with ended(
-        repo.start("hook", "warm", "--upstream", "main", "--json-out", str(repo.root / "a.json"), gate=COMPARE_HEAD)
+        repo.start("hook", "warm", "--upstream", "main", "--json-out", str(repo.root / "a.json"), gate=BASE_CHECKOUT)
     ) as first:
         repo.wait_for(repo.reached)
         code, second = repo.warm("b.json")
-        assert (code, second["outcome"], second["compare_exit"]) == (0, "running-elsewhere", None)
+        assert (code, second["outcome"], second["warm_exit"]) == (0, "running-elsewhere", None)
         repo.open_gate()
         assert first.wait(120) == 0
     outcome = json.loads((repo.root / "a.json").read_text())
-    assert (outcome["outcome"], outcome["compare_exit"]) == ("warmed", 0)
+    assert (outcome["outcome"], outcome["warm_exit"]) == ("warmed", 0)
 
 
 @needs_extractor
 def test_a_warm_killed_with_sigkill_leaves_no_lock_that_blocks_the_next(repo: Repo) -> None:
-    with ended(repo.start("hook", "warm", "--upstream", "main", gate=COMPARE_HEAD)) as first:
+    with ended(repo.start("hook", "warm", "--upstream", "main", gate=BASE_CHECKOUT)) as first:
         repo.wait_for(repo.reached)
         os.kill(first.pid, signal.SIGKILL)
         assert first.wait(30) == -signal.SIGKILL
-        # Its compare lives on; the lock went with the warm, which the kernel releases.
+        # Its child lives on; the lock went with the warm, which the kernel releases.
         repo.open_gate()
         code, second = repo.warm("b.json")
         assert (code, second["outcome"]) in ((0, "warmed"), (0, "stored"))
@@ -293,13 +292,14 @@ def test_a_stored_merge_base_makes_the_next_warm_stored_with_no_scan(repo: Repo)
     assert repo.warm("a.json")[1]["outcome"] == "warmed"
     repo.log.unlink()
     code, outcome = repo.warm("b.json")
-    assert (code, outcome["outcome"], outcome["compare_exit"], outcome["base_from_store"]) == (0, "stored", None, None)
-    assert not [call for call in repo.git_calls() if COMPARE_HEAD in call or BASE_CHECKOUT in call]
+    assert (code, outcome["outcome"], outcome["warm_exit"]) == (0, "stored", 0)
+    assert not [call for call in repo.git_calls() if BASE_CHECKOUT in call]
 
 
 @needs_extractor
 def test_after_a_warm_pre_push_reads_the_merge_base_from_the_store(repo: Repo) -> None:
     assert repo.warm("w.json")[1]["outcome"] == "warmed"
+    repo.log.unlink()
     done, outcome = repo.pre_push("p.json")
     assert done.returncode == 0, done.stdout + done.stderr
     assert outcome["compare"]["base"]["from_store"] is True
@@ -317,7 +317,7 @@ def test_after_a_warm_pre_push_reads_the_merge_base_from_the_store(repo: Repo) -
 @needs_extractor
 def test_a_pre_push_that_starts_while_a_warm_runs_waits_then_reads_the_store(repo: Repo) -> None:
     errors = repo.root / "pre-push.err"
-    with ended(repo.start("hook", "warm", "--upstream", "main", gate=COMPARE_HEAD)) as warm:
+    with ended(repo.start("hook", "warm", "--upstream", "main", gate=BASE_CHECKOUT)) as warm:
         repo.wait_for(repo.reached)
         args = ("hook", "pre-push", "--head", "work", "--upstream", "main", "--json-out", str(repo.root / "p.json"))
         with ended(repo.start(*args, stderr=errors)) as push:
@@ -337,8 +337,8 @@ def test_a_pre_push_that_starts_while_a_warm_runs_waits_then_reads_the_store(rep
 @needs_extractor
 def test_a_warm_that_hits_its_deadline_times_out(repo: Repo) -> None:
     started = time.monotonic()
-    code, outcome = repo.warm("w.json", "--deadline", "1", gate=COMPARE_HEAD)
-    assert (code, outcome["outcome"], outcome["compare_exit"]) == (3, "timeout", 3)
+    code, outcome = repo.warm("w.json", "--deadline", "1", gate=BASE_CHECKOUT)
+    assert (code, outcome["outcome"], outcome["warm_exit"]) == (3, "timeout", 3)
     assert time.monotonic() - started < 30
     repo.no_checkout_left()
     assert not list(repo.temp.iterdir())
@@ -353,6 +353,53 @@ def test_a_pre_push_that_hits_its_deadline_removes_its_base_checkout(repo: Repo)
     assert [call for call in repo.git_calls() if BASE_CHECKOUT in call]
     assert "hoglint did not judge work, because compare took longer than 2 seconds." in done.stderr
     repo.no_checkout_left()
+    assert not list(repo.temp.iterdir())
+
+
+@needs_extractor
+def test_a_warm_of_a_merge_base_that_pins_another_engine_stores_what_push_reads(tmp_path: Path) -> None:
+    """The branch pins a newer engine than its merge base. The warm stores the merge base's summary
+    under the engine the merge base pins, which is the key push reads; a compare of the merge base
+    against itself under the newer engine refuses the merge base's pin and stores nothing."""
+    repo = PinnedBase(tmp_path)
+    warm = repo.hoglint("hook", "warm", "--upstream", "main", "--json-out", str(tmp_path / "w.json"))
+    outcome = repo.outcome("w.json")
+    assert (warm.returncode, outcome["outcome"]) == (0, "warmed"), warm.stderr + outcome["reason"]
+    assert outcome["base_engine"] not in (None, outcome["engine"])
+    push = repo.hoglint(
+        "hook", "pre-push", "--head", "work", "--upstream", "main", "--json-out", str(tmp_path / "p.json")
+    )
+    compared = repo.outcome("p.json")["compare"]
+    assert push.returncode == 0, push.stdout + push.stderr
+    assert compared["base"]["from_store"] is True
+    again = repo.hoglint("hook", "warm", "--upstream", "main", "--json-out", str(tmp_path / "again.json"))
+    assert (again.returncode, repo.outcome("again.json")["outcome"]) == (0, "stored")
+
+
+# The `hoglint/__main__.py` of a pinned engine that never says its id, as an install that hangs.
+ID_HANGS_MAIN = """\
+import sys
+import time
+
+if "engine-id" in sys.argv:
+    time.sleep(300)
+from hoglint.cli import entry
+
+sys.exit(entry())
+"""
+
+
+@needs_extractor
+def test_the_warm_deadline_covers_the_lookup_of_the_pinned_engine(tmp_path: Path) -> None:
+    """Finding the summary's key asks the merge base's pinned engine for its id, which may install
+    it first. A lookup that hangs is stopped at the deadline, and the lock goes with the warm."""
+    repo = PinnedBase(tmp_path, ID_HANGS_MAIN)
+    started = time.monotonic()
+    warm = repo.hoglint("hook", "warm", "--upstream", "main", "--deadline", "3", "--json-out", str(tmp_path / "w.json"))
+    took = time.monotonic() - started
+    outcome = repo.outcome("w.json")
+    assert (warm.returncode, outcome["outcome"]) == (3, "timeout"), warm.stderr
+    assert took < 3 + hook.KILL_AFTER + 10, took
     assert not list(repo.temp.iterdir())
 
 

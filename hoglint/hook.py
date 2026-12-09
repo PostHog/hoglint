@@ -10,7 +10,7 @@ upstream, and what to do with the outcome. `hoglint help hook` describes both co
 
 This module imports no engine code at its top: `hoglint hook warm --background` must return to
 git, which waits for its hooks, before Python has loaded the engine. The engine is imported only
-when a command needs it (`base_warmed`, `engine_id`).
+when a command needs it (`engine_id`); a warm runs its lookup and scan in a child, `hoglint warm-base`.
 """
 
 from __future__ import annotations
@@ -251,19 +251,13 @@ def run_child(command: list[str], repo: Path, deadline: float, quiet: bool) -> C
     return ChildRun(child.returncode, timed_out, lines[-1] if lines else "")
 
 
-def read_compare(path: Path) -> dict[str, Any] | None:
-    """The object compare wrote with `--json-out`; None when it wrote none that reads."""
+def read_json(path: Path) -> dict[str, Any] | None:
+    """The object a child wrote to `path`; None when it wrote none that reads."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
-
-
-def from_store(compare: dict[str, Any] | None, side: str) -> bool | None:
-    if compare is None or not isinstance(compare.get(side), dict):
-        return None
-    return compare[side].get("from_store")
 
 
 # ── outcomes ──────────────────────────────────────────────────────
@@ -288,8 +282,8 @@ class WarmOutcome:
     engine: str = ""
     outcome: str = ""
     reason: str = ""
-    compare_exit: int | None = None
-    compare: dict[str, Any] | None = None
+    warm_exit: int | None = None
+    base_engine: str = ""
 
     def exit_code(self) -> int:
         return WARM_EXITS[self.outcome]
@@ -300,13 +294,12 @@ class WarmOutcome:
             "command": "hook warm",
             "merge_base": self.merge_base or None,
             "engine": self.engine or None,
+            "base_engine": self.base_engine or None,
             "outcome": self.outcome,
             "reason": self.reason,
             "exit_code": self.exit_code(),
-            "compare_exit": self.compare_exit,
+            "warm_exit": self.warm_exit,
             "duration_seconds": round(time.monotonic() - self.started, 3),
-            "base_from_store": from_store(self.compare, "base"),
-            "head_from_store": from_store(self.compare, "head"),
         }
 
 
@@ -414,40 +407,30 @@ class Warm:
             outcome.outcome, outcome.reason = RUNNING_ELSEWHERE, f"another warm holds {lock.path}"
             return
         try:
-            if self.stored(outcome.merge_base):
-                outcome.outcome = STORED
-                return
-            child = self.compare(outcome)
-            if child.timed_out:
-                outcome.outcome, outcome.reason = TIMEOUT, f"compare took longer than {self.deadline:g} seconds"
-            elif self.stored(outcome.merge_base):
-                outcome.outcome = WARMED
-            else:
-                said = f": {child.last_line}" if child.last_line else ""
-                outcome.outcome = WARM_COULD_NOT_RUN
-                outcome.reason = f"compare exited {child.status} and stored no summary of the merge base{said}"
+            child = self.warm_base(outcome)
         finally:
             lock.release()
+        if child.timed_out:
+            outcome.outcome, outcome.reason = TIMEOUT, f"the warm took longer than {self.deadline:g} seconds"
+        elif outcome.outcome not in (STORED, WARMED):
+            said = f": {child.last_line}" if child.last_line else ""
+            outcome.outcome = WARM_COULD_NOT_RUN
+            outcome.reason = f"`hoglint warm-base` exited {child.status} and stored no summary of the merge base{said}"
 
-    def stored(self, base: str) -> bool:
-        """Whether the merge base's summary is stored. A lookup that fails is a miss: it may cost
-        a scan, never a failed warm."""
-        from hoglint.cli import base_warmed  # noqa: PLC0415 - kept off the --background path
-
-        try:
-            return bool(base_warmed(self.repo, base))
-        except Exception:  # noqa: BLE001 - a cache problem is never a failed run
-            return False
-
-    def compare(self, outcome: WarmOutcome) -> ChildRun:
-        """The compare of the merge base against itself, at the lowest CPU priority."""
+    def warm_base(self, outcome: WarmOutcome) -> ChildRun:
+        """`hoglint warm-base` of the merge base, at the lowest CPU priority: the lookup in the
+        store, and on a miss the scan of the merge base under the engine it pins. Both run in the
+        child, so the deadline holds the lookup too, which may install the pinned engine."""
         os.nice(19)
         with tempfile.TemporaryDirectory(prefix="hoglint-warm-") as work:
-            out = Path(work) / "compare.json"
-            command = hoglint_command(self.repo, "compare", "--base", outcome.merge_base, "--head", outcome.merge_base)
-            child = run_child([*command, "--json-out", str(out)], self.repo, self.deadline, quiet=True)
-            outcome.compare_exit = child.status
-            outcome.compare = read_compare(out)
+            out = Path(work) / "warm.json"
+            command = hoglint_command(self.repo, "warm-base", "--base", outcome.merge_base, "--out", str(out))
+            child = run_child(command, self.repo, self.deadline, quiet=True)
+            outcome.warm_exit = child.status
+            said = read_json(out) if child.status == 0 else None
+        if said is not None:
+            outcome.outcome = str(said.get("outcome", ""))
+            outcome.base_engine = str(said.get("base_engine", ""))
         return child
 
 
@@ -507,7 +490,7 @@ class PrePush:
             out = Path(work) / "compare.json"
             command = hoglint_command(self.repo, "compare", "--base", outcome.merge_base, "--head", self.head)
             child = run_child([*command, "--json-out", str(out)], self.repo, self.deadline, quiet=False)
-            outcome.compare = read_compare(out)
+            outcome.compare = read_json(out)
         if child.timed_out:
             outcome.reason = f"compare took longer than {self.deadline:g} seconds"
         elif child.status == 0:
