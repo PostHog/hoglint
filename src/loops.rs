@@ -32,9 +32,11 @@ pub(crate) fn literal_elements(expr: &Expr) -> Option<&[Expr]> {
     (!elts.iter().any(Expr::is_starred_expr)).then_some(elts)
 }
 
-/// The names of a file that a literal sequence binds, and nothing else.
+/// The names of a file that a literal sequence binds, and nothing else; and the names the file
+/// binds exactly once, anywhere in it.
 pub(crate) struct Sequences<'a> {
     found: HashMap<&'a str, Sequence<'a>>,
+    once: HashSet<&'a str>,
 }
 
 impl<'a> Sequences<'a> {
@@ -44,8 +46,13 @@ impl<'a> Sequences<'a> {
         if bindings.star_import {
             return Sequences {
                 found: HashMap::new(),
+                once: HashSet::new(),
             };
         }
+        let once = (bindings.counts.iter())
+            .filter(|(_, count)| **count == 1)
+            .map(|(name, _)| *name)
+            .collect();
         let found = bindings
             .literal
             .into_iter()
@@ -54,7 +61,13 @@ impl<'a> Sequences<'a> {
                 !(bindings.lists.contains(name) && bindings.attributed.contains(name))
             })
             .collect();
-        Sequences { found }
+        Sequences { found, once }
+    }
+
+    /// Whether the file binds `name` exactly once: one assignment, import, def or other binding,
+    /// in any scope, and no `global` or `nonlocal` of it.
+    pub(crate) fn bound_once(&self, name: &str) -> bool {
+        self.once.contains(name)
     }
 
     /// The literal a name stands for in a loop at `scope` that starts at `at`: bound in the

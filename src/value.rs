@@ -54,12 +54,25 @@ pub struct StrConst {
 /// `{"o": what}`: a constant or node the tree does not spell out (`float`, `longstr`, `Lambda`).
 /// The first argument of a watched call also keeps the literal text it starts with, when it
 /// builds a string from one (`f"a.b.{x}"`, `"a.b." + x`, `"a.b.{}".format(x)`, `"a.b.%s" % x`):
-/// `{"o": what, "h": head}`.
+/// `{"o": what, "h": head}`. An f-string that starts with a field also keeps its pieces (`p`), so
+/// the link can read what the value is (`Piece`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Opaque {
     pub o: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub h: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub p: Option<Vec<Option<Piece>>>,
+}
+
+/// A piece of a value the first argument of a watched call builds: a literal text (`{"s":
+/// text}`), or a name or attribute chain whose root no function scope around the call binds,
+/// written as itself. Any other piece is null.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum Piece {
+    Chain(String),
+    Text { s: String },
 }
 
 /// A call over the element budget keeps its callee: `{"call": V, "o": "big"}`.
@@ -177,7 +190,11 @@ pub struct Compare {
 
 impl Value {
     pub fn opaque(what: &'static str) -> Value {
-        Value::Opaque(Opaque { o: what, h: None })
+        Value::Opaque(Opaque {
+            o: what,
+            h: None,
+            p: None,
+        })
     }
 
     pub fn is_null(&self) -> bool {

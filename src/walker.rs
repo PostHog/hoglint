@@ -12,8 +12,8 @@ use crate::path::{Frame, climb, computed_read, getattr_literal, listed};
 use crate::source::LineIndex;
 use crate::strings::{is_dotted_path, is_identifier, is_symbolic, leading_attrs, tag_names};
 use crate::value::{
-    Encoder, Keyword, MAX_NODES, StrValue, Value, binop, boolop, callee_text, cmpop, keyword_name,
-    unaryop,
+    Encoder, Keyword, MAX_NODES, Piece, StrValue, Value, binop, boolop, callee_text, chain_text,
+    cmpop, keyword_name, unaryop,
 };
 use ruff_python_ast::visitor::{self, Visitor};
 use ruff_python_ast::{self as ast, Expr, ExprContext, InterpolatedStringElement, Pattern, Stmt};
@@ -3564,6 +3564,61 @@ impl<'a, 'w> Walker<'a, 'w> {
         }
     }
 
+    /// The pieces of an f-string that starts with a field (`f"{mod.__name__}.x"`): each literal
+    /// text, each field that is a plain name or attribute chain (no conversion, format spec or
+    /// `=`) whose root a load at `scope` reads at module level, and null for any other field.
+    /// None for anything else, so a literal head stays `h`'s.
+    fn fstring_pieces(&self, expr: &Expr, scope: i64) -> Option<Vec<Option<Piece>>> {
+        let Expr::FString(fstring) = expr else {
+            return None;
+        };
+        let mut pieces = Vec::new();
+        for part in &fstring.value {
+            let elements = match part {
+                ast::FStringPartRef::Literal(literal) => {
+                    pieces.push(Some(Piece::Text {
+                        s: literal.value.to_string(),
+                    }));
+                    continue;
+                }
+                ast::FStringPartRef::FString(fs) => &fs.elements,
+            };
+            for element in elements {
+                let piece = match element {
+                    InterpolatedStringElement::Literal(literal) => Some(Piece::Text {
+                        s: literal.value.to_string(),
+                    }),
+                    InterpolatedStringElement::Interpolation(field) => {
+                        self.field_chain(field, scope)
+                    }
+                };
+                pieces.push(piece);
+            }
+        }
+        matches!(pieces.first(), Some(Some(Piece::Chain(_)))).then_some(pieces)
+    }
+
+    /// A plain f-string field's chain (`{mod.__name__}`), when its root reads the module's
+    /// binding at `scope`: no function scope around it, nor the class body it sits in, nor a loop
+    /// or comprehension around it binds the root. A bare name other than `__name__` (a constant)
+    /// must be bound exactly once in the file.
+    fn field_chain(&self, field: &ast::InterpolatedElement, scope: i64) -> Option<Piece> {
+        let plain = field.conversion == ast::ConversionFlag::None
+            && field.format_spec.is_none()
+            && field.debug_text.is_none();
+        let chain = chain_text(&field.expression).filter(|_| plain)?;
+        let root = chain.split('.').next().unwrap_or_default();
+        if root == chain && root != "__name__" && !self.sequences.bound_once(root) {
+            return None;
+        }
+        let looped = self.elements.iter().any(|e| e.variable == root);
+        let local = (self.defs.ancestry(scope).into_iter())
+            .filter(|at| *at >= 0)
+            .enumerate()
+            .any(|(i, at)| (i == 0 || !self.defs.is_class(at)) && self.binds_locally(at, root));
+        (!looped && !local).then_some(Piece::Chain(chain))
+    }
+
     /// The name a value is an element of (`Computed`): the variable of the innermost loop or
     /// comprehension that binds it, over a module-level name, or `name[...]`; empty when it is
     /// none. None for an element of a literal of string literals.
@@ -5648,6 +5703,7 @@ impl<'a, 'w> Walker<'a, 'w> {
             (args.first_mut(), call.arguments.args.first())
         {
             opaque.h = literal_head(first);
+            opaque.p = self.fstring_pieces(first, at.scope);
         }
         let row = WatchedCall {
             site: at.site((l, c)),

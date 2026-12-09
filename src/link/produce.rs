@@ -4,7 +4,7 @@
 use super::LinkConfig;
 use super::facts::{
     Argument, Assign, COPY_CALLEES, CallRow, ComputedRow, Def, DefKind, FactSet, FileFacts, Import,
-    LoadForm, Op, StrRow, V, value as value_tree,
+    LoadForm, Op, Piece, StrRow, V, value as value_tree,
 };
 use super::intern::{EMPTY, Interner, Sid};
 use super::resolve::{
@@ -784,6 +784,13 @@ enum Imported {
     Unknown,
     /// At the call the name is no import: a parameter, a local or a module-level assignment.
     Local,
+}
+
+/// What the link reads of an f-string that starts with a field (`Piece`): the whole text, or the
+/// text before the first piece it cannot read.
+enum ReadValue {
+    Whole(String),
+    Head(String),
 }
 
 /// The values a call argument builds that are no path: their items are read one by one.
@@ -7024,9 +7031,22 @@ impl<'p> Producers<'p> {
             if listed.is_some_and(|load| self.names_paths(owner, load)) {
                 continue;
             }
-            let head = self.head_edge(owner, row);
             let loader = names_callee(&row.callee, &self.settings.loader_last_names)
                 || self.aliased_loader(owner, row);
+            let value = if loader {
+                None
+            } else {
+                self.read_pieces(owner, row)
+            };
+            let head = match value {
+                Some(ReadValue::Whole(text)) if self.read_path_edge(owner, row, &text) => continue,
+                Some(ReadValue::Whole(_)) => None,
+                Some(ReadValue::Head(text)) => self.head_edge(owner, row, &text),
+                None => match row.head.as_deref() {
+                    Some(text) => self.head_edge(owner, row, text),
+                    None => None,
+                },
+            };
             let read = match head {
                 Some(leaf_known) => leaf_known,
                 None => named,
@@ -7045,8 +7065,7 @@ impl<'p> Producers<'p> {
     /// (`a.b.` and `a.b.c_` both name `a.b`). None when the head is no dotted name; else whether
     /// the leaf is known: under a library (no edge), a name inside one file the edge names (the
     /// head resolves to a name, or to a module that is no package).
-    fn head_edge(&mut self, owner: usize, row: &CallRow) -> Option<bool> {
-        let head = row.head.as_deref()?;
+    fn head_edge(&mut self, owner: usize, row: &CallRow, head: &str) -> Option<bool> {
         let (prefix, _) = head.rsplit_once('.')?;
         if prefix.is_empty() || !prefix.split('.').all(is_identifier) {
             return None;
@@ -7090,6 +7109,145 @@ impl<'p> Producers<'p> {
             DOTTED, owner, row.scope, row.line, row.col, ctx, dotted, resolved, EMPTY, &attrs,
         );
         Some(leaf_known)
+    }
+
+    /// What the link reads of an f-string argument that starts with a field (`row.pieces`): each
+    /// literal text, and each field whose text it knows statically (`known_text`). The whole text
+    /// when it reads every piece, else the text before the first piece it cannot read; None when
+    /// it reads none.
+    fn read_pieces(&mut self, owner: usize, row: &CallRow) -> Option<ReadValue> {
+        let pieces = row.pieces.as_ref()?;
+        let mut text = String::new();
+        for piece in pieces {
+            let read = match piece {
+                Piece::Text(literal) => Some(literal.to_string()),
+                Piece::Chain(chain) => self.known_text(owner, row.scope, row.line, chain, true),
+                Piece::Unread => None,
+            };
+            let Some(read) = read else {
+                return (!text.is_empty()).then_some(ReadValue::Head(text));
+            };
+            text.push_str(&read);
+        }
+        Some(ReadValue::Whole(text))
+    }
+
+    /// The text a chain holds that the link knows statically, read at a site whose scope the
+    /// extractor found reads the chain's root at module level:
+    /// - `__name__`: the file's own module, when the module does not bind the name;
+    /// - `X.__name__`: X resolves to a first-party module, and the module binds X once;
+    /// - `C.__module__`: C resolves to a first-party class, and the module binds C once;
+    /// - `NAME` (with `constant`): a module-level assignment the file holds once, of one of the
+    ///   reads above (`MODULE = mod.__name__`).
+    ///
+    /// None for anything else: a function's or a class's `__name__`, a module's `__module__`, a
+    /// third-party class, a name bound in more than one branch.
+    fn known_text(
+        &mut self,
+        owner: usize,
+        scope: i32,
+        line: u32,
+        chain: &str,
+        constant: bool,
+    ) -> Option<String> {
+        let module = self.scopes[owner].module;
+        if chain == "__name__" {
+            let name = self.core.it.intern("__name__");
+            return (self.core.binding_of(module, name).is_none())
+                .then(|| self.core.it.s(module).to_string());
+        }
+        if let Some(base) = chain.strip_suffix(".__name__") {
+            let (kind, origin) = self.bound_once(owner, scope, line, base)?;
+            return (kind == HitKind::Module && origin.s == EMPTY)
+                .then(|| self.core.it.s(origin.m).to_string());
+        }
+        if let Some(base) = chain.strip_suffix(".__module__") {
+            let (kind, origin) = self.bound_once(owner, scope, line, base)?;
+            return (kind == HitKind::Class).then(|| self.core.it.s(origin.m).to_string());
+        }
+        if !constant || chain.contains('.') {
+            return None;
+        }
+        let name = self.core.it.get(chain)?;
+        let table = self.core.table(module)?;
+        let bindings = self.core.table_at(table).bindings.get(&name)?;
+        let [(_, Binding::Alias(value), Some(at))] = bindings.as_slice() else {
+            return None;
+        };
+        let (value, at) = (*value, *at);
+        let assign_line =
+            self.core.facts.files[self.scopes[owner].file as usize].assigns[at as usize].l;
+        let value = self.core.it.s(value).to_string();
+        self.known_text(owner, -1, assign_line, &value, false)
+    }
+
+    /// What a chain resolves to at a site, as its kind and its origin, when the origin is a
+    /// first-party module or a name in one and the module binds the chain's root at most once
+    /// (a name bound in more than one branch may be either).
+    fn bound_once(
+        &mut self,
+        owner: usize,
+        scope: i32,
+        line: u32,
+        chain: &str,
+    ) -> Option<(HitKind, Ent)> {
+        let module = self.scopes[owner].module;
+        let root = self.core.it.get(chain.split('.').next().unwrap_or(""))?;
+        let table = self.core.table(module)?;
+        let bound = self
+            .core
+            .table_at(table)
+            .bindings
+            .get(&root)
+            .map_or(0, Vec::len);
+        if bound > 1 {
+            return None;
+        }
+        let core = &mut *self.core;
+        let chain = core.it.intern(chain);
+        let names = &self.settings.names;
+        let (found, rest) = core.chain_lookup(names, &mut self.scopes[owner], chain, scope, line);
+        let hit = found.hit.filter(|_| rest.is_empty())?;
+        let origin = core.origin(hit);
+        if core.is_external(origin.m) || !core.exists(origin.m) {
+            return None;
+        }
+        Some((core.kind(hit), origin))
+    }
+
+    /// The dotted-path edge to a path the link reads whole off a computed argument (`f"{MODULE}.x"`),
+    /// a sink as a literal would be. It keeps `literal = "head"`: the run counts it, and the map
+    /// stays tach's, which reads no f-string. False, and no edge, for a library path.
+    fn read_path_edge(&mut self, owner: usize, row: &CallRow, text: &str) -> bool {
+        let patch = self.patch_call(owner, row);
+        let k = &self.settings.k;
+        let role = if patch {
+            k.patch_target
+        } else {
+            k.literal_role
+        };
+        let core = &mut *self.core;
+        let dotted = core.it.intern(text);
+        let Some((resolved, rest)) = core.string_dotted(dotted) else {
+            return false;
+        };
+        let up = core.it.intern(&format!("arg:0:{}", row.callee));
+        let mut attrs = vec![(k.literal, k.head), (k.role, role), (k.up, up)];
+        let member = core.it.from_segs(&rest);
+        if member != EMPTY {
+            attrs.push((k.member, member));
+        }
+        if resolved.target.is_some()
+            && resolved.res != Res::Unresolved
+            && let Some((module, _)) = core.longest_module(dotted)
+        {
+            attrs.push((k.module, module));
+        }
+        let ctx = core.contexts(&mut self.scopes[owner], row.flags, row.scope);
+        self.push(
+            DOTTED, owner, row.scope, row.line, row.col, ctx, dotted, resolved, EMPTY, &attrs,
+        );
+        true
     }
 
     /// An unresolved `dynamic-import` edge at a call that loads or patches by a path the link

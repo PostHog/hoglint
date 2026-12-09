@@ -8,13 +8,13 @@
 
 use super::facts::{
     Argument, Assign, BranchRow, CallRow, ComputedRow, CountRow, Def, DefKind, FileFacts, Import,
-    LoadForm, Op, Param, RefRow, SelfAttr, StrRow, TagRow, UseRow, V,
+    LoadForm, Op, Param, Piece, RefRow, SelfAttr, StrRow, TagRow, UseRow, V,
 };
 use super::intern::{Interner, Sid};
 use rustc_hash::FxHashMap;
 
 /// Marks binary facts of this layout.
-pub const MAGIC: &[u8; 8] = b"HLFACTS4";
+pub const MAGIC: &[u8; 8] = b"HLFACTS5";
 
 struct Enc<'i> {
     it: &'i Interner,
@@ -280,6 +280,26 @@ impl Enc<'_> {
                 Some(head) => {
                     self.u8(1);
                     self.text(head);
+                }
+            }
+            match &r.pieces {
+                None => self.u8(0),
+                Some(pieces) => {
+                    self.u8(1);
+                    self.u32(pieces.len() as u32);
+                    for piece in pieces {
+                        match piece {
+                            Piece::Text(text) => {
+                                self.u8(0);
+                                self.text(text);
+                            }
+                            Piece::Chain(chain) => {
+                                self.u8(1);
+                                self.text(chain);
+                            }
+                            Piece::Unread => self.u8(2),
+                        }
+                    }
                 }
             }
         }
@@ -738,6 +758,20 @@ pub fn decode_body(
             0 => None,
             _ => Some(d.text()?),
         };
+        let pieces = if d.u8()? == 0 {
+            None
+        } else {
+            let n = d.count()?;
+            let mut pieces = Vec::with_capacity(n);
+            for _ in 0..n {
+                pieces.push(match d.u8()? {
+                    0 => Piece::Text(d.text()?),
+                    1 => Piece::Chain(d.text()?),
+                    _ => Piece::Unread,
+                });
+            }
+            Some(pieces)
+        };
         calls.push(CallRow {
             scope,
             line,
@@ -746,6 +780,7 @@ pub fn decode_body(
             callee,
             argument,
             head,
+            pieces,
         });
     }
     let n = d.count()?;
