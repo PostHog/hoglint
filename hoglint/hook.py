@@ -1,11 +1,12 @@
-"""`hoglint hook warm`: the engine's side of a repository's git hooks.
+"""`hoglint hook warm` and `hoglint hook pre-push`: the engine's side of a repository's git hooks.
 
 `hook warm` stores the summary of the merge base of HEAD and an upstream, so that a later
 `compare --base <merge base> --head <commit>` reads it from the store and does not scan the base.
-It writes one outcome object with `--json-out`.
+`hook pre-push` runs that compare for one pushed commit, with a deadline, after it waits for a
+warm of the same merge base to end. Each writes one outcome object with `--json-out`.
 
 A repository's hooks keep what is theirs: which engine runs for which commit, when to warm, which
-upstream, and what to do with the outcome. `hoglint help hook` describes the commands.
+upstream, and what to do with the outcome. `hoglint help hook` describes both commands.
 
 This module imports no engine code at its top: `hoglint hook warm --background` must return to
 git, which waits for its hooks, before Python has loaded the engine. The engine is imported only
@@ -32,11 +33,16 @@ from hoglint.ledger.listing import check_root, git_env
 # The version of the outcome objects `--json-out` writes; `hoglint help json` describes them.
 HOOK_FORMAT = 1
 WARM_DEADLINE = 300
+PRE_PUSH_DEADLINE = 120
+PRE_PUSH_WAIT = 60
 # Seconds from the TERM at the deadline to the KILL, so a run that hangs while it shuts down
 # cannot hold its caller.
 KILL_AFTER = 5
+# How often a waiting pre-push tries the warm's lock.
+POLL_SECONDS = 0.2
 PASS = 0
 COULD_NOT_RUN = 3
+INTERRUPTED = 130
 # Where the warm locks live under hoglint's cache root.
 WARM_DIR = "warm"
 
@@ -48,6 +54,13 @@ NO_MERGE_BASE = "no-merge-base"
 TIMEOUT = "timeout"
 WARM_COULD_NOT_RUN = "could-not-run"
 WARM_EXITS = {STORED: 0, WARMED: 0, RUNNING_ELSEWHERE: 0, NO_MERGE_BASE: 0, TIMEOUT: 3, WARM_COULD_NOT_RUN: 3}
+
+# Outcomes of `hook pre-push`.
+PUSH_PASS = "pass"
+PUSH_BLOCK = "block"
+PUSH_COULD_NOT_RUN = "could-not-run"
+
+FETCH_FIX = "Fetch the upstream, so the next push can be judged."
 
 
 def posix() -> bool:
@@ -96,6 +109,10 @@ def repo_problem(repo: Path) -> str:
     return ""
 
 
+def short(sha: str) -> str:
+    return sha[:12]
+
+
 # ── the warm lock ─────────────────────────────────────────────────
 
 
@@ -133,6 +150,13 @@ class WarmLock:
         if self.fd is not None:
             os.close(self.fd)
             self.fd = None
+
+    def held_elsewhere(self) -> bool:
+        """Whether a warm holds the lock now. It takes the lock and lets go at once."""
+        if self.take():
+            self.release()
+            return False
+        return True
 
 
 # ── the child compare ─────────────────────────────────────────────
@@ -252,6 +276,36 @@ class WarmOutcome:
         }
 
 
+@dataclass
+class PrePushOutcome:
+    """What `hook pre-push` did; `hoglint help json` describes the object."""
+
+    started: float
+    head: str
+    upstream: str
+    merge_base: str = ""
+    outcome: str = PUSH_COULD_NOT_RUN
+    reason: str = ""
+    exit_code: int = COULD_NOT_RUN
+    waited: float = 0.0
+    compare: dict[str, Any] | None = None
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "format": HOOK_FORMAT,
+            "command": "hook pre-push",
+            "head": self.head,
+            "upstream": self.upstream,
+            "merge_base": self.merge_base or None,
+            "outcome": self.outcome,
+            "reason": self.reason,
+            "exit_code": self.exit_code,
+            "waited_seconds": round(self.waited, 3),
+            "total_seconds": round(time.monotonic() - self.started, 3),
+            "compare": self.compare,
+        }
+
+
 # ── hook warm ─────────────────────────────────────────────────────
 
 
@@ -361,6 +415,101 @@ class Warm:
         return child
 
 
+# ── hook pre-push ─────────────────────────────────────────────────
+
+
+class PrePush:
+    """`hoglint hook pre-push`: compare one pushed commit with its merge base with `upstream`."""
+
+    def __init__(
+        self, repo: Path, head: str, upstream: str, deadline: float, wait: float, json_out: Path | None
+    ) -> None:
+        self.repo = repo
+        self.head = head
+        self.upstream = upstream
+        self.deadline = deadline
+        self.wait = wait
+        self.json_out = json_out
+
+    def run(self) -> int:
+        outcome = PrePushOutcome(time.monotonic(), self.head, self.upstream)
+        try:
+            self.decide(outcome)
+        except KeyboardInterrupt:
+            outcome.exit_code, outcome.reason = INTERRUPTED, "interrupted"
+        except Stopped:
+            outcome.exit_code, outcome.reason = COULD_NOT_RUN, "stopped by SIGTERM"
+        write_outcome(self.json_out, outcome.to_json())
+        self.say(outcome)
+        return outcome.exit_code
+
+    def say(self, outcome: PrePushOutcome) -> None:
+        """One line, unless compare passed; compare's own output names each problem."""
+        commit = short(self.head)
+        if outcome.outcome == PUSH_BLOCK:
+            sys.stderr.write(
+                f"hoglint hook pre-push: {commit} does not pass (compare exit {outcome.exit_code}). "
+                "Fix what hoglint lists above, commit, and push again.\n"
+            )
+        elif outcome.outcome == PUSH_COULD_NOT_RUN:
+            reason = outcome.reason.rstrip(".")
+            sys.stderr.write(f"hoglint hook pre-push: hoglint did not judge {commit}, because {reason}.\n")
+
+    def decide(self, outcome: PrePushOutcome) -> None:
+        not_root = repo_problem(self.repo)
+        if not_root:
+            outcome.reason = not_root
+            return
+        outcome.merge_base, why = merge_base(self.repo, self.upstream, self.head)
+        if not outcome.merge_base:
+            outcome.reason = f"{why}. {FETCH_FIX}"
+            return
+        outcome.waited = self.wait_for_warm(outcome.merge_base)
+        with tempfile.TemporaryDirectory(prefix="hoglint-pre-push-") as work:
+            out = Path(work) / "compare.json"
+            command = hoglint_command(self.repo, "compare", "--base", outcome.merge_base, "--head", self.head)
+            child = run_child([*command, "--json-out", str(out)], self.repo, self.deadline, quiet=False)
+            outcome.compare = read_compare(out)
+        if child.timed_out:
+            outcome.reason = f"compare took longer than {self.deadline:g} seconds"
+        elif child.status == 0:
+            outcome.outcome, outcome.exit_code = PUSH_PASS, 0
+        elif child.status in (1, 2):
+            outcome.outcome, outcome.exit_code = PUSH_BLOCK, child.status
+            outcome.reason = "compare found new problems" if child.status == 1 else "compare could not decide"
+        elif child.status == COULD_NOT_RUN:
+            outcome.reason = "compare could not run (exit 3)"
+        else:
+            outcome.reason = f"compare ended with status {child.status}"
+
+    def wait_for_warm(self, base: str) -> float:
+        """Waits while a warm of `base` under this engine holds its lock, at most `wait` seconds
+        by the clock, and returns the seconds waited. A lock that cannot be read is no warm."""
+        if not posix() or self.wait <= 0:
+            return 0.0
+        try:
+            from hoglint.cli import engine_id  # noqa: PLC0415 - the engine is imported only when needed
+
+            lock = WarmLock(base, engine_id())
+            if not lock.held_elsewhere():
+                return 0.0
+        except Exception:  # noqa: BLE001 - no wait is ever a failed push
+            return 0.0
+        sys.stderr.write(
+            f"hoglint hook pre-push: waiting up to {self.wait:g} seconds for the warm of merge base {short(base)}\n"
+        )
+        started = time.monotonic()
+        until = started + self.wait
+        while time.monotonic() < until:
+            time.sleep(POLL_SECONDS)
+            try:
+                if not lock.held_elsewhere():
+                    break
+            except OSError:
+                break
+        return time.monotonic() - started
+
+
 # ── the command line ──────────────────────────────────────────────
 
 
@@ -374,8 +523,18 @@ def seconds(value: str) -> float:
     return number
 
 
+def wait_seconds(value: str) -> float:
+    try:
+        number = float(value)
+    except ValueError:
+        number = -1.0
+    if not number >= 0:
+        raise argparse.ArgumentTypeError(f"{value}: a number of seconds, 0 or more")
+    return number
+
+
 def add_hook_parser(sub: Any) -> None:
-    """`hoglint hook warm`, under the main parser's subcommands."""
+    """`hoglint hook warm` and `hoglint hook pre-push`, under the main parser's subcommands."""
     hook = sub.add_parser("hook", help="the commands a repository's git hooks run; `hoglint help hook` describes them")
     hooks = hook.add_subparsers(dest="hook", required=True)
     warm = hooks.add_parser(
@@ -394,6 +553,26 @@ def add_hook_parser(sub: Any) -> None:
         help=f"stop the compare after this many seconds: TERM, then KILL {KILL_AFTER} s later (default {WARM_DEADLINE})",
     )
     warm.add_argument("--json-out", type=Path, metavar="PATH", help="write one outcome object to this file")
+    push = hooks.add_parser("pre-push", help="compare one pushed commit with its merge base with --upstream")
+    push.add_argument("--head", required=True, metavar="SHA", help="the pushed commit")
+    push.add_argument("--upstream", required=True, metavar="REV", help="the upstream branch, such as origin/main")
+    push.add_argument(
+        "--deadline",
+        type=seconds,
+        default=PRE_PUSH_DEADLINE,
+        metavar="SECONDS",
+        help=f"stop the compare after this many seconds: TERM, then KILL {KILL_AFTER} s later (default "
+        f"{PRE_PUSH_DEADLINE}); exit 3",
+    )
+    push.add_argument(
+        "--wait",
+        type=wait_seconds,
+        default=PRE_PUSH_WAIT,
+        metavar="SECONDS",
+        help=f"wait at most this long for a warm of the same merge base to end (default {PRE_PUSH_WAIT}); "
+        "it does not shorten the deadline",
+    )
+    push.add_argument("--json-out", type=Path, metavar="PATH", help="write one outcome object to this file")
 
 
 def run_hook(args: argparse.Namespace) -> int:
@@ -406,7 +585,9 @@ def run_hook(args: argparse.Namespace) -> int:
         return Warm(repo, args.upstream, args.deadline, args.json_out).background()
     previous = signal.signal(signal.SIGTERM, stop)
     try:
-        return Warm(repo, args.upstream, args.deadline, args.json_out).run()
+        if args.hook == "warm":
+            return Warm(repo, args.upstream, args.deadline, args.json_out).run()
+        return PrePush(repo, args.head, args.upstream, args.deadline, args.wait, args.json_out).run()
     finally:
         signal.signal(signal.SIGTERM, previous)
 

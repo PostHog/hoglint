@@ -105,7 +105,7 @@ It is slower than the next checks, and it says so in one line:
 
 ## The hook commands
 
-The pre-commit hook stays `hoglint check --index --lines` (or `hoglint check --index`). One more command serves a repository's other git hooks. It writes one outcome object with `--json-out` (`hoglint help json`). The hook decides when to run them, with which engine, and against which upstream.
+The pre-commit hook stays `hoglint check --index --lines` (or `hoglint check --index`). Two more commands serve a repository's other git hooks. Each writes one outcome object with `--json-out` (`hoglint help json`). The hook decides when to run them, with which engine, and against which upstream.
 
 ### `hoglint hook warm --upstream <rev>`
 
@@ -123,10 +123,25 @@ It stores the summary of the merge base of HEAD and the upstream, so a later `ho
 
 A warm never exits 1 or 2: it judges nothing.
 
+### `hoglint hook pre-push --head <sha> --upstream <rev>`
+
+It judges one pushed commit: `hoglint compare --base <merge base> --head <sha>`, with the output of compare. A hook runs it once per pushed commit.
+
+- When a warm of the same merge base runs, it waits for it to end (`--wait`, at most 60 seconds by default), and says so in one line. The wait does not shorten the deadline.
+- At the deadline (`--deadline`, 120 seconds by default) it sends TERM to the compare, and KILL 5 seconds later.
+- Ctrl-C stops the compare and exits 130.
+
+| Exit | Meaning | The push |
+|---|---|---|
+| 0 | compare exits 0: no new problem. | Continues. |
+| 1 | compare exits 1: a new problem. compare's output names each problem and what to do. | Stops. |
+| 2 | compare exits 2: hoglint cannot decide. | Stops. |
+| 3 | hoglint did not judge the commit: no merge base (fetch the upstream), the deadline, compare exit 3, or a crash. One line says why. | Continues. CI runs the full check. |
+
 ## Where the full check runs
 
 CI runs `hoglint compare --base <merge base>` as a required check.
-PostHog also runs `hoglint compare --base <merge base> --head <pushed commit>` before a push.
+PostHog also runs `hoglint compare --base <merge base> --head <pushed commit>` before a push; `hoglint hook pre-push` runs that compare for a hook.
 With `--head`, hoglint judges the code and the policy of that commit, not your working tree: files that you did not commit do not change the result.
 It does what the hook does, and also:
 

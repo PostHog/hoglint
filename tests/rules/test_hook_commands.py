@@ -1,5 +1,6 @@
-"""`hoglint hook warm` on a small repository with real git and the native engine: the warm lock,
-the stored lookup, the deadline and the outcome object (`hoglint help json`)."""
+"""`hoglint hook warm` and `hoglint hook pre-push` on a small repository with real git and the
+native engine: the warm lock, the stored lookup, the wait, the deadline, the exit codes and the
+outcome objects (`hoglint help json`)."""
 
 from __future__ import annotations
 
@@ -35,6 +36,19 @@ WARM_KEYS = {
     "duration_seconds",
     "base_from_store",
     "head_from_store",
+}
+PRE_PUSH_KEYS = {
+    "format",
+    "command",
+    "head",
+    "upstream",
+    "merge_base",
+    "outcome",
+    "reason",
+    "exit_code",
+    "waited_seconds",
+    "total_seconds",
+    "compare",
 }
 # The commit compare judges with `--head`: only the child compare asks git for it this way.
 COMPARE_HEAD = "^{commit}"
@@ -222,6 +236,43 @@ def test_a_stored_merge_base_makes_the_next_warm_stored_with_no_scan(repo: Repo)
 
 
 @needs_extractor
+def test_after_a_warm_pre_push_reads_the_merge_base_from_the_store(repo: Repo) -> None:
+    assert repo.warm("w.json")[1]["outcome"] == "warmed"
+    done, outcome = repo.pre_push("p.json")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert outcome["compare"]["base"]["from_store"] is True
+    assert outcome["compare"]["head"]["from_store"] is False
+    assert not [call for call in repo.git_calls() if BASE_CHECKOUT in call]
+    # A pushed commit whose run inputs are the merge base's reads both summaries from the store.
+    git_in(repo.path, "checkout", "-q", "main")
+    git_in(repo.path, "checkout", "-qb", "docs")
+    docs = repo.commit("NOTES.md", "notes\n")
+    done, outcome = repo.pre_push("d.json", docs)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (outcome["compare"]["base"]["from_store"], outcome["compare"]["head"]["from_store"]) == (True, True)
+
+
+@needs_extractor
+def test_a_pre_push_that_starts_while_a_warm_runs_waits_then_reads_the_store(repo: Repo) -> None:
+    errors = repo.root / "pre-push.err"
+    with ended(repo.start("hook", "warm", "--upstream", "main", gate=COMPARE_HEAD)) as warm:
+        repo.wait_for(repo.reached)
+        args = ("hook", "pre-push", "--head", "work", "--upstream", "main", "--json-out", str(repo.root / "p.json"))
+        with ended(repo.start(*args, stderr=errors)) as push:
+            repo.wait_for(lambda: b"waiting up to 60 seconds" in errors.read_bytes())
+            time.sleep(0.5)
+            assert push.poll() is None
+            repo.open_gate()
+            assert warm.wait(120) == 0
+            assert push.wait(120) == 0, errors.read_text()
+    outcome = json.loads((repo.root / "p.json").read_text())
+    assert outcome["outcome"] == "pass"
+    assert outcome["waited_seconds"] > 0.5
+    assert outcome["compare"]["base"]["from_store"] is True
+    assert outcome["total_seconds"] >= outcome["waited_seconds"]
+
+
+@needs_extractor
 def test_a_warm_that_hits_its_deadline_times_out(repo: Repo) -> None:
     started = time.monotonic()
     code, outcome = repo.warm("w.json", "--deadline", "1", gate=COMPARE_HEAD)
@@ -232,11 +283,72 @@ def test_a_warm_that_hits_its_deadline_times_out(repo: Repo) -> None:
 
 
 @needs_extractor
-def test_hook_warm_leaves_a_foreign_git_index_file_unchanged(repo: Repo) -> None:
+def test_a_pre_push_that_hits_its_deadline_removes_its_base_checkout(repo: Repo) -> None:
+    done, outcome = repo.pre_push("p.json", "work", "--deadline", "2", gate=BASE_CHECKOUT)
+    assert done.returncode == 3, done.stdout + done.stderr
+    assert (outcome["outcome"], outcome["exit_code"]) == ("could-not-run", 3)
+    assert "longer than 2 seconds" in outcome["reason"]
+    assert [call for call in repo.git_calls() if BASE_CHECKOUT in call]
+    assert "hoglint did not judge work, because compare took longer than 2 seconds." in done.stderr
+    repo.no_checkout_left()
+    assert not list(repo.temp.iterdir())
+
+
+@needs_extractor
+@pytest.mark.parametrize(
+    ("change", "env", "code", "outcome"),
+    [
+        (("products/billing/more.py", "def more():\n    return 2\n"), {}, 0, "pass"),
+        (("products/alerts/new.py", "from products.billing.logic import charge\n"), {}, 1, "block"),
+        (("hoglint.toml", "schema = 1\n[rules.x]\nprimitive = 'nope'\n"), {}, 2, "block"),
+        (
+            ("products/billing/more.py", "def more():\n    return 2\n"),
+            {"CARGO_TARGET_DIR": "/no/such/target"},
+            3,
+            "could-not-run",
+        ),
+    ],
+)
+def test_pre_push_passes_compare_exits_through(
+    repo: Repo, change: tuple[str, str], env: dict[str, str], code: int, outcome: str
+) -> None:
+    """Compare's 0, 1 and 2 are the hook's; its 3 is hoglint that did not judge the commit, here with no
+    native module to load."""
+    head = repo.commit(*change)
+    done, written = repo.pre_push("p.json", head, env=env)
+    assert done.returncode == code, done.stdout + done.stderr
+    assert (written["outcome"], written["exit_code"], written["compare"]["exit_code"]) == (outcome, code, code)
+    if code in (1, 2):
+        assert f"does not pass (compare exit {code})" in done.stderr
+    if code == 3:
+        assert "hoglint did not judge" in done.stderr
+
+
+@needs_extractor
+def test_pre_push_without_a_merge_base_could_not_run(repo: Repo) -> None:
+    git_in(repo.path, "checkout", "-q", "--orphan", "alone")
+    git_in(repo.path, "commit", "-qm", "alone")
+    done, outcome = repo.pre_push("p.json", "alone")
+    assert done.returncode == 3
+    assert (outcome["outcome"], outcome["merge_base"], outcome["compare"]) == ("could-not-run", None, None)
+    assert "Fetch the upstream" in done.stderr
+    code, warmed = repo.warm("w.json")
+    assert (code, warmed["outcome"]) == (0, "no-merge-base")
+
+
+@needs_extractor
+def test_both_commands_leave_a_foreign_git_index_file_unchanged(repo: Repo) -> None:
     foreign = repo.root / "hook-index"
     shutil.copyfile(repo.path / ".git" / "index", foreign)
     before, own = foreign.read_bytes(), (repo.path / ".git" / "index").read_bytes()
-    assert repo.warm("w.json", env={"GIT_INDEX_FILE": str(foreign)})[1]["outcome"] == "warmed"
+    hook_env = {"GIT_INDEX_FILE": str(foreign)}
+    assert repo.warm("w.json", env=hook_env)[1]["outcome"] == "warmed"
+    repo.commit("products/billing/more.py", "def more():\n    return 2\n")
+    own = (repo.path / ".git" / "index").read_bytes()
+    shutil.rmtree(repo.cache)
+    done, outcome = repo.pre_push("p.json", env=hook_env)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert outcome["compare"]["base"]["from_store"] is False
     assert foreign.read_bytes() == before
     assert (repo.path / ".git" / "index").read_bytes() == own
     assert git_in(repo.path, "status", "--porcelain") == ""
@@ -264,15 +376,19 @@ def test_hook_warm_is_not_supported_without_posix(
 
 
 @needs_extractor
-def test_the_outcome_object_holds_the_documented_keys(repo: Repo) -> None:
-    """The contract of `hoglint help json`: each key of the object, and no other."""
+def test_the_outcome_objects_hold_the_documented_keys(repo: Repo) -> None:
+    """The contract of `hoglint help json`: each key of both objects, and no other."""
     code, warm = repo.warm("w.json")
     assert code == 0
+    done, push = repo.pre_push("p.json")
+    assert done.returncode == 0
     assert set(warm) == WARM_KEYS
-    assert (warm["format"], warm["command"]) == (1, "hook warm")
+    assert set(push) == PRE_PUSH_KEYS
+    assert (warm["format"], warm["command"], push["format"], push["command"]) == (1, "hook warm", 1, "hook pre-push")
+    assert push["compare"]["command"] == "compare"
     page = JSON_PAGE.read_text()
     section = page[page.index("## `hook warm --json-out`") :]
-    for key in WARM_KEYS:
+    for key in WARM_KEYS | PRE_PUSH_KEYS:
         assert f"| `{key}` |" in section, key
 
 
