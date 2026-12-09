@@ -300,6 +300,20 @@ class CiReport:
         self.data = read_json(output)
         self.compare = self.data if self.data is not None and self.data.get("command") == "compare" else None
         self.check: dict[str, Any] = (self.compare["check"] if self.compare else self.data) or {}
+        self.guidance_by_key = self.index_unknown_guidance()
+
+    def index_unknown_guidance(self) -> dict[str, list[str]]:
+        """The why and the ways out of the problem that lists each unknown, by the unknown's key.
+        Built once, because a run can hold thousands of unknowns. The first problem wins."""
+        index: dict[str, list[str]] = {}
+        for problem in self.check.get("problems", []):
+            if problem["kind"] != "unknowns":
+                continue
+            lines = guidance(problem["why"], problem["ways"], problem["explain"])
+            for item in problem["items"]:
+                if isinstance(item, dict) and "key" in item:
+                    index.setdefault(item["key"], lines)
+        return index
 
     def is_report(self) -> bool:
         return self.data is not None
@@ -353,12 +367,7 @@ class CiReport:
 
     def unknown_guidance(self, row: Row) -> list[str]:
         """The why and the ways out of the problem that lists this unknown."""
-        for problem in self.check.get("problems", []):
-            if problem["kind"] != "unknowns":
-                continue
-            if any(isinstance(item, dict) and item.get("key") == row.key for item in problem["items"]):
-                return guidance(problem["why"], problem["ways"], problem["explain"])
-        return [f"  see: hoglint explain {row.rule}"]
+        return self.guidance_by_key.get(row.key, [f"  see: hoglint explain {row.rule}"])
 
     def row_guidance(self, row: Row) -> list[str]:
         if row.cause:

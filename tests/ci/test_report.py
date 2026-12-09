@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 
 from hoglint.ci.github import workflow_command
-from hoglint.ci.report import ChangedLines, CiReport, GitDiff, GitHubReport, run_report
+from hoglint.ci.report import ChangedLines, CiReport, GitDiff, GitHubReport, Row, run_report
 from hoglint.cli import main
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -232,6 +232,22 @@ class TestCiReport:
         assert (
             "Does not block in this run.%0Awhy: A contracts module must import without Django." in ci.annotations()[0]
         )
+
+    def test_an_unknown_takes_the_guidance_of_the_first_problem_that_lists_its_key(self) -> None:
+        data = json.loads(fixture("compare.json"))
+        check = data["check"]
+        unknown = check["unknowns"][0]
+        problem = {"kind": "unknowns", "title": "t", "blocking": True, "rows": [], "notes": [], "ways": []}
+        check["problems"] = [
+            {**problem, "items": [{"key": "other"}], "why": "not this one", "explain": None},
+            {**problem, "items": [{"key": unknown["key"]}], "why": "this one", "explain": None},
+            {**problem, "items": [{"key": unknown["key"]}], "why": "a later one", "explain": None},
+        ]
+        ci = report(json.dumps(data))
+        assert ci.row_guidance(Row.of_unknown(unknown)) == ["  why: this one"]
+        assert ci.row_guidance(Row.of_unknown({**unknown, "key": "unlisted"})) == [
+            "  see: hoglint explain dynamic-imports"
+        ]
 
     @pytest.mark.parametrize(
         ("output", "status", "base", "intro"),
