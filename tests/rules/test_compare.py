@@ -1296,6 +1296,35 @@ def test_a_compare_stopped_by_sigterm_removes_its_base_checkout(tmp_path: Path) 
 
 
 @needs_extractor
+def test_a_compare_stopped_during_its_cleanup_finishes_the_cleanup(tmp_path: Path) -> None:
+    """A TERM while the run removes its base checkout waits for the removal: the checkout, its
+    `.git/worktrees` entry and the work directory go, and the run still ends as stopped (exit 3)."""
+    repo = tmp_path / "repo"
+    branched_repo(repo, FILES)
+    # A git that holds still before it removes the checkout, so the TERM lands inside the removal.
+    tools, removing, temp = tmp_path / "tools", tmp_path / "removing", tmp_path / "tmp"
+    tools.mkdir()
+    temp.mkdir()
+    real_git = shutil.which("git")
+    assert real_git is not None
+    script = [
+        "#!/bin/sh",
+        f'case "$*" in *"worktree remove"*) : > "{removing}"; sleep 2;; esac',
+        f'exec "{real_git}" "$@"',
+    ]
+    (tools / "git").write_text("\n".join(script) + "\n")
+    (tools / "git").chmod(0o755)
+    env = compare_env(tmp_path, temp, f"{tools}{os.pathsep}{os.environ['PATH']}")
+    command = [sys.executable, "-m", "hoglint", "--repo", str(repo), *COMPARE]
+    code, stderr = terminated_at(removing, command, env, tmp_path)
+    assert code == 3, stderr
+    assert "hoglint could not run: stopped by SIGTERM." in stderr
+    assert git_in(repo, "worktree", "list", "--porcelain").count("worktree ") == 1
+    assert not list((repo / ".git" / "worktrees").glob("*"))
+    assert not list(temp.iterdir())
+
+
+@needs_extractor
 def test_a_compare_stopped_during_worktree_add_removes_the_locked_checkout(tmp_path: Path) -> None:
     """A TERM while `git worktree add` fills the checkout kills git before it drops the
     worktree's `initializing` lock, and git refuses to remove a locked worktree with one

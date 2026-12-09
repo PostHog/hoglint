@@ -872,6 +872,35 @@ class Terminated(BaseException):
     removed on the way out. A BaseException, so no `except Exception` on the way swallows it."""
 
 
+class SigtermDeferred:
+    """Holds back a SIGTERM while the run removes its checkouts or its work directory: a
+    `Terminated` raised inside `git worktree remove` would leave the `.git/worktrees` entry
+    registered and skip the checkouts after it. A TERM that arrives meanwhile is recorded; on exit
+    the previous handler is back and the TERM is sent again, so it acts through that handler.
+    Outside the main thread, where no handler can be set, nothing changes."""
+
+    def __init__(self) -> None:
+        self.held = False
+        self.received = False
+        self.previous: Any = None
+
+    def record(self, signum: int, frame: object) -> None:
+        self.received = True
+
+    def __enter__(self) -> SigtermDeferred:
+        if threading.current_thread() is threading.main_thread():
+            self.previous = signal.signal(signal.SIGTERM, self.record)
+            self.held = True
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        if not self.held:
+            return
+        signal.signal(signal.SIGTERM, signal.SIG_DFL if self.previous is None else self.previous)
+        if self.received:
+            signal.raise_signal(signal.SIGTERM)
+
+
 class BaseEngines:
     """Pins the engine a base commit's scan runs. A source checkout inside the repo runs the base's
     own Python sources with an extractor built from the base's own extractor sources. An installed
@@ -2547,25 +2576,38 @@ def parser() -> argparse.ArgumentParser:
     return main
 
 
-def command(args: argparse.Namespace) -> int:
+def run_in(args: argparse.Namespace, work: Path) -> int:
+    """Runs the command; its checkouts go on the way out, also when the run is stopped. A TERM
+    while they are removed waits until they are gone (`SigtermDeferred`)."""
     repo = args.repo.resolve()
-    batch_mode()
-    with tempfile.TemporaryDirectory(prefix="hoglint-") as work:
-        commands = Commands(repo, Path(work))
-        try:
-            check_root(repo)
-            with commands.stores.as_current():
-                return args.handler(commands, args)
-        except (ConfigError, RepoRootError) as error:
-            problems = error.problems
-            sys.stderr.write("config error:\n" + "".join(f"  {problem}\n" for problem in problems))
-            if args.command in ("check", "compare"):
-                view = View(json=args.json, json_out=args.json_out)
-                view.publish(lambda: unjudged_json(args.command, "config", problems, 2, CONFIG_ERROR))
-            return 2
-        finally:
+    commands = Commands(repo, work)
+    try:
+        check_root(repo)
+        with commands.stores.as_current():
+            return args.handler(commands, args)
+    except (ConfigError, RepoRootError) as error:
+        problems = error.problems
+        sys.stderr.write("config error:\n" + "".join(f"  {problem}\n" for problem in problems))
+        if args.command in ("check", "compare"):
+            view = View(json=args.json, json_out=args.json_out)
+            view.publish(lambda: unjudged_json(args.command, "config", problems, 2, CONFIG_ERROR))
+        return 2
+    finally:
+        with SigtermDeferred():
             commands.snapshots.close()
             BlobReader.close_all()
+
+
+def command(args: argparse.Namespace) -> int:
+    """Runs the command in a work directory, which goes with the run. A TERM while it is removed
+    waits until it is gone (`SigtermDeferred`)."""
+    batch_mode()
+    work = tempfile.TemporaryDirectory(prefix="hoglint-")
+    try:
+        return run_in(args, Path(work.name))
+    finally:
+        with SigtermDeferred():
+            work.cleanup()
 
 
 def could_not_run(args: argparse.Namespace, reason: str, trace: str = "") -> int:
@@ -2598,7 +2640,8 @@ def show_engine_id() -> int:
 
 def terminate(signum: int, frame: object) -> None:
     """The SIGTERM handler `main` installs. A second TERM while the run unwinds is ignored, so the
-    cleanup finishes; a watchdog that cannot wait sends KILL."""
+    cleanup finishes; a watchdog that cannot wait sends KILL. A first TERM while the checkouts are
+    removed waits for the removal (`SigtermDeferred`)."""
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     raise Terminated
 
