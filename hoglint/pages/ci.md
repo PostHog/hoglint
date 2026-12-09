@@ -46,7 +46,7 @@ Takes a zip of a staged directory and treats it as untrusted:
 
 - Every member must be a regular file named `facts/<database name>`, each name once, and the members must unpack to at most 4 GiB together. Otherwise nothing is used. A link, a directory, a path outside `facts/` and any other file reject the whole archive.
 - The zip is unpacked into `<staging dir>/facts/` only, never into the workspace or the cache root. Use an empty directory outside both.
-- Each database is copied to a temporary name in the cache root's `facts/`, must pass `PRAGMA quick_check` there, and is then renamed onto its name. A copy that stops half way leaves no live database.
+- Each database is copied to a temporary name in the cache root's `facts/`, must pass `PRAGMA quick_check` there, and is then linked to its name, which fails when the name exists. A copy that stops half way leaves no live database, and a database another process created meanwhile stays.
 - A database that fails is dropped, and the next run extracts its facts again.
 - A database the cache root already has, or whose `-wal` or `-shm` file it has, is never replaced.
 

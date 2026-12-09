@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from hoglint.ci import facts
 from hoglint.ci.facts import FactCache, FactCacheError, FactsCommand
 from hoglint.cli import main
 
@@ -178,6 +179,25 @@ class TestRefusals:
         assert installed == []
         assert kept == [f"{DATABASE} is already in {tmp_path / 'pr' / 'facts'}, so the archive's copy is not used"]
         assert (tmp_path / "pr" / "facts" / existing).read_bytes() == b"the job's own"
+
+    def test_install_never_replaces_a_database_another_process_creates_during_the_check(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        staging = staged_master(tmp_path, rows=10)
+        target = tmp_path / "pr" / "facts" / DATABASE
+        check = facts.damage
+
+        def another_process_creates_the_database(database: Path) -> str | None:
+            target.write_bytes(b"the job's own")
+            return check(database)
+
+        monkeypatch.setattr(facts, "damage", another_process_creates_the_database)
+        installed, kept = FactCache(tmp_path / "pr", staging).install()
+
+        assert installed == []
+        assert kept == [f"{DATABASE} is already in {tmp_path / 'pr' / 'facts'}, so the archive's copy is not used"]
+        assert target.read_bytes() == b"the job's own"
+        assert files_in(tmp_path / "pr" / "facts") == [DATABASE]
 
 
 class TestCommand:

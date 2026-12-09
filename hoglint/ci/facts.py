@@ -14,8 +14,9 @@ consistent copy that includes the pages still in the write-ahead log.
 the workspace or the cache root. Every member must be a regular file named `facts/<database name>`
 and the whole archive must stay under a size cap, or nothing is used. The databases go into a
 staging directory first. Each one is copied to a temporary name in the root, must pass `PRAGMA
-quick_check` there, and is then renamed onto its database name, so a copy that stops half way
-leaves no live database. A database that fails is dropped, and the run extracts its facts again.
+quick_check` there, and is then linked to its database name, which fails when the name exists,
+so a copy that stops half way leaves no live database and a database another process created
+meanwhile is never replaced. A database that fails is dropped, and the run extracts its facts again.
 A failed install never fails the CI step: it costs a cold scan, and says so in one line.
 
 A checksum finds damage, not a forged database, so trust comes from the writer: the workflow
@@ -100,6 +101,10 @@ class FactCache:
         self.facts = cache_root / FACTS
         self.staged_facts = staging / FACTS
         self.warnings: list[str] = []
+        self.kept: list[str] = []
+
+    def keep(self, name: str) -> None:
+        self.kept.append(f"{name} is already in {self.facts}, so the archive's copy is not used")
 
     def is_taken(self, name: str) -> bool:
         target = self.facts / name
@@ -143,7 +148,9 @@ class FactCache:
     def install_one(self, staged: Path) -> Path | None:
         # The staging directory can be on another filesystem than the root, so the copy is not
         # atomic. It goes to a temporary name next to the target, which Hoglint never opens, and
-        # only a copy that passes quick_check is renamed onto the database name.
+        # only a copy that passes quick_check is linked to the database name. Another process can
+        # create the database while the copy is checked, and a rename would replace it under an
+        # open writer; a link fails when the name exists, so the database that is there stays.
         self.facts.mkdir(parents=True, exist_ok=True)
         descriptor, name = tempfile.mkstemp(dir=self.facts, prefix=f".{staged.name}.", suffix=".partial")
         os.close(descriptor)
@@ -157,8 +164,11 @@ class FactCache:
                 )
                 return None
             target = self.facts / staged.name
-            os.replace(partial, target)
+            os.link(partial, target)
             return target
+        except FileExistsError:
+            self.keep(staged.name)
+            return None
         except OSError as error:
             self.warnings.append(f"Could not install {staged.name} ({error}), so Hoglint extracts every file again")
             return None
@@ -167,15 +177,15 @@ class FactCache:
 
     def install(self) -> tuple[list[Path], list[str]]:
         """The databases installed, and the lines that name the ones the root already had."""
-        installed, kept = [], []
+        installed = []
         for staged in fact_databases(self.staged_facts):
             if self.is_taken(staged.name):
-                kept.append(f"{staged.name} is already in {self.facts}, so the archive's copy is not used")
+                self.keep(staged.name)
                 continue
             target = self.install_one(staged)
             if target is not None:
                 installed.append(target)
-        return installed, kept
+        return installed, self.kept
 
 
 class FactsCommand:
