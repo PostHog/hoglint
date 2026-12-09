@@ -19,7 +19,18 @@ import pytest
 
 from hoglint import hook
 
-from rules.test_compare import FILES, git_in, needs_extractor, write_files
+from rules.test_compare import (
+    CONFIG,
+    FILES,
+    RUNNING_VERSION,
+    compare_env,
+    git_in,
+    installed_engine,
+    lock_pinning,
+    needs_extractor,
+    stub_install,
+    write_files,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 JSON_PAGE = ROOT / "hoglint" / "pages" / "json.md"
@@ -184,6 +195,57 @@ class Repo:
         assert not list((self.path / ".git" / "worktrees").glob("*"))
 
 
+class PinnedBase:
+    """A repository whose `main` pins hoglint 0.1.0, which a stub installs with `main` as its
+    `__main__.py` (`stub_install`), and a checked-out branch `work` one commit ahead that pins the
+    version of the installed engine that runs the hooks."""
+
+    def __init__(self, root: Path, main: str | None = None) -> None:
+        self.root = root
+        self.path = root / "repo"
+        self.temp = root / "tmp"
+        self.temp.mkdir()
+        self.site = installed_engine(root)
+        install = stub_install(root, self.site, silent=False, main=main)
+        config = CONFIG + f"\n[engine]\ninstall = '{install}'\n"
+        write_files(self.path, {**FILES, "uv.lock": lock_pinning(None), "hoglint.toml": config})
+        git_in(self.path, "init", "-q", "-b", "main")
+        assert self.hoglint("check", "--write-ledger", "--record-growth").returncode == 0
+        (self.path / "uv.lock").write_text(lock_pinning("0.1.0"))
+        git_in(self.path, "add", "-A")
+        git_in(self.path, "commit", "-qm", "base")
+        git_in(self.path, "checkout", "-qb", "work")
+        (self.path / "uv.lock").write_text(lock_pinning(RUNNING_VERSION))
+        (self.path / "products/billing/extra.py").write_text("def extra():\n    return 1\n")
+        git_in(self.path, "add", "-A")
+        git_in(self.path, "commit", "-qm", "work")
+
+    def hoglint(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-m", "hoglint", "--repo", str(self.path), *args],
+            capture_output=True,
+            text=True,
+            env=compare_env(self.root, self.temp, package_root=self.site),
+            cwd=self.root,
+            check=False,
+            timeout=300,
+        )
+
+    def outcome(self, name: str) -> dict:
+        return json.loads((self.root / name).read_text())
+
+
+def live_in_group(group: int) -> list[int]:
+    """The processes of a process group that have not ended (a zombie has ended)."""
+    live = []
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        with suppress(OSError):
+            fields = stat.read_text().rsplit(")", 1)[1].split()
+            if fields[0] != "Z" and int(fields[2]) == group:
+                live.append(int(stat.parent.name))
+    return live
+
+
 @pytest.fixture
 def repo(tmp_path: Path) -> Repo:
     return Repo(tmp_path)
@@ -292,6 +354,55 @@ def test_a_pre_push_that_hits_its_deadline_removes_its_base_checkout(repo: Repo)
     assert "hoglint did not judge work, because compare took longer than 2 seconds." in done.stderr
     repo.no_checkout_left()
     assert not list(repo.temp.iterdir())
+
+
+# The `hoglint/__main__.py` of a pinned engine whose scan hangs: it starts a process that ignores
+# TERM, as an installer or a scan it started might, ignores TERM itself, and writes its process
+# group and that process's pid to `held`.
+HUNG_MAIN = """\
+import os
+import sys
+import time
+import signal
+import subprocess
+from pathlib import Path
+
+if "scan" in sys.argv:
+    left = subprocess.Popen(["sh", "-c", "trap '' TERM; exec sleep 300"])
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    Path({held!r}).write_text(f"{{os.getpgid(0)}} {{left.pid}}")
+    time.sleep(300)
+    sys.exit(0)
+from hoglint.cli import entry
+
+sys.exit(entry())
+"""
+
+
+@needs_extractor
+@pytest.mark.skipif(not Path("/proc/self/stat").exists(), reason="reads process groups from /proc")
+def test_the_deadline_stops_every_process_the_compare_started(tmp_path: Path) -> None:
+    """TERM at the deadline goes to compare's whole process group, and KILL to what is left of it:
+    a pinned base engine that hangs, and a process it started, outlive neither."""
+    held = tmp_path / "held"
+    repo = PinnedBase(tmp_path, HUNG_MAIN.format(held=str(held)))
+    left = 0
+    try:
+        args = ("--head", "work", "--upstream", "main", "--deadline", "10", "--json-out", str(tmp_path / "p.json"))
+        done = repo.hoglint("hook", "pre-push", *args)
+        assert done.returncode == 3, done.stdout + done.stderr
+        assert "longer than 10 seconds" in repo.outcome("p.json")["reason"]
+        group, left = (int(word) for word in held.read_text().split())
+        until = time.monotonic() + 5
+        while left in live_in_group(group) and time.monotonic() < until:
+            time.sleep(0.1)
+        assert left not in live_in_group(group)
+        assert group != os.getpgid(0)
+        assert live_in_group(group) == []
+    finally:
+        if left:
+            with suppress(ProcessLookupError):
+                os.kill(left, signal.SIGKILL)
 
 
 @needs_extractor

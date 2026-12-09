@@ -128,8 +128,8 @@ A warm never exits 1 or 2: it judges nothing.
 It judges one pushed commit: `hoglint compare --base <merge base> --head <sha>`, with the output of compare. A hook runs it once per pushed commit.
 
 - When a warm of the same merge base runs, it waits for it to end (`--wait`, at most 60 seconds by default), and says so in one line. The wait does not shorten the deadline.
-- At the deadline (`--deadline`, 120 seconds by default) it sends TERM to the compare, and KILL 5 seconds later.
-- Ctrl-C stops the compare and exits 130.
+- At the deadline (`--deadline`, 120 seconds by default) it sends TERM to the compare and every process the compare started, such as the base's pinned engine, and KILL to what is left 5 seconds later. A TERM to `hook pre-push` itself does the same.
+- Ctrl-C stops the compare and everything it started, and exits 130.
 
 | Exit | Meaning | The push |
 |---|---|---|

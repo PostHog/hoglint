@@ -23,6 +23,7 @@ import time
 import signal
 import argparse
 import tempfile
+import contextlib
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -184,22 +185,50 @@ def hoglint_command(repo: Path, *args: str) -> list[str]:
     return [sys.executable, "-P", "-m", "hoglint", "--repo", str(repo), *args]
 
 
-def end(child: subprocess.Popen[bytes]) -> None:
-    """TERM, then KILL when the child has not ended `KILL_AFTER` seconds later."""
-    if child.poll() is not None:
-        return
-    child.terminate()
+def signal_group(child: subprocess.Popen[bytes], signum: int) -> bool:
+    """Sends `signum` to the child's process group: the child and every process it started that
+    did not leave the group, such as a pinned base engine or its installer. False when no process
+    of the group is left. Signal 0 only asks."""
     try:
-        child.wait(KILL_AFTER)
-    except subprocess.TimeoutExpired:
-        child.kill()
+        os.killpg(child.pid, signum)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def end(child: subprocess.Popen[bytes]) -> None:
+    """Stops the child's process group: TERM, then KILL to what is left of it `KILL_AFTER`
+    seconds later. The child unwinds through its own handler meanwhile and removes its checkouts.
+    Called also when the child exited on its own, so nothing it started outlives it. Without
+    POSIX process groups, only the child is stopped."""
+    if not posix():
+        if child.poll() is None:
+            child.terminate()
+            try:
+                child.wait(KILL_AFTER)
+            except subprocess.TimeoutExpired:
+                child.kill()
         child.wait()
+        return
+    if not signal_group(child, signal.SIGTERM):
+        child.wait()
+        return
+    until = time.monotonic() + KILL_AFTER
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        child.wait(KILL_AFTER)
+    while time.monotonic() < until and signal_group(child, 0):
+        time.sleep(POLL_SECONDS)
+    signal_group(child, signal.SIGKILL)
+    child.wait()
 
 
 def run_child(command: list[str], repo: Path, deadline: float, quiet: bool) -> ChildRun:
-    """Runs `command` in `repo` with stdin closed and git's repository variables removed, and
-    stops it at `deadline` seconds. `quiet` sends its stdout away and keeps the last line of its
-    stderr; else both pass through. Ctrl-C or a TERM to this process stops the child first."""
+    """Runs `command` in `repo` with stdin closed and git's repository variables removed, in a
+    process group of its own, and stops that group at `deadline` seconds. `quiet` sends its
+    stdout away and keeps the last line of its stderr; else both pass through. The child gets no
+    Ctrl-C from the terminal: Ctrl-C or a TERM to this process stops its group first."""
     with tempfile.TemporaryFile() as errors:
         child = subprocess.Popen(
             command,
@@ -208,19 +237,18 @@ def run_child(command: list[str], repo: Path, deadline: float, quiet: bool) -> C
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL if quiet else None,
             stderr=errors if quiet else None,
+            start_new_session=posix(),
         )
+        timed_out = False
         try:
-            status = child.wait(deadline)
-            timed_out = False
+            child.wait(deadline)
         except subprocess.TimeoutExpired:
+            timed_out = True
+        finally:
             end(child)
-            status, timed_out = child.returncode, True
-        except BaseException:
-            end(child)
-            raise
         errors.seek(0)
         lines = errors.read().decode(errors="replace").strip().splitlines()
-    return ChildRun(status, timed_out, lines[-1] if lines else "")
+    return ChildRun(child.returncode, timed_out, lines[-1] if lines else "")
 
 
 def read_compare(path: Path) -> dict[str, Any] | None:
