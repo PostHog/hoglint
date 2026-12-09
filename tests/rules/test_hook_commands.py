@@ -337,6 +337,22 @@ def test_pre_push_without_a_merge_base_could_not_run(repo: Repo) -> None:
 
 
 @needs_extractor
+def test_both_commands_without_git_on_path_exit_3_with_their_outcome(repo: Repo) -> None:
+    """git that cannot start is hoglint that could not run: exit 3 and an outcome object, never
+    the exit 1 of an escaped exception, which a pre-push hook reads as a blocking finding."""
+    no_git = {"PATH": str(repo.root / "no-git")}
+    (repo.root / "no-git").mkdir()
+    done, outcome = repo.pre_push("p.json", env=no_git)
+    assert done.returncode == 3, done.stderr
+    assert (outcome["outcome"], outcome["exit_code"]) == ("could-not-run", 3)
+    assert "FileNotFoundError" in outcome["reason"]
+    assert "hoglint did not judge work, because hoglint could not run" in done.stderr
+    code, warmed = repo.warm("w.json", env=no_git)
+    assert (code, warmed["outcome"], warmed["exit_code"]) == (3, "could-not-run", 3)
+    assert "FileNotFoundError" in warmed["reason"]
+
+
+@needs_extractor
 def test_both_commands_leave_a_foreign_git_index_file_unchanged(repo: Repo) -> None:
     foreign = repo.root / "hook-index"
     shutil.copyfile(repo.path / ".git" / "index", foreign)

@@ -108,6 +108,13 @@ def repo_problem(repo: Path) -> str:
     return ""
 
 
+def failure(error: Exception) -> str:
+    """The reason of a hook command that could not run: git missing from PATH, a temporary file
+    that cannot be made, a child that cannot start. It is an outcome, exit 3; escaped, it would
+    exit 1, which a pre-push hook reads as a blocking finding."""
+    return f"hoglint could not run: {type(error).__name__}: {error}"
+
+
 def short(sha: str) -> str:
     return sha[:12]
 
@@ -346,6 +353,8 @@ class Warm:
         except (KeyboardInterrupt, Stopped) as error:
             stopped = "interrupted" if isinstance(error, KeyboardInterrupt) else "stopped by SIGTERM"
             outcome.outcome, outcome.reason = WARM_COULD_NOT_RUN, stopped
+        except Exception as error:  # noqa: BLE001 - a warm that cannot run exits 3 with its outcome
+            outcome.outcome, outcome.reason = WARM_COULD_NOT_RUN, failure(error)
         write_outcome(self.json_out, outcome.to_json())
         if outcome.exit_code() != PASS:
             sys.stderr.write(f"hoglint hook warm: {outcome.outcome}: {outcome.reason}\n")
@@ -438,6 +447,8 @@ class PrePush:
             outcome.exit_code, outcome.reason = INTERRUPTED, "interrupted"
         except Stopped:
             outcome.exit_code, outcome.reason = COULD_NOT_RUN, "stopped by SIGTERM"
+        except Exception as error:  # noqa: BLE001 - exit 1 would block the push: this is hoglint that could not run
+            outcome.outcome, outcome.exit_code, outcome.reason = PUSH_COULD_NOT_RUN, COULD_NOT_RUN, failure(error)
         write_outcome(self.json_out, outcome.to_json())
         self.say(outcome)
         return outcome.exit_code
