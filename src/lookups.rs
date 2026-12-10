@@ -19,13 +19,17 @@
 //! can load is one the choices build from a value of the dict.
 //!
 //! The shape stays unread, and the call keeps its unknown, unless each of these holds:
-//! - the value is a local the function binds once, to `M.get(key)` (one argument) or `M[key]`;
+//! - the value is one lookup, `M.get(key)` (one argument) or `M[key]`, written in the argument
+//!   or in a local the function binds once to it; a second lookup, even in the same dict, is a
+//!   value of its own, and the walk does not pair the values of two lookups;
 //! - each other local the argument goes through is bound once, to a value read this way;
 //! - every other name it reads is a module-level name the function does not bind (the link
 //!   reads it as a constant string, or leaves the call unread);
 //! - `M` is bound once in the file, by a module-level assignment of a dict display, and every
 //!   other use of it in the file only reads it (`M.get`, `M[key]`, `key in M`, `*M`, a loop over
-//!   it, or a builtin the file does not bind, such as `sorted(M)`).
+//!   it, or a builtin the file does not bind, such as `sorted(M)`);
+//! - the walk reads at most `MAX_STEPS` expressions and keeps at most `MAX_PIECES` pieces, so a
+//!   local repeated in many fields of many locals cannot blow up.
 
 use crate::defs::DefTable;
 use crate::loops::binding_counts;
@@ -39,6 +43,10 @@ use std::collections::{HashMap, HashSet};
 const MAX_DEPTH: usize = 4;
 /// How many choices the argument may build before it stays unread.
 const MAX_CHOICES: usize = 16;
+/// How many pieces all the choices may hold together before the argument stays unread.
+const MAX_PIECES: usize = 256;
+/// How many expressions the walk may read for one argument before it stays unread.
+const MAX_STEPS: usize = 256;
 /// The methods of a dict that read it.
 const READ_METHODS: [&str; 4] = ["get", "keys", "values", "items"];
 /// The builtins that only read the dict they take.
@@ -61,6 +69,8 @@ pub(crate) fn lookup_read<'a>(
         function,
         local,
         map: None,
+        lookup: None,
+        steps: 0,
     };
     let choices = reader.choices(argument, 0)?;
     let map = reader.map?;
@@ -80,16 +90,24 @@ struct Reader<'a> {
     local: HashMap<&'a str, u32>,
     /// The dict the value is looked up in; one dict per argument.
     map: Option<&'a str>,
+    /// Where the one lookup the value comes from starts; one lookup per argument.
+    lookup: Option<TextSize>,
+    /// How many expressions the walk has read (`MAX_STEPS`).
+    steps: usize,
 }
 
 impl<'a> Reader<'a> {
     /// The choices an expression can be; None when it is anything this does not read.
     fn choices(&mut self, expr: &'a Expr, depth: usize) -> Option<Vec<Choice>> {
-        if depth > MAX_DEPTH {
+        self.steps += 1;
+        if depth > MAX_DEPTH || self.steps > MAX_STEPS {
             return None;
         }
         match expr {
             Expr::StringLiteral(literal) => Some(vec![text(literal.value.to_str())]),
+            Expr::Subscript(_) | Expr::Call(_) if self.is_lookup(expr) => {
+                Some(vec![Choice(None, vec![None])])
+            }
             Expr::Name(name) => self.name_choices(name.id.as_str(), depth),
             Expr::BinOp(binop) if binop.op == ast::Operator::Add => {
                 let left = self.choices(&binop.left, depth)?;
@@ -204,16 +222,20 @@ impl<'a> Reader<'a> {
             .any(|parameter| parameter.name().as_str() == name)
     }
 
-    /// Whether `name` is a local the function binds once, to a lookup in a module-level dict the
-    /// function does not bind: `M.get(key)` with one argument, or `M[key]`. Records the dict.
+    /// Whether `name` is a local the function binds once, to a lookup in a module-level dict
+    /// (`is_lookup`).
     fn is_value(&mut self, name: &'a str) -> bool {
         if self.is_parameter(name) || self.local.get(name).copied() != Some(1) {
             return false;
         }
-        let Some(value) = assigned_once(&self.function.body, name) else {
-            return false;
-        };
-        let map = match value {
+        assigned_once(&self.function.body, name).is_some_and(|value| self.is_lookup(value))
+    }
+
+    /// Whether `expr` is the argument's one lookup in a module-level dict the function does not
+    /// bind: `M.get(key)` with one argument, or `M[key]`. Records the dict and the lookup; false
+    /// for a second dict or a second lookup, whose value the walk would not tell apart.
+    fn is_lookup(&mut self, expr: &'a Expr) -> bool {
+        let map = match expr {
             Expr::Call(call) => match &*call.func {
                 Expr::Attribute(method)
                     if method.attr.as_str() == "get"
@@ -235,13 +257,13 @@ impl<'a> Reader<'a> {
         if self.is_parameter(map) || self.local.contains_key(map) {
             return false;
         }
-        match self.map {
-            Some(seen) if seen != map => false,
-            _ => {
-                self.map = Some(map);
-                true
-            }
+        let at = expr.range().start();
+        if self.map.is_some_and(|seen| seen != map) || self.lookup.is_some_and(|seen| seen != at) {
+            return false;
         }
+        self.map = Some(map);
+        self.lookup = Some(at);
+        true
     }
 }
 
@@ -255,10 +277,14 @@ fn text(value: &str) -> Choice {
 }
 
 /// Every choice of `left` followed by every choice of `right`; None when either is guarded or
-/// there are too many.
+/// there are too many choices or pieces.
 fn concat(left: &[Choice], right: &[Choice]) -> Option<Vec<Choice>> {
     let guarded = |choices: &[Choice]| choices.iter().any(|choice| choice.0.is_some());
     if guarded(left) || guarded(right) || left.len() * right.len() > MAX_CHOICES {
+        return None;
+    }
+    let pieces = |choices: &[Choice]| choices.iter().map(|choice| choice.1.len()).sum::<usize>();
+    if pieces(left) * right.len() + pieces(right) * left.len() > MAX_PIECES {
         return None;
     }
     let mut out = Vec::new();

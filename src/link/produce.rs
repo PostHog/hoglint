@@ -1554,7 +1554,7 @@ pub struct Producers<'p> {
     /// The declared registry loaders whose own computed load the link reads as their registries'
     /// files (`member_reads`), each with those modules: a call of one with a computed name needs
     /// no registry name (`registry_calls`).
-    pub member_loaders: FxHashMap<String, Vec<String>>,
+    pub member_loaders: FxHashMap<String, FxHashSet<String>>,
     /// Each site where a written limit of the reading applies (`limit_sites`).
     pub limit_sites: Vec<LimitSite>,
     /// (item file, wrapper file) of each first-party wrapper limit 12 trusts (`decorated_item`).
@@ -7804,6 +7804,7 @@ impl<'p> Producers<'p> {
             return self.member_reads(owner, row);
         };
         let mut texts = Vec::new();
+        let mut seen = FxHashSet::default();
         for text in self.lookup_texts(owner, row, lookup)? {
             // Python ignores the package for an absolute name and anchors a relative one at it.
             let text = if text.starts_with('.') {
@@ -7811,7 +7812,7 @@ impl<'p> Producers<'p> {
             } else {
                 text
             };
-            if !texts.contains(&text) {
+            if seen.insert(text.clone()) {
                 texts.push(text);
             }
         }
@@ -7848,6 +7849,7 @@ impl<'p> Producers<'p> {
             .collect();
         let alone = matches!(&shape[..], [None]);
         let mut texts: Vec<String> = Vec::new();
+        let mut seen: FxHashSet<String> = FxHashSet::default();
         for glob in &globs {
             let members = self.registry_members(glob)?;
             if !alone {
@@ -7867,7 +7869,7 @@ impl<'p> Producers<'p> {
             // The loader's own module is loaded already: importing it again runs nothing.
             let own = self.core.it.s(module);
             for member in members {
-                if member != own && !texts.contains(&member) {
+                if member != own && seen.insert(member.clone()) {
                     texts.push(member);
                 }
             }
@@ -7875,12 +7877,7 @@ impl<'p> Producers<'p> {
         if texts.is_empty() {
             return None;
         }
-        let known = self.member_loaders.entry(loader).or_default();
-        for text in &texts {
-            if !known.contains(text) {
-                known.push(text.clone());
-            }
-        }
+        (self.member_loaders.entry(loader).or_default()).extend(seen);
         Some((texts, "registry"))
     }
 
@@ -7904,6 +7901,7 @@ impl<'p> Producers<'p> {
     /// Whether a module of the snapshot's own files has `head`, at least one more character, and
     /// `end`, and is no member: a name a loader builds as `head + piece + end` may load it.
     fn module_outside(&self, head: &str, end: &str, members: &[String]) -> bool {
+        let members: FxHashSet<&str> = members.iter().map(String::as_str).collect();
         let index = &self.core.index;
         (index.module_of_file.iter().zip(&index.site))
             .filter_map(|(module, site)| module.filter(|_| !*site))
@@ -7912,7 +7910,7 @@ impl<'p> Producers<'p> {
                 module.len() > head.len() + end.len()
                     && module.starts_with(head)
                     && module.ends_with(end)
-                    && !members.iter().any(|member| member == module)
+                    && !members.contains(module)
             })
     }
 
@@ -7923,7 +7921,14 @@ impl<'p> Producers<'p> {
     /// top package.
     fn own_relative(&mut self, owner: usize, row: &CallRow, text: &str) -> Option<String> {
         let module = self.scopes[owner].module;
-        if !row.own_package || !self.core.index.is_package(module) || !self.name_is_path(module) {
+        // Another file may set the package's `__name__` (`pkg.__name__ = "other"`), or change
+        // its names through a module value: the anchor is then unknown.
+        if !row.own_package
+            || !self.core.index.is_package(module)
+            || !self.name_is_path(module)
+            || self.stored_into(module, "__name__")
+            || self.module_poisoned(module)
+        {
             return None;
         }
         let rest = text.trim_start_matches('.');
@@ -7987,12 +7992,19 @@ impl<'p> Producers<'p> {
                     LookupPiece::Value => text.push_str("None"),
                 }
             }
+            // A relative name loads where `loader_reads` anchors it (`pkg.None`).
+            let text = if text.starts_with('.') {
+                self.own_relative(owner, row, &text)?
+            } else {
+                text
+            };
             let sid = self.core.it.intern(&text);
             if self.core.exists(sid) {
                 return None;
             }
         }
         let mut texts: Vec<String> = Vec::new();
+        let mut seen: FxHashSet<String> = FxHashSet::default();
         for value in &values {
             for choice in &lookup.choices {
                 if let Some((prefix, holds)) = &choice.guard
@@ -8008,7 +8020,7 @@ impl<'p> Producers<'p> {
                         LookupPiece::Value => text.push_str(value),
                     }
                 }
-                if !texts.contains(&text) {
+                if seen.insert(text.clone()) {
                     texts.push(text);
                 }
             }

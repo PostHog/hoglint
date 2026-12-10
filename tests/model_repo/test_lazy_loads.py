@@ -51,6 +51,26 @@ TOOLS = (
     "    return getattr(importlib.import_module(submodule, {package}), name)\n"
 )
 RETURN = "    return getattr(importlib.import_module({}), name)\n"
+ABSOLUTE = (
+    "import importlib\n\n"
+    '_MODULES = {"Thing": "products.{p}.backend.logic", "Other": "products.{p}.backend.other"}\n'
+    '__all__ = sorted((*_MODULES, "info"))\n\n\n'
+    "def info():\n    return 1\n\n\n"
+)
+RELATIVE_GET = (
+    'import importlib\n\n_TOOLS = {"info": "api"}\n\n\n'
+    "def __getattr__(name):\n    submodule = _TOOLS.get(name)\n"
+    '    return getattr(importlib.import_module(f".{submodule}", __name__), name)\n'
+)
+# Another file of the product writes the facade's `__name__`, or any of its names.
+NAME_WRITE = 'from products.{p}.backend import facade\n\nfacade.__name__ = "other"\n'
+ANY_WRITE = "from products.{p}.backend import facade\n\n\ndef patch(key, value):\n    setattr(facade, key, value)\n"
+
+
+def fields(name: str, count: int) -> str:
+    """An f-string of `count` fields, each the name."""
+    return 'f"' + ("{" + name + "}") * count + '"'
+
 
 # product -> (its files over the skeleton, the core file that reads it), with where the call is
 SHAPES: dict[str, tuple[dict[str, str], str]] = {
@@ -70,13 +90,15 @@ SHAPES: dict[str, tuple[dict[str, str], str]] = {
     "lz_abs": (
         {
             **OTHER,
-            API: "import importlib\n\n"
-            '_MODULES = {"Thing": "products.{p}.backend.logic", "Other": "products.{p}.backend.other"}\n'
-            '__all__ = sorted((*_MODULES, "info"))\n\n\n'
-            "def info():\n    return 1\n\n\n"
-            "def __getattr__(name):\n    module = _MODULES.get(name)\n    if module is None:\n"
+            API: ABSOLUTE + "def __getattr__(name):\n    module = _MODULES.get(name)\n    if module is None:\n"
             "        raise AttributeError(name)\n" + RETURN.format("module"),
         },
+        READ_THING,
+    ),
+    # 1: the lookup written in the argument itself, by `[]` and by `.get`.
+    "lz_dsub": (lazy_facade("def __getattr__(name):\n" + RETURN.format("_B + _LAZY[name]"), PREFIX), READ_THING),
+    "lz_dget": (
+        {**OTHER, API: ABSOLUTE + "def __getattr__(name):\n" + RETURN.format("_MODULES.get(name)")},
         READ_THING,
     ),
     # 1: a `startswith` pick between an absolute value and one under the prefix.
@@ -95,6 +117,8 @@ SHAPES: dict[str, tuple[dict[str, str], str]] = {
     "lz_relkw": (relative_facade('importlib.import_module(".api", package=__name__)'), READ_INFO),
     # 1 and 2: relative and absolute values loaded with the file's own `__name__` as the package.
     "lz_relv": ({PACKAGE: TOOLS.format(package="__name__")}, READ_INFO),
+    # 2: an unguarded `.get` in a relative f-string; no `None` module next to the package.
+    "lz_relf": ({PACKAGE: RELATIVE_GET}, READ_INFO),
     # Near-misses: each keeps its unresolved edge.
     # The key, not a value of the map.
     "lz_key": (lazy_facade(GETATTR + RETURN.format("_B + name"), PREFIX), READ_THING),
@@ -112,6 +136,30 @@ SHAPES: dict[str, tuple[dict[str, str], str]] = {
             "    else:\n        target = _B + name\n" + RETURN.format("target"),
             PREFIX,
         ),
+        READ_THING,
+    ),
+    # Two lookups in the same map: a pair of values the map never pairs.
+    "lz_two": (
+        lazy_facade(
+            GETATTR + '    extra = _LAZY.get("run")\n' + RETURN.format('f"products.{p}.backend.{module}.{extra}"')
+        ),
+        READ_THING,
+    ),
+    "lz_dtwo": (
+        lazy_facade("def __getattr__(name):\n" + RETURN.format('f"{_B}{_LAZY[name]}.{_LAZY.get(name)}"'), PREFIX),
+        READ_THING,
+    ),
+    # Aliases that repeat the value in many fields (8 x 8 x 8 pieces), and a walk past its steps.
+    "lz_wide": (
+        lazy_facade(
+            GETATTR
+            + f"    a = {fields('module', 8)}\n    b = {fields('a', 8)}\n    c = {fields('b', 8)}\n"
+            + RETURN.format("c"),
+        ),
+        READ_THING,
+    ),
+    "lz_long": (
+        lazy_facade(GETATTR + '    e = f""\n' + RETURN.format('f"{_B}{module}' + "{e}" * 300 + '"'), PREFIX),
         READ_THING,
     ),
     # A pick whose other branch is no value of the map.
@@ -152,6 +200,17 @@ SHAPES: dict[str, tuple[dict[str, str], str]] = {
         relative_facade('importlib.import_module(".api", __name__)', '__name__ = "products.{p}.backend.facade"\n'),
         READ_INFO,
     ),
+    # Another file writes the package's `__name__`, or may write any name of it.
+    "lz_relw": (
+        {**relative_facade('importlib.import_module(".api", __name__)'), "backend/setter.py": NAME_WRITE},
+        READ_INFO,
+    ),
+    "lz_relx": (
+        {**relative_facade('importlib.import_module(".api", __name__)'), "backend/setter.py": ANY_WRITE},
+        READ_INFO,
+    ),
+    # A key the map lacks loads `.None`, anchored at the package: a module of the snapshot.
+    "lz_relnone": ({PACKAGE: RELATIVE_GET, "backend/facade/None.py": "info = 1\n"}, READ_INFO),
     "lz_relp": (relative_facade('importlib.import_module(".api", __package__)'), READ_INFO),
     "lz_rell": (relative_facade('importlib.import_module(".api", "products.{p}.backend.facade")'), READ_INFO),
     # Relative values with a package that is not `__name__`.
@@ -170,6 +229,9 @@ READ: dict[str, tuple[str, set[str]]] = {
     "lz_rel": (PACKAGE, {"products.lz_rel.backend.facade.api"}),
     "lz_relkw": (PACKAGE, {"products.lz_relkw.backend.facade.api"}),
     "lz_relv": (PACKAGE, {"products.lz_relv.backend.facade.api", "products.lz_relv.backend.logic"}),
+    "lz_dsub": (API, {"products.lz_dsub.backend.logic", "products.lz_dsub.backend.other"}),
+    "lz_dget": (API, {"products.lz_dget.backend.logic", "products.lz_dget.backend.other"}),
+    "lz_relf": (PACKAGE, {"products.lz_relf.backend.facade.api"}),
 }
 UNREAD: dict[str, str] = {
     p: (LOADER if p == "lz_relm" else PACKAGE if p.startswith("lz_rel") else API) for p in SHAPES if p not in READ

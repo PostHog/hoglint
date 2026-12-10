@@ -5,7 +5,7 @@
 
 ["edges"]
 rows = 2140
-digest = "273dd22391c0ecce8666ce1242d0951a"
+digest = "55bed17b4add1918e4f2c4ee413a2e70"
 
 ["symbols"]
 rows = 608
@@ -25,7 +25,7 @@ digest = "2c584c6f16c4cc77a5ee8fa67617f2b4"
 
 ["incomplete"]
 rows = 188
-digest = "8fa610a5ee8630f07233fc6511211442"
+digest = "89aa5cd8c0b10b2bce9a7fdd51f1f316"
 
 ["scan-lines"]
 rows = 316
@@ -33,11 +33,11 @@ digest = "63a65e63975b784857ecab0391c4c6d5"
 
 ["couplings"]
 rows = 1796
-digest = "3448fb6bc417d134c1a495232ada1106"
+digest = "b1ec428e09cd385f6c365b0dd9c88128"
 
 ["stored-summary"]
 rows = 2681
-digest = "d455604bcdc3ebdaae94ffdb3e12d563"
+digest = "4d8748c263018364e42de985a2646214"
 
 ["levels"]
 rows = 1

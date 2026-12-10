@@ -79,6 +79,15 @@ CALL = (
     "def load_config(source):\n    return importlib.import_module(config_name(source))\n"
 )
 
+# A registry of many vendors: the reading stays linear in its files.
+MANY = 1000
+MANY_VENDORS = {
+    path: text
+    for vendor in range(MANY)
+    for path, text in ((f"backend/sources/v{vendor}/__init__.py", ""), (f"backend/sources/v{vendor}/source.py", ""))
+}
+MANY_MODULES = SOURCE_MODULES | {f"products.{{p}}.backend.sources.v{vendor}.source" for vendor in range(MANY)}
+
 # product -> (its files over the skeleton, the core file that reads it)
 SHAPES: dict[str, tuple[dict[str, str], str]] = {
     # The loader imports the parameter it was handed, as warehouse_sources' `_load_source` does.
@@ -88,6 +97,7 @@ SHAPES: dict[str, tuple[dict[str, str], str]] = {
     "rm_plus": (loader_product(PLUS), READ_LOAD),
     # A call of the parameter, on two registries, as `get_config_for_source` does.
     "rm_call": (loader_product(CALL, loader="load_config"), READ_LOAD),
+    "rm_many": ({**loader_product(FSTRING), **MANY_VENDORS}, READ_LOAD),
     # Near-misses: each keeps its unresolved edge.
     # A head that can leave the glob: any `source` module of the backend.
     "rm_head": (
@@ -151,6 +161,7 @@ READ: dict[str, set[str]] = {
     "rm_fstr": SOURCE_MODULES,
     "rm_plus": SOURCE_MODULES,
     "rm_call": CONFIG_MODULES,
+    "rm_many": MANY_MODULES,
 }
 UNREAD = [p for p in SHAPES if p not in READ]
 
