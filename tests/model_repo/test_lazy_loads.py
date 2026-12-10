@@ -83,6 +83,15 @@ OTHER_READS = (
     "def read():\n    return api.Thing, _B\n"
 )
 
+# The prefix imported from another module of the product: the loader reads what that module holds.
+PREFIXES = "backend/facade/prefixes.py"
+IMPORTED = lazy_facade(GETATTR + RETURN.format("_B + module"), "from products.{p}.backend.facade.prefixes import _B\n")
+# The prefix module changes `_B` through `global` in a function it runs before the facade imports it:
+# by an assignment, an unpacking, a loop or an import.
+SWAP = "\n\ndef swap():\n    global _B\n    {}\n\n\nswap()\n"
+# Another file writes the prefix module's `_B`.
+PREFIX_WRITE = 'from products.{p}.backend.facade import prefixes\n\nprefixes._B = "products.{p}.elsewhere."\n'
+
 
 def public_facade(head: str = "") -> dict[str, str]:
     """A facade whose lazy map has a public name, so a star import of it binds the map."""
@@ -153,6 +162,8 @@ SHAPES: dict[str, tuple[dict[str, str], str]] = {
     # an `__all__` keeps out of a star import.
     "lz_xpriv": ({**PLUS, PATCH: OTHER_READS}, READ_THING),
     "lz_xall": ({**public_facade('__all__ = ["Thing", "Other"]\n'), PATCH: STAR_WRITE}, READ_THING),
+    # 1: a prefix imported from a module that binds it once and nothing rewrites.
+    "lz_imp": ({**IMPORTED, PREFIXES: PREFIX}, READ_THING),
     # Near-misses: each keeps its unresolved edge.
     # The key, not a value of the map.
     "lz_key": (lazy_facade(GETATTR + RETURN.format("_B + name"), PREFIX), READ_THING),
@@ -235,6 +246,24 @@ SHAPES: dict[str, tuple[dict[str, str], str]] = {
         lazy_facade(GETATTR + RETURN.format("_B + module"), PREFIX + '_B = _B + "x."\n'),
         READ_THING,
     ),
+    # An imported prefix its own module rewrites through `global`, another file writes, or the
+    # module binds a second time (a loop, a branch).
+    "lz_impg": ({**IMPORTED, PREFIXES: PREFIX + SWAP.format('_B = "products.{p}.elsewhere."')}, READ_THING),
+    "lz_impu": ({**IMPORTED, PREFIXES: PREFIX + SWAP.format('_B, _ = "products.{p}.elsewhere.", 1')}, READ_THING),
+    "lz_impl": (
+        {**IMPORTED, PREFIXES: PREFIX + SWAP.format('for _B in ("products.{p}.elsewhere.",):\n        pass')},
+        READ_THING,
+    ),
+    "lz_impm": ({**IMPORTED, PREFIXES: PREFIX + SWAP.format("import os as _B")}, READ_THING),
+    "lz_impx": ({**IMPORTED, PREFIXES: PREFIX, PATCH: PREFIX_WRITE}, READ_THING),
+    "lz_impf": ({**IMPORTED, PREFIXES: PREFIX + 'for _B in ("products.{p}.elsewhere.",):\n    pass\n'}, READ_THING),
+    "lz_impb": (
+        {
+            **IMPORTED,
+            PREFIXES: 'import os\n\nif os.environ.get("X"):\n    _B = "products.{p}.elsewhere."\nelse:\n    ' + PREFIX,
+        },
+        READ_THING,
+    ),
     # A module that sets its own `__name__`, and a package argument that is not `__name__`.
     "lz_reln": (
         relative_facade('importlib.import_module(".api", __name__)', '__name__ = "products.{p}.backend.facade"\n'),
@@ -274,6 +303,7 @@ READ: dict[str, tuple[str, set[str]]] = {
     "lz_relf": (PACKAGE, {"products.lz_relf.backend.facade.api"}),
     "lz_xpriv": (API, {"products.lz_xpriv.backend.logic", "products.lz_xpriv.backend.other"}),
     "lz_xall": (API, {"products.lz_xall.backend.logic", "products.lz_xall.backend.other"}),
+    "lz_imp": (API, {"products.lz_imp.backend.logic", "products.lz_imp.backend.other"}),
 }
 UNREAD: dict[str, str] = {
     p: (LOADER if p == "lz_relm" else PACKAGE if p.startswith("lz_rel") else API) for p in SHAPES if p not in READ

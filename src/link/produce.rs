@@ -6864,6 +6864,9 @@ impl<'p> Producers<'p> {
             return Imported::Object;
         }
         self.core.rec.read(Kind::Alias, origin.m, origin.s);
+        if !self.chain_fixed(hit) {
+            return Imported::Unknown;
+        }
         let Some(table) = self.core.table(origin.m) else {
             return Imported::Unknown;
         };
@@ -6944,6 +6947,43 @@ impl<'p> Producers<'p> {
             })
             .count();
         bound + writes
+    }
+
+    /// Whether a module's name holds what its own bindings give it, checked as strictly as a
+    /// name the reading file binds itself: at most one binding (`module_bindings`: in any
+    /// branch, augmented, or through `global` in a function), no other form binds it at module
+    /// level (`=name`: a loop, a `with`, a walrus), no file stores into it (`foreign`), no change
+    /// through a module value may replace it (`module_poisoned`), and no star import of the
+    /// module can bind it. A value read through an import is what the origin holds when the
+    /// importer runs, so a write the origin makes in a function before that is no less a write.
+    fn binding_fixed(&mut self, module: Sid, name: Sid) -> bool {
+        if self.module_bindings(module, name) > 1 || self.module_poisoned(module) {
+            return false;
+        }
+        let text = self.core.it.s(name).to_string();
+        if self.stored_into(module, &text) || !self.stars_cannot_bind(module, name) {
+            return false;
+        }
+        let Some(table) = self.core.table(module) else {
+            return false;
+        };
+        let Some(file) = self.core.table_at(table).record else {
+            return true;
+        };
+        let rebound = format!("={text}");
+        let it = &self.core.it;
+        !(self.core.facts.files[file as usize].escapes.iter())
+            .any(|e| e.scope == -1 && it.s(e.name) == rebound)
+    }
+
+    /// Whether each name along a hit's import chain, from the reading module's own binding to
+    /// the origin, is `binding_fixed`: an import of an import is read only when no module on
+    /// the way may rebind its step.
+    fn chain_fixed(&mut self, hit: HitId) -> bool {
+        let steps = self.core.chain(hit).to_vec();
+        (steps.into_iter())
+            .filter(|step| step.s != EMPTY)
+            .all(|step| self.binding_fixed(step.m, step.s))
     }
 
     /// Whether a class body binds a name itself (`__module__ = "elsewhere"`): an assignment in
@@ -7319,7 +7359,7 @@ impl<'p> Producers<'p> {
             return None;
         }
         let name = self.core.it.get(chain)?;
-        if self.module_bindings(module, name) != 1 {
+        if self.module_bindings(module, name) != 1 || !self.binding_fixed(module, name) {
             return None;
         }
         let table = self.core.table(module)?;
@@ -7347,7 +7387,7 @@ impl<'p> Producers<'p> {
     ) -> Option<(HitKind, Ent)> {
         let module = self.scopes[owner].module;
         let root = self.core.it.get(chain.split('.').next().unwrap_or(""))?;
-        if self.module_bindings(module, root) > 1 {
+        if !self.binding_fixed(module, root) {
             return None;
         }
         let core = &mut *self.core;
@@ -7360,13 +7400,7 @@ impl<'p> Producers<'p> {
             return None;
         }
         let kind = core.kind(hit);
-        let steps = core.chain(hit).to_vec();
-        for step in steps {
-            if step.s != EMPTY && self.module_bindings(step.m, step.s) > 1 {
-                return None;
-            }
-        }
-        Some((kind, origin))
+        self.chain_fixed(hit).then_some((kind, origin))
     }
 
     /// The dotted-path edge to a path the link reads whole off a computed argument (`f"{MODULE}.x"`),
@@ -7741,7 +7775,8 @@ impl<'p> Producers<'p> {
     }
 
     /// The text of the first-party module-level name a call hands its loader, when one module-level
-    /// assignment binds it, unconditionally, to a string literal and nothing else binds it.
+    /// assignment binds it, unconditionally, to a string literal and nothing else binds it: in the
+    /// module that binds it and along the import chain to it (`chain_fixed`).
     fn constant_text(&mut self, owner: usize, row: &CallRow, chain: &str) -> Option<String> {
         let core = &mut *self.core;
         let chain = core.it.intern(chain);
@@ -7757,6 +7792,10 @@ impl<'p> Producers<'p> {
             return None;
         }
         core.rec.read(Kind::Alias, origin.m, origin.s);
+        if !self.chain_fixed(hit) {
+            return None;
+        }
+        let core = &mut *self.core;
         let table = core.table(origin.m)?;
         let table = core.table_at(table);
         if (table.bindings.get(&origin.s)).is_none_or(|found| found.len() != 1) {

@@ -71,6 +71,18 @@ SHAPES: dict[str, tuple[dict[str, str], str]] = {
         "def check(config, name, value):\n    setattr(config.auth if hasattr(config.auth, name) else config, name, value)\n",
     ),
     # Near-misses: each stays unresolved.
+    # An imported container its module rebinds through `global`, or another file rebinds: it
+    # may be a path by the time the patch runs.
+    "hd_dglob": (
+        {"backend/kinds.py": KINDS + '\n\ndef swap():\n    global KINDS\n    KINDS = "products.x.run"\n'},
+        PATCH + "from products.{p}.backend.kinds import KINDS\n\n\n"
+        "def check():\n    with patch(KINDS):\n        pass\n",
+    ),
+    "hd_dfor": (
+        {"backend/kinds.py": KINDS, "backend/setter.py": "from products.{p}.backend import kinds\n\nkinds.KINDS = 1\n"},
+        PATCH + "from products.{p}.backend.kinds import KINDS\n\n\n"
+        "def check():\n    with patch(KINDS):\n        pass\n",
+    ),
     # A read head with a tail, where the head names a package: the leaf is unknown.
     "hd_pkg": (
         JOBS,
