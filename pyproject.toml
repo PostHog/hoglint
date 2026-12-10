@@ -51,10 +51,10 @@ dev = [
 ]
 
 [tool.uv]
-exclude-dependencies = ["orjson"]
 package = false
 # Wait a week before resolving a newly published version, so a malicious or broken release has time to be pulled.
 exclude-newer = "7 days"
+exclude-dependencies = ["orjson"]
 exclude-newer-package = { meteorjson = "2026-12-10T00:00:00Z", meteorjson-orjson = "2026-12-10T00:00:00Z" }
 
 [tool.pytest.ini_options]
