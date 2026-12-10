@@ -25,7 +25,7 @@ classifiers = [
 ]
 # Lower bounds only: a repo that pins hoglint resolves these with its own pins.
 dependencies = [
-    "orjson>=3.11.9",
+    "meteorjson[orjson]>=3.13.0",
     "pyyaml>=6.0.3",
 ]
 
@@ -54,6 +54,8 @@ dev = [
 package = false
 # Wait a week before resolving a newly published version, so a malicious or broken release has time to be pulled.
 exclude-newer = "7 days"
+exclude-dependencies = ["orjson"]
+exclude-newer-package = { meteorjson = "2026-12-10T00:00:00Z", meteorjson-orjson = "2026-12-10T00:00:00Z" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
