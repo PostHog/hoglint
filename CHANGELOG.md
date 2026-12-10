@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.9
+
+**Hoglint now uses Meteorjson to read and write JSON.** Installing Hoglint pulls in
+Meteorjson and its import compatibility package.
+
 ## 0.3.8
 
 **A computed path whose head is a known name is read, not unknown.** An f-string that starts with an
