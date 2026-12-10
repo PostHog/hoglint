@@ -2,8 +2,7 @@
 
 ## 0.3.9
 
-**Hoglint now uses Meteorjson to read and write JSON.** Installing Hoglint pulls in
-Meteorjson and its import compatibility package.
+**Hoglint now uses Meteorjson to read and write JSON.**
 
 ## 0.3.8
 
