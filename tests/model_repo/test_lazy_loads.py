@@ -65,6 +65,36 @@ RELATIVE_GET = (
 # Another file of the product writes the facade's `__name__`, or any of its names.
 NAME_WRITE = 'from products.{p}.backend import facade\n\nfacade.__name__ = "other"\n'
 ANY_WRITE = "from products.{p}.backend import facade\n\n\ndef patch(key, value):\n    setattr(facade, key, value)\n"
+# Another file changes the facade's lazy map in place, which the facade itself never shows.
+PATCH = "backend/patch.py"
+PLUS = lazy_facade(GETATTR + RETURN.format("_B + module"), PREFIX)
+ITEM_WRITE = 'from products.{p}.backend.facade.api import _LAZY\n\n\ndef patch():\n    _LAZY["Thing"] = "elsewhere"\n'
+UPDATE = (
+    "from products.{p}.backend.facade.api import _LAZY as table\n\n\n"
+    'def patch():\n    table.update(Thing="elsewhere")\n'
+)
+ATTRIBUTE_WRITE = (
+    'from products.{p}.backend.facade import api\n\n\ndef patch():\n    api._LAZY["Thing"] = "elsewhere"\n'
+)
+STAR_WRITE = 'from products.{p}.backend.facade.api import *\n\n\ndef patch():\n    MODULES["Thing"] = "elsewhere"\n'
+# Reads of the facade that never reach its map.
+OTHER_READS = (
+    "from products.{p}.backend.facade import api\nfrom products.{p}.backend.facade.api import _B\n\n\n"
+    "def read():\n    return api.Thing, _B\n"
+)
+
+
+def public_facade(head: str = "") -> dict[str, str]:
+    """A facade whose lazy map has a public name, so a star import of it binds the map."""
+    return {
+        **OTHER,
+        API: "import importlib\n\n"
+        + head
+        + 'MODULES = {"Thing": "products.{p}.backend.logic", "Other": "products.{p}.backend.other"}\n\n\n'
+        + "def __getattr__(name):\n    module = MODULES.get(name)\n    if module is None:\n"
+        + "        raise AttributeError(name)\n"
+        + RETURN.format("module"),
+    }
 
 
 def fields(name: str, count: int) -> str:
@@ -119,6 +149,10 @@ SHAPES: dict[str, tuple[dict[str, str], str]] = {
     "lz_relv": ({PACKAGE: TOOLS.format(package="__name__")}, READ_INFO),
     # 2: an unguarded `.get` in a relative f-string; no `None` module next to the package.
     "lz_relf": ({PACKAGE: RELATIVE_GET}, READ_INFO),
+    # 1: a private map other files never reach, though they read the facade, and a public map
+    # an `__all__` keeps out of a star import.
+    "lz_xpriv": ({**PLUS, PATCH: OTHER_READS}, READ_THING),
+    "lz_xall": ({**public_facade('__all__ = ["Thing", "Other"]\n'), PATCH: STAR_WRITE}, READ_THING),
     # Near-misses: each keeps its unresolved edge.
     # The key, not a value of the map.
     "lz_key": (lazy_facade(GETATTR + RETURN.format("_B + name"), PREFIX), READ_THING),
@@ -190,6 +224,12 @@ SHAPES: dict[str, tuple[dict[str, str], str]] = {
         ),
         READ_THING,
     ),
+    # Another file reaches the map, and may change it in place: an item write, an `.update`
+    # through an alias, an item write through the module, a star import that binds the map.
+    "lz_xitem": ({**PLUS, PATCH: ITEM_WRITE}, READ_THING),
+    "lz_xupd": ({**PLUS, PATCH: UPDATE}, READ_THING),
+    "lz_xattr": ({**PLUS, PATCH: ATTRIBUTE_WRITE}, READ_THING),
+    "lz_xstar": ({**public_facade(), PATCH: STAR_WRITE}, READ_THING),
     # A prefix the module binds twice.
     "lz_pre2": (
         lazy_facade(GETATTR + RETURN.format("_B + module"), PREFIX + '_B = _B + "x."\n'),
@@ -232,6 +272,8 @@ READ: dict[str, tuple[str, set[str]]] = {
     "lz_dsub": (API, {"products.lz_dsub.backend.logic", "products.lz_dsub.backend.other"}),
     "lz_dget": (API, {"products.lz_dget.backend.logic", "products.lz_dget.backend.other"}),
     "lz_relf": (PACKAGE, {"products.lz_relf.backend.facade.api"}),
+    "lz_xpriv": (API, {"products.lz_xpriv.backend.logic", "products.lz_xpriv.backend.other"}),
+    "lz_xall": (API, {"products.lz_xall.backend.logic", "products.lz_xall.backend.other"}),
 }
 UNREAD: dict[str, str] = {
     p: (LOADER if p == "lz_relm" else PACKAGE if p.startswith("lz_rel") else API) for p in SHAPES if p not in READ

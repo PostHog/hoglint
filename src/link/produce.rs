@@ -1727,7 +1727,7 @@ impl<'p> Producers<'p> {
             // module out.
             let module = self.scopes[owner].module;
             let shared = target.is_some_and(|name| {
-                self.module_touched(module) || self.name_used_elsewhere(owner, &name)
+                self.module_touched(module) || self.name_used_elsewhere(owner, &name, true)
             });
             if !(self.path_changed || self.hooks_touched || shared) {
                 continue;
@@ -1739,13 +1739,13 @@ impl<'p> Producers<'p> {
     }
 
     /// Whether some other first-party file names `name` of `owner`'s module (round 11, family
-    /// 5): a from-import of it or a star import of the module, or a dotted chain through a module
-    /// alias that reaches it (`ev._mi`, `pkg.ev._mi`): a reference, an alias use, a `!` or `@`
-    /// row, an assignment's target.
-    fn name_used_elsewhere(&mut self, owner: usize, name: &str) -> bool {
+    /// 5): a from-import of it, a star import of the module when `star` says a star import may
+    /// bind it, or a dotted chain through a module alias that reaches it (`ev._mi`,
+    /// `pkg.ev._mi`): a reference, an alias use, a `!` or `@` row, an assignment's target.
+    fn name_used_elsewhere(&mut self, owner: usize, name: &str, star: bool) -> bool {
         let module = self.scopes[owner].module;
         let facts = self.core.facts.clone();
-        let star = self.settings.k.star;
+        let star = star.then_some(self.settings.k.star);
         let wanted = self.core.it.intern(name);
         let full = format!("{}.{name}", self.core.it.s(module));
         let dotted = format!(".{name}");
@@ -1759,7 +1759,7 @@ impl<'p> Producers<'p> {
             for row in &record.imports {
                 let (_, _, source) =
                     import_surface(&mut self.core.it, other_module, is_package, row);
-                if source == Some(module) && (row.name == Some(wanted) || row.name == Some(star)) {
+                if source == Some(module) && (row.name == Some(wanted) || row.name == star) {
                     return true;
                 }
             }
@@ -8029,11 +8029,15 @@ impl<'p> Producers<'p> {
     }
 
     /// The values of a dict the owner's module binds once, unconditionally, to a display whose
-    /// keys and values are all string literals; None for anything else.
+    /// keys and values are all string literals, and that no other file can reach; None for
+    /// anything else.
     fn dict_values(&mut self, owner: usize, map: &str) -> Option<Vec<String>> {
         let module = self.scopes[owner].module;
         let name = self.core.it.get(map)?;
-        if self.module_bindings(module, name) != 1 || self.stored_into(module, map) {
+        if self.module_bindings(module, name) != 1
+            || self.stored_into(module, map)
+            || self.map_shared(owner, name)
+        {
             return None;
         }
         let facts = self.core.facts.clone();
@@ -8061,6 +8065,18 @@ impl<'p> Producers<'p> {
             values.push(self.core.it.s(*value).to_string());
         }
         Some(values)
+    }
+
+    /// Whether another file may change the owner's module-level `map` in place, which no write
+    /// in the owner's own file shows (`M["k"] = v` or `M.update(...)` on the imported dict): it
+    /// imports the name under any alias, reaches it through a module alias (`lazy.M`), star
+    /// imports the module where the star may bind it (an `__all__` the link cannot read may), or
+    /// uses the module as a value no entry accounts for (`module_touched`).
+    fn map_shared(&mut self, owner: usize, map: Sid) -> bool {
+        let module = self.scopes[owner].module;
+        let star = star_names(self.core, module).is_none_or(|names| names.contains(&map));
+        let name = self.core.it.s(map).to_string();
+        self.module_touched(module) || self.name_used_elsewhere(owner, &name, star)
     }
 
     /// The resolution of a loader's literal argument: a first-party module or a name in one,
