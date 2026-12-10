@@ -1,6 +1,7 @@
 """A call of a declared registry loader must name one of its registries: a name no `[registries]`
 entry of that loader declares, or one the link cannot read, is a `config:undeclared-registry`
-incomplete item, never a silent drop of the modules it loads."""
+incomplete item, never a silent drop of the modules it loads. A loader whose own load the link
+reads as its registries' files (D221) takes any computed name, on one registry or two."""
 
 from __future__ import annotations
 
@@ -44,17 +45,59 @@ attribute = "HIGHLIGHTS"
 loader    = "core.pages.discover"
 module    = "products/{product}/backend/pages.py"
 attribute = "PAGES"
+
+[registries.vendors]
+loader    = "core.vendors.load_vendor"
+module    = "products/shop/backend/vendors/*/source.py"
+attribute = "__all__"
+
+[registries.vendor_configs]
+loader    = "core.vendors.load_config"
+module    = "products/shop/backend/configs/*.py"
+attribute = "__all__"
+
+[registries.vendor_own_configs]
+loader    = "core.vendors.load_config"
+module    = "products/shop/backend/vendors/*/_config.py"
+attribute = "__all__"
+
+[registries.unread_vendors]
+loader    = "core.vendors.load_unread"
+module    = "products/shop/backend/vendors/*/source.py"
+attribute = "__all__"
 """
+# A loader that takes a registry's name builds each module's name from it, as PostHog's
+# `load_product_modules` does; a loader that loads its argument as it is takes a module's name.
+LOADING = (
+    'import importlib\n\nPRODUCTS = ["shop"]\n\n\n'
+    "def load_modules(name):\n"
+    '    return [importlib.import_module(f"products.{product}.backend.{name}") for product in PRODUCTS]\n'
+)
+VENDORS = (
+    "import importlib\n\n\n"
+    "def load_vendor(module_path):\n    importlib.import_module(module_path)\n\n\n"
+    "def load_config(source):\n    return importlib.import_module(config_name(source))\n\n\n"
+    "def config_name(source):\n    return source\n\n\n"
+    "def load_unread(name):\n    path = name\n    importlib.import_module(path)\n"
+)
 BASE = {
     "hoglint.toml": CONFIG,
     "core/__init__.py": "",
-    "core/loading.py": "import importlib\n\n\ndef load_modules(name):\n    return importlib.import_module(name)\n",
+    "core/loading.py": LOADING,
+    "core/vendors.py": VENDORS,
     "core/pages.py": "def discover():\n    return []\n",
     "products/__init__.py": "",
     "products/shop/__init__.py": "",
     "products/shop/backend/__init__.py": "",
     "products/shop/backend/routes.py": "ROUTES = []\n",
+    "products/shop/backend/vendors/__init__.py": "",
+    "products/shop/backend/vendors/stripe/__init__.py": "",
+    "products/shop/backend/vendors/stripe/source.py": "",
+    "products/shop/backend/vendors/stripe/_config.py": "",
+    "products/shop/backend/configs/__init__.py": "",
+    "products/shop/backend/configs/hubspot.py": "",
 }
+VENDOR = "from core.vendors import load_config, load_unread, load_vendor\n\n\n"
 USER = "core/user.py"
 IMPORT = "from core.loading import load_modules\n\n"
 # (the user's text, the items it leaves: (key, kind))
@@ -98,6 +141,24 @@ CASES = {
         [(f"{USER}|core.loading.load_modules|expr:JoinedStr", "not-modelled")],
     ),
     "a function of the same last name elsewhere": ("def load_modules(name):\n    pass\n\n\nload_modules('x')\n", []),
+    # D221: a loader whose own load the link reads as its registries' files.
+    "a computed name to a loader read as its files": (VENDOR + "def load(path):\n    load_vendor(path)\n", []),
+    "a computed name to a loader on two registries": (
+        VENDOR + "def load(source):\n    return load_config(source)\n",
+        [],
+    ),
+    "a literal that is one of the loader's files": (
+        VENDOR + 'load_vendor("products.shop.backend.vendors.stripe.source")\n',
+        [],
+    ),
+    "a literal that is none of the loader's files": (
+        VENDOR + 'load_vendor("products.shop.backend.logic")\n',
+        [(f"{USER}|core.vendors.load_vendor|products.shop.backend.logic", "undeclared-registry")],
+    ),
+    "a computed name to a declared loader whose load is unread": (
+        VENDOR + "def load(name):\n    load_unread(name)\n",
+        [(f"{USER}|core.vendors.load_unread|name:name", "not-modelled")],
+    ),
 }
 
 

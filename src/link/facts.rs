@@ -201,6 +201,9 @@ pub struct CallRow {
     pub lookup: Option<Lookup>,
     /// Whether the loader's package argument is the file's own `__name__`, read at module level.
     pub own_package: bool,
+    /// The shape of the call's one argument in a function (`members::member_shape`): each
+    /// literal text, and None for a value the function was handed.
+    pub shape: Option<Vec<Option<Box<str>>>>,
 }
 
 /// What a loader's first argument can be when it is built only from a lookup in a module-level
@@ -731,6 +734,17 @@ fn call_lookup(read: &J) -> Option<Lookup> {
     Some(Lookup { map, choices })
 }
 
+/// The shape the walk keeps of a call's one argument in a function (`r`).
+fn call_shape(read: &J) -> Option<Vec<Option<Box<str>>>> {
+    let pieces = read.get("r")?.as_array()?;
+    let piece = |json: &J| match json {
+        J::Null => Some(None),
+        J::String(text) => Some(Some(text.as_str().into())),
+        _ => None,
+    };
+    pieces.iter().map(piece).collect()
+}
+
 /// The first positional argument, else the `name` keyword.
 fn module_argument(args: &J, kws: &J) -> Argument {
     if let Some(first) = args.as_array().and_then(|items| items.first()) {
@@ -1002,6 +1016,7 @@ fn convert(it: &mut Interner, parsed: Parsed, line: Range<usize>) -> FileFacts {
             branches: argument_branches(row(r, 6)),
             lookup: call_lookup(row(r, 8)),
             own_package: row(r, 8).get("n").and_then(J::as_bool) == Some(true),
+            shape: call_shape(row(r, 8)),
         })
         .collect();
     let uses = rows(&parsed.uses)

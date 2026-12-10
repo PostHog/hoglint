@@ -9,6 +9,7 @@ use crate::facts::{
 };
 use crate::lookups::lookup_read;
 use crate::loops::{Sequences, literal_elements, rebinds};
+use crate::members::member_shape;
 use crate::path::{Frame, climb, computed_read, getattr_literal, listed};
 use crate::source::LineIndex;
 use crate::strings::{is_dotted_path, is_identifier, is_symbolic, leading_attrs, tag_names};
@@ -5734,6 +5735,8 @@ impl<'a, 'w> Walker<'a, 'w> {
     /// - whether its package argument (the second, or `package=`) is `__name__` read at module
     ///   level: no scope, loop or comprehension around the call binds it, and no scope declares
     ///   it `global`.
+    /// - the shape of its one argument in a function, not in a lambda or a comprehension, when
+    ///   the function hands it a value it was handed (`members::member_shape`).
     fn call_read(&self, call: &'a ast::ExprCall, scope: i64) -> CallRead {
         let mut read = CallRead::default();
         let package = call.arguments.args.get(1).or_else(|| {
@@ -5758,6 +5761,12 @@ impl<'a, 'w> Walker<'a, 'w> {
                     (i == 0 || !self.defs.is_class(at)) && self.binds_locally(at, "__name__")
                 });
             read.n = !local;
+        }
+        if scope >= 0
+            && !self.deferred()
+            && let DefNode::Func(function) = self.defs.entries[scope as usize].node
+        {
+            read.r = member_shape(function, call, self.defs);
         }
         if scope < 0 || self.deferred() || self.namespace_writers {
             return read;

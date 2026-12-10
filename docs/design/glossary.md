@@ -106,6 +106,7 @@ Some words have two meanings; the entry names both.
   A module reads it as the built-in attributes `registry` and `lifecycle`.
   An edge endpoint also reads `registry_loader`: the registry whose declared loader is the function or method the edge sits in, none in the registry's own files.
   A call of a declared loader with a name no entry of that loader declares is a `config:undeclared-registry` incomplete item.
+  A loader that imports the name its caller passes loads one of its registries' files (D221): its import is an edge to each of them, and a call of it needs no registry name.
 - **Roles: owner, group** (`[roles] owner`, `[roles] group`).
   The field that names who owns a finding, and the field whose value groups modules into packages for cycles and `compare`.
 - **`handout_zones`** (built-in attribute, as in `src.handout_zones`).

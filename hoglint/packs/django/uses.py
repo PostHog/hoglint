@@ -47,7 +47,7 @@ class GetModelProducer:
 
     def on_registry(self, scope: FileScope, row: list) -> bool:
         """Whether a `get_model` call's receiver is Django's app registry."""
-        at_scope, _, line, _, _, callee, _, _ = row
+        at_scope, _, line, _, _, callee, *_ = row
         receiver, _, _ = callee.rpartition(".")
         if not receiver:
             return False

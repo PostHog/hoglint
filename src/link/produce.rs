@@ -843,6 +843,47 @@ pub struct LimitSite {
     pub what: String,
 }
 
+/// The module names a registry's glob spells, as (head, end): the literal head before its one
+/// wildcard segment (a whole segment, `*` or a capture, or a file name `*.py`), and the rest
+/// after it, a package's `__init__` dropped. `products/shop/vendors/*/source.py` gives
+/// (`products.shop.vendors.`, `.source`). None for any other glob: a `**`, two wildcards, a
+/// wildcard inside a segment, a segment with a dot, a file that is no `.py`.
+fn member_pattern(glob: &str) -> Option<(String, String)> {
+    let path = glob.strip_suffix(".py")?;
+    let segments: Vec<&str> = path.split('/').collect();
+    let wild = |segment: &str| segment.contains(['*', '?', '[', ']', '{', '}']);
+    let mut wilds = segments
+        .iter()
+        .enumerate()
+        .filter(|(_, segment)| wild(segment));
+    let (at, segment) = wilds.next()?;
+    if wilds.next().is_some() {
+        return None;
+    }
+    let capture = segment.starts_with('{')
+        && segment.ends_with('}')
+        && segment.matches('{').count() == 1
+        && segment.matches('}').count() == 1;
+    if *segment != "*" && !capture {
+        return None;
+    }
+    let (before, after) = (&segments[..at], &segments[at + 1..]);
+    if (before.iter().chain(after)).any(|segment| segment.is_empty() || segment.contains('.')) {
+        return None;
+    }
+    let head = before
+        .iter()
+        .fold(String::new(), |head, segment| head + segment + ".");
+    let mut rest: Vec<&str> = after.to_vec();
+    if rest.last() == Some(&"__init__") {
+        rest.pop();
+    }
+    let end = rest
+        .iter()
+        .fold(String::new(), |end, segment| end + "." + segment);
+    Some((head, end))
+}
+
 /// Whether a registry's files (`module`, a glob) are the module a loader's name names: the glob
 /// ends with the name written as a path, a module file or a package (`facade.temporal` names
 /// `products/{product}/backend/facade/temporal.py`).
@@ -1510,6 +1551,10 @@ pub struct Producers<'p> {
     pub computed_loads: Vec<(Sid, String)>,
     /// Each call of a registry's loader that names no registry of it (`registry_calls`).
     pub registry_calls: Vec<RegistryCall>,
+    /// The declared registry loaders whose own computed load the link reads as their registries'
+    /// files (`member_reads`), each with those modules: a call of one with a computed name needs
+    /// no registry name (`registry_calls`).
+    pub member_loaders: FxHashMap<String, Vec<String>>,
     /// Each site where a written limit of the reading applies (`limit_sites`).
     pub limit_sites: Vec<LimitSite>,
     /// (item file, wrapper file) of each first-party wrapper limit 12 trusts (`decorated_item`).
@@ -7474,8 +7519,9 @@ impl<'p> Producers<'p> {
     /// Each call of a registry's declared loader whose name matches no registry of that loader
     /// (`names_registry_file`), or is no literal the link can read: the link does not know which
     /// modules it loads, so it records the call (`registry_calls`). A call with no name matches a
-    /// loader of one registry, which loads its one file name. A callee that resolves to no
-    /// declared loader is not read.
+    /// loader of one registry, which loads its one file name. A loader whose own load the link
+    /// reads as its registries' files (`member_reads`) takes any computed name, and a literal
+    /// that is one of those modules. A callee that resolves to no declared loader is not read.
     fn registry_calls(&mut self, owner: usize) {
         if self.settings.registry_loaders.is_empty() {
             return;
@@ -7506,10 +7552,15 @@ impl<'p> Producers<'p> {
                 Argument::Opaque(what) => (format!("expr:{what}"), false),
                 Argument::Expr => ("expr".to_string(), false),
             };
+            // A loader whose own load the link reads as its registries' files (D221) loads one of
+            // them whatever name it gets; a literal still names a registry, or one of the files.
+            let members = self.member_loaders.get(&loader);
             let declared = if literal {
                 (modules.iter()).any(|module| names_registry_file(module, &name))
+                    || members.is_some_and(|members| members.contains(&name))
             } else {
-                matches!(row.argument, Argument::Missing) && modules.len() == 1
+                members.is_some()
+                    || (matches!(row.argument, Argument::Missing) && modules.len() == 1)
             };
             if declared {
                 continue;
@@ -7739,7 +7790,8 @@ impl<'p> Producers<'p> {
     /// - `literal`: a relative literal with the file's own `__name__` as the package
     ///   (`import_module(".api", __name__)`), anchored by `own_relative`;
     /// - `lookup`: a lookup in a module-level dict (`lookup_texts`), each relative value
-    ///   anchored by `own_relative` too.
+    ///   anchored by `own_relative` too;
+    /// - `registry`: a value a declared registry loader was handed (`member_reads`).
     ///
     /// None for anything else, which keeps the call's unknown.
     fn loader_reads(&mut self, owner: usize, row: &CallRow) -> Option<(Vec<String>, &'static str)> {
@@ -7748,7 +7800,9 @@ impl<'p> Producers<'p> {
         {
             return Some((vec![self.own_relative(owner, row, text)?], "literal"));
         }
-        let lookup = row.lookup.as_ref()?;
+        let Some(lookup) = row.lookup.as_ref() else {
+            return self.member_reads(owner, row);
+        };
         let mut texts = Vec::new();
         for text in self.lookup_texts(owner, row, lookup)? {
             // Python ignores the package for an absolute name and anchors a relative one at it.
@@ -7762,6 +7816,104 @@ impl<'p> Producers<'p> {
             }
         }
         Some((texts, "lookup"))
+    }
+
+    /// The modules a loader call in a declared registry loader loads, when the loader hands it a
+    /// value it was handed (D221): the files of the loader's registries. The config declares
+    /// that the function loads a member of its registries, so the name its callers pass does not
+    /// matter, and a call of the loader needs no registry name (`member_loaders`). The shape the
+    /// walk kept (`CallRow::shape`) must fit:
+    /// - a handed value alone (a parameter, a call of parameters) is any file of each registry;
+    /// - text around one handed piece is the files of each registry whose names it spells (the
+    ///   literal head of the glob's one wildcard segment, then the rest: `member_pattern`), and
+    ///   no module of the snapshot with that head and that end may be outside the registry, so a
+    ///   piece with dots cannot load one either.
+    ///
+    /// The loader's own module is no member: it is loaded already. None, and the call keeps its
+    /// unknown, for a call outside a declared loader, a shape that fits none of its registries, a
+    /// module outside one it fits, or no file at all.
+    fn member_reads(&mut self, owner: usize, row: &CallRow) -> Option<(Vec<String>, &'static str)> {
+        let shape = row.shape.as_ref()?;
+        let scope = usize::try_from(row.scope).ok()?;
+        let file = self.scopes[owner].file as usize;
+        if self.core.facts.files[file].defs[scope].kind == DefKind::Class {
+            return None;
+        }
+        let module = self.scopes[owner].module;
+        let qualname = self.scopes[owner].qualnames[scope];
+        let loader = format!("{}.{}", self.core.it.s(module), self.core.it.s(qualname));
+        let globs: Vec<String> = (self.settings.registry_loaders.iter())
+            .filter(|(declared, _)| *declared == loader)
+            .map(|(_, glob)| glob.clone())
+            .collect();
+        let alone = matches!(&shape[..], [None]);
+        let mut texts: Vec<String> = Vec::new();
+        for glob in &globs {
+            let members = self.registry_members(glob)?;
+            if !alone {
+                let (head, end) = member_pattern(glob)?;
+                let fits = match &shape[..] {
+                    [Some(text), None] => end.is_empty() && **text == head,
+                    [Some(text), None, Some(rest)] => **text == head && **rest == end,
+                    _ => false,
+                };
+                if !fits {
+                    continue;
+                }
+                if self.module_outside(&head, &end, &members) {
+                    return None;
+                }
+            }
+            // The loader's own module is loaded already: importing it again runs nothing.
+            let own = self.core.it.s(module);
+            for member in members {
+                if member != own && !texts.contains(&member) {
+                    texts.push(member);
+                }
+            }
+        }
+        if texts.is_empty() {
+            return None;
+        }
+        let known = self.member_loaders.entry(loader).or_default();
+        for text in &texts {
+            if !known.contains(text) {
+                known.push(text.clone());
+            }
+        }
+        Some((texts, "registry"))
+    }
+
+    /// The modules of the snapshot's own files a registry's glob matches, in file order; None
+    /// for a glob that does not compile.
+    fn registry_members(&self, glob: &str) -> Option<Vec<String>> {
+        let glob = Glob::new(glob).ok()?;
+        let index = &self.core.index;
+        let mut members = Vec::new();
+        for (file, facts) in self.core.facts.files.iter().enumerate() {
+            if index.site[file] || !glob.is_match(&facts.path) {
+                continue;
+            }
+            if let Some((module, _)) = index.module_of_file[file] {
+                members.push(self.core.it.s(module).to_string());
+            }
+        }
+        Some(members)
+    }
+
+    /// Whether a module of the snapshot's own files has `head`, at least one more character, and
+    /// `end`, and is no member: a name a loader builds as `head + piece + end` may load it.
+    fn module_outside(&self, head: &str, end: &str, members: &[String]) -> bool {
+        let index = &self.core.index;
+        (index.module_of_file.iter().zip(&index.site))
+            .filter_map(|(module, site)| module.filter(|_| !*site))
+            .map(|(module, _)| self.core.it.s(module))
+            .any(|module| {
+                module.len() > head.len() + end.len()
+                    && module.starts_with(head)
+                    && module.ends_with(end)
+                    && !members.iter().any(|member| member == module)
+            })
     }
 
     /// The absolute module a relative name (`.api`) names when the loader's package is the

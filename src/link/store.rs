@@ -15,7 +15,7 @@ use super::intern::{Interner, Sid};
 use rustc_hash::FxHashMap;
 
 /// Marks binary facts of this layout.
-pub const MAGIC: &[u8; 8] = b"HLFACTS6";
+pub const MAGIC: &[u8; 8] = b"HLFACTS7";
 
 struct Enc<'i> {
     it: &'i Interner,
@@ -353,6 +353,22 @@ impl Enc<'_> {
                 }
             }
             self.u8(u8::from(r.own_package));
+            match &r.shape {
+                None => self.u8(0),
+                Some(shape) => {
+                    self.u8(1);
+                    self.u32(shape.len() as u32);
+                    for piece in shape {
+                        match piece {
+                            None => self.u8(0),
+                            Some(text) => {
+                                self.u8(1);
+                                self.text(text);
+                            }
+                        }
+                    }
+                }
+            }
         }
         self.u32(f.uses.len() as u32);
         for r in &f.uses {
@@ -862,6 +878,16 @@ pub fn decode_body(
             Some(d.lookup()?)
         };
         let own_package = d.u8()? != 0;
+        let shape = if d.u8()? == 0 {
+            None
+        } else {
+            let n = d.count()?;
+            let mut shape = Vec::with_capacity(n);
+            for _ in 0..n {
+                shape.push(if d.u8()? == 0 { None } else { Some(d.text()?) });
+            }
+            Some(shape)
+        };
         calls.push(CallRow {
             scope,
             line,
@@ -874,6 +900,7 @@ pub fn decode_body(
             branches,
             lookup,
             own_package,
+            shape,
         });
     }
     let n = d.count()?;

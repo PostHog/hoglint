@@ -109,7 +109,7 @@ class SettingLoads:
         return name
 
     def edge(self, scope: FileScope, row: list, setting: str, loader: str) -> Edge:
-        at_scope, _, line, column, flags, _, args, _ = row
+        at_scope, _, line, column, flags, _, args, *_ = row
         value = self.settings.value(setting)
         targets: tuple = ()
         via: tuple = ()

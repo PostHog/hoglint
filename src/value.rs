@@ -94,14 +94,18 @@ pub struct Lookup {
 pub struct Choice(pub Option<(String, bool)>, pub Vec<Option<Piece>>);
 
 /// What the walk reads of a loader call beyond its arguments, the last column of its `calls`
-/// row when it reads anything: the lookup its first argument is built from (`l`), and whether
-/// its package argument (the second, or `package=`) is the file's own `__name__` (`n`).
+/// row when it reads anything: the lookup its first argument is built from (`l`), whether its
+/// package argument (the second, or `package=`) is the file's own `__name__` (`n`), and the
+/// shape of its one argument in a function (`r`): each literal text, and null for a value the
+/// function is handed (`members::member_shape`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct CallRead {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub l: Option<Lookup>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub n: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub r: Option<Vec<Option<String>>>,
 }
 
 /// A call over the element budget keeps its callee: `{"call": V, "o": "big"}`.

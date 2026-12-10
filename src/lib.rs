@@ -11,6 +11,7 @@ mod extract;
 mod facts;
 mod lookups;
 mod loops;
+mod members;
 mod path;
 mod self_attrs;
 mod source;
