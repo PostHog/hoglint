@@ -1,7 +1,7 @@
 # 9. Contract surfaces: what an export hands out
 
 > Design record by topic, compiled Nov 11, 2026, from the decision log and the research.
-> Current as of Dec 1, 2026.
+> Current as of Dec 10, 2026.
 
 ## As it stands
 
@@ -80,6 +80,7 @@ It was built as phase N3b in the Hoglint repo (7f26c49, then fix rounds up to 47
   2. A value that names the attribute itself (`'pkg.mod:Name'`): it hands out nothing.
   3. A `__getattr__` body in any other shape (no `if` on the parameter, `in` or another test, an import under another name, the import outside the `if` that serves the name): it hands out nothing, as before.
   Where `__all__` lists such a name, the name is unknown (Nov 13).
+- The loader call inside a lazy map's `__getattr__` (`importlib.import_module(_B + _MAP[name])`, an f-string of it, a `startswith` pick between an absolute value and a prefixed one) is read as the modules the map's values give: one resolved `dynamic-import` edge each at the call, and no unknown (D219, in `04-rules.md`). A call in any other shape keeps its unresolved edge.
 
 **Signature slots** (architect, D62; the key was named in N3b):
 - `[shapes.<name>] signatures = true` says signatures are part of the contract.

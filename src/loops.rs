@@ -234,6 +234,17 @@ impl<'a> Visitor<'a> for Bindings<'a, '_> {
     }
 }
 
+/// How many times a body binds each name, in any scope of it (parameters of the defs in it
+/// too), and whether it star-imports.
+pub(crate) fn binding_counts<'a>(
+    body: &'a [Stmt],
+    defs: &DefTable<'a>,
+) -> (HashMap<&'a str, u32>, bool) {
+    let mut bindings = Bindings::new(defs);
+    bindings.visit_body(body);
+    (bindings.counts, bindings.star_import)
+}
+
 /// Whether a loop body binds `name` again, anywhere in it.
 pub(crate) fn rebinds<'a>(body: &'a [Stmt], name: &str, defs: &DefTable<'a>) -> bool {
     let mut bindings = Bindings::new(defs);

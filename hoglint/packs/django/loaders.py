@@ -186,7 +186,7 @@ class TaskLoads:
         files = self.files()
         out = [*self.mentions(files), *self.imports(files)]
         for scope, rows in self.reader.calls_named(files, "calls", (AUTODISCOVER_TASKS,)):
-            for at_scope, _, line, column, flags, callee, args, kws in rows:
+            for at_scope, _, line, column, flags, callee, args, kws, *_ in rows:
                 site = scope.site(at_scope, line, column)
                 contexts = scope.contexts(flags, at_scope)
                 packages = self.packages(args, kws)

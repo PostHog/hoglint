@@ -478,7 +478,7 @@ class RelationBuilder:
             return None
         record, idx = found
         defs = record["defs"]
-        for scope, header, _, _, _, callee, args, _ in record.get("calls", ()):
+        for scope, header, _, _, _, callee, args, *_ in record.get("calls", ()):
             if header != idx and idx not in ancestry(defs, scope):
                 continue
             if not callee.endswith(".setdefault") or len(args) != 2:

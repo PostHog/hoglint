@@ -179,7 +179,7 @@ def connect_helpers(reader: PackReader, signals: SignalValues, files: list[FileS
     would name it. A `connect` of anything but a signal (a database driver's) makes no helper."""
     found: set[str] = set()
     for scope, rows in reader.calls_named(files, "calls", (CONNECT,)):
-        for at_scope, _, line, _, _, callee, args, kws in rows:
+        for at_scope, _, line, _, _, callee, args, kws, *_ in rows:
             hook = handing_hook(scope, at_scope, args, kws)
             if hook and signals.connected_signal(scope, callee, at_scope, line) is not None:
                 found.add(hook)
@@ -402,7 +402,7 @@ class InstallsProducer:
         """What the hook calls of one callee in one scope hand the hook, through the arguments
         `callables` names (None: every argument). No recorded call: the arguments cannot be told."""
         out = Handed(unknown=not calls)
-        for at_scope, _, line, _, _, _, args, kws in calls:
+        for at_scope, _, line, _, _, _, args, kws, *_ in calls:
             for position, value in enumerate(args):
                 starred = isinstance(value, dict) and value.get("o") == "Starred"
                 if starred and (callables is None or any(isinstance(item, int) for item in callables)):
@@ -521,7 +521,7 @@ class InstallsProducer:
         """The models each of a declared hook's calls hands on, in any argument, and the model its
         label arguments name."""
         out: list[Edge] = []
-        for at_scope, _, line, column, flags, callee, args, kws in calls:
+        for at_scope, _, line, column, flags, callee, args, kws, *_ in calls:
             site = scope.site(at_scope, line, column)
             contexts = scope.contexts(flags, at_scope)
             for value in [*args, *(value for _, value in kws)]:

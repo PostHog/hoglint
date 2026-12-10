@@ -4,12 +4,12 @@
 use super::LinkConfig;
 use super::facts::{
     Argument, Assign, COPY_CALLEES, CallRow, ComputedRow, Def, DefKind, FactSet, FileFacts, Import,
-    LoadForm, Op, Piece, StrRow, V, value as value_tree,
+    LoadForm, LookupPiece, Op, Piece, StrRow, V, value as value_tree,
 };
 use super::intern::{EMPTY, Interner, Sid};
 use super::resolve::{
-    Binding, CLASS, Core, Ent, FUNC, HitId, HitKind, OrderedMap, import_surface, module_assigns,
-    unpacked_names,
+    Binding, CLASS, Core, Ent, FUNC, HitId, HitKind, OrderedMap, absolute_import, import_surface,
+    module_assigns, unpacked_names,
 };
 use super::rules::glob::{ExportPaths, Glob};
 use super::scope::{Lookup, LookupNames, Res, Resolved, Scope, UNRESOLVED, ctx};
@@ -7424,18 +7424,33 @@ impl<'p> Producers<'p> {
             if !is_loader && found.hit.is_some() && !named {
                 continue;
             }
+            let read = if is_loader {
+                self.loader_reads(owner, row)
+            } else {
+                None
+            };
             if is_loader {
-                self.loader_edge(owner, row, loader);
+                match &read {
+                    Some((texts, argument)) => {
+                        for text in texts {
+                            self.read_loader_edge(owner, row, loader, text, argument);
+                        }
+                    }
+                    None => self.loader_edge(owner, row, loader),
+                }
                 let callee = self.core.it.intern(&row.callee);
                 sites.insert((row.scope, callee, row.line, row.col));
             }
             // A call the walk repeats per item of a list has a `computed` row: the list decides.
-            // A relative name (`.x`) is read relative to `package=`, which the link does not read.
+            // A relative name (`.x`) is read only relative to the file's own `__name__`.
             let load = loads.get(&(row.line, row.col)).copied();
-            let exact = match load {
-                Some(load) => self.names_paths(owner, load),
-                None => matches!(&row.argument, Argument::Literal(text) if !text.starts_with('.')),
-            };
+            let exact = read.is_some()
+                || match load {
+                    Some(load) => self.names_paths(owner, load),
+                    None => {
+                        matches!(&row.argument, Argument::Literal(text) if !text.starts_with('.'))
+                    }
+                };
             if !exact && noted.insert((row.line, row.col)) {
                 let words = format!("{}(...) at line {}", row.callee, row.line);
                 self.note_computed_load(owner, words, load);
@@ -7719,6 +7734,213 @@ impl<'p> Producers<'p> {
         }
     }
 
+    /// The modules a loader call loads when the link reads its argument exactly, with the
+    /// word its edges keep as their `argument`:
+    /// - `literal`: a relative literal with the file's own `__name__` as the package
+    ///   (`import_module(".api", __name__)`), anchored by `own_relative`;
+    /// - `lookup`: a lookup in a module-level dict (`lookup_texts`), each relative value
+    ///   anchored by `own_relative` too.
+    ///
+    /// None for anything else, which keeps the call's unknown.
+    fn loader_reads(&mut self, owner: usize, row: &CallRow) -> Option<(Vec<String>, &'static str)> {
+        if let Argument::Literal(text) = &row.argument
+            && text.starts_with('.')
+        {
+            return Some((vec![self.own_relative(owner, row, text)?], "literal"));
+        }
+        let lookup = row.lookup.as_ref()?;
+        let mut texts = Vec::new();
+        for text in self.lookup_texts(owner, row, lookup)? {
+            // Python ignores the package for an absolute name and anchors a relative one at it.
+            let text = if text.starts_with('.') {
+                self.own_relative(owner, row, &text)?
+            } else {
+                text
+            };
+            if !texts.contains(&text) {
+                texts.push(text);
+            }
+        }
+        Some((texts, "lookup"))
+    }
+
+    /// The absolute module a relative name (`.api`) names when the loader's package is the
+    /// file's own `__name__` (D220): anchored at the package, as `resolve_name` anchors it, in a
+    /// package's `__init__` whose `__name__` is its path. None for any other package, a plain
+    /// module (Python anchors at the module itself, which is no package), or a climb above the
+    /// top package.
+    fn own_relative(&mut self, owner: usize, row: &CallRow, text: &str) -> Option<String> {
+        let module = self.scopes[owner].module;
+        if !row.own_package || !self.core.index.is_package(module) || !self.name_is_path(module) {
+            return None;
+        }
+        let rest = text.trim_start_matches('.');
+        if !rest.is_empty() && !rest.split('.').all(is_identifier) {
+            return None;
+        }
+        let level = (text.len() - rest.len()) as u32;
+        let core = &mut *self.core;
+        let target = (!rest.is_empty()).then(|| core.it.intern(rest));
+        let path = absolute_import(&mut core.it, module, true, target, level)?;
+        Some(core.it.s(path).to_string())
+    }
+
+    /// Every text a loader's argument built from a lookup in a module-level dict can be: each
+    /// choice the walk kept, over each value of the dict its guard admits, its constants read as
+    /// `constant_text` reads them. None, and the call stays unread, unless the module binds the
+    /// dict and each constant once (no `global`, augmented or foreign write), no change through a
+    /// module value may rebind them, the dict's one unconditional assignment is a display of
+    /// string keys and string values, and it has a value.
+    fn lookup_texts(
+        &mut self,
+        owner: usize,
+        row: &CallRow,
+        lookup: &super::facts::Lookup,
+    ) -> Option<Vec<String>> {
+        let module = self.scopes[owner].module;
+        if self.module_poisoned(module) {
+            return None;
+        }
+        let values = self.dict_values(owner, &lookup.map)?;
+        let mut constants: FxHashMap<&str, String> = FxHashMap::default();
+        for choice in &lookup.choices {
+            for piece in &choice.pieces {
+                if let LookupPiece::Constant(name) = piece
+                    && !constants.contains_key(&**name)
+                {
+                    let name_sid = self.core.it.get(name)?;
+                    if name.contains('.')
+                        || self.module_bindings(module, name_sid) != 1
+                        || self.stored_into(module, name)
+                    {
+                        return None;
+                    }
+                    constants.insert(name, self.constant_text(owner, row, name)?);
+                }
+            }
+        }
+        // A `.get` that finds nothing gives `None`, which an f-string spells: a choice that would
+        // then name a module of the snapshot may load it, so the call stays unread. A guarded
+        // choice fails on `None.startswith` first.
+        for choice in lookup
+            .choices
+            .iter()
+            .filter(|choice| choice.guard.is_none())
+        {
+            let mut text = String::new();
+            for piece in &choice.pieces {
+                match piece {
+                    LookupPiece::Text(literal) => text.push_str(literal),
+                    LookupPiece::Constant(name) => text.push_str(&constants[&**name]),
+                    LookupPiece::Value => text.push_str("None"),
+                }
+            }
+            let sid = self.core.it.intern(&text);
+            if self.core.exists(sid) {
+                return None;
+            }
+        }
+        let mut texts: Vec<String> = Vec::new();
+        for value in &values {
+            for choice in &lookup.choices {
+                if let Some((prefix, holds)) = &choice.guard
+                    && value.starts_with(&**prefix) != *holds
+                {
+                    continue;
+                }
+                let mut text = String::new();
+                for piece in &choice.pieces {
+                    match piece {
+                        LookupPiece::Text(literal) => text.push_str(literal),
+                        LookupPiece::Constant(name) => text.push_str(&constants[&**name]),
+                        LookupPiece::Value => text.push_str(value),
+                    }
+                }
+                if !texts.contains(&text) {
+                    texts.push(text);
+                }
+            }
+        }
+        (!texts.is_empty()).then_some(texts)
+    }
+
+    /// The values of a dict the owner's module binds once, unconditionally, to a display whose
+    /// keys and values are all string literals; None for anything else.
+    fn dict_values(&mut self, owner: usize, map: &str) -> Option<Vec<String>> {
+        let module = self.scopes[owner].module;
+        let name = self.core.it.get(map)?;
+        if self.module_bindings(module, name) != 1 || self.stored_into(module, map) {
+            return None;
+        }
+        let facts = self.core.facts.clone();
+        let record = &facts.files[self.scopes[owner].file as usize];
+        let mut rows = record.assigns.iter().filter(|assign| {
+            assign.s == -1
+                && (assign.targets.iter())
+                    .any(|target| matches!(target, V::Chain(bound) if *bound == name))
+        });
+        let assign = rows.next()?;
+        if rows.next().is_some()
+            || assign.f != 0
+            || !matches!(assign.op, Op::Assign | Op::Annotated)
+        {
+            return None;
+        }
+        let Some(V::Dict(items)) = &assign.value else {
+            return None;
+        };
+        let mut values = Vec::with_capacity(items.len());
+        for (key, value) in items {
+            let (Some(V::Str(..)), V::Str(value, _)) = (key, value) else {
+                return None;
+            };
+            values.push(self.core.it.s(*value).to_string());
+        }
+        Some(values)
+    }
+
+    /// The resolution of a loader's literal argument: a first-party module or a name in one,
+    /// else an external module; unresolved for an empty or relative text.
+    fn literal_resolved(core: &mut Core, surface: Sid) -> Resolved {
+        let text = core.it.s(surface);
+        if text.is_empty() || text.starts_with('.') {
+            return UNRESOLVED;
+        }
+        match core.string_dotted(surface) {
+            None => Resolved {
+                res: Res::External,
+                target: Some(Ent {
+                    m: surface,
+                    s: EMPTY,
+                }),
+                via: None,
+            },
+            Some((resolved, _)) => resolved,
+        }
+    }
+
+    /// The `dynamic-import` edge of a loader call to one module the link reads off its argument
+    /// (`loader_reads`), resolved as a literal argument is.
+    fn read_loader_edge(
+        &mut self,
+        owner: usize,
+        row: &CallRow,
+        loader: Sid,
+        text: &str,
+        argument: &str,
+    ) {
+        let core = &mut *self.core;
+        let k = &self.settings.k;
+        let ctx = core.contexts(&mut self.scopes[owner], row.flags, row.scope);
+        let attrs = [(k.loader, loader), (k.argument, core.it.intern(argument))];
+        let surface = core.it.intern(text);
+        let resolved = Self::literal_resolved(core, surface);
+        let use_ = k.use_call;
+        self.push(
+            DYNAMIC, owner, row.scope, row.line, row.col, ctx, surface, resolved, use_, &attrs,
+        );
+    }
+
     /// The `dynamic-import` edge of a loader call.
     fn loader_edge(&mut self, owner: usize, row: &CallRow, loader: Sid) {
         let core = &mut *self.core;
@@ -7729,22 +7951,7 @@ impl<'p> Producers<'p> {
             Argument::Literal(text) => {
                 attrs.push((k.argument, core.it.intern("literal")));
                 let surface = core.it.intern(text);
-                let resolved = if text.is_empty() || text.starts_with('.') {
-                    UNRESOLVED
-                } else {
-                    match core.string_dotted(surface) {
-                        None => Resolved {
-                            res: Res::External,
-                            target: Some(Ent {
-                                m: surface,
-                                s: EMPTY,
-                            }),
-                            via: None,
-                        },
-                        Some((resolved, _)) => resolved,
-                    }
-                };
-                (surface, resolved)
+                (surface, Self::literal_resolved(core, surface))
             }
             other => {
                 let text = match other {

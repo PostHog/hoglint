@@ -2,7 +2,7 @@
 //! defs and assigns as objects with their keys in code point order.
 
 use crate::config::{Kind, Kinds};
-use crate::value::{Keyword, Value};
+use crate::value::{CallRead, Keyword, Value};
 use serde::Serialize;
 use serde::ser::{SerializeSeq, Serializer};
 
@@ -173,6 +173,8 @@ pub struct WatchedCall {
     pub callee: String,
     pub args: Vec<Value>,
     pub kws: Vec<Keyword>,
+    /// What the walk reads of a loader call beyond its arguments; empty for any other call.
+    pub read: CallRead,
 }
 
 /// A dotted-path string literal. `parts` is set for an implicit concatenation only.
@@ -507,6 +509,9 @@ impl Serialize for WatchedCall {
         row.serialize_element(&self.callee)?;
         row.serialize_element(&self.args)?;
         row.serialize_element(&self.kws)?;
+        if self.read != CallRead::default() {
+            row.serialize_element(&self.read)?;
+        }
         row.end()
     }
 }

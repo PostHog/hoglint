@@ -7,13 +7,14 @@ use crate::facts::{
     Assign, Branch, Computed, DottedStr, Import, Ref, Site, Tag, TextKey, UseKey, WatchedCall,
     WatchedKey,
 };
+use crate::lookups::lookup_read;
 use crate::loops::{Sequences, literal_elements, rebinds};
 use crate::path::{Frame, climb, computed_read, getattr_literal, listed};
 use crate::source::LineIndex;
 use crate::strings::{is_dotted_path, is_identifier, is_symbolic, leading_attrs, tag_names};
 use crate::value::{
-    Encoder, Keyword, MAX_NODES, Piece, StrValue, Value, binop, boolop, callee_text, chain_text,
-    cmpop, keyword_name, unaryop,
+    CallRead, Encoder, Keyword, MAX_NODES, Piece, StrValue, Value, binop, boolop, callee_text,
+    chain_text, cmpop, keyword_name, unaryop,
 };
 use ruff_python_ast::visitor::{self, Visitor};
 use ruff_python_ast::{self as ast, Expr, ExprContext, InterpolatedStringElement, Pattern, Stmt};
@@ -5710,14 +5711,65 @@ impl<'a, 'w> Walker<'a, 'w> {
             opaque.p = self.fstring_pieces(first, at.scope);
             opaque.b = branch_chains(first);
         }
+        let read = if watched {
+            self.call_read(call, at.scope)
+        } else {
+            CallRead::default()
+        };
         let row = WatchedCall {
             site: at.site((l, c)),
             args,
             kws: self.enc.shallow_keywords(call, self.src, hook),
             callee,
+            read,
         };
         let rows = self.loop_rows(row, at.scope);
         self.out.calls.extend(rows);
+    }
+
+    /// What the walk reads of a loader call beyond its arguments (`CallRead`):
+    /// - the lookup its first argument is built from, in a module-level `__getattr__`, not in a
+    ///   lambda or a comprehension, in a file with no code that may bind a module-level name
+    ///   with no assignment (`lookups::lookup_read`);
+    /// - whether its package argument (the second, or `package=`) is `__name__` read at module
+    ///   level: no scope, loop or comprehension around the call binds it, and no scope declares
+    ///   it `global`.
+    fn call_read(&self, call: &'a ast::ExprCall, scope: i64) -> CallRead {
+        let mut read = CallRead::default();
+        let package = call.arguments.args.get(1).or_else(|| {
+            let keywords = call.arguments.keywords.iter();
+            (keywords.filter(|k| {
+                k.arg
+                    .as_ref()
+                    .is_some_and(|name| name.as_str() == "package")
+            }))
+            .map(|k| &k.value)
+            .next()
+        });
+        if let Some(Expr::Name(package)) = package
+            && package.id.as_str() == "__name__"
+            && !self.sequences.declared_global("__name__")
+            && !self.elements.iter().any(|e| e.variable == "__name__")
+        {
+            let local = (self.defs.ancestry(scope).into_iter())
+                .filter(|at| *at >= 0)
+                .enumerate()
+                .any(|(i, at)| {
+                    (i == 0 || !self.defs.is_class(at)) && self.binds_locally(at, "__name__")
+                });
+            read.n = !local;
+        }
+        if scope < 0 || self.deferred() || self.namespace_writers {
+            return read;
+        }
+        let entry = &self.defs.entries[scope as usize];
+        if let (DefNode::Func(function), -1, Some(argument)) =
+            (entry.node, entry.parent, module_argument(call))
+            && function.name.as_str() == "__getattr__"
+        {
+            read.l = lookup_read(function, argument, self.suite, self.defs);
+        }
+        read
     }
 
     /// A call that reaches the module's names or loads code the link cannot read:

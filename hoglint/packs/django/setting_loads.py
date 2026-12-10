@@ -149,7 +149,7 @@ class SettingLoads:
         out: list[Edge] = []
         for scope, rows in self.reader.calls_named(self.files(), "calls", self.callee_names()):
             for row in rows:
-                at_scope, _, line, _, _, callee, args, _ = row
+                at_scope, _, line, _, _, callee, args, *_ = row
                 if not args:
                     continue
                 setting = self.setting_of(scope, args[0], at_scope, line)

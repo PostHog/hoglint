@@ -9,6 +9,7 @@ mod derive;
 mod encode;
 mod extract;
 mod facts;
+mod lookups;
 mod loops;
 mod path;
 mod self_attrs;

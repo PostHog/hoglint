@@ -77,6 +77,33 @@ pub enum Piece {
     Text { s: String },
 }
 
+/// What a loader call in a module `__getattr__` loads, when its first argument is built only
+/// from a lookup in a module-level dict (`lookups::lookup_read`): the dict's name (`m`) and each
+/// choice the argument can be (`a`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Lookup {
+    pub m: String,
+    pub a: Vec<Choice>,
+}
+
+/// One choice of a `Lookup`, `[guard, pieces]`: the guard is null, or `[text, holds]` when a
+/// conditional picks the choice only for a value whose `startswith(text)` is `holds`. Each
+/// piece is a literal text, a module-level name the link reads as a constant, or null for the
+/// value the lookup finds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Choice(pub Option<(String, bool)>, pub Vec<Option<Piece>>);
+
+/// What the walk reads of a loader call beyond its arguments, the last column of its `calls`
+/// row when it reads anything: the lookup its first argument is built from (`l`), and whether
+/// its package argument (the second, or `package=`) is the file's own `__name__` (`n`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct CallRead {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub l: Option<Lookup>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub n: bool,
+}
+
 /// A call over the element budget keeps its callee: `{"call": V, "o": "big"}`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BigCall {
