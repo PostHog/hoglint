@@ -6,8 +6,8 @@
 `[discovery] external` names, the builtin names and the packages a provider imports now come from
 the project's Python, so `uvx --from hoglint==<pin> hoglint check` reads Django from the project's
 venv as a run inside it does. The project's Python is the new `[discovery] python` key (a path to an
-interpreter, relative to the repo root or absolute), else the first of `$VIRTUAL_ENV`,
-`$UV_PROJECT_ENVIRONMENT` and `.venv` in the repo that holds `bin/python`, else the interpreter
+interpreter, relative to the repo root or absolute), else the first of `$VIRTUAL_ENV` and `.venv`
+in the repo that holds `bin/python`, else the interpreter
 Hoglint runs in, as before. A `[discovery] python` that does not exist is a config error. Inside the
 project's venv nothing changes.
 

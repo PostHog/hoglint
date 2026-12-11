@@ -16,7 +16,7 @@
 - Every pack ships in the wheel under `hoglint/packs/`, and a config loads one only by `extends = ["hoglint:<name>"]`; core imports none.
 - The PostHog pack, `drives` included, and most Django producers stay Python; `django.uses` runs in Rust.
 - Hoglint keeps the Python that runs it apart from the project's Python, as mypy and pyright do (D232).
-  The project's Python is `[discovery] python`, else the first of `$VIRTUAL_ENV`, `$UV_PROJECT_ENVIRONMENT` and `<repo>/.venv` that holds `bin/python`, else the interpreter Hoglint runs in.
+  The project's Python is `[discovery] python`, else the first of `$VIRTUAL_ENV` and `<repo>/.venv` that holds `bin/python`, else the interpreter Hoglint runs in.
   The third-party sources, the builtin names, the framework digest of the summary key, the distributions a provider imports and a pinned base engine all come from it.
   So `uvx --from hoglint==<pin> hoglint check` reads the project's Django as a run inside the project's venv does.
 
@@ -67,10 +67,11 @@ Python hands the evaluator the rules a run is about to run once (`Rules.prepare`
 The link words the failure of a file it cannot read (`Staged.failed()` gives each file's text, in Python's `ExceptionClass: message` form), so the Python twin `OrmShapes` and its tests went; `hoglint/packs/django/shapes.py` keeps only the names the link reads.
 
 **The project's Python is not the one Hoglint runs in** (the owner, Dec 11, D232).
-- One lookup per run (`hoglint/project_python.py`): `[discovery] python` (relative to the repo root, or absolute; one that does not exist is a config error), else the first of `$VIRTUAL_ENV`, `$UV_PROJECT_ENVIRONMENT` (relative to the repo root) and `<repo>/.venv` whose `bin/python` exists, else the running interpreter.
-  A `uv run --with` overlay names the environment it extends in its `pyvenv.cfg` (`extends-environment`); the lookup takes that one, never the overlay.
-- When the project's Python is the running one (CI, a hook inside the venv), nothing extra runs. Otherwise one subprocess asks it for its site-packages, its version, its builtin names and its `sys.path`, kept for the run.
-- From the project's Python: `site_packages()`, the framework part of the summary key, `config:missing-external` and its message, the link's builtins, the pack memo's key, `{python}` in `[engine] install` and the interpreter of a pinned base engine.
+- One lookup per command (`hoglint/project_python.py`), on first use: `HOGLINT_PROJECT_PYTHON`, which an engine sets for the processes it starts, else `[discovery] python` of the config the command loads (relative to the repo root, or absolute; anything but an existing file is a config error), else the first of `$VIRTUAL_ENV` and `<repo>/.venv` whose `bin/python` exists, else the running interpreter.
+  A base engine runs on a base checkout, a temp tree with no `.venv`, where a relative `[discovery] python` names another file; the variable keeps it on the head's project.
+- Under `uv run --with`, `VIRTUAL_ENV` names uv's overlay of the tool, which holds no project packages: the run reports the externals missing and exits 2, never a wrong clean answer. The hooks set `VIRTUAL_ENV` themselves, and flox sets it wherever it sets `UV_PROJECT_ENVIRONMENT`.
+- When the project's Python is the running one (CI, a hook inside the venv), nothing extra runs. Otherwise one subprocess asks it for its site-packages, its version, its builtin names and its `sys.path`, kept for the command; the locations of editable `[discovery] external` installs come in one more question when there are any.
+- From the project's Python (`ProjectPython.purelib`, the one accessor of its site-packages): the third-party sources, the framework part of the summary key, `config:missing-external` and its message, the link's builtins, the pack memo's key, `{python}` in `[engine] install` and the interpreter of a pinned base engine.
 - The framework part's formula stays as every published engine computes it: `compare` and `hook warm` look a base summary up under the head's framework part, and a pinned older engine stores it under its own. The builtin names therefore key only the pack memo, not the summary key, as before D232.
 - From the running interpreter: the answer stores' and the migration summaries' keys, which name the code that computed them; a source checkout's base engine, whose native module is built for it.
 - A provider or coverage adapter that declares `distributions` imports them from the project's environment: its `sys.path` entries go after this process's own, so Hoglint's dependencies keep precedence, and only when both are the same minor version; otherwise the provider fails, as one whose distribution is missing does.
