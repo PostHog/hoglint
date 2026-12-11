@@ -7,14 +7,14 @@ provider imports) comes from the project's Python; what describes Hoglint's own 
 answer keys, its imports) stays with the interpreter that runs it.
 
 The project's Python is the first of:
-- `[discovery] python` in the repo's config, relative to the repo root or absolute;
-- `$VIRTUAL_ENV`, then `$UV_PROJECT_ENVIRONMENT` (relative to the repo root), then `<repo>/.venv`,
-  the first whose `bin/python` exists;
+- `PROJECT_PYTHON_ENV`, which this engine sets for the processes it starts: a base engine runs
+  on a base checkout, a temp tree with no `.venv`, where a relative `[discovery] python` would
+  name another file;
+- `[discovery] python` in the config the command loads, relative to the repo root or absolute;
+- `$VIRTUAL_ENV/bin/python`, then `<repo>/.venv/bin/python`, the first that exists;
 - the interpreter Hoglint runs in.
 
-`uvx` and `uv tool run` set no `VIRTUAL_ENV` of their own; they pass on the caller's. `uv run
---with` sets it to an overlay of its own, whose `pyvenv.cfg` names the environment it extends:
-that one is the project's, so a run never takes Hoglint's own layer for it.
+`uvx` and `uv tool run` set no `VIRTUAL_ENV` of their own; they pass on the caller's.
 """
 
 from __future__ import annotations
@@ -26,30 +26,25 @@ import builtins
 import sysconfig
 import subprocess
 import importlib.util
-import importlib.machinery
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 
-from hoglint.ledger.errors import EngineError
+from hoglint.ledger.errors import ConfigError, EngineError
 
-ENVIRONMENT_VARIABLES = ("VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT")
-REPO_ENVIRONMENT = ".venv"
+PROJECT_PYTHON_ENV = "HOGLINT_PROJECT_PYTHON"
+CONFIG_KEY = "discovery.python"
 VENV_CONFIG = "pyvenv.cfg"
-# The key uv writes into the pyvenv.cfg of an ephemeral `uv run --with` overlay.
-OVERLAY_KEY = "extends-environment"
 RUNNING = "the interpreter hoglint runs in"
-QUERY_SECONDS = 60
-# What the run needs from a Python that is not the running one, asked once. `-I` keeps the
-# caller's PYTHONPATH (a base engine's locators) out of the answer.
+ASK_SECONDS = 60
+# What the run needs from a Python that is not the running one, asked once.
 QUERY = """
 import builtins, json, sys, sysconfig
 json.dump({
     "purelib": sysconfig.get_paths()["purelib"],
-    "version": sys.version,
     "version_info": list(sys.version_info[:2]),
     "builtins": sorted(dir(builtins)),
     "path": sys.path,
@@ -57,8 +52,8 @@ json.dump({
 """
 LOCATE = """
 import importlib.util, json, sys
-spec = importlib.util.find_spec(sys.argv[1])
-json.dump(list(spec.submodule_search_locations or []) if spec else [], sys.stdout)
+specs = {name: importlib.util.find_spec(name) for name in sys.argv[1:]}
+json.dump({name: list(spec.submodule_search_locations or []) if spec else [] for name, spec in specs.items()}, sys.stdout)
 """
 
 
@@ -72,17 +67,16 @@ def environment_of(executable: Path) -> Path:
     return Path(os.path.realpath(executable))
 
 
-def extended(environment: Path) -> Path:
-    """The environment a uv overlay extends; any other environment as it is."""
-    try:
-        lines = (environment / VENV_CONFIG).read_text().splitlines()
-    except OSError:
-        return environment
-    for line in lines:
-        key, _, value = line.partition("=")
-        if key.strip() == OVERLAY_KEY and value.strip():
-            return Path(value.strip())
-    return environment
+def configured_interpreter(repo: Path, configured: object) -> Path:
+    """`[discovery] python`, checked: a non-empty string naming a file, relative to the repo root
+    or absolute. Anything else is a config error: the run would read no third-party source, never
+    an empty answer."""
+    if not isinstance(configured, str) or not configured:
+        raise ConfigError([f"{CONFIG_KEY}: must be a path to an interpreter, not {configured!r}"])
+    executable = Path(os.path.abspath(repo / configured))
+    if not executable.is_file():
+        raise ConfigError([f"{CONFIG_KEY}: {configured} is no interpreter: {executable} does not exist"])
+    return executable
 
 
 @dataclass(frozen=True)
@@ -90,24 +84,20 @@ class Answer:
     """What a run reads from the project's Python."""
 
     purelib: Path
-    version: str
     version_info: tuple[int, int]
     builtins: tuple[str, ...]
     path: tuple[str, ...]
 
 
 class ProjectPython:
-    """The project's Python of one run (see the module doc). When it is the interpreter Hoglint
-    runs in, every answer comes from this process; otherwise it is asked once, in one subprocess,
-    on first use, and the answer is kept for the run."""
-
-    running: ClassVar[ProjectPython | None] = None
+    """One project's Python. When it is the interpreter Hoglint runs in, every answer comes from
+    this process; otherwise it is asked once, in one subprocess, on first use, and the answer is
+    kept."""
 
     def __init__(self, executable: Path, origin: str) -> None:
         self.executable = executable
         self.origin = origin
         self.own = environment_of(executable) == environment_of(Path(sys.executable))
-        self.imported = False
 
     @staticmethod
     def of_running() -> ProjectPython:
@@ -116,70 +106,39 @@ class ProjectPython:
     @staticmethod
     def current() -> ProjectPython:
         """The project's Python of the running command; outside one, the interpreter Hoglint runs in."""
-        if ProjectPython.running is not None:
-            return ProjectPython.running
+        if ProjectLookup.running is not None:
+            return ProjectLookup.running.found
         return ProjectPython.of_running()
 
-    @contextmanager
-    def as_current(self) -> Iterator[ProjectPython]:
-        before = ProjectPython.running
-        ProjectPython.running = self
+    def ask(self, script: str, *args: str) -> Any:
+        """The JSON `script` prints when the project's Python runs it. `-I` keeps the caller's
+        PYTHONPATH (a base engine's locators) out of the answer."""
         try:
-            yield self
-        finally:
-            ProjectPython.running = before
-
-    @staticmethod
-    def of_repo(repo: Path, configured: str | None, environ: Mapping[str, str] | None = None) -> ProjectPython:
-        """The project's Python of a run in `repo`, given `[discovery] python` of its config. A
-        configured interpreter that does not exist is a FileNotFoundError, which the config
-        reports as its error: the run would read no third-party source, never an empty answer."""
-        environ = os.environ if environ is None else environ
-        if configured:
-            executable = Path(os.path.abspath(repo / configured))
-            if not executable.is_file():
-                raise FileNotFoundError(f"{configured} is no interpreter: {executable} does not exist")
-            return ProjectPython(executable, f"[discovery] python = {configured}")
-        candidates = [(environ.get(name, ""), f"${name}") for name in ENVIRONMENT_VARIABLES]
-        candidates.append((REPO_ENVIRONMENT, f"{REPO_ENVIRONMENT} in the repo"))
-        for value, origin in candidates:
-            if not value:
-                continue
-            environment = extended(Path(os.path.abspath(repo / value)))
-            executable = environment / "bin" / "python"
-            if executable.is_file():
-                return ProjectPython(executable, origin)
-        return ProjectPython.of_running()
+            asked = subprocess.run(
+                [str(self.executable), "-I", "-c", script, *args],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=ASK_SECONDS,
+            )
+            if asked.returncode != 0:
+                raise EngineError(f"exit {asked.returncode}: {asked.stderr.strip()[-2000:]}")
+            return json.loads(asked.stdout)
+        except (OSError, ValueError, subprocess.TimeoutExpired, EngineError) as error:
+            raise EngineError(f"{self.describe()} did not answer: {error}") from error
 
     @cached_property
     def answer(self) -> Answer:
         if self.own:
             return Answer(
                 Path(sysconfig.get_paths()["purelib"]),
-                sys.version,
                 (sys.version_info[0], sys.version_info[1]),
                 tuple(sorted(dir(builtins))),
                 tuple(sys.path),
             )
-        try:
-            asked = subprocess.run(
-                [str(self.executable), "-I", "-c", QUERY],
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=QUERY_SECONDS,
-            )
-            if asked.returncode != 0:
-                raise EngineError(f"exit {asked.returncode}: {asked.stderr.strip()[-2000:]}")
-            data = json.loads(asked.stdout)
-        except (OSError, ValueError, subprocess.TimeoutExpired, EngineError) as error:
-            raise EngineError(
-                f"the project's Python {self.executable} ({self.origin}) did not answer: {error}"
-            ) from error
+        data = self.ask(QUERY)
         major, minor = data["version_info"]
-        return Answer(
-            Path(data["purelib"]), data["version"], (major, minor), tuple(data["builtins"]), tuple(data["path"])
-        )
+        return Answer(Path(data["purelib"]), (major, minor), tuple(data["builtins"]), tuple(data["path"]))
 
     @property
     def purelib(self) -> Path:
@@ -195,34 +154,22 @@ class ProjectPython:
             return f"the project's Python ({RUNNING}, {self.executable})"
         return f"the project's Python ({self.executable}, from {self.origin})"
 
-    def package_locations(self, package: str) -> list[str]:
-        """The directories the project's import system finds `package` in: for an editable install,
-        whose RECORD lists no source. A path entry (a `.pth` line) is read from the project's
-        `sys.path`; an install that only an import hook finds is asked of the project's Python."""
+    def package_locations(self, packages: tuple[str, ...]) -> dict[str, list[str]]:
+        """The directories the project's import system finds each package in, for editable
+        installs, whose RECORD lists no source: all packages in one question."""
+        if not packages:
+            return {}
         if self.own:
-            spec = importlib.util.find_spec(package)
-            return list(spec.submodule_search_locations or []) if spec is not None else []
-        spec = importlib.machinery.PathFinder.find_spec(package, list(self.answer.path))
-        if spec is not None:
-            return list(spec.submodule_search_locations or [])
-        try:
-            asked = subprocess.run(
-                [str(self.executable), "-I", "-c", LOCATE, package],
-                capture_output=True,
-                text=True,
-                check=True,
-                timeout=QUERY_SECONDS,
-            )
-            return [str(location) for location in json.loads(asked.stdout)]
-        except (OSError, ValueError, subprocess.SubprocessError) as error:
-            raise EngineError(f"{self.describe()} did not say where {package} is: {error}") from error
+            specs = {package: importlib.util.find_spec(package) for package in packages}
+            return {name: list(spec.submodule_search_locations or []) if spec else [] for name, spec in specs.items()}
+        return self.ask(LOCATE, *packages)
 
     def make_importable(self) -> None:
         """Lets this process import the project's distributions (a provider's `distributions`):
         the project's `sys.path` entries this process lacks go at the end of its own, so Hoglint's
         own dependencies keep precedence over the project's copies. Only a project Python of the
         same minor version: code built or written for another one may not import here."""
-        if self.own or self.imported:
+        if self.own:
             return
         running = (sys.version_info[0], sys.version_info[1])
         if self.answer.version_info != running:
@@ -233,4 +180,72 @@ class ProjectPython:
             )
         sys.path.extend(entry for entry in self.answer.path if entry and entry not in sys.path)
         importlib.invalidate_caches()
-        self.imported = True
+
+
+class ProjectLookup:
+    """The lookup of one command in `repo` (see the module doc). It runs on first use, so the
+    command's own config load gives it `[discovery] python` (`configure`) and a command that
+    reads no project never looks."""
+
+    running: ClassVar[ProjectLookup | None] = None
+
+    def __init__(self, repo: Path, environ: Mapping[str, str] | None = None) -> None:
+        self.repo = repo
+        self.environ = os.environ if environ is None else environ
+        self.configured: object = None
+
+    def configure(self, configured: object) -> None:
+        """`[discovery] python` of the config the command loaded. A lookup that already ran
+        without it would have found another interpreter, which is an engine error, never a run
+        that reads the wrong environment."""
+        if "found" in self.__dict__ and configured != self.configured and PROJECT_PYTHON_ENV not in self.environ:
+            raise EngineError(f"the project's Python was looked up before the config named {CONFIG_KEY}")
+        self.configured = configured
+
+    @cached_property
+    def found(self) -> ProjectPython:
+        passed = self.environ.get(PROJECT_PYTHON_ENV)
+        if passed:
+            return ProjectPython(Path(passed), "the hoglint that started this one")
+        if self.configured is not None:
+            return ProjectPython(
+                configured_interpreter(self.repo, self.configured), f"[discovery] python = {self.configured}"
+            )
+        candidates = [
+            (self.environ.get("VIRTUAL_ENV", ""), "$VIRTUAL_ENV"),
+            (str(self.repo / ".venv"), ".venv in the repo"),
+        ]
+        for value, origin in candidates:
+            executable = Path(value) / "bin" / "python"
+            if value and executable.is_file():
+                return ProjectPython(executable, origin)
+        return ProjectPython.of_running()
+
+    @staticmethod
+    def of_command(repo: Path) -> ProjectLookup:
+        """The lookup a command in `repo` runs under: the running one when a command runs this
+        one in its own process, else a new one."""
+        return ProjectLookup.running or ProjectLookup(repo)
+
+    @contextmanager
+    def as_current(self) -> Iterator[ProjectLookup]:
+        before = ProjectLookup.running
+        ProjectLookup.running = self
+        try:
+            yield self
+        finally:
+            ProjectLookup.running = before
+
+    @staticmethod
+    def note_config(configured: object) -> None:
+        """Gives the running lookup the value of the config the command loaded."""
+        if ProjectLookup.running is not None:
+            ProjectLookup.running.configure(configured)
+
+    @staticmethod
+    def child_env() -> dict[str, str]:
+        """The variable that hands the project's Python to a process this command starts; none
+        outside a command."""
+        if ProjectLookup.running is None:
+            return {}
+        return {PROJECT_PYTHON_ENV: str(ProjectLookup.running.found.executable)}

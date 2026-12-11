@@ -21,7 +21,6 @@ from typing import Any
 
 import pytest
 
-from hoglint import facts
 from hoglint.config import CONFIG_FILE, Config, ConfigError, load_config
 from hoglint.config.model import RuleSpec
 from hoglint.config.schema import EVERY_RULE_READS, RULE_KEYS, unread_keys
@@ -31,15 +30,16 @@ from hoglint.ledger.errors import EngineError
 from hoglint.ledger.records import StoredFindings
 from hoglint.ledger.scan import group_triples, source_labels
 from hoglint.model import Context, Edge, EntityId, Graph, Resolution, Site
-from hoglint.native import analysis as native_analysis
 from hoglint.native.plan import RulePlan
 from hoglint.native.rules import NativeRuleContext
 from hoglint.native.source import NativeGraphSource
 from hoglint.plugins import REGISTRY, PackReader, PackSink, Refinement
+from hoglint.project_python import ProjectLookup
 from hoglint.rules.base import subjects_of
 from hoglint.rules.engine import RULE_TYPES, Engine, primitive_of
 from hoglint.rules.exports import ExportPrimitive, SlotRule
 from hoglint.selectors import Selector
+from stub_site import stub_site_lookup
 
 from native.require import native_module
 
@@ -1937,8 +1937,7 @@ def test_a_kind_is_read_through_third_party_bases(tmp_path: Path, monkeypatch: p
     for path, text in VENDOR_SITE.items():
         (site / path).parent.mkdir(parents=True, exist_ok=True)
         (site / path).write_text(text)
-    for module in (facts, native_analysis):
-        monkeypatch.setattr(module, "site_packages", lambda: site)
+    monkeypatch.setattr(ProjectLookup, "running", stub_site_lookup(site))
     monkeypatch.setitem(
         SOURCES, "core/errors.py", "from vendor.errors import NotFound\n\n\nclass Missing(NotFound):\n    pass\n"
     )

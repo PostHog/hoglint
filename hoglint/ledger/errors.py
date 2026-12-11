@@ -9,6 +9,15 @@ class EngineError(Exception):
     engine that cannot run with its full output, as a change it did not judge (exit 3 too)."""
 
 
+class ConfigError(Exception):
+    """One or more problems in the policy files. hoglint runs no rule while any exists. It lives
+    here so code the config package imports can raise it too."""
+
+    def __init__(self, problems: list[str]) -> None:
+        self.problems = problems
+        super().__init__("\n".join(problems))
+
+
 class RepoRootError(Exception):
     """The repo root is not the top of a git working tree. The CLI reports it as a config error;
     it lives here because the ledger cannot import the config package."""

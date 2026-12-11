@@ -14,10 +14,11 @@ from pathlib import Path
 import pytest
 
 from hoglint.cli import BaseEngines, EngineInstalls
-from hoglint.config import ConfigError, project_python
 from hoglint.config.model import DEFAULT_INSTALL
 from hoglint.ledger.envelope import Framework
-from hoglint.project_python import RUNNING, ProjectPython, environment_of
+from hoglint.ledger.errors import ConfigError, EngineError
+from hoglint.project_python import PROJECT_PYTHON_ENV, RUNNING, ProjectLookup, ProjectPython, environment_of
+from stub_site import stub_site_lookup
 
 from rules.test_compare import (
     CONFIG,
@@ -59,8 +60,8 @@ def project_environment(root: Path, packages: dict[str, str]) -> Path:
 
 
 def without_environment() -> dict[str, str]:
-    """No inherited `VIRTUAL_ENV` or `UV_PROJECT_ENVIRONMENT`: the test sets the lookup itself."""
-    return {"VIRTUAL_ENV": "", "UV_PROJECT_ENVIRONMENT": ""}
+    """No inherited `VIRTUAL_ENV` or handed-on project Python: the test sets the lookup itself."""
+    return {"VIRTUAL_ENV": "", PROJECT_PYTHON_ENV: ""}
 
 
 def run_json(repo: Path, python: Path | None = None, env: dict[str, str] | None = None) -> tuple[int, dict]:
@@ -146,39 +147,51 @@ def test_discovery_python_names_the_project_interpreter(tmp_path: Path) -> None:
     assert "discovery.python: no-env/bin/python is no interpreter" in done.stderr
 
 
-def fake_environment(root: Path, extends: Path | None = None) -> Path:
+def fake_environment(root: Path) -> Path:
     """A directory that looks like a virtual environment to the lookup: `bin/python` and `pyvenv.cfg`."""
-    (root / "bin").mkdir(parents=True)
-    (root / "bin" / "python").write_text("")
-    lines = ["home = /nowhere"] + ([f"extends-environment = {extends}"] if extends else [])
-    (root / "pyvenv.cfg").write_text("\n".join(lines) + "\n")
+    write_files(root, {"bin/python": "", "pyvenv.cfg": "home = /nowhere\n"})
     return root / "bin" / "python"
 
 
-def test_the_lookup_order_and_the_uv_overlay(tmp_path: Path) -> None:
+def test_the_lookup_order(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
+    passed = fake_environment(tmp_path / "passed")
     active = fake_environment(tmp_path / "active")
     project = fake_environment(tmp_path / "project")
     in_repo = fake_environment(repo / ".venv")
 
     def found(environ: dict[str, str], configured: str | None = None) -> Path:
-        return ProjectPython.of_repo(repo, configured, environ).executable
+        lookup = ProjectLookup(repo, environ)
+        lookup.configure(configured)
+        return lookup.found.executable
 
-    assert found({"VIRTUAL_ENV": str(active.parents[1]), "UV_PROJECT_ENVIRONMENT": "x"}) == active
-    # UV_PROJECT_ENVIRONMENT is relative to the repo root; an environment with no interpreter is passed over.
-    assert found({"VIRTUAL_ENV": str(tmp_path / "gone"), "UV_PROJECT_ENVIRONMENT": "../project"}) == project
-    assert found({}) == in_repo
+    # The engine that started this one hands its project's Python on, ahead of everything.
+    assert found({PROJECT_PYTHON_ENV: str(passed), "VIRTUAL_ENV": str(active.parents[1])}, "x") == passed
     assert found({"VIRTUAL_ENV": str(active.parents[1])}, "../project/bin/python") == project
-    # `uv run --with` sets VIRTUAL_ENV to an overlay of its own that extends the project's environment.
-    overlay = fake_environment(tmp_path / "overlay", extends=project.parents[1])
-    assert found({"VIRTUAL_ENV": str(overlay.parents[1])}) == project
+    assert found({"VIRTUAL_ENV": str(active.parents[1])}) == active
+    # An environment with no interpreter is passed over.
+    assert found({"VIRTUAL_ENV": str(tmp_path / "gone")}) == in_repo
     (repo / ".venv" / "bin" / "python").unlink()
-    fallback = ProjectPython.of_repo(repo, None, {})
+    fallback = ProjectLookup(repo, {}).found
     assert fallback.own
     assert fallback.origin == RUNNING
-    with pytest.raises(FileNotFoundError, match="no interpreter"):
-        ProjectPython.of_repo(repo, "missing/bin/python", {})
+
+
+@pytest.mark.parametrize("configured", ["missing/bin/python", "", 3])
+def test_a_bad_discovery_python_is_a_config_error(tmp_path: Path, configured: object) -> None:
+    lookup = ProjectLookup(tmp_path, {})
+    lookup.configure(configured)
+    with pytest.raises(ConfigError, match=r"discovery\.python"):
+        _ = lookup.found
+
+
+def test_a_config_named_after_the_lookup_ran_is_an_engine_error(tmp_path: Path) -> None:
+    lookup = ProjectLookup(tmp_path, {})
+    assert lookup.found.own
+    lookup.configure(None)
+    with pytest.raises(EngineError, match="looked up before"):
+        lookup.configure("env/bin/python")
 
 
 def test_the_running_interpreter_is_asked_nothing(tmp_path: Path) -> None:
@@ -189,12 +202,6 @@ def test_the_running_interpreter_is_asked_nothing(tmp_path: Path) -> None:
     assert own.purelib == Path(sysconfig.get_paths()["purelib"])
     broken = ProjectPython(tmp_path / "no-python", "test")
     assert not broken.own
-
-
-def test_a_bad_discovery_python_is_a_config_error(tmp_path: Path) -> None:
-    write_files(tmp_path, {"hoglint.toml": "schema = 1\n[discovery]\npython = 3\n"})
-    with pytest.raises(ConfigError, match=r"discovery\.python"):
-        project_python(tmp_path)
 
 
 def test_project_distributions_import_after_hoglint_own(tmp_path: Path) -> None:
@@ -247,7 +254,8 @@ def test_a_pinned_base_engine_installs_and_runs_under_the_project_python(tmp_pat
     assert ["scan" if "scan" in call else call[0] for call in calls] == ["install", "engine-id", "scan", "scan"]
     assert {call[-1] for call in calls[1:]} == {str(python)}
     assert EngineInstalls.command(DEFAULT_INSTALL, "0.1.0", tmp_path)[5] == sys.executable
-    with ProjectPython(python, "test").as_current():
+    lookup = ProjectLookup(repo, {"VIRTUAL_ENV": str(python.parents[1])})
+    with lookup.as_current():
         assert EngineInstalls.command(DEFAULT_INSTALL, "0.1.0", tmp_path)[5] == str(python)
         assert BaseEngines.installed_engine(tmp_path).command == (str(python), "-m", "hoglint")
 
@@ -278,5 +286,36 @@ def test_the_framework_key_part_is_the_one_older_engines_write(tmp_path: Path, m
     site = tmp_path / "site"
     record = "probe_framework/__init__.py,sha256=abc,10\nprobe_framework/core.py,sha256=def,20\n"
     write_files(site, {"probe_framework-1.2.dist-info/RECORD": record, "probe_framework/__init__.py": ""})
-    monkeypatch.setattr(Framework, "site", staticmethod(lambda: site))
+    monkeypatch.setattr(ProjectLookup, "running", stub_site_lookup(site))
     assert Framework.digest(("probe_framework", "probe_missing")) == FRAMEWORK_OF_PROBE_SITE
+
+
+@needs_extractor
+def test_a_base_engine_on_a_base_checkout_keeps_the_project_python(tmp_path: Path) -> None:
+    """A base engine runs on a base checkout: a temp tree with no environment of its own, where
+    a relative `[discovery] python` names a file that is not there. The engine that starts it
+    hands it the project's Python, so the base scan reads the head's environment."""
+    repo = tmp_path / "repo"
+    site = installed_engine(tmp_path)
+    install = stub_install(tmp_path, site, silent=False)
+    config = CONFIG_WITH_EXTERNAL.replace("[discovery]\n", '[discovery]\npython = "project-env/bin/python"\n', 1)
+    config += f"\n[engine]\ninstall = '{install}'\n"
+    files = {**FILES, ".gitignore": "project-env/\n", "uv.lock": lock_pinning(None), "hoglint.toml": config}
+    write_files(repo, files)
+    python = project_environment(repo / "project-env", EXTERNAL_FILES)
+    git_in(repo, "init", "-q")
+    env = without_environment()
+    assert hoglint(repo, "check", "--write-ledger", "--record-growth", package_root=site, env=env).returncode == 0
+    (repo / "uv.lock").write_text(lock_pinning("0.1.0"))
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "base")
+    git_in(repo, "branch", "base")
+    (repo / "uv.lock").write_text(lock_pinning(RUNNING_VERSION))
+    (repo / "core" / "api.py").write_text("from products.billing.logic import charge\n")
+    assert hoglint(repo, "check", "--write-ledger", "--record-growth", package_root=site, env=env).returncode == 0
+    git_in(repo, "commit", "-qam", "head")
+
+    compared = hoglint(repo, "compare", "--base", "base", package_root=site, env=env)
+    assert compared.returncode == 1, compared.stdout + compared.stderr
+    assert "code growth (fails) (1)" in compared.stdout
+    assert {call[-1] for call in engine_calls(tmp_path / "engine.log")[1:]} == {str(python)}

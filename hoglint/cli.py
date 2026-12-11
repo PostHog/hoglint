@@ -39,7 +39,7 @@ from typing import Any
 
 from hoglint.ci.cli import add_ci_parser, run_ci
 from hoglint.compare import Comparer, CompareReport, RawPolicy, Scans, new_limit_sites
-from hoglint.config import CONFIG_FILE, Config, ConfigError, load_config, project_python
+from hoglint.config import CONFIG_FILE, Config, ConfigError, load_config
 from hoglint.config.explain import ConfigExplainer
 from hoglint.config.loader import PACK_PREFIX
 from hoglint.config.model import PYTHON_SLOT, TARGET_SLOT, VERSION_SLOT, RuleSpec
@@ -111,7 +111,7 @@ from hoglint.native.labels import NativeLabeler
 from hoglint.native.source import NativeGraphSource, batch_mode
 from hoglint.output import FORMAT, unjudged_json
 from hoglint.outputs.tach_map import TachMap
-from hoglint.project_python import ProjectPython
+from hoglint.project_python import ProjectLookup, ProjectPython
 from hoglint.report import HOOK_VIEW, Attributed, CheckReport, Policy, ReadTimeOwners, View, plural
 from hoglint.rules.base import EdgeRule
 from hoglint.rules.engine import Engine, RunResult, primitive_of
@@ -960,7 +960,8 @@ class BaseEngines:
         try:
             process = subprocess.Popen(
                 command,
-                env=dict(engine.env),
+                # The base checkout holds no environment: the engine gets the project's Python.
+                env={**engine.env, **ProjectLookup.child_env()},
                 cwd=engine.cwd,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -2715,7 +2716,7 @@ def run_in(args: argparse.Namespace, work: Path) -> int:
     commands = Commands(repo, work)
     try:
         check_root(repo)
-        with commands.stores.as_current(), project_python(repo).as_current():
+        with commands.stores.as_current(), ProjectLookup.of_command(repo).as_current():
             return args.handler(commands, args)
     except (ConfigError, RepoRootError) as error:
         problems = error.problems

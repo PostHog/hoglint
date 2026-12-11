@@ -34,13 +34,14 @@ from pathlib import Path
 from typing import Any
 
 from hoglint.cli import Runner
-from hoglint.config import CONFIG_FILE, load_config, project_python
+from hoglint.config import CONFIG_FILE, load_config
 from hoglint.ledger.envelope import Envelope
 from hoglint.ledger.file import LedgerFile
 from hoglint.ledger.scan import ScanSummary
 from hoglint.model import Finding, Graph
 from hoglint.native.normal import FIELDS, Row, edge_row
 from hoglint.native.source import NativeGraphSource, batch_mode
+from hoglint.project_python import ProjectLookup
 from hoglint.rules.base import IncompleteItem
 from hoglint.rules.engine import Engine, RunResult
 from hoglint.rules.exceptions import ExceptionsFile
@@ -272,7 +273,7 @@ class Dump:
 
     def run(self) -> None:
         self.out.mkdir(parents=True, exist_ok=True)
-        with project_python(self.repo).as_current():
+        with ProjectLookup.of_command(self.repo).as_current():
             graph, result, exceptions, files_root = self.check()
             started = time.perf_counter()
             summary = stored_summary(result, graph, (self.repo, files_root), exceptions)

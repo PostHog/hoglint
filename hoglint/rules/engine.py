@@ -12,7 +12,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from hoglint import facts
 from hoglint.config.loader import ConfigError
 from hoglint.config.model import Config, RuleSpec
 from hoglint.config.schema import as_tuple
@@ -198,7 +197,7 @@ def missing_externals(config: Config) -> list[IncompleteItem]:
     """An item per `[discovery] external` package with no directory in the site-packages of the
     project's Python, the only place the run reads third-party sources from (`site_packages_files`)."""
     project = ProjectPython.current()
-    site = facts.site_packages()
+    site = project.purelib
     out = []
     for package in as_tuple(config.discovery.get("external")):
         if not (site / package).is_dir():

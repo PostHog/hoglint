@@ -140,7 +140,6 @@ def summary_code() -> str:
     digest = hashlib.blake2b(digest_size=8)
     for module in (sys.modules[__name__], records_module):
         digest.update(Path(cast(str, module.__file__)).read_bytes())
-    # The interpreter that runs this code, not the project's: a summary is read from facts.
     digest.update(sys.version.encode())
     return digest.hexdigest()
 
