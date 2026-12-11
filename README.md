@@ -30,7 +30,10 @@ A preset holds policy only (fields, assignments, zones, exports, rules, levels a
 
 `[discovery] external` names the third-party packages whose sources a run reads, such as `django`.
 Hoglint reads them from the project's Python, which need not be the one Hoglint runs in, so `uvx --from hoglint==<pin> hoglint check` works next to the project's venv.
-The project's Python is `[discovery] python` (a path to an interpreter, relative to the repo root or absolute), else the first of `$VIRTUAL_ENV` and `.venv` in the repo that holds `bin/python`, else the interpreter Hoglint runs in.
+The project's Python is `[discovery] python` (a path to an interpreter, relative to the repo root or absolute), else `$VIRTUAL_ENV` when it is set, else `.venv` in the repo when it is a venv, else the interpreter Hoglint runs in.
+A set `$VIRTUAL_ENV`, or a `.venv` with `pyvenv.cfg`, whose interpreter is missing or a dangling link is an error.
+A `.venv` that git tracks is never run: Hoglint runs no interpreter the tree holds unless the config names it.
+`[discovery] python` is trusted as `[engine] install` and plugin modules are: the config names it on purpose, and Hoglint runs it.
 
 ## Commands
 

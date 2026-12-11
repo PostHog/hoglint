@@ -6,14 +6,24 @@
 `[discovery] external` names, the builtin names and the packages a provider imports now come from
 the project's Python, so `uvx --from hoglint==<pin> hoglint check` reads Django from the project's
 venv as a run inside it does. The project's Python is the new `[discovery] python` key (a path to an
-interpreter, relative to the repo root or absolute), else the first of `$VIRTUAL_ENV` and `.venv`
-in the repo that holds `bin/python`, else the interpreter
-Hoglint runs in, as before. A `[discovery] python` that does not exist is a config error. Inside the
-project's venv nothing changes.
+interpreter, relative to the repo root or absolute), else `$VIRTUAL_ENV` when it is set, else
+`.venv` in the repo when it is a venv, else the interpreter Hoglint runs in, as before. A
+`[discovery] python` that does not exist is a config error, and so is a set `$VIRTUAL_ENV`, or a
+`.venv` with `pyvenv.cfg`, whose interpreter is missing or a dangling link. A `.venv` that git
+tracks is never run; the missing-external message says so. `[discovery] python` is trusted like
+`[engine] install`: Hoglint runs it. Inside the project's venv nothing changes.
 
-**`compare` runs a pinned base engine under the project's Python.** `{python}` in `[engine] install`
-is now the project's Python, so an older engine installed for the base reads the same third-party
-sources as the head, also when the head runs through `uvx`.
+**`compare` runs a pinned base engine under the project's Python, with its own dependencies.**
+`{python}` in `[engine] install` is now the project's Python, so an older engine installed for the
+base reads the same third-party sources as the head, also when the head runs through `uvx`. The
+default `[engine] install` no longer passes `--no-deps`: the engine's dependencies go into its
+install, kept per Python version in `engines/<version>-py<X.Y>`, so the project's venv need not hold
+them. A custom `[engine] install` with `--no-deps` must drop it. A project's Python that the pinned
+engine does not support makes `compare` exit 3 with a message that names both versions.
+
+**A stored summary is reused only for the builtin names it read.** A summary now records the
+project's Python's builtin names, and one of another Python version is a store miss, as a name can
+be a builtin in one and not in the other. Summaries of older engines are read as before.
 
 ## 0.3.10
 

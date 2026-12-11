@@ -10,7 +10,7 @@
 - A consuming repo pins the wheel and keeps its root config, preset, ledger and exceptions, and no Hoglint Python.
 - PostHog's preset lives in the PostHog monorepo; the copy here is the model repository's test data.
 - A release is a version commit and a `v<version>` tag the owner pushes; CI then builds the wheels and publishes them to PyPI.
-- When the base pins another version, `compare` installs it under the cache root without dependencies and runs it under the project's Python (D232), which is the head's interpreter when Hoglint runs inside the project's venv.
+- When the base pins another version, `compare` installs it with its dependencies under the cache root and runs it under the project's Python (D232), which is the head's interpreter when Hoglint runs inside the project's venv.
 - A base with a config that pins no Hoglint makes `compare` exit 2 (undecided).
 - A base engine that cannot install, start or answer, a pinned engine this run cannot find, or a base scan with a producer failure the head lacks, makes `compare` exit 3 (not judged), with its full output and the reason under "base engine could not run (not judged)".
 - An installed engine refuses a tree that pins another Hoglint version: `check`, `check --index` and `compare` exit 3 with "hoglint X is installed, this tree pins Y; run `uv sync`".
@@ -39,8 +39,11 @@
   `bin/prove --real` reads each snapshot's own preset.
 
 **compare's base engine** (architect, Nov 17):
-- When the base commit pins another Hoglint version, `compare` installs that version without its dependencies (`[engine] install`, by default `uv pip install --no-deps --target`) into `engines/<version>` under the cache root.
+- When the base commit pins another Hoglint version, `compare` installs that version with its dependencies (`[engine] install`, by default `uv pip install --python {python} --target {target}`) into `engines/<version>-py<X.Y>` under the cache root, one per version of the project's Python, since the dependencies' compiled parts fit one.
+  Until D232 the install was `--no-deps` into `engines/<version>`, a name the current engine never reads.
   It installs it for and runs it under the project's Python (D232; the head's interpreter before), so both engines read the same third-party sources: an older engine reads its own interpreter's site-packages, so under `uvx` it would read none.
+  The project's Python runs it with the install as a site directory (`RUN_INSTALLED`), so the `.pth` files of its dependencies run: meteorjson provides `orjson` through one, which a directory on `PYTHONPATH` alone never runs.
+  A project's Python the pinned version does not support fails the install, and `compare` exits 3 naming the engine's version and the Python's.
 - A base scan with a producer failure that the head scan does not have makes `compare` exit 3 (not judged; it was exit 2 until the Dec 8 review).
   Such a base is no reference for the head's unknowns.
 - An installed engine runs the base pin wherever it is installed, also from a virtual environment inside the checkout (fix, Dec 2).
