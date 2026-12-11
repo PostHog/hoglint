@@ -11,8 +11,16 @@ The project's Python is the first of:
   on a base checkout, a temp tree with no `.venv`, where a relative `[discovery] python` would
   name another file;
 - `[discovery] python` in the config the command loads, relative to the repo root or absolute;
-- `$VIRTUAL_ENV/bin/python`, then `<repo>/.venv/bin/python`, the first that exists;
+- `$VIRTUAL_ENV/bin/python` when `VIRTUAL_ENV` is set, made absolute from the working directory;
+- `<repo>/.venv/bin/python` when `<repo>/.venv` is a venv (it has `pyvenv.cfg` or `bin/python`)
+  that git does not track;
 - the interpreter Hoglint runs in.
+
+A set `VIRTUAL_ENV`, or a `<repo>/.venv` with `pyvenv.cfg`, whose interpreter is missing or a
+dangling link is an EngineError: the run never falls through to another environment unseen.
+A `<repo>/.venv` that git tracks is never run: a clone would run what the tree holds. The run
+falls back to the interpreter Hoglint runs in, and `describe` says why. `[discovery] python` is
+trusted as `[engine] install` and plugin modules are: the config names it on purpose.
 
 `uvx` and `uv tool run` set no `VIRTUAL_ENV` of their own; they pass on the caller's.
 """
@@ -22,10 +30,13 @@ from __future__ import annotations
 import os
 import sys
 import json
+import hashlib
 import builtins
+import tempfile
 import sysconfig
 import subprocess
 import importlib.util
+import importlib.machinery
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -34,26 +45,32 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from hoglint.ledger.errors import ConfigError, EngineError
+from hoglint.ledger.listing import WorktreeStatus
 
 PROJECT_PYTHON_ENV = "HOGLINT_PROJECT_PYTHON"
 CONFIG_KEY = "discovery.python"
 VENV_CONFIG = "pyvenv.cfg"
+VENV_DIR = ".venv"
 RUNNING = "the interpreter hoglint runs in"
-ASK_SECONDS = 60
-# What the run needs from a Python that is not the running one, asked once.
+ASK_SECONDS = 10
+# What the run needs from a Python that is not the running one, asked once. Each script writes
+# its JSON to the file its first argument names, never to stdout, where a banner or a `.pth`
+# that prints would land.
 QUERY = """
 import builtins, json, sys, sysconfig
-json.dump({
-    "purelib": sysconfig.get_paths()["purelib"],
-    "version_info": list(sys.version_info[:2]),
-    "builtins": sorted(dir(builtins)),
-    "path": sys.path,
-}, sys.stdout)
+with open(sys.argv[1], "w") as out:
+    json.dump({
+        "purelib": sysconfig.get_paths()["purelib"],
+        "version_info": list(sys.version_info[:2]),
+        "builtins": sorted(dir(builtins)),
+        "path": sys.path,
+    }, out)
 """
 LOCATE = """
 import importlib.util, json, sys
-specs = {name: importlib.util.find_spec(name) for name in sys.argv[1:]}
-json.dump({name: list(spec.submodule_search_locations or []) if spec else [] for name, spec in specs.items()}, sys.stdout)
+specs = {name: importlib.util.find_spec(name) for name in sys.argv[2:]}
+with open(sys.argv[1], "w") as out:
+    json.dump({name: list(spec.submodule_search_locations or []) if spec else [] for name, spec in specs.items()}, out)
 """
 
 
@@ -94,14 +111,16 @@ class ProjectPython:
     this process; otherwise it is asked once, in one subprocess, on first use, and the answer is
     kept."""
 
-    def __init__(self, executable: Path, origin: str) -> None:
+    def __init__(self, executable: Path, origin: str, refused: str = "") -> None:
         self.executable = executable
         self.origin = origin
+        # Why the lookup passed over the repo's own environment, for the messages that name this one.
+        self.refused = refused
         self.own = environment_of(executable) == environment_of(Path(sys.executable))
 
     @staticmethod
-    def of_running() -> ProjectPython:
-        return ProjectPython(Path(sys.executable), RUNNING)
+    def of_running(refused: str = "") -> ProjectPython:
+        return ProjectPython(Path(sys.executable), RUNNING, refused)
 
     @staticmethod
     def current() -> ProjectPython:
@@ -111,21 +130,24 @@ class ProjectPython:
         return ProjectPython.of_running()
 
     def ask(self, script: str, *args: str) -> Any:
-        """The JSON `script` prints when the project's Python runs it. `-I` keeps the caller's
-        PYTHONPATH (a base engine's locators) out of the answer."""
-        try:
-            asked = subprocess.run(
-                [str(self.executable), "-I", "-c", script, *args],
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=ASK_SECONDS,
-            )
-            if asked.returncode != 0:
-                raise EngineError(f"exit {asked.returncode}: {asked.stderr.strip()[-2000:]}")
-            return json.loads(asked.stdout)
-        except (OSError, ValueError, subprocess.TimeoutExpired, EngineError) as error:
-            raise EngineError(f"{self.describe()} did not answer: {error}") from error
+        """The JSON `script` writes to the file named by its first argument when the project's
+        Python runs it. `-I` keeps the caller's PYTHONPATH (a base engine's locators) out of the
+        answer."""
+        with tempfile.TemporaryDirectory(prefix="hoglint-ask-") as scratch:
+            answer = Path(scratch) / "answer.json"
+            try:
+                asked = subprocess.run(
+                    [str(self.executable), "-I", "-c", script, str(answer), *args],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=ASK_SECONDS,
+                )
+                if asked.returncode != 0:
+                    raise EngineError(f"exit {asked.returncode}: {asked.stderr.strip()[-2000:]}")
+                return json.loads(answer.read_text())
+            except (OSError, ValueError, subprocess.TimeoutExpired, EngineError) as error:
+                raise EngineError(f"{self.describe()} did not answer: {error}") from error
 
     @cached_property
     def answer(self) -> Answer:
@@ -148,11 +170,19 @@ class ProjectPython:
     def builtins(self) -> tuple[str, ...]:
         return self.answer.builtins
 
+    def builtins_digest(self) -> str:
+        """The builtin names as a stored summary records them: a summary of another project's
+        Python may have read a name as a builtin that this one does not hold."""
+        return hashlib.sha256("\0".join(self.builtins).encode()).hexdigest()[:16]
+
+    def version(self) -> str:
+        return ".".join(map(str, self.answer.version_info))
+
     def describe(self) -> str:
         """The project's Python as a message names it."""
-        if self.own:
-            return f"the project's Python ({RUNNING}, {self.executable})"
-        return f"the project's Python ({self.executable}, from {self.origin})"
+        named = f"{RUNNING}, {self.executable}" if self.own else f"{self.executable}, from {self.origin}"
+        refused = f"; {self.refused}" if self.refused else ""
+        return f"the project's Python ({named}{refused})"
 
     def package_locations(self, packages: tuple[str, ...]) -> dict[str, list[str]]:
         """The directories the project's import system finds each package in, for editable
@@ -164,22 +194,46 @@ class ProjectPython:
             return {name: list(spec.submodule_search_locations or []) if spec else [] for name, spec in specs.items()}
         return self.ask(LOCATE, *packages)
 
-    def make_importable(self) -> None:
+    def import_project_copy(self, name: str) -> None:
+        """Imports the top-level package `name` from the project's path; its submodules follow
+        from there. One already imported from elsewhere is an ImportError."""
+        project_path = [entry for entry in self.answer.path if entry]
+        spec = importlib.machinery.PathFinder.find_spec(name, project_path)
+        if spec is None or spec.loader is None:
+            return  # not in the project's environment: the plugin's own check says so
+        imported = sys.modules.get(name)
+        if imported is not None:
+            imported_spec = getattr(imported, "__spec__", None)
+            if imported_spec is None or imported_spec.origin != spec.origin:
+                raise ImportError(f"{name} is already imported from outside {self.describe()}")
+            return
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        try:
+            spec.loader.exec_module(module)
+        except BaseException:
+            sys.modules.pop(name, None)
+            raise
+
+    def make_importable(self, distributions: tuple[str, ...]) -> None:
         """Lets this process import the project's distributions (a provider's `distributions`):
         the project's `sys.path` entries this process lacks go at the end of its own, so Hoglint's
-        own dependencies keep precedence over the project's copies. Only a project Python of the
-        same minor version: code built or written for another one may not import here."""
+        own dependencies keep precedence over the project's copies. Each declared distribution is
+        imported from the project's path, never from Hoglint's own, so the copy that runs is the
+        one the summary key hashes (`Framework.digest`). Only a project Python of the same minor
+        version: code built or written for another one may not import here."""
         if self.own:
             return
         running = (sys.version_info[0], sys.version_info[1])
         if self.answer.version_info != running:
-            found = ".".join(map(str, self.answer.version_info))
             here = ".".join(map(str, running))
             raise ImportError(
-                f"{self.describe()} is Python {found}, hoglint runs under {here}: its packages do not import here"
+                f"{self.describe()} is Python {self.version()}, hoglint runs under {here}: its packages do not import here"
             )
         sys.path.extend(entry for entry in self.answer.path if entry and entry not in sys.path)
         importlib.invalidate_caches()
+        for name in distributions:
+            self.import_project_copy(name)
 
 
 class ProjectLookup:
@@ -202,6 +256,26 @@ class ProjectLookup:
             raise EngineError(f"the project's Python was looked up before the config named {CONFIG_KEY}")
         self.configured = configured
 
+    @staticmethod
+    def interpreter_of(venv: Path, why: str) -> Path:
+        """`bin/python` of an environment the lookup takes; a missing one or a dangling link is an
+        EngineError, never a run that reads another environment."""
+        executable = venv / "bin" / "python"
+        if not executable.is_file():
+            raise EngineError(
+                f"{why}, but its interpreter {executable} is missing or a dangling link; "
+                "recreate the environment, or name the project's Python in [discovery] python"
+            )
+        return executable
+
+    def tracked(self, directory: str) -> bool:
+        """Whether git tracks a file under `directory`, from the working tree's listing that the
+        run reads too (one `git status` per process)."""
+        status = WorktreeStatus.of(self.repo)
+        untracked = {entry.path for entry in status.entries if entry.untracked}
+        prefix = f"{directory}/"
+        return any(path.startswith(prefix) and path not in untracked for path in status.listing.modes)
+
     @cached_property
     def found(self) -> ProjectPython:
         passed = self.environ.get(PROJECT_PYTHON_ENV)
@@ -211,15 +285,16 @@ class ProjectLookup:
             return ProjectPython(
                 configured_interpreter(self.repo, self.configured), f"[discovery] python = {self.configured}"
             )
-        candidates = [
-            (self.environ.get("VIRTUAL_ENV", ""), "$VIRTUAL_ENV"),
-            (str(self.repo / ".venv"), ".venv in the repo"),
-        ]
-        for value, origin in candidates:
-            executable = Path(value) / "bin" / "python"
-            if value and executable.is_file():
-                return ProjectPython(executable, origin)
-        return ProjectPython.of_running()
+        active = self.environ.get("VIRTUAL_ENV", "")
+        if active:
+            venv = Path(os.path.abspath(active))
+            return ProjectPython(self.interpreter_of(venv, f"VIRTUAL_ENV names {venv}"), "$VIRTUAL_ENV")
+        venv = self.repo / VENV_DIR
+        if not (venv / VENV_CONFIG).is_file() and not (venv / "bin" / "python").is_file():
+            return ProjectPython.of_running()
+        if self.tracked(VENV_DIR):
+            return ProjectPython.of_running(f"{venv} is tracked by git, so hoglint does not run it")
+        return ProjectPython(self.interpreter_of(venv, f"{venv} is a virtual environment"), f"{VENV_DIR} in the repo")
 
     @staticmethod
     def of_command(repo: Path) -> ProjectLookup:

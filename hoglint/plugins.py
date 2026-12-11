@@ -309,8 +309,9 @@ class CoverageAdapter(Protocol):
 def importable(plugin: object) -> None:
     """Lets a plugin that declares `distributions` import them from the project's environment,
     which may not be the one hoglint runs in (hoglint/project_python.py)."""
-    if getattr(plugin, "distributions", ()):
-        ProjectPython.current().make_importable()
+    distributions = tuple(getattr(plugin, "distributions", ()))
+    if distributions:
+        ProjectPython.current().make_importable(distributions)
 
 
 def open_coverage(adapter: CoverageAdapter, options: Mapping[str, Any], repo: Path) -> Any:

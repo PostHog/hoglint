@@ -29,7 +29,7 @@ couplings and every finding the ledger does not count. A CI job may later publis
 Pruning: the first store use of each day removes every file under the root that is older than
 30 days, then the oldest files until the root holds 1 GB at most. A summary hit refreshes the
 file's time, so a summary in use stays. A fact cache entry that goes away is only a re-parse.
-An engine install (`engines/<version>`) and an extractor (`extractors/<native id>`) are one unit
+An engine install (`engines/<version>-py<X.Y>`) and an extractor (`extractors/<native id>`) are one unit
 each, kept or removed whole by their last use (`Unit`): a file-by-file prune left installs with
 half their files, and an install's files keep the old times its wheel gave them.
 The first process of the day to create that day's mark (`O_EXCL`) prunes; the others do not.
@@ -73,6 +73,7 @@ from hoglint.ledger.cache import (
 )
 from hoglint.ledger.envelope import NATIVE, PROTOCOL, BinaryIds, EngineError, Envelope
 from hoglint.ledger.scan import ALL_SECTIONS, ZSTD_LEVEL, ProtocolError, ScanSummary
+from hoglint.project_python import ProjectPython
 
 ENVELOPE_SECTION = "envelope"
 INCOMPLETES_SECTION = "incompletes"
@@ -314,6 +315,13 @@ class SummaryStore:
     def section_path(self, key: Envelope, digest: str) -> Path:
         return self.root / key.engine / "sections" / f"{digest}.zst"
 
+    @staticmethod
+    def same_builtins(summary: ScanSummary) -> bool:
+        """Whether the summary read the builtin names the project's Python holds. The key's
+        framework part keeps the formula older engines use (envelope.py), so the names are
+        checked here; a summary of an older engine records none and is read as before."""
+        return not summary.builtins or summary.builtins == ProjectPython.current().builtins_digest()
+
     def get(self, key: Envelope, sections: frozenset[str] = ALL_SECTIONS) -> ScanSummary | None:
         """The stored summary with exactly this key, holding `sections` and the envelope, else None.
         The incompletes are always read: a summary with an extractor failure is a miss."""
@@ -328,7 +336,7 @@ class SummaryStore:
             for name in sorted((sections | {INCOMPLETES_SECTION}) - {ENVELOPE_SECTION}):
                 parts[name] = self.read_section(key, manifest["sections"][name])
             summary = ScanSummary.from_sections(parts)
-            if summary.envelope != key or summary.extractor_failed:
+            if summary.envelope != key or summary.extractor_failed or not self.same_builtins(summary):
                 return None
             self.touch(path)
         except FileNotFoundError:

@@ -679,6 +679,15 @@ ENGINE_LOCATORS = frozenset(
 )
 
 
+# How the project's Python runs an installed engine: its target as a site directory, so the
+# `.pth` files its dependencies install run (meteorjson provides `orjson` through one), which a
+# directory on PYTHONPATH alone never runs. PYTHONPATH keeps the target first on the path.
+RUN_INSTALLED = (
+    "import runpy, site, sys; site.addsitedir(sys.argv.pop(1)); "
+    "runpy.run_module('hoglint', run_name='__main__', alter_sys=True)"
+)
+
+
 @dataclass(frozen=True, slots=True)
 class BaseEngine:
     """The engine of the base commit, and how its `scan` runs: `command` starts its `hoglint`, with
@@ -786,14 +795,18 @@ class Version(argparse.Action):
 
 
 class EngineInstalls:
-    """The engines base commits pin, each installed by `[engine] install` without its
-    dependencies into `engines/<version>` under the cache root. A base engine is installed for and
-    runs from there under the project's Python (hoglint/project_python.py), so it reads the
-    third-party sources the head engine reads (`hoglint.facts.site_packages`): an engine older
-    than the project's Python reads its own interpreter's site-packages. In an environment of its
-    own it would miss them, fail its producers, and make the head's unknowns look introduced.
+    """The engines base commits pin, each installed by `[engine] install` with its dependencies
+    into `engines/<version>-py<project Python's version>` under the cache root. A base engine is
+    installed for and runs from there under the project's Python (hoglint/project_python.py), so
+    it reads the third-party sources the head engine reads: an engine reads its own interpreter's
+    site-packages. In an environment of its own it would miss them, fail its producers, and make
+    the head's unknowns look introduced. Its dependencies come from the install, never from the
+    project's environment, which need not hold them; their compiled parts fit one Python version,
+    which the directory names. An install of an older engine without its dependencies sat in
+    `engines/<version>`, a name this one never reads.
 
-    A kept install is used only when every file its RECORD lists is there at its size. The cache
+    A kept install is used only when every file the RECORD of each distribution in it lists is
+    there at its size. The cache
     root's prune removes an install whole, by its last use (`Unit`), which each use marks: its
     files keep the old times the wheel gave them. A cache that cannot hold an install only costs a
     fresh install in the run's work directory."""
@@ -818,18 +831,30 @@ class EngineInstalls:
 
     @staticmethod
     def whole(target: Path, version: str) -> bool:
-        """Whether `target` holds every file the RECORD of `version` lists, at the size it gives."""
-        record = target / f"{DISTRIBUTION}-{version}.dist-info" / "RECORD"
+        """Whether `target` holds `version` and every file the RECORD of each distribution in it
+        lists, at the size it gives."""
+        own = target / f"{DISTRIBUTION}-{version}.dist-info" / "RECORD"
+        records = sorted(target.glob("*.dist-info/RECORD"))
+        if own not in records:
+            return False
         try:
-            for path, _, size in csv.reader(record.read_text().splitlines()):
-                if size and (target / path).stat().st_size != int(size):
-                    return False
+            for record in records:
+                for path, _, size in csv.reader(record.read_text().splitlines()):
+                    if size and (target / path).stat().st_size != int(size):
+                        return False
         except (OSError, ValueError):
             return False
         return True
 
+    @staticmethod
+    def for_project(version: str) -> str:
+        """The engine at `version` and the project's Python it is installed for, as a message names them."""
+        project = ProjectPython.current()
+        return f"{DISTRIBUTION}=={version} for Python {project.version()}, {project.describe()}"
+
     def install(self, version: str, template: str, target: Path) -> None:
-        """An install that does not run, fails or leaves a file out is an EngineError."""
+        """An install that does not run, fails or leaves a file out is an EngineError. A project's
+        Python that the engine's version does not support fails here: the installer says why."""
         command = self.command(template, version, target)
         try:
             completed = subprocess.run(
@@ -838,19 +863,22 @@ class EngineInstalls:
         except OSError as error:
             shutil.rmtree(target, ignore_errors=True)
             raise EngineError(
-                f"the base engine {DISTRIBUTION}=={version} did not install ({command[0]}): {error}"
+                f"the base engine {self.for_project(version)} did not install ({command[0]}): {error}"
             ) from error
         if completed.returncode != 0 or not self.whole(target, version):
             shutil.rmtree(target, ignore_errors=True)
             raise EngineError(
-                f"the base engine {DISTRIBUTION}=={version} did not install (exit {completed.returncode}):\n"
+                f"the base engine {self.for_project(version)} did not install (exit {completed.returncode}):\n"
                 f"{completed.stderr[-2000:]}"
             )
+
+    def kept(self, version: str) -> Path:
+        return self.root / f"{version}-py{ProjectPython.current().version()}"
 
     def keep(self, version: str, fresh: Path) -> Path:
         """Puts a fresh install where a missing or broken one was, and returns where it is now.
         Another run may have put a whole one there meanwhile; then that one is used."""
-        kept = self.root / version
+        kept = self.kept(version)
         if self.whole(kept, version):
             shutil.rmtree(fresh, ignore_errors=True)
             Unit.mark_used(kept)
@@ -866,7 +894,7 @@ class EngineInstalls:
 
     def target(self, version: str, template: str) -> Path:
         """The directory that holds `version`: the kept install when it is whole, else a fresh one."""
-        kept = self.root / version
+        kept = self.kept(version)
         if self.whole(kept, version):
             Unit.mark_used(kept)
             return kept
@@ -988,12 +1016,13 @@ class BaseEngines:
     @staticmethod
     def installed_engine(target: Path) -> BaseEngine:
         """The engine installed in `target`, run by the project's Python with `target` first on its
-        path and without this engine's locators, so it finds its own module and extractor ahead of
-        any hoglint the project's environment holds, and that environment's packages. It runs in
-        `target`, so no package in the repo shadows it."""
+        path and without this engine's locators, so it finds its own module, dependencies and
+        extractor ahead of any the project's environment holds, and that environment's packages.
+        `RUN_INSTALLED` adds `target` as a site directory, so the `.pth` files of its dependencies
+        run. It runs in `target`, so no package in the repo shadows it."""
         env = {name: value for name, value in git_env().items() if name not in ENGINE_LOCATORS}
         env["PYTHONPATH"] = str(target)
-        return BaseEngine("", (str(ProjectPython.current().executable), "-m", "hoglint"), env, target)
+        return BaseEngine("", (str(ProjectPython.current().executable), "-c", RUN_INSTALLED, str(target)), env, target)
 
     def pinned(self, base_root: Path, config: Config) -> BaseEngine | None:
         """The installed engine at the version the base pins in `[engine] lock`: this process when
@@ -1010,7 +1039,7 @@ class BaseEngines:
         printed = completed.stdout.split()
         if completed.returncode != 0 or not printed:
             raise EngineError(
-                f"the base engine {DISTRIBUTION}=={version} gave no engine id (exit {completed.returncode}):\n"
+                f"the base engine {EngineInstalls.for_project(version)} gave no engine id (exit {completed.returncode}):\n"
                 f"{completed.stderr[-2000:]}"
             )
         return dataclasses.replace(engine, id=printed[-1])
