@@ -209,19 +209,65 @@ def test_an_environment_without_its_interpreter_is_an_engine_error(tmp_path: Pat
         found_in(repo, {})
 
 
-def test_a_venv_git_tracks_is_never_run(tmp_path: Path) -> None:
-    """A `.venv` the repo's tree holds runs nothing: a clone would run what a commit put there.
+def interpreter_tree(root: Path, ran: Path) -> None:
+    """A virtual environment at `root` whose `bin/python` leaves `ran` behind when it runs."""
+    write_files(
+        root, {"pyvenv.cfg": "home = /usr/bin\n", "bin/python": f'#!/bin/sh\ntouch {ran}\nexec {sys.executable} "$@"\n'}
+    )
+    (root / "bin" / "python").chmod(0o755)
+
+
+def lookup_in(repo: Path) -> ProjectPython:
+    """The lookup's answer, asked for a version as a run asks, so a taken interpreter runs."""
+    try:
+        found = ProjectLookup(repo, {}).found
+        found.version()
+        return found
+    finally:
+        WorktreeStatus.taken.clear()
+
+
+@pytest.mark.parametrize(
+    ("form", "says"),
+    [
+        # a file under it, committed with `git add -f`
+        ("tracked-files", "is tracked by git"),
+        # the entry itself, a link git tracks to a tracked directory that holds a venv
+        ("tracked-link", "is tracked by git"),
+        # a link git does not track, to a directory in the repo
+        ("link-into-repo", "links into the repo's own tree"),
+    ],
+)
+def test_a_venv_the_tree_supplies_is_never_run(tmp_path: Path, form: str, says: str) -> None:
+    """A `.venv` the repo's tree supplies runs nothing: a clone would run what a commit put there.
     The run reads Hoglint's own environment and says why in the missing-external message."""
     repo = tiny_repo(tmp_path)
     ran = tmp_path / "ran"
-    write_files(repo, {".venv/bin/python": f'#!/bin/sh\ntouch {ran}\nexec {sys.executable} "$@"\n'})
-    (repo / ".venv" / "bin" / "python").chmod(0o755)
-    git_in(repo, "add", "-f", ".venv/bin/python")
-    found = ProjectLookup(repo, {}).found
-    WorktreeStatus.taken.clear()
+    if form == "tracked-files":
+        interpreter_tree(repo / ".venv", ran)
+        git_in(repo, "add", "-f", ".venv/bin/python")
+    else:
+        interpreter_tree(repo / "tools" / "env", ran)
+        git_in(repo, "add", "tools")
+        (repo / ".venv").symlink_to("tools/env")
+        if form == "tracked-link":
+            git_in(repo, "add", "-f", ".venv")
+    found = lookup_in(repo)
     assert found.own
-    assert "is tracked by git, so hoglint does not run it" in found.describe()
+    assert f"{repo / '.venv'} {says}, so hoglint does not run it" in found.describe()
     assert not ran.exists()
+
+
+def test_an_untracked_link_to_an_outside_venv_is_taken(tmp_path: Path) -> None:
+    """A `.venv` link to an environment outside the repo is the developer's own choice."""
+    repo = tiny_repo(tmp_path)
+    ran = tmp_path / "ran"
+    interpreter_tree(tmp_path / "outside-env", ran)
+    (repo / ".venv").symlink_to(tmp_path / "outside-env")
+    found = lookup_in(repo)
+    assert found.executable == repo / ".venv" / "bin" / "python"
+    assert not found.own
+    assert ran.exists()
 
 
 @needs_extractor
