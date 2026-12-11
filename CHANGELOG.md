@@ -15,9 +15,6 @@ project's venv nothing changes.
 is now the project's Python, so an older engine installed for the base reads the same third-party
 sources as the head, also when the head runs through `uvx`.
 
-**The summary key covers the project's builtin names**, so stored run summaries are made once more
-after the upgrade.
-
 ## 0.3.10
 
 **A lazy facade import is read when its map decides the module.** A module `__getattr__` that looks

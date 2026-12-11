@@ -16,6 +16,7 @@ import pytest
 from hoglint.cli import BaseEngines, EngineInstalls
 from hoglint.config import ConfigError, project_python
 from hoglint.config.model import DEFAULT_INSTALL
+from hoglint.ledger.envelope import Framework
 from hoglint.project_python import RUNNING, ProjectPython, environment_of
 
 from rules.test_compare import (
@@ -264,3 +265,18 @@ def test_the_running_version_is_read_next_to_the_running_package(tmp_path: Path)
         [sys.executable, "-c", code], capture_output=True, text=True, env=env, cwd=tmp_path, check=True
     )
     assert done.stdout.strip() == RUNNING_VERSION
+
+
+# The framework part of a summary key as every published engine computes it, for the site below.
+# A base engine pinned to an older version stores its summary under its own formula, and the head
+# looks it up under its own (`Commands.base_key`), so the formula must never change: a change
+# makes every warm and push across a pin change miss the stored base and scan it in full.
+FRAMEWORK_OF_PROBE_SITE = "06b258e1f0e9290d"
+
+
+def test_the_framework_key_part_is_the_one_older_engines_write(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    site = tmp_path / "site"
+    record = "probe_framework/__init__.py,sha256=abc,10\nprobe_framework/core.py,sha256=def,20\n"
+    write_files(site, {"probe_framework-1.2.dist-info/RECORD": record, "probe_framework/__init__.py": ""})
+    monkeypatch.setattr(Framework, "site", staticmethod(lambda: site))
+    assert Framework.digest(("probe_framework", "probe_missing")) == FRAMEWORK_OF_PROBE_SITE
