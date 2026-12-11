@@ -14,7 +14,8 @@ summary made on Linux CI and one made on a Mac agree:
 - policy: a digest of the config hash, the exceptions as written and the content of every policy
   data file the config names (a rule's `classify` file, a pack's `policy_file_keys`).
 - framework: a digest of the name, version and RECORD of each installed distribution that ships
-  a `[discovery] external` package, the packages the extractor reads from site-packages.
+  a `[discovery] external` package, the packages the extractor reads from site-packages, and of
+  the builtin names, all of the project's Python (hoglint/project_python.py).
 `Envelope.key` prints the four as one string, for a CI cache step.
 """
 
@@ -25,10 +26,8 @@ import re
 import base64
 import fnmatch
 import hashlib
-import sysconfig
 import subprocess
 import dataclasses
-import importlib.util
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from functools import cache, cached_property
@@ -42,6 +41,7 @@ from hoglint.core.config import CoreConfig, ExportSurface
 from hoglint.ledger.cache import answer_key
 from hoglint.ledger.errors import EngineError
 from hoglint.plugins import REGISTRY
+from hoglint.project_python import ProjectPython
 
 # The version of the run summary format. A reader refuses any other; engine-sources.txt repeats it.
 PROTOCOL = 8
@@ -263,7 +263,7 @@ class Framework:
 
     @staticmethod
     def site() -> Path:
-        return Path(sysconfig.get_paths()["purelib"])
+        return ProjectPython.current().purelib
 
     @staticmethod
     def dist_infos(site: Path, packages: tuple[str, ...]) -> dict[str, Path]:
@@ -304,12 +304,10 @@ class Framework:
     @staticmethod
     def imported_sources(package: str) -> list[str]:
         """RECORD rows (`path,sha256=<urlsafe base64>,size`) of the .py files where the import
-        finds the package, for an install whose RECORD lists none."""
-        spec = importlib.util.find_spec(package)
-        if spec is None or not spec.submodule_search_locations:
-            return []
+        finds the package, for an install whose RECORD lists none: the project's import, not
+        this process's."""
         rows = []
-        for location in spec.submodule_search_locations:
+        for location in ProjectPython.current().package_locations(package):
             root = Path(location)
             for path in root.rglob("*.py"):
                 data = path.read_bytes()
@@ -328,6 +326,8 @@ class Framework:
                 continue
             rows = Framework.sources((info / "RECORD").read_text(), package) or Framework.imported_sources(package)
             parts += [package, info.name, *rows]
+        # The link reads the project's builtin names, which its Python's version decides.
+        parts += ["builtins", *ProjectPython.current().builtins]
         return short_digest(parts)
 
     @staticmethod
