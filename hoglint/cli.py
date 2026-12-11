@@ -111,6 +111,7 @@ from hoglint.native.labels import NativeLabeler
 from hoglint.native.source import NativeGraphSource, batch_mode
 from hoglint.output import FORMAT, unjudged_json
 from hoglint.outputs.tach_map import TachMap
+from hoglint.project_python import ProjectLookup, ProjectPython
 from hoglint.report import HOOK_VIEW, Attributed, CheckReport, Policy, ReadTimeOwners, View, plural
 from hoglint.rules.base import EdgeRule
 from hoglint.rules.engine import Engine, RunResult, primitive_of
@@ -678,6 +679,15 @@ ENGINE_LOCATORS = frozenset(
 )
 
 
+# How the project's Python runs an installed engine: its target as a site directory, so the
+# `.pth` files its dependencies install run (meteorjson provides `orjson` through one), which a
+# directory on PYTHONPATH alone never runs. PYTHONPATH keeps the target first on the path.
+RUN_INSTALLED = (
+    "import runpy, site, sys; site.addsitedir(sys.argv.pop(1)); "
+    "runpy.run_module('hoglint', run_name='__main__', alter_sys=True)"
+)
+
+
 @dataclass(frozen=True, slots=True)
 class BaseEngine:
     """The engine of the base commit, and how its `scan` runs: `command` starts its `hoglint`, with
@@ -730,11 +740,13 @@ class LockPin:
 
     @staticmethod
     def running() -> str | None:
-        """The version of the installed hoglint this process runs; None when none is installed."""
-        try:
-            return importlib.metadata.version(DISTRIBUTION)
-        except importlib.metadata.PackageNotFoundError:
-            return None
+        """The version of the installed hoglint this process runs; None when none is installed.
+        Read next to this package, never by name on `sys.path`: a provider may add the project's
+        environment there, and the hoglint installed in it is not the one running."""
+        for found in importlib.metadata.distributions(path=[str(PACKAGE_DIR.parent)]):
+            if found.metadata["Name"] == DISTRIBUTION:
+                return found.version
+        return None
 
     @staticmethod
     def refuse_another(lock: Path) -> None:
@@ -782,14 +794,24 @@ class Version(argparse.Action):
 # The directory under the cache root that holds the engines base commits pin, one per version.
 
 
-class EngineInstalls:
-    """The engines base commits pin, each installed by `[engine] install` without its
-    dependencies into `engines/<version>` under the cache root. A base engine runs from there
-    under this process's interpreter, so it reads the third-party sources of this environment
-    (`hoglint.facts.site_packages`) as the head engine does. In an environment of its own it would
-    miss them, fail its producers, and make the head's unknowns look introduced.
+# The distributions an engine install holds, one dist-info name per line, written when the
+# install is done: a kept install is whole only when each one listed is.
+INSTALLED = ".hoglint-installed"
 
-    A kept install is used only when every file its RECORD lists is there at its size. The cache
+
+class EngineInstalls:
+    """The engines base commits pin, each installed by `[engine] install` with its dependencies
+    into `engines/<version>-py<project Python's version>` under the cache root. A base engine is
+    installed for and runs from there under the project's Python (hoglint/project_python.py), so
+    it reads the third-party sources the head engine reads: an engine reads its own interpreter's
+    site-packages. In an environment of its own it would miss them, fail its producers, and make
+    the head's unknowns look introduced. Its dependencies come from the install, never from the
+    project's environment, which need not hold them; their compiled parts fit one Python version,
+    which the directory names. An install of an older engine without its dependencies sat in
+    `engines/<version>`, a name this one never reads.
+
+    A kept install is used only when every distribution its install listed (`INSTALLED`) is there,
+    with every file its RECORD lists at its size. The cache
     root's prune removes an install whole, by its last use (`Unit`), which each use marks: its
     files keep the old times the wheel gave them. A cache that cannot hold an install only costs a
     fresh install in the run's work directory."""
@@ -803,7 +825,7 @@ class EngineInstalls:
     def command(template: str, version: str, target: Path) -> list[str]:
         """The install command: the template's words, each with its slots filled, so a path with
         a space stays one word."""
-        slots = {VERSION_SLOT: version, TARGET_SLOT: str(target), PYTHON_SLOT: sys.executable}
+        slots = {VERSION_SLOT: version, TARGET_SLOT: str(target), PYTHON_SLOT: str(ProjectPython.current().executable)}
         words = []
         for template_word in shlex.split(template):
             word = template_word
@@ -813,19 +835,40 @@ class EngineInstalls:
         return words
 
     @staticmethod
-    def whole(target: Path, version: str) -> bool:
-        """Whether `target` holds every file the RECORD of `version` lists, at the size it gives."""
-        record = target / f"{DISTRIBUTION}-{version}.dist-info" / "RECORD"
+    def records_whole(target: Path, infos: list[str], version: str) -> bool:
+        """Whether `infos` (dist-info directory names) hold `version` and every file the RECORD of
+        each lists is in `target` at the size it gives."""
+        if f"{DISTRIBUTION}-{version}.dist-info" not in infos:
+            return False
         try:
-            for path, _, size in csv.reader(record.read_text().splitlines()):
-                if size and (target / path).stat().st_size != int(size):
-                    return False
+            for info in infos:
+                for path, _, size in csv.reader((target / info / "RECORD").read_text().splitlines()):
+                    if size and (target / path).stat().st_size != int(size):
+                        return False
         except (OSError, ValueError):
             return False
         return True
 
+    @staticmethod
+    def whole(target: Path, version: str) -> bool:
+        """Whether `target` holds whole every distribution its install listed (`INSTALLED`,
+        written last). A dependency that went together with its dist-info is still on the list,
+        so that install is not whole; nor is one without the list."""
+        try:
+            infos = (target / INSTALLED).read_text().split()
+        except (OSError, ValueError):  # ValueError: a list that is no UTF-8 text
+            return False
+        return EngineInstalls.records_whole(target, infos, version)
+
+    @staticmethod
+    def for_project(version: str) -> str:
+        """The engine at `version` and the project's Python it is installed for, as a message names them."""
+        project = ProjectPython.current()
+        return f"{DISTRIBUTION}=={version} for Python {project.version()}, {project.describe()}"
+
     def install(self, version: str, template: str, target: Path) -> None:
-        """An install that does not run, fails or leaves a file out is an EngineError."""
+        """An install that does not run, fails or leaves a file out is an EngineError. A project's
+        Python that the engine's version does not support fails here: the installer says why."""
         command = self.command(template, version, target)
         try:
             completed = subprocess.run(
@@ -834,19 +877,24 @@ class EngineInstalls:
         except OSError as error:
             shutil.rmtree(target, ignore_errors=True)
             raise EngineError(
-                f"the base engine {DISTRIBUTION}=={version} did not install ({command[0]}): {error}"
+                f"the base engine {self.for_project(version)} did not install ({command[0]}): {error}"
             ) from error
-        if completed.returncode != 0 or not self.whole(target, version):
+        infos = sorted(info.parent.name for info in target.glob("*.dist-info/RECORD"))
+        if completed.returncode != 0 or not self.records_whole(target, infos, version):
             shutil.rmtree(target, ignore_errors=True)
             raise EngineError(
-                f"the base engine {DISTRIBUTION}=={version} did not install (exit {completed.returncode}):\n"
+                f"the base engine {self.for_project(version)} did not install (exit {completed.returncode}):\n"
                 f"{completed.stderr[-2000:]}"
             )
+        (target / INSTALLED).write_text("".join(f"{info}\n" for info in infos))
+
+    def kept(self, version: str) -> Path:
+        return self.root / f"{version}-py{ProjectPython.current().version()}"
 
     def keep(self, version: str, fresh: Path) -> Path:
         """Puts a fresh install where a missing or broken one was, and returns where it is now.
         Another run may have put a whole one there meanwhile; then that one is used."""
-        kept = self.root / version
+        kept = self.kept(version)
         if self.whole(kept, version):
             shutil.rmtree(fresh, ignore_errors=True)
             Unit.mark_used(kept)
@@ -862,7 +910,7 @@ class EngineInstalls:
 
     def target(self, version: str, template: str) -> Path:
         """The directory that holds `version`: the kept install when it is whole, else a fresh one."""
-        kept = self.root / version
+        kept = self.kept(version)
         if self.whole(kept, version):
             Unit.mark_used(kept)
             return kept
@@ -956,7 +1004,8 @@ class BaseEngines:
         try:
             process = subprocess.Popen(
                 command,
-                env=dict(engine.env),
+                # The base checkout holds no environment: the engine gets the project's Python.
+                env={**engine.env, **ProjectLookup.child_env()},
                 cwd=engine.cwd,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -982,12 +1031,14 @@ class BaseEngines:
 
     @staticmethod
     def installed_engine(target: Path) -> BaseEngine:
-        """The engine installed in `target`, run by this interpreter with `target` first on its
-        path and without this engine's locators, so it finds its own module and extractor and this
-        environment's packages. It runs in `target`, so no package in the repo shadows it."""
+        """The engine installed in `target`, run by the project's Python with `target` first on its
+        path and without this engine's locators, so it finds its own module, dependencies and
+        extractor ahead of any the project's environment holds, and that environment's packages.
+        `RUN_INSTALLED` adds `target` as a site directory, so the `.pth` files of its dependencies
+        run. It runs in `target`, so no package in the repo shadows it."""
         env = {name: value for name, value in git_env().items() if name not in ENGINE_LOCATORS}
         env["PYTHONPATH"] = str(target)
-        return BaseEngine("", (sys.executable, "-m", "hoglint"), env, target)
+        return BaseEngine("", (str(ProjectPython.current().executable), "-c", RUN_INSTALLED, str(target)), env, target)
 
     def pinned(self, base_root: Path, config: Config) -> BaseEngine | None:
         """The installed engine at the version the base pins in `[engine] lock`: this process when
@@ -1004,7 +1055,7 @@ class BaseEngines:
         printed = completed.stdout.split()
         if completed.returncode != 0 or not printed:
             raise EngineError(
-                f"the base engine {DISTRIBUTION}=={version} gave no engine id (exit {completed.returncode}):\n"
+                f"the base engine {EngineInstalls.for_project(version)} gave no engine id (exit {completed.returncode}):\n"
                 f"{completed.stderr[-2000:]}"
             )
         return dataclasses.replace(engine, id=printed[-1])
@@ -1040,6 +1091,7 @@ class BaseEngines:
             return BaseEngine(engine_id)
         binary = self.binary(native_id_of(base_root / crate), crate)
         env = {**git_env(), "PYTHONPATH": str(base_root / crate), "HOGLINT_FACTS_BIN": str(binary)}
+        # A source checkout's base runs with this interpreter's native module, built for it alone.
         return BaseEngine(engine_id, (sys.executable, "-m", "hoglint"), env)
 
     def unscanned(self, base_root: Path, config: Config) -> str:
@@ -2298,6 +2350,15 @@ class Commands:
         summary under it (`warm_base`)."""
         return Envelope(self.engine.inputs(self.repo, base.tree, config), engine.id, policy, framework)
 
+    def note_project_python(self) -> None:
+        """Gives the lookup of the project's Python the head config's `[discovery] python`, for a
+        command whose config loads are all a commit's (`historical`), which name none. Not in an
+        engine another one started: that one handed the project's Python on, and its repo may be
+        a base checkout."""
+        if ProjectLookup.handed_on() or not (self.repo / CONFIG_FILE).is_file():
+            return
+        load_config(self.repo, self.repo / CONFIG_FILE)
+
     def warm_base(self, base_sha: str, out: Path) -> int:
         """`hook warm`'s child: stores the base summary that `compare --base <base_sha>` reads
         before it scans the base, and writes {"outcome": "stored" or "warmed", "base_engine": id}
@@ -2308,6 +2369,7 @@ class Commands:
         scope is empty, as a branch that renames no module reads it; a branch that renames modules
         scans the base at push. Raises EngineError when the base has no config, its engine cannot
         run, or the store holds no summary after the scan."""
+        self.note_project_python()
         self.base_engines.current = os.environ.get(BASE_ENGINE_ENV, BASE_ENGINE_PINNED) == BASE_ENGINE_CURRENT
         base = CompareBase(self.snapshots, base_sha, self.snapshots.tree_of(base_sha))
         if base.config is None:
@@ -2401,6 +2463,7 @@ class Commands:
         """One summary of code under this repo's policy and this engine: what a newer engine asks
         of a base engine (see `BaseEngines.scan`). `tree` is the code's git tree id, if it is one;
         then the run reads the code and its side inputs from that tree, through `code_root`'s git."""
+        self.note_project_python()
         scope = frozenset(json.loads(scope_file.read_text())) if scope_file is not None else frozenset()
         run = self.runner.run(self.repo, code_root=code_root, tree=tree, historical=True)
         summary_of(run, self.engine.envelope(run, tree), scope).write(out)
@@ -2427,6 +2490,7 @@ class Commands:
             self.summaries.put(summary.envelope, summary)
             sys.stdout.write(f"{summary.envelope.key()}\n")
             return 0
+        self.note_project_python()
         key, root, tree = self.commit_key(ref)
         if action == "export":
             if file is None:
@@ -2709,7 +2773,7 @@ def run_in(args: argparse.Namespace, work: Path) -> int:
     commands = Commands(repo, work)
     try:
         check_root(repo)
-        with commands.stores.as_current():
+        with commands.stores.as_current(), ProjectLookup.of_command(repo).as_current():
             return args.handler(commands, args)
     except (ConfigError, RepoRootError) as error:
         problems = error.problems

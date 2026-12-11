@@ -41,6 +41,7 @@ from hoglint.ledger.scan import ScanSummary
 from hoglint.model import Finding, Graph
 from hoglint.native.normal import FIELDS, Row, edge_row
 from hoglint.native.source import NativeGraphSource, batch_mode
+from hoglint.project_python import ProjectLookup
 from hoglint.rules.base import IncompleteItem
 from hoglint.rules.engine import Engine, RunResult
 from hoglint.rules.exceptions import ExceptionsFile
@@ -60,6 +61,9 @@ LIST_OUTPUTS = (
 VALUE_OUTPUTS = ("levels",)
 # The stored summary's key: every dump's summary is stored under one, so two dumps compare.
 DUMP_ENVELOPE = Envelope("dump-tree", "dump-engine", "dump-policy", "dump-framework")
+# The builtin names' digest a dump's summary records: like the envelope, it varies with the
+# environment (the project's Python's version), not with the code.
+DUMP_BUILTINS = "dump-builtins"
 # Every n-th module, sorted, is the rename scope whose couplings and witnesses the summary keeps.
 SCOPE_STEP = 50
 
@@ -195,6 +199,7 @@ def stored_summary(result: RunResult, graph: Graph, roots: tuple[Path, ...], exc
     and compare use: with triples, and the couplings and witnesses of a sample of modules."""
     scope = frozenset(sorted(graph.modules)[::SCOPE_STEP])
     summary = ScanSummary.from_run(result, graph, DUMP_ENVELOPE, scope, True, roots, exceptions)
+    summary.builtins = DUMP_BUILTINS
     return summary_rows(summary.to_sections())
 
 
@@ -272,12 +277,13 @@ class Dump:
 
     def run(self) -> None:
         self.out.mkdir(parents=True, exist_ok=True)
-        graph, result, exceptions, files_root = self.check()
-        started = time.perf_counter()
-        summary = stored_summary(result, graph, (self.repo, files_root), exceptions)
-        started = self.lap("summary", started)
-        Tables(self.out).write(graph, result, summary)
-        self.lap("write", started)
+        with ProjectLookup.of_command(self.repo).as_current():
+            graph, result, exceptions, files_root = self.check()
+            started = time.perf_counter()
+            summary = stored_summary(result, graph, (self.repo, files_root), exceptions)
+            started = self.lap("summary", started)
+            Tables(self.out).write(graph, result, summary)
+            self.lap("write", started)
         self.timings["maxrss_gb"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e9, 3)
         (self.out / "timings.json").write_text(json.dumps(self.timings))
 

@@ -12,7 +12,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from hoglint import facts
 from hoglint.config.loader import ConfigError
 from hoglint.config.model import Config, RuleSpec
 from hoglint.config.schema import as_tuple
@@ -31,6 +30,7 @@ from hoglint.model import (
     Outcome,
     RuleResult,
 )
+from hoglint.project_python import ProjectPython
 from hoglint.rules.base import IncompleteItem, RuleContext, RuleRun, RuleType, context_class, labeler_class, rule_kinds
 from hoglint.rules.edges import EdgePrimitive, EntrypointPrimitive, SignaturePrimitive, UseShapePrimitive
 from hoglint.rules.entities import CoveragePrimitive, EdgeInventory, EntityInventory, LayoutPrimitive
@@ -71,8 +71,8 @@ def unreadable_reason(path: str, attrs: dict[str, str]) -> str:
 STALE_NAMES = "config:stale-name"
 GLOB_CHARACTERS = frozenset("*?[{")
 
-# Every `[discovery] external` package that the interpreter hoglint runs under does not have
-# installed is an incomplete item of this rule: the run reads none of its sources, so names it
+# Every `[discovery] external` package that the project's Python (hoglint/project_python.py) does
+# not have installed is an incomplete item of this rule: the run reads none of its sources, so names it
 # re-exports and classes that go on through it resolve otherwise than where it is installed.
 MISSING_EXTERNALS = "config:missing-external"
 
@@ -194,15 +194,17 @@ def item_wrappers(graph: Graph) -> list[tuple[str, str]]:
 
 
 def missing_externals(config: Config) -> list[IncompleteItem]:
-    """An item per `[discovery] external` package with no directory in this interpreter's
-    site-packages, the only place the run reads third-party sources from (`site_packages_files`)."""
-    site = facts.site_packages()
+    """An item per `[discovery] external` package with no directory in the site-packages of the
+    project's Python, the only place the run reads third-party sources from (`site_packages_files`)."""
+    project = ProjectPython.current()
+    site = project.purelib
     out = []
     for package in as_tuple(config.discovery.get("external")):
         if not (site / package).is_dir():
             reason = (
-                f"[discovery] external names {package}, but the interpreter hoglint runs under has no {package} "
-                "package installed, so the run reads none of its sources; install it there"
+                f"[discovery] external names {package}, but {project.describe()} has no {package} "
+                "package installed, so the run reads none of its sources; install it there, or name the "
+                "interpreter that has it in [discovery] python"
             )
             out.append(IncompleteItem(MISSING_EXTERNALS, package, reason, kind=IncompleteKind.PRODUCER_FAILED))
     return out

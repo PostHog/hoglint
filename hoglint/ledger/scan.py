@@ -67,6 +67,7 @@ from hoglint.ledger.records import (
 from hoglint.ledger.removals import RemovalScan, removal_scan
 from hoglint.model import SCHEMA_VERSION, Context, Edge, FindingStatus, Graph, IncompleteCause, LimitSite, WitnessRow
 from hoglint.native.graph import NativeGraph
+from hoglint.project_python import ProjectPython
 from hoglint.rules.engine import UNREADABLE, RunResult
 from hoglint.rules.exceptions import ExceptionsFile
 from hoglint.rules.findings import FindingTable
@@ -77,6 +78,7 @@ SUMMARY_SECTIONS: dict[str, tuple[str, ...]] = {
     "envelope": (
         "protocol",
         "envelope",
+        "builtins",
         "schema",
         "growth",
         "docs",
@@ -210,6 +212,9 @@ def source_labels(result: RunResult, growth: dict[str, GrowthColumns], findings:
 @dataclass(frozen=False, slots=True)
 class ScanSummary:
     envelope: Envelope = field(default_factory=Envelope)
+    # The project's Python's builtin names the run read (`ProjectPython.builtins_digest`); the
+    # store reads a summary of other names as a miss. Empty in a summary of an older engine.
+    builtins: str = ""
     schema: int = 0
     lines: dict[LineKey, int] = field(default_factory=dict)
     growth: dict[str, GrowthColumns] = field(default_factory=dict)
@@ -259,6 +264,7 @@ class ScanSummary:
         config = result.config
         portable = Portable.of(*roots)
         summary = ScanSummary(envelope=envelope, schema=SCHEMA_VERSION, lines=dict(result.scan), scope=scope)
+        summary.builtins = ProjectPython.current().builtins_digest()
         summary.ledger = ledger.source if ledger is not None else ""
         for rule in config.rules.values():
             if rule.ledger and rule.identity:
@@ -362,6 +368,7 @@ class ScanSummary:
         return {
             "protocol": PROTOCOL,
             "envelope": self.envelope.to_json(),
+            "builtins": self.builtins,
             "schema": self.schema,
             "lines": {render_key(key): count for key, count in sorted(self.lines.items())},
             "growth": {
@@ -413,6 +420,7 @@ class ScanSummary:
         removals = data.get("removals")
         return ScanSummary(
             envelope=Envelope.from_json(data.get("envelope", {})),
+            builtins=str(data.get("builtins", "")),
             schema=int(data.get("schema", 0)),
             lines={parse_key(text): int(count) for text, count in data.get("lines", {}).items()},
             growth={

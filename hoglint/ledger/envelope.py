@@ -14,7 +14,8 @@ summary made on Linux CI and one made on a Mac agree:
 - policy: a digest of the config hash, the exceptions as written and the content of every policy
   data file the config names (a rule's `classify` file, a pack's `policy_file_keys`).
 - framework: a digest of the name, version and RECORD of each installed distribution that ships
-  a `[discovery] external` package, the packages the extractor reads from site-packages.
+  a `[discovery] external` package, the packages the extractor reads from site-packages of the
+  project's Python (hoglint/project_python.py). Every engine version computes it the same way.
 `Envelope.key` prints the four as one string, for a CI cache step.
 """
 
@@ -25,10 +26,8 @@ import re
 import base64
 import fnmatch
 import hashlib
-import sysconfig
 import subprocess
 import dataclasses
-import importlib.util
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from functools import cache, cached_property
@@ -42,6 +41,7 @@ from hoglint.core.config import CoreConfig, ExportSurface
 from hoglint.ledger.cache import answer_key
 from hoglint.ledger.errors import EngineError
 from hoglint.plugins import REGISTRY
+from hoglint.project_python import ProjectPython
 
 # The version of the run summary format. A reader refuses any other; engine-sources.txt repeats it.
 PROTOCOL = 8
@@ -262,10 +262,6 @@ class Framework:
     way has one digest."""
 
     @staticmethod
-    def site() -> Path:
-        return Path(sysconfig.get_paths()["purelib"])
-
-    @staticmethod
     def dist_infos(site: Path, packages: tuple[str, ...]) -> dict[str, Path]:
         """The dist-info directory of each package: the one named after it, else the one whose
         top_level.txt or RECORD names it. A package with no metadata is left out."""
@@ -302,14 +298,11 @@ class Framework:
         return sorted(row for row in rows if row.split(",", 1)[0].endswith(".py"))
 
     @staticmethod
-    def imported_sources(package: str) -> list[str]:
-        """RECORD rows (`path,sha256=<urlsafe base64>,size`) of the .py files where the import
-        finds the package, for an install whose RECORD lists none."""
-        spec = importlib.util.find_spec(package)
-        if spec is None or not spec.submodule_search_locations:
-            return []
+    def imported_sources(package: str, locations: list[str]) -> list[str]:
+        """RECORD rows (`path,sha256=<urlsafe base64>,size`) of the .py files in the directories
+        where the project's import finds the package, for an install whose RECORD lists none."""
         rows = []
-        for location in spec.submodule_search_locations:
+        for location in locations:
             root = Path(location)
             for path in root.rglob("*.py"):
                 data = path.read_bytes()
@@ -319,15 +312,24 @@ class Framework:
 
     @staticmethod
     def digest(packages: tuple[str, ...]) -> str:
-        infos = Framework.dist_infos(Framework.site(), packages)
+        project = ProjectPython.current()
+        infos = Framework.dist_infos(project.purelib, packages)
+        recorded = {
+            package: Framework.sources((info / "RECORD").read_text(), package) for package, info in infos.items()
+        }
+        editable = tuple(sorted(package for package, rows in recorded.items() if not rows))
+        locations = project.package_locations(editable)
         parts: list[str | bytes] = []
         for package in sorted(packages):
             info = infos.get(package)
             if info is None:
                 parts += [package, MISSING]
                 continue
-            rows = Framework.sources((info / "RECORD").read_text(), package) or Framework.imported_sources(package)
+            rows = recorded[package] or Framework.imported_sources(package, locations[package])
             parts += [package, info.name, *rows]
+        # The formula is shared with every published engine: compare and `hook warm` look up a
+        # base summary that a pinned older engine stored under its own framework part, so a new
+        # part here would make every base across a pin change miss the store.
         return short_digest(parts)
 
     @staticmethod
@@ -348,7 +350,7 @@ class Framework:
     @staticmethod
     def missing(packages: tuple[str, ...]) -> list[str]:
         """The packages no installed distribution ships, so no key part can name their code."""
-        found = Framework.dist_infos(Framework.site(), packages)
+        found = Framework.dist_infos(ProjectPython.current().purelib, packages)
         return [package for package in packages if package not in found]
 
     @staticmethod
