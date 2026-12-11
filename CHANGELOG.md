@@ -10,7 +10,7 @@ interpreter, relative to the repo root or absolute), else `$VIRTUAL_ENV` when it
 `.venv` in the repo when it is a venv, else the interpreter Hoglint runs in, as before. A
 `[discovery] python` that does not exist is a config error, and so is a set `$VIRTUAL_ENV`, or a
 `.venv` with `pyvenv.cfg`, whose interpreter is missing or a dangling link. A `.venv` that git
-tracks is never run; the missing-external message says so. `[discovery] python` is trusted like
+tracks, or a link from `.venv` into the repo, is never run; the missing-external message says so. `[discovery] python` is trusted like
 `[engine] install`: Hoglint runs it. Inside the project's venv nothing changes.
 
 **`compare` runs a pinned base engine under the project's Python, with its own dependencies.**

@@ -13,12 +13,13 @@ The project's Python is the first of:
 - `[discovery] python` in the config the command loads, relative to the repo root or absolute;
 - `$VIRTUAL_ENV/bin/python` when `VIRTUAL_ENV` is set, made absolute from the working directory;
 - `<repo>/.venv/bin/python` when `<repo>/.venv` is a venv (it has `pyvenv.cfg` or `bin/python`)
-  that git does not track;
+  that git does not track and that is no link into the repo's own tree;
 - the interpreter Hoglint runs in.
 
 A set `VIRTUAL_ENV`, or a `<repo>/.venv` with `pyvenv.cfg`, whose interpreter is missing or a
 dangling link is an EngineError: the run never falls through to another environment unseen.
-A `<repo>/.venv` that git tracks is never run: a clone would run what the tree holds. The run
+A `<repo>/.venv` that git tracks in any form, or that links into the repo's tree, is never run: a
+clone would run what the tree holds. The run
 falls back to the interpreter Hoglint runs in, and `describe` says why. `[discovery] python` is
 trusted as `[engine] install` and plugin modules are: the config names it on purpose.
 
@@ -268,13 +269,24 @@ class ProjectLookup:
             )
         return executable
 
-    def tracked(self, directory: str) -> bool:
-        """Whether git tracks a file under `directory`, from the working tree's listing that the
-        run reads too (one `git status` per process)."""
+    def refusal(self, venv: Path) -> str:
+        """Why the repo's `venv` must not run, or "" when it may: git tracks it in any form (the
+        entry itself, as a link or a file, or a path under it; from the working tree's listing
+        that the run reads too, one `git status` per process), or it is a link that leads into
+        the repo's own tree. Either way a clone would supply the interpreter. A link to an
+        environment outside the repo is the developer's own."""
         status = WorktreeStatus.of(self.repo)
         untracked = {entry.path for entry in status.entries if entry.untracked}
-        prefix = f"{directory}/"
-        return any(path.startswith(prefix) and path not in untracked for path in status.listing.modes)
+        name = venv.relative_to(self.repo).as_posix()
+        if any(
+            (path == name or path.startswith(f"{name}/")) and path not in untracked for path in status.listing.modes
+        ):
+            return f"{venv} is tracked by git, so hoglint does not run it"
+        resolved = Path(os.path.realpath(venv))
+        repo = Path(os.path.realpath(self.repo))
+        if resolved != repo / name and resolved.is_relative_to(repo):
+            return f"{venv} links into the repo's own tree, so hoglint does not run it"
+        return ""
 
     @cached_property
     def found(self) -> ProjectPython:
@@ -292,8 +304,9 @@ class ProjectLookup:
         venv = self.repo / VENV_DIR
         if not (venv / VENV_CONFIG).is_file() and not (venv / "bin" / "python").is_file():
             return ProjectPython.of_running()
-        if self.tracked(VENV_DIR):
-            return ProjectPython.of_running(f"{venv} is tracked by git, so hoglint does not run it")
+        refused = self.refusal(venv)
+        if refused:
+            return ProjectPython.of_running(refused)
         return ProjectPython(self.interpreter_of(venv, f"{venv} is a virtual environment"), f"{VENV_DIR} in the repo")
 
     @staticmethod
