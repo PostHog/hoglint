@@ -856,7 +856,7 @@ class EngineInstalls:
         so that install is not whole; nor is one without the list."""
         try:
             infos = (target / INSTALLED).read_text().split()
-        except OSError:
+        except (OSError, ValueError):  # ValueError: a list that is no UTF-8 text
             return False
         return EngineInstalls.records_whole(target, infos, version)
 
