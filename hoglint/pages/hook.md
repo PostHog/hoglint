@@ -89,7 +89,8 @@ The line is:
 
     hoglint did not check this commit, because hoglint could not run: <reason>. The commit continues. CI runs the full check. To repair hoglint, see `hoglint help hook`.
 
-To repair hoglint, install the pinned hoglint version again. In a hoglint checkout, run `bin/build`.
+To repair hoglint, run the pinned version: `uvx --from hoglint==<the version uv.lock pins> hoglint ...`, or install it again in the project's venv with `uv sync`. In a hoglint checkout, run `bin/build`.
+hoglint run through `uvx` reads the project's packages, such as Django, from the project's venv (`$VIRTUAL_ENV`, `$UV_PROJECT_ENVIRONMENT` or `.venv`), or from the interpreter that `[discovery] python` names.
 Set `HOGLINT_TRACEBACK=1` to see the traceback of a crash.
 
 A problem with the cache does not stop a run.

@@ -1,7 +1,7 @@
 # 5. The engine: Rust link, Python shell, packs
 
 > Design record by topic, compiled Nov 11, 2026, from the decision log and the research.
-> Current as of Dec 7, 2026.
+> Current as of Dec 11, 2026.
 
 ## As it stands
 
@@ -15,6 +15,10 @@
 - Stored rows, tables and messages of the model repository, stored rule runs and the real-size compare stand in for a second engine.
 - Every pack ships in the wheel under `hoglint/packs/`, and a config loads one only by `extends = ["hoglint:<name>"]`; core imports none.
 - The PostHog pack, `drives` included, and most Django producers stay Python; `django.uses` runs in Rust.
+- Hoglint keeps the Python that runs it apart from the project's Python, as mypy and pyright do (D232).
+  The project's Python is `[discovery] python`, else the first of `$VIRTUAL_ENV`, `$UV_PROJECT_ENVIRONMENT` and `<repo>/.venv` that holds `bin/python`, else the interpreter Hoglint runs in.
+  The third-party sources, the builtin names, the framework digest of the summary key, the distributions a provider imports and a pinned base engine all come from it.
+  So `uvx --from hoglint==<pin> hoglint check` reads the project's Django as a run inside the project's venv does.
 
 ## Decided (current form)
 
@@ -61,6 +65,15 @@ Python hands the evaluator the rules a run is about to run once (`Rules.prepare`
 
 **The Django use shapes live in Rust only** (the owner, Dec 7, D169, under D168).
 The link words the failure of a file it cannot read (`Staged.failed()` gives each file's text, in Python's `ExceptionClass: message` form), so the Python twin `OrmShapes` and its tests went; `hoglint/packs/django/shapes.py` keeps only the names the link reads.
+
+**The project's Python is not the one Hoglint runs in** (the owner, Dec 11, D232).
+- One lookup per run (`hoglint/project_python.py`): `[discovery] python` (relative to the repo root, or absolute; one that does not exist is a config error), else the first of `$VIRTUAL_ENV`, `$UV_PROJECT_ENVIRONMENT` (relative to the repo root) and `<repo>/.venv` whose `bin/python` exists, else the running interpreter.
+  A `uv run --with` overlay names the environment it extends in its `pyvenv.cfg` (`extends-environment`); the lookup takes that one, never the overlay.
+- When the project's Python is the running one (CI, a hook inside the venv), nothing extra runs. Otherwise one subprocess asks it for its site-packages, its version, its builtin names and its `sys.path`, kept for the run.
+- From the project's Python: `site_packages()`, the framework part of the summary key (with the builtin names, which the link reads), `config:missing-external` and its message, the link's builtins, the pack memo's key, `{python}` in `[engine] install` and the interpreter of a pinned base engine.
+- From the running interpreter: the answer stores' and the migration summaries' keys, which name the code that computed them; a source checkout's base engine, whose native module is built for it.
+- A provider or coverage adapter that declares `distributions` imports them from the project's environment: its `sys.path` entries go after this process's own, so Hoglint's dependencies keep precedence, and only when both are the same minor version; otherwise the provider fails, as one whose distribution is missing does.
+- `LockPin.running` reads the distribution next to the running package, so a stale Hoglint in the project's venv is never taken for the running one.
 
 **What was ported, in order.**
 Each phase landed with zero delta unless a delta is named.
@@ -119,6 +132,9 @@ Each phase landed with zero delta unless a delta is named.
 | A two-row compatibility view for pack copies | The parity tooling already names every delta | Architect, D22 | `docs/history/decision-log-2.md` |
 | Keep the Python rule classes as a second judge inside every native run (D27, D42, D50, D55) | By the record it never caught a real difference at run time or on a ledger write; it made every rule change get written twice and cost a ledger write about 5 s. The stored runs, the relations test and the judgment tables stand in for the test-time comparison | Architect, on the owner's delegation, Nov 13 | not published |
 | Delete the Python resolver at adoption (D7, original) | Ten equal tables cannot show an error that both engines share. Reversed on Nov 13: the owner retired the Python graph build, with the stored tables above in its place | Architect, D7 amended | `docs/history/decision-log-2.md` |
+| A hook that runs `uv sync` when the venv holds another Hoglint than `uv.lock` pins | A hook that changes the developer's environment is a surprise, slow and can fail halfway; agents do not run `uv sync` when told either | Owner, Dec 11 (D232) | `docs/history/decision-log-3.md` |
+| Run whatever Hoglint version is installed | A stale or newer engine would judge a tree it was not made for, which D192 refuses | Owner, Dec 11 (D232) | `docs/history/decision-log-3.md` |
+| A Hoglint version field in `hoglint.toml` | `uv.lock` already pins it and `[engine] lock` points there; two pins can disagree | Owner, Dec 11 (D232) | `docs/history/decision-log-3.md` |
 | Keep the Python twin of labels and entity selectors (D157) | Every label change was written twice, and owners at report time now have a link-free native path; replaced by D168 | Owner, Dec 7 (D168) | `docs/history/decision-log-3.md` |
 
 ## What would change the answer

@@ -123,7 +123,7 @@ The message of a cycle finding says which new dependency closes the cycle and th
   So no rule could see where `transaction.atomic` is used, and `atomic-outside-views` never fired.
 - A use counts when its name resolves to a listed one, also through an alias or a re-export.
   A third-party name resolves only when `[discovery] external` reads its package.
-  A declared package with no directory in the site-packages of the interpreter Hoglint runs under is an unknown of the run-level rule `config:missing-external`, which names it (D190, Dec 8); like a stale name, it blocks only the change that adds it.
+  A declared package with no directory in the site-packages of the project's Python (D232; the interpreter Hoglint runs under before) is an unknown of the run-level rule `config:missing-external`, which names it (D190, Dec 8); like a stale name, it blocks only the change that adds it.
 - The position of the use is not recorded: `use` is `attribute` when the code reads an attribute of the name, else `other`.
   A decorator's use sits at its module, with the decorated function in the `header` attr.
 - A use whose name resolves to nothing makes no edge; the import's own unresolved edge is what other rules read (model repository `NS16`).

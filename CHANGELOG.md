@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.11
+
+**Hoglint reads the project's environment, not the one it runs in.** The third-party sources that
+`[discovery] external` names, the builtin names and the packages a provider imports now come from
+the project's Python, so `uvx --from hoglint==<pin> hoglint check` reads Django from the project's
+venv as a run inside it does. The project's Python is the new `[discovery] python` key (a path to an
+interpreter, relative to the repo root or absolute), else the first of `$VIRTUAL_ENV`,
+`$UV_PROJECT_ENVIRONMENT` and `.venv` in the repo that holds `bin/python`, else the interpreter
+Hoglint runs in, as before. A `[discovery] python` that does not exist is a config error. Inside the
+project's venv nothing changes.
+
+**`compare` runs a pinned base engine under the project's Python.** `{python}` in `[engine] install`
+is now the project's Python, so an older engine installed for the base reads the same third-party
+sources as the head, also when the head runs through `uvx`.
+
+**The summary key covers the project's builtin names**, so stored run summaries are made once more
+after the upgrade.
+
 ## 0.3.10
 
 **A lazy facade import is read when its map decides the module.** A module `__getattr__` that looks
