@@ -794,6 +794,11 @@ class Version(argparse.Action):
 # The directory under the cache root that holds the engines base commits pin, one per version.
 
 
+# The distributions an engine install holds, one dist-info name per line, written when the
+# install is done: a kept install is whole only when each one listed is.
+INSTALLED = ".hoglint-installed"
+
+
 class EngineInstalls:
     """The engines base commits pin, each installed by `[engine] install` with its dependencies
     into `engines/<version>-py<project Python's version>` under the cache root. A base engine is
@@ -805,8 +810,8 @@ class EngineInstalls:
     which the directory names. An install of an older engine without its dependencies sat in
     `engines/<version>`, a name this one never reads.
 
-    A kept install is used only when every file the RECORD of each distribution in it lists is
-    there at its size. The cache
+    A kept install is used only when every distribution its install listed (`INSTALLED`) is there,
+    with every file its RECORD lists at its size. The cache
     root's prune removes an install whole, by its last use (`Unit`), which each use marks: its
     files keep the old times the wheel gave them. A cache that cannot hold an install only costs a
     fresh install in the run's work directory."""
@@ -830,21 +835,30 @@ class EngineInstalls:
         return words
 
     @staticmethod
-    def whole(target: Path, version: str) -> bool:
-        """Whether `target` holds `version` and every file the RECORD of each distribution in it
-        lists, at the size it gives."""
-        own = target / f"{DISTRIBUTION}-{version}.dist-info" / "RECORD"
-        records = sorted(target.glob("*.dist-info/RECORD"))
-        if own not in records:
+    def records_whole(target: Path, infos: list[str], version: str) -> bool:
+        """Whether `infos` (dist-info directory names) hold `version` and every file the RECORD of
+        each lists is in `target` at the size it gives."""
+        if f"{DISTRIBUTION}-{version}.dist-info" not in infos:
             return False
         try:
-            for record in records:
-                for path, _, size in csv.reader(record.read_text().splitlines()):
+            for info in infos:
+                for path, _, size in csv.reader((target / info / "RECORD").read_text().splitlines()):
                     if size and (target / path).stat().st_size != int(size):
                         return False
         except (OSError, ValueError):
             return False
         return True
+
+    @staticmethod
+    def whole(target: Path, version: str) -> bool:
+        """Whether `target` holds whole every distribution its install listed (`INSTALLED`,
+        written last). A dependency that went together with its dist-info is still on the list,
+        so that install is not whole; nor is one without the list."""
+        try:
+            infos = (target / INSTALLED).read_text().split()
+        except OSError:
+            return False
+        return EngineInstalls.records_whole(target, infos, version)
 
     @staticmethod
     def for_project(version: str) -> str:
@@ -865,12 +879,14 @@ class EngineInstalls:
             raise EngineError(
                 f"the base engine {self.for_project(version)} did not install ({command[0]}): {error}"
             ) from error
-        if completed.returncode != 0 or not self.whole(target, version):
+        infos = sorted(info.parent.name for info in target.glob("*.dist-info/RECORD"))
+        if completed.returncode != 0 or not self.records_whole(target, infos, version):
             shutil.rmtree(target, ignore_errors=True)
             raise EngineError(
                 f"the base engine {self.for_project(version)} did not install (exit {completed.returncode}):\n"
                 f"{completed.stderr[-2000:]}"
             )
+        (target / INSTALLED).write_text("".join(f"{info}\n" for info in infos))
 
     def kept(self, version: str) -> Path:
         return self.root / f"{version}-py{ProjectPython.current().version()}"
@@ -2334,6 +2350,15 @@ class Commands:
         summary under it (`warm_base`)."""
         return Envelope(self.engine.inputs(self.repo, base.tree, config), engine.id, policy, framework)
 
+    def note_project_python(self) -> None:
+        """Gives the lookup of the project's Python the head config's `[discovery] python`, for a
+        command whose config loads are all a commit's (`historical`), which name none. Not in an
+        engine another one started: that one handed the project's Python on, and its repo may be
+        a base checkout."""
+        if ProjectLookup.handed_on() or not (self.repo / CONFIG_FILE).is_file():
+            return
+        load_config(self.repo, self.repo / CONFIG_FILE)
+
     def warm_base(self, base_sha: str, out: Path) -> int:
         """`hook warm`'s child: stores the base summary that `compare --base <base_sha>` reads
         before it scans the base, and writes {"outcome": "stored" or "warmed", "base_engine": id}
@@ -2344,6 +2369,7 @@ class Commands:
         scope is empty, as a branch that renames no module reads it; a branch that renames modules
         scans the base at push. Raises EngineError when the base has no config, its engine cannot
         run, or the store holds no summary after the scan."""
+        self.note_project_python()
         self.base_engines.current = os.environ.get(BASE_ENGINE_ENV, BASE_ENGINE_PINNED) == BASE_ENGINE_CURRENT
         base = CompareBase(self.snapshots, base_sha, self.snapshots.tree_of(base_sha))
         if base.config is None:
@@ -2437,6 +2463,7 @@ class Commands:
         """One summary of code under this repo's policy and this engine: what a newer engine asks
         of a base engine (see `BaseEngines.scan`). `tree` is the code's git tree id, if it is one;
         then the run reads the code and its side inputs from that tree, through `code_root`'s git."""
+        self.note_project_python()
         scope = frozenset(json.loads(scope_file.read_text())) if scope_file is not None else frozenset()
         run = self.runner.run(self.repo, code_root=code_root, tree=tree, historical=True)
         summary_of(run, self.engine.envelope(run, tree), scope).write(out)
@@ -2463,6 +2490,7 @@ class Commands:
             self.summaries.put(summary.envelope, summary)
             sys.stdout.write(f"{summary.envelope.key()}\n")
             return 0
+        self.note_project_python()
         key, root, tree = self.commit_key(ref)
         if action == "export":
             if file is None:

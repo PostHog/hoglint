@@ -556,7 +556,8 @@ def test_a_unit_that_cannot_be_moved_aside_is_not_counted_as_pruned(
 def test_a_used_engine_install_and_extractor_are_marked(tmp_path: Path) -> None:
     engines = EngineInstalls(tmp_path, tmp_path, tmp_path / "engines")
     kept = engines.kept("0.1.0")
-    write_files(kept, {"hoglint/a.py": "x", "hoglint-0.1.0.dist-info/RECORD": "hoglint/a.py,,1\n"})
+    record = {"hoglint-0.1.0.dist-info/RECORD": "hoglint/a.py,,1\n", ".hoglint-installed": "hoglint-0.1.0.dist-info\n"}
+    write_files(kept, {"hoglint/a.py": "x", **record})
     assert engines.target("0.1.0", "unused") == kept
     assert (kept / LAST_USED).is_file()
 

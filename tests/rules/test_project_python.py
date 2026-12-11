@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import sys
 import json
+import shutil
 import importlib
 import sysconfig
 import subprocess
@@ -236,6 +237,8 @@ def lookup_in(repo: Path) -> ProjectPython:
         ("tracked-link", "is tracked by git"),
         # a link git does not track, to a directory in the repo
         ("link-into-repo", "links into the repo's own tree"),
+        # a submodule, whose files the index lists as one gitlink
+        ("submodule", "is tracked by git"),
     ],
 )
 def test_a_venv_the_tree_supplies_is_never_run(tmp_path: Path, form: str, says: str) -> None:
@@ -246,6 +249,13 @@ def test_a_venv_the_tree_supplies_is_never_run(tmp_path: Path, form: str, says: 
     if form == "tracked-files":
         interpreter_tree(repo / ".venv", ran)
         git_in(repo, "add", "-f", ".venv/bin/python")
+    elif form == "submodule":
+        source = tmp_path / "venv-source"
+        interpreter_tree(source, ran)
+        git_in(source, "init", "-q")
+        git_in(source, "add", "-A")
+        git_in(source, "commit", "-qm", "an interpreter")
+        git_in(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", "-f", str(source), ".venv")
     else:
         interpreter_tree(repo / "tools" / "env", ran)
         git_in(repo, "add", "tools")
@@ -381,6 +391,45 @@ def pinned_base(tmp_path: Path, install: str, config: str, environment: str, pac
     return repo
 
 
+PEP_660_FINDER = """
+import sys
+from importlib.machinery import PathFinder
+
+
+class Finder:
+    @classmethod
+    def find_spec(cls, name, path=None, target=None):
+        return PathFinder.find_spec(name, [{source!r}]) if name == "probe_editable" else None
+
+
+def install():
+    sys.meta_path.append(Finder)
+"""
+
+
+def test_a_provider_distribution_an_editable_finder_installs_imports(tmp_path: Path) -> None:
+    """An editable install through a meta-path finder (PEP 660: a `.pth` that runs code) puts no
+    entry on the project's `sys.path`; the declared distribution is found where the project's own
+    import system finds it."""
+    source = tmp_path / "src"
+    write_files(source, {"probe_editable/__init__.py": "COPY = 'editable'\n"})
+    python = project_environment(
+        tmp_path / "env",
+        {
+            "__editable___probe_finder.py": PEP_660_FINDER.format(source=str(source)),
+            "__editable__.probe.pth": "import __editable___probe_finder; __editable___probe_finder.install()\n",
+        },
+    )
+    project = ProjectPython(python, "test")
+    before = list(sys.path)
+    try:
+        project.make_importable(("probe_editable",))
+        assert importlib.import_module("probe_editable").COPY == "editable"
+    finally:
+        sys.path[:] = before
+        sys.modules.pop("probe_editable", None)
+
+
 @needs_extractor
 def test_a_pinned_base_engine_installs_and_runs_under_the_project_python(tmp_path: Path) -> None:
     """An engine reads its own interpreter's site-packages, so a base engine runs under the
@@ -420,10 +469,36 @@ def test_a_base_engine_install_holds_its_dependencies_for_one_python(tmp_path: P
             "hoglint/__init__.py": "",
             "orjson-1.0.dist-info/RECORD": "orjson/__init__.py,,5\n",
             "orjson/__init__.py": "x = 1",
+            ".hoglint-installed": "hoglint-0.1.0.dist-info\norjson-1.0.dist-info\n",
         },
     )
     assert EngineInstalls.whole(target, "0.1.0")
     (target / "orjson" / "__init__.py").unlink()
+    assert not EngineInstalls.whole(target, "0.1.0")
+
+
+def test_a_kept_install_is_whole_only_with_every_distribution_it_listed(tmp_path: Path) -> None:
+    """Cache damage that takes a dependency together with its dist-info leaves no RECORD to
+    check; the list the install wrote last still names it, so the install is not reused. An
+    install without that list is not whole either."""
+    target = tmp_path / "target"
+    write_files(
+        target,
+        {
+            "hoglint-0.1.0.dist-info/RECORD": "hoglint/__init__.py,,0\n",
+            "hoglint/__init__.py": "",
+            "orjson-1.0.dist-info/RECORD": "orjson/__init__.py,,5\n",
+            "orjson/__init__.py": "x = 1",
+            ".hoglint-installed": "hoglint-0.1.0.dist-info\norjson-1.0.dist-info\n",
+        },
+    )
+    assert EngineInstalls.whole(target, "0.1.0")
+    shutil.rmtree(target / "orjson")
+    shutil.rmtree(target / "orjson-1.0.dist-info")
+    assert not EngineInstalls.whole(target, "0.1.0")
+    (target / ".hoglint-installed").write_text("hoglint-0.1.0.dist-info\n")
+    assert EngineInstalls.whole(target, "0.1.0")
+    (target / ".hoglint-installed").unlink()
     assert not EngineInstalls.whole(target, "0.1.0")
 
 
@@ -505,3 +580,28 @@ def test_a_stored_summary_of_other_builtins_is_a_miss(tmp_path: Path, monkeypatc
     assert store.get(key) is None
     assert store.put(key, ScanSummary(envelope=key)) is not None
     assert store.get(key) is not None
+
+
+@needs_extractor
+def test_summary_key_and_check_read_the_same_project_python(tmp_path: Path) -> None:
+    """`summary key` loads only a commit's config, which names no project's Python for the
+    lookup; it reads the head config's `[discovery] python` first, so its key is the one `check`
+    stores its summary under."""
+    record = f"{EXTERNAL}/__init__.py,sha256=a,1\n{EXTERNAL}/core.py,sha256=b,2\n"
+    python = project_environment(
+        tmp_path / "outside-env", {**EXTERNAL_FILES, f"{EXTERNAL}-1.0.dist-info/RECORD": record}
+    )
+    config = CONFIG_WITH_EXTERNAL.replace("[discovery]\n", f'[discovery]\npython = "{python}"\n', 1)
+    repo = tiny_repo(tmp_path, config)
+    git_in(repo, "add", "-A")
+    git_in(repo, "commit", "-qm", "head")
+    env = without_environment()
+    hoglint(repo, "check", env=env)
+    stored = [
+        path for path in (repo.parent / f"{repo.name}-cache").rglob("*.json") if path.parents[2].name == "summaries"
+    ]
+    assert len(stored) == 1, stored
+    policy, framework = stored[0].stem.split("-", 1)
+    checked = Envelope(stored[0].parent.name, stored[0].parents[1].name, policy, framework).key()
+    keyed = hoglint(repo, "summary", "key", env=env)
+    assert keyed.stdout.split()[-1:] == [checked], keyed.stdout + keyed.stderr

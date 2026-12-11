@@ -195,11 +195,13 @@ class ProjectPython:
             return {name: list(spec.submodule_search_locations or []) if spec else [] for name, spec in specs.items()}
         return self.ask(LOCATE, *packages)
 
-    def import_project_copy(self, name: str) -> None:
-        """Imports the top-level package `name` from the project's path; its submodules follow
-        from there. One already imported from elsewhere is an ImportError."""
-        project_path = [entry for entry in self.answer.path if entry]
-        spec = importlib.machinery.PathFinder.find_spec(name, project_path)
+    def import_project_copy(self, name: str, locations: list[str]) -> None:
+        """Imports the top-level package `name` from where the project's own import system finds
+        it (`locations`, from `package_locations`), so an editable install through a meta-path
+        finder (PEP 660, a `.pth` that runs code) is found too; else from the project's path. Its
+        submodules follow from there. One already imported from elsewhere is an ImportError."""
+        search = [str(Path(location).parent) for location in locations]
+        spec = importlib.machinery.PathFinder.find_spec(name, search or [entry for entry in self.answer.path if entry])
         if spec is None or spec.loader is None:
             return  # not in the project's environment: the plugin's own check says so
         imported = sys.modules.get(name)
@@ -233,8 +235,9 @@ class ProjectPython:
             )
         sys.path.extend(entry for entry in self.answer.path if entry and entry not in sys.path)
         importlib.invalidate_caches()
+        locations = self.package_locations(distributions)
         for name in distributions:
-            self.import_project_copy(name)
+            self.import_project_copy(name, locations[name])
 
 
 class ProjectLookup:
@@ -271,16 +274,15 @@ class ProjectLookup:
 
     def refusal(self, venv: Path) -> str:
         """Why the repo's `venv` must not run, or "" when it may: git tracks it in any form (the
-        entry itself, as a link or a file, or a path under it; from the working tree's listing
-        that the run reads too, one `git status` per process), or it is a link that leads into
+        entry itself, as a link, a file or a submodule, or a path under it; from the working
+        tree's listing that the run reads too, one `git status` per process), or it is a link that leads into
         the repo's own tree. Either way a clone would supply the interpreter. A link to an
         environment outside the repo is the developer's own."""
         status = WorktreeStatus.of(self.repo)
         untracked = {entry.path for entry in status.entries if entry.untracked}
         name = venv.relative_to(self.repo).as_posix()
-        if any(
-            (path == name or path.startswith(f"{name}/")) and path not in untracked for path in status.listing.modes
-        ):
+        listed = [*status.listing.modes, *status.listing.gitlinks]
+        if any((path == name or path.startswith(f"{name}/")) and path not in untracked for path in listed):
             return f"{venv} is tracked by git, so hoglint does not run it"
         resolved = Path(os.path.realpath(venv))
         repo = Path(os.path.realpath(self.repo))
@@ -323,6 +325,11 @@ class ProjectLookup:
             yield self
         finally:
             ProjectLookup.running = before
+
+    @staticmethod
+    def handed_on() -> bool:
+        """Whether the engine that started this one handed the project's Python on."""
+        return ProjectLookup.running is not None and bool(ProjectLookup.running.environ.get(PROJECT_PYTHON_ENV))
 
     @staticmethod
     def note_config(configured: object) -> None:
