@@ -61,6 +61,9 @@ LIST_OUTPUTS = (
 VALUE_OUTPUTS = ("levels",)
 # The stored summary's key: every dump's summary is stored under one, so two dumps compare.
 DUMP_ENVELOPE = Envelope("dump-tree", "dump-engine", "dump-policy", "dump-framework")
+# The builtin names' digest a dump's summary records: like the envelope, it varies with the
+# environment (the project's Python's version), not with the code.
+DUMP_BUILTINS = "dump-builtins"
 # Every n-th module, sorted, is the rename scope whose couplings and witnesses the summary keeps.
 SCOPE_STEP = 50
 
@@ -196,6 +199,7 @@ def stored_summary(result: RunResult, graph: Graph, roots: tuple[Path, ...], exc
     and compare use: with triples, and the couplings and witnesses of a sample of modules."""
     scope = frozenset(sorted(graph.modules)[::SCOPE_STEP])
     summary = ScanSummary.from_run(result, graph, DUMP_ENVELOPE, scope, True, roots, exceptions)
+    summary.builtins = DUMP_BUILTINS
     return summary_rows(summary.to_sections())
 
 
