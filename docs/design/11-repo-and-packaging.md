@@ -39,7 +39,7 @@
   `bin/prove --real` reads each snapshot's own preset.
 
 **compare's base engine** (architect, Nov 17):
-- When the base commit pins another Hoglint version, `compare` installs that version with its dependencies (`[engine] install`, by default `uv pip install --python {python} --target {target}`) into `engines/<version>-py<X.Y>` under the cache root, one per version of the project's Python, since the dependencies' compiled parts fit one.
+- When the base commit pins another Hoglint version, `compare` installs that version with its dependencies (`[engine] install`, by default `uv pip install --python {python} --target {target}`) into `engines/<version>-py<X.Y>` under the cache root, one per version of the project's Python, since the dependencies' compiled parts fit one. The install lists its distributions in a file written last, and a kept install is reused only when every listed one is whole.
   Until D232 the install was `--no-deps` into `engines/<version>`, a name the current engine never reads.
   It installs it for and runs it under the project's Python (D232; the head's interpreter before), so both engines read the same third-party sources: an older engine reads its own interpreter's site-packages, so under `uvx` it would read none.
   The project's Python runs it with the install as a site directory (`RUN_INSTALLED`), so the `.pth` files of its dependencies run: meteorjson provides `orjson` through one, which a directory on `PYTHONPATH` alone never runs.
