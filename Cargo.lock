@@ -335,7 +335,7 @@ dependencies = [
 
 [[package]]
 name = "hoglint-native"
-version = "0.3.9"
+version = "0.3.10"
 dependencies = [
  "hoglint-facts",
  "lz4_flex",

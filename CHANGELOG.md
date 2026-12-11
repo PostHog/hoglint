@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.3.10
+
+**A lazy facade import is read when its map decides the module.** A module `__getattr__` that looks
+the name up in a module-level dict and passes `importlib.import_module` a literal prefix plus the
+value it found is read as one edge per module the map names, not as an unresolved dynamic import.
+It stays unresolved whenever the loaded name can differ: a `.get` default or another branch that
+builds the path, a map or prefix bound twice or through `global`, a map another file imports,
+writes into or may reach through a star import, and a prefix rebound anywhere along its import chain.
+
+**A relative load of a fixed name is read.** `import_module(".api", __name__)` and the
+`package=__name__` form in a package's `__init__` resolve as `from . import api` does, unless the
+package's `__name__` can change: a write in the file, a write from another file, or a star import.
+
+**A registry loader that imports the name its caller passes reads as its registries' files.** In a
+function a `[registries]` entry declares as its loader, an import of a handed name, or of a literal
+head, one handed piece and a literal rest that spell the glob's wildcard segment, is an edge to
+every file of the registry, so the callers need no registry name. One loader may serve several
+registries this way. A path that can name a module outside the glob stays unresolved.
+
+**The fact store layout moves to version 7**, so facts are extracted once more after the upgrade.
+
 ## 0.3.9
 
 **Hoglint now uses Meteorjson to read and write JSON.**
