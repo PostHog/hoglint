@@ -2019,9 +2019,9 @@ text = "installs 'self.registry.register_moved_action' did not resolve"
 
 [[incomplete]]
 rule = "dynamic-imports"
-identity = ["products.legacy.backend.health_checks|dynamic-import|"]
-kind = "not-modelled"
-text = "dynamic-import '' did not resolve"
+identity = ["products.legacy.backend.health_checks|dynamic-import|products.legacy.backend.probes"]
+kind = "unresolved"
+text = "dynamic-import 'products.legacy.backend.probes' did not resolve"
 
 [[incomplete]]
 rule = "dynamic-imports"

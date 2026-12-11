@@ -109,7 +109,7 @@ class SettingLoads:
         return name
 
     def edge(self, scope: FileScope, row: list, setting: str, loader: str) -> Edge:
-        at_scope, _, line, column, flags, _, args, _ = row
+        at_scope, _, line, column, flags, _, args, *_ = row
         value = self.settings.value(setting)
         targets: tuple = ()
         via: tuple = ()
@@ -149,7 +149,7 @@ class SettingLoads:
         out: list[Edge] = []
         for scope, rows in self.reader.calls_named(self.files(), "calls", self.callee_names()):
             for row in rows:
-                at_scope, _, line, _, _, callee, args, _ = row
+                at_scope, _, line, _, _, callee, args, *_ = row
                 if not args:
                     continue
                 setting = self.setting_of(scope, args[0], at_scope, line)

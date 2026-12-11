@@ -7,14 +7,15 @@
 //! a change to the layout never meets facts written by older code.
 
 use super::facts::{
-    Argument, Assign, BranchRow, CallRow, ComputedRow, CountRow, Def, DefKind, FileFacts, Import,
-    LoadForm, Op, Param, Piece, RefRow, SelfAttr, StrRow, TagRow, UseRow, V,
+    Argument, Assign, BranchRow, CallRow, Choice, ComputedRow, CountRow, Def, DefKind, FileFacts,
+    Import, LoadForm, Lookup, LookupPiece, Op, Param, Piece, RefRow, SelfAttr, StrRow, TagRow,
+    UseRow, V,
 };
 use super::intern::{Interner, Sid};
 use rustc_hash::FxHashMap;
 
 /// Marks binary facts of this layout.
-pub const MAGIC: &[u8; 8] = b"HLFACTS5";
+pub const MAGIC: &[u8; 8] = b"HLFACTS7";
 
 struct Enc<'i> {
     it: &'i Interner,
@@ -26,6 +27,33 @@ struct Enc<'i> {
 impl Enc<'_> {
     fn u8(&mut self, v: u8) {
         self.body.push(v);
+    }
+    fn lookup(&mut self, lookup: &Lookup) {
+        self.text(&lookup.map);
+        self.u32(lookup.choices.len() as u32);
+        for choice in &lookup.choices {
+            match &choice.guard {
+                None => self.u8(0),
+                Some((prefix, holds)) => {
+                    self.u8(1 + u8::from(*holds));
+                    self.text(prefix);
+                }
+            }
+            self.u32(choice.pieces.len() as u32);
+            for piece in &choice.pieces {
+                match piece {
+                    LookupPiece::Text(text) => {
+                        self.u8(0);
+                        self.text(text);
+                    }
+                    LookupPiece::Constant(name) => {
+                        self.u8(1);
+                        self.text(name);
+                    }
+                    LookupPiece::Value => self.u8(2),
+                }
+            }
+        }
     }
     fn u32(&mut self, v: u32) {
         self.body.extend_from_slice(&v.to_le_bytes());
@@ -317,6 +345,30 @@ impl Enc<'_> {
                     }
                 }
             }
+            match &r.lookup {
+                None => self.u8(0),
+                Some(lookup) => {
+                    self.u8(1);
+                    self.lookup(lookup);
+                }
+            }
+            self.u8(u8::from(r.own_package));
+            match &r.shape {
+                None => self.u8(0),
+                Some(shape) => {
+                    self.u8(1);
+                    self.u32(shape.len() as u32);
+                    for piece in shape {
+                        match piece {
+                            None => self.u8(0),
+                            Some(text) => {
+                                self.u8(1);
+                                self.text(text);
+                            }
+                        }
+                    }
+                }
+            }
         }
         self.u32(f.uses.len() as u32);
         for r in &f.uses {
@@ -427,6 +479,28 @@ impl<'b> Dec<'b, '_> {
     }
     fn u8(&mut self) -> Result<u8, String> {
         Ok(self.bytes(1)?[0])
+    }
+    fn lookup(&mut self) -> Result<Lookup, String> {
+        let map = self.text()?;
+        let n = self.count()?;
+        let mut choices = Vec::with_capacity(n);
+        for _ in 0..n {
+            let guard = match self.u8()? {
+                0 => None,
+                tag => Some((self.text()?, tag == 2)),
+            };
+            let n = self.count()?;
+            let mut pieces = Vec::with_capacity(n);
+            for _ in 0..n {
+                pieces.push(match self.u8()? {
+                    0 => LookupPiece::Text(self.text()?),
+                    1 => LookupPiece::Constant(self.text()?),
+                    _ => LookupPiece::Value,
+                });
+            }
+            choices.push(Choice { guard, pieces });
+        }
+        Ok(Lookup { map, choices })
     }
     fn u32(&mut self) -> Result<u32, String> {
         let raw = self.bytes(4)?;
@@ -798,6 +872,22 @@ pub fn decode_body(
             }
             Some(branches)
         };
+        let lookup = if d.u8()? == 0 {
+            None
+        } else {
+            Some(d.lookup()?)
+        };
+        let own_package = d.u8()? != 0;
+        let shape = if d.u8()? == 0 {
+            None
+        } else {
+            let n = d.count()?;
+            let mut shape = Vec::with_capacity(n);
+            for _ in 0..n {
+                shape.push(if d.u8()? == 0 { None } else { Some(d.text()?) });
+            }
+            Some(shape)
+        };
         calls.push(CallRow {
             scope,
             line,
@@ -808,6 +898,9 @@ pub fn decode_body(
             head,
             pieces,
             branches,
+            lookup,
+            own_package,
+            shape,
         });
     }
     let n = d.count()?;

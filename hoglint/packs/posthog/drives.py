@@ -333,7 +333,7 @@ class FactReader:
     def read_patches(self) -> tuple[dict[int, set[str]], list[tuple[int, str]]]:
         patches_in: dict[int, set[str]] = defaultdict(set)
         patch_rows: list[tuple[int, str]] = []
-        for s, h, _l, _c, _f, callee, args, _kws in self.record.get("calls", []):
+        for s, h, _l, _c, _f, callee, args, *_ in self.record.get("calls", []):
             if last_name(callee) not in PATCH_CALLS:
                 continue
             site = self.site(s, h)

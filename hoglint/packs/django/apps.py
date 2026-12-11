@@ -112,7 +112,7 @@ class SettingsReader:
                 events.extend((row["l"], row["c"], "assign", name, row["v"]) for name in names)
             elif row["op"] == "+=":
                 events.extend((row["l"], row["c"], "extend", name, row["v"]) for name in names)
-        for _, _, line, column, _, callee, args, _ in record.get("calls", ()):
+        for _, _, line, column, _, callee, args, *_ in record.get("calls", ()):
             receiver, _, attr = callee.rpartition(".")
             if attr != "append" or not receiver or "." in receiver or receiver == "?" or len(args) != 1:
                 continue

@@ -196,6 +196,39 @@ pub struct CallRow {
     pub pieces: Option<Vec<Piece>>,
     /// The two branches of a conditional argument (`a.b if test else c`), each a chain or None.
     pub branches: Option<[Option<Box<str>>; 2]>,
+    /// The lookup in a module-level dict a loader's first argument is built from, in a module
+    /// `__getattr__` (`Lookup`).
+    pub lookup: Option<Lookup>,
+    /// Whether the loader's package argument is the file's own `__name__`, read at module level.
+    pub own_package: bool,
+    /// The shape of the call's one argument in a function (`members::member_shape`): each
+    /// literal text, and None for a value the function was handed.
+    pub shape: Option<Vec<Option<Box<str>>>>,
+}
+
+/// What a loader's first argument can be when it is built only from a lookup in a module-level
+/// dict (the walk's `lookups::lookup_read`): the dict's name and each choice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lookup {
+    pub map: Box<str>,
+    pub choices: Vec<Choice>,
+}
+
+/// One choice of a `Lookup`: the guard (`value.startswith(text) == holds`), if a conditional
+/// picks it, and its pieces.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    pub guard: Option<(Box<str>, bool)>,
+    pub pieces: Vec<LookupPiece>,
+}
+
+/// A piece of a `Choice`: a literal text, a module-level name read as a constant, or the value
+/// the lookup finds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LookupPiece {
+    Text(Box<str>),
+    Constant(Box<str>),
+    Value,
 }
 
 /// A piece of an f-string a watched call takes first: a literal text, a name or attribute chain
@@ -672,6 +705,46 @@ fn argument_branches(args: &J) -> Option<[Option<Box<str>>; 2]> {
     Some([branch(0), branch(1)])
 }
 
+/// The lookup the walk keeps of a loader call (the `l` of the row's last column).
+fn call_lookup(read: &J) -> Option<Lookup> {
+    let lookup = read.get("l")?;
+    let map = lookup.get("m")?.as_str()?.into();
+    let piece = |json: &J| match json {
+        J::Null => Some(LookupPiece::Value),
+        J::String(name) => Some(LookupPiece::Constant(name.as_str().into())),
+        J::Object(map) => match map.get("s") {
+            Some(J::String(text)) => Some(LookupPiece::Text(text.as_str().into())),
+            _ => None,
+        },
+        _ => None,
+    };
+    let mut choices = Vec::new();
+    for choice in lookup.get("a")?.as_array()? {
+        let guard = match row(choice, 0) {
+            J::Null => None,
+            guard => Some((row(guard, 0).as_str()?.into(), row(guard, 1).as_bool()?)),
+        };
+        let pieces = row(choice, 1)
+            .as_array()?
+            .iter()
+            .map(piece)
+            .collect::<Option<_>>()?;
+        choices.push(Choice { guard, pieces });
+    }
+    Some(Lookup { map, choices })
+}
+
+/// The shape the walk keeps of a call's one argument in a function (`r`).
+fn call_shape(read: &J) -> Option<Vec<Option<Box<str>>>> {
+    let pieces = read.get("r")?.as_array()?;
+    let piece = |json: &J| match json {
+        J::Null => Some(None),
+        J::String(text) => Some(Some(text.as_str().into())),
+        _ => None,
+    };
+    pieces.iter().map(piece).collect()
+}
+
 /// The first positional argument, else the `name` keyword.
 fn module_argument(args: &J, kws: &J) -> Argument {
     if let Some(first) = args.as_array().and_then(|items| items.first()) {
@@ -941,6 +1014,9 @@ fn convert(it: &mut Interner, parsed: Parsed, line: Range<usize>) -> FileFacts {
             head: argument_head(row(r, 6)),
             pieces: argument_pieces(row(r, 6)),
             branches: argument_branches(row(r, 6)),
+            lookup: call_lookup(row(r, 8)),
+            own_package: row(r, 8).get("n").and_then(J::as_bool) == Some(true),
+            shape: call_shape(row(r, 8)),
         })
         .collect();
     let uses = rows(&parsed.uses)

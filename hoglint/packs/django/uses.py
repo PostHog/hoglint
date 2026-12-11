@@ -47,7 +47,7 @@ class GetModelProducer:
 
     def on_registry(self, scope: FileScope, row: list) -> bool:
         """Whether a `get_model` call's receiver is Django's app registry."""
-        at_scope, _, line, _, _, callee, _, _ = row
+        at_scope, _, line, _, _, callee, *_ = row
         receiver, _, _ = callee.rpartition(".")
         if not receiver:
             return False
@@ -67,7 +67,7 @@ class GetModelProducer:
         return app_label, class_name
 
     def edge(self, scope: FileScope, row: list) -> Edge:
-        at_scope, _, line, column, flags, callee, args, kws = row
+        at_scope, _, line, column, flags, callee, args, kws, *_ = row
         app_label, class_name = self.label_of(args, kws)
         site = scope.site(at_scope, line, column)
         contexts = scope.contexts(flags, at_scope)

@@ -204,15 +204,20 @@ def lay(repo: Path, shapes: dict[str, tuple[dict[str, str], str]]) -> None:
 
 
 def answer_of(
-    work: Path, shapes: dict[str, tuple[dict[str, str], str]], preset: str = ""
+    work: Path, shapes: dict[str, tuple[dict[str, str], str]], preset: str = "", config: str = ""
 ) -> tuple[dict[str, Any], list[Edge]]:
     """The `watched` answer and the run's edges, with `preset` appended to the preset in the tree
-    and the level's `requires` rewritten when it holds a `requires` line."""
+    and the level's `requires` rewritten when it holds a `requires` line, and `config` appended to
+    the root config."""
     native_module()
     repo = work / "repo"
     copy_tree(repo)
     lay(repo, shapes)
     lay_derived(repo)
+    if config:
+        root = repo / "hoglint.toml"
+        root.write_text(root.read_text() + "\n" + config)
+        subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
     if preset:
         path = repo / PRESET_IN_TREE
         text = path.read_text()

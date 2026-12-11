@@ -314,7 +314,7 @@ class SignalProducer(SignalValues):
         out: list[Edge] = []
         with_args: set[tuple[int, str]] = set()
         signals_imported = bool(calls or callees) and self.imports_signals(scope)
-        for at_scope, _, line, column, flags, callee, args, kws in calls:
+        for at_scope, _, line, column, flags, callee, args, kws, *_ in calls:
             signal = self.connected_signal(scope, callee, at_scope, line)
             if signal is None and not hands_receiver(args, kws):
                 # Its call row tells it is no signal's, so no callee row stands for it either.

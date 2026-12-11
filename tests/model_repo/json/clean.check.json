@@ -2491,11 +2491,11 @@
     {
       "blocking": false,
       "cause": "inherited",
-      "key": "products.legacy.backend.health_checks|dynamic-import|",
-      "kind": "not-modelled",
+      "key": "products.legacy.backend.health_checks|dynamic-import|products.legacy.backend.probes",
+      "kind": "unresolved",
       "line": 11,
       "path": "products/legacy/backend/health_checks.py",
-      "reason": "dynamic-import '' did not resolve",
+      "reason": "dynamic-import 'products.legacy.backend.probes' did not resolve",
       "rule": "dynamic-imports",
       "staged": null,
       "subjects": [

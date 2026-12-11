@@ -4,12 +4,12 @@
 use super::LinkConfig;
 use super::facts::{
     Argument, Assign, COPY_CALLEES, CallRow, ComputedRow, Def, DefKind, FactSet, FileFacts, Import,
-    LoadForm, Op, Piece, StrRow, V, value as value_tree,
+    LoadForm, LookupPiece, Op, Piece, StrRow, V, value as value_tree,
 };
 use super::intern::{EMPTY, Interner, Sid};
 use super::resolve::{
-    Binding, CLASS, Core, Ent, FUNC, HitId, HitKind, OrderedMap, import_surface, module_assigns,
-    unpacked_names,
+    Binding, CLASS, Core, Ent, FUNC, HitId, HitKind, OrderedMap, absolute_import, import_surface,
+    module_assigns, unpacked_names,
 };
 use super::rules::glob::{ExportPaths, Glob};
 use super::scope::{Lookup, LookupNames, Res, Resolved, Scope, UNRESOLVED, ctx};
@@ -843,6 +843,47 @@ pub struct LimitSite {
     pub what: String,
 }
 
+/// The module names a registry's glob spells, as (head, end): the literal head before its one
+/// wildcard segment (a whole segment, `*` or a capture, or a file name `*.py`), and the rest
+/// after it, a package's `__init__` dropped. `products/shop/vendors/*/source.py` gives
+/// (`products.shop.vendors.`, `.source`). None for any other glob: a `**`, two wildcards, a
+/// wildcard inside a segment, a segment with a dot, a file that is no `.py`.
+fn member_pattern(glob: &str) -> Option<(String, String)> {
+    let path = glob.strip_suffix(".py")?;
+    let segments: Vec<&str> = path.split('/').collect();
+    let wild = |segment: &str| segment.contains(['*', '?', '[', ']', '{', '}']);
+    let mut wilds = segments
+        .iter()
+        .enumerate()
+        .filter(|(_, segment)| wild(segment));
+    let (at, segment) = wilds.next()?;
+    if wilds.next().is_some() {
+        return None;
+    }
+    let capture = segment.starts_with('{')
+        && segment.ends_with('}')
+        && segment.matches('{').count() == 1
+        && segment.matches('}').count() == 1;
+    if *segment != "*" && !capture {
+        return None;
+    }
+    let (before, after) = (&segments[..at], &segments[at + 1..]);
+    if (before.iter().chain(after)).any(|segment| segment.is_empty() || segment.contains('.')) {
+        return None;
+    }
+    let head = before
+        .iter()
+        .fold(String::new(), |head, segment| head + segment + ".");
+    let mut rest: Vec<&str> = after.to_vec();
+    if rest.last() == Some(&"__init__") {
+        rest.pop();
+    }
+    let end = rest
+        .iter()
+        .fold(String::new(), |end, segment| end + "." + segment);
+    Some((head, end))
+}
+
 /// Whether a registry's files (`module`, a glob) are the module a loader's name names: the glob
 /// ends with the name written as a path, a module file or a package (`facade.temporal` names
 /// `products/{product}/backend/facade/temporal.py`).
@@ -1510,6 +1551,10 @@ pub struct Producers<'p> {
     pub computed_loads: Vec<(Sid, String)>,
     /// Each call of a registry's loader that names no registry of it (`registry_calls`).
     pub registry_calls: Vec<RegistryCall>,
+    /// The declared registry loaders whose own computed load the link reads as their registries'
+    /// files (`member_reads`), each with those modules: a call of one with a computed name needs
+    /// no registry name (`registry_calls`).
+    pub member_loaders: FxHashMap<String, FxHashSet<String>>,
     /// Each site where a written limit of the reading applies (`limit_sites`).
     pub limit_sites: Vec<LimitSite>,
     /// (item file, wrapper file) of each first-party wrapper limit 12 trusts (`decorated_item`).
@@ -1682,7 +1727,7 @@ impl<'p> Producers<'p> {
             // module out.
             let module = self.scopes[owner].module;
             let shared = target.is_some_and(|name| {
-                self.module_touched(module) || self.name_used_elsewhere(owner, &name)
+                self.module_touched(module) || self.name_used_elsewhere(owner, &name, true)
             });
             if !(self.path_changed || self.hooks_touched || shared) {
                 continue;
@@ -1694,13 +1739,13 @@ impl<'p> Producers<'p> {
     }
 
     /// Whether some other first-party file names `name` of `owner`'s module (round 11, family
-    /// 5): a from-import of it or a star import of the module, or a dotted chain through a module
-    /// alias that reaches it (`ev._mi`, `pkg.ev._mi`): a reference, an alias use, a `!` or `@`
-    /// row, an assignment's target.
-    fn name_used_elsewhere(&mut self, owner: usize, name: &str) -> bool {
+    /// 5): a from-import of it, a star import of the module when `star` says a star import may
+    /// bind it, or a dotted chain through a module alias that reaches it (`ev._mi`,
+    /// `pkg.ev._mi`): a reference, an alias use, a `!` or `@` row, an assignment's target.
+    fn name_used_elsewhere(&mut self, owner: usize, name: &str, star: bool) -> bool {
         let module = self.scopes[owner].module;
         let facts = self.core.facts.clone();
-        let star = self.settings.k.star;
+        let star = star.then_some(self.settings.k.star);
         let wanted = self.core.it.intern(name);
         let full = format!("{}.{name}", self.core.it.s(module));
         let dotted = format!(".{name}");
@@ -1714,7 +1759,7 @@ impl<'p> Producers<'p> {
             for row in &record.imports {
                 let (_, _, source) =
                     import_surface(&mut self.core.it, other_module, is_package, row);
-                if source == Some(module) && (row.name == Some(wanted) || row.name == Some(star)) {
+                if source == Some(module) && (row.name == Some(wanted) || row.name == star) {
                     return true;
                 }
             }
@@ -6819,6 +6864,9 @@ impl<'p> Producers<'p> {
             return Imported::Object;
         }
         self.core.rec.read(Kind::Alias, origin.m, origin.s);
+        if !self.chain_fixed(hit) {
+            return Imported::Unknown;
+        }
         let Some(table) = self.core.table(origin.m) else {
             return Imported::Unknown;
         };
@@ -6899,6 +6947,43 @@ impl<'p> Producers<'p> {
             })
             .count();
         bound + writes
+    }
+
+    /// Whether a module's name holds what its own bindings give it, checked as strictly as a
+    /// name the reading file binds itself: at most one binding (`module_bindings`: in any
+    /// branch, augmented, or through `global` in a function), no other form binds it at module
+    /// level (`=name`: a loop, a `with`, a walrus), no file stores into it (`foreign`), no change
+    /// through a module value may replace it (`module_poisoned`), and no star import of the
+    /// module can bind it. A value read through an import is what the origin holds when the
+    /// importer runs, so a write the origin makes in a function before that is no less a write.
+    fn binding_fixed(&mut self, module: Sid, name: Sid) -> bool {
+        if self.module_bindings(module, name) > 1 || self.module_poisoned(module) {
+            return false;
+        }
+        let text = self.core.it.s(name).to_string();
+        if self.stored_into(module, &text) || !self.stars_cannot_bind(module, name) {
+            return false;
+        }
+        let Some(table) = self.core.table(module) else {
+            return false;
+        };
+        let Some(file) = self.core.table_at(table).record else {
+            return true;
+        };
+        let rebound = format!("={text}");
+        let it = &self.core.it;
+        !(self.core.facts.files[file as usize].escapes.iter())
+            .any(|e| e.scope == -1 && it.s(e.name) == rebound)
+    }
+
+    /// Whether each name along a hit's import chain, from the reading module's own binding to
+    /// the origin, is `binding_fixed`: an import of an import is read only when no module on
+    /// the way may rebind its step.
+    fn chain_fixed(&mut self, hit: HitId) -> bool {
+        let steps = self.core.chain(hit).to_vec();
+        (steps.into_iter())
+            .filter(|step| step.s != EMPTY)
+            .all(|step| self.binding_fixed(step.m, step.s))
     }
 
     /// Whether a class body binds a name itself (`__module__ = "elsewhere"`): an assignment in
@@ -7274,7 +7359,7 @@ impl<'p> Producers<'p> {
             return None;
         }
         let name = self.core.it.get(chain)?;
-        if self.module_bindings(module, name) != 1 {
+        if self.module_bindings(module, name) != 1 || !self.binding_fixed(module, name) {
             return None;
         }
         let table = self.core.table(module)?;
@@ -7302,7 +7387,7 @@ impl<'p> Producers<'p> {
     ) -> Option<(HitKind, Ent)> {
         let module = self.scopes[owner].module;
         let root = self.core.it.get(chain.split('.').next().unwrap_or(""))?;
-        if self.module_bindings(module, root) > 1 {
+        if !self.binding_fixed(module, root) {
             return None;
         }
         let core = &mut *self.core;
@@ -7315,13 +7400,7 @@ impl<'p> Producers<'p> {
             return None;
         }
         let kind = core.kind(hit);
-        let steps = core.chain(hit).to_vec();
-        for step in steps {
-            if step.s != EMPTY && self.module_bindings(step.m, step.s) > 1 {
-                return None;
-            }
-        }
-        Some((kind, origin))
+        self.chain_fixed(hit).then_some((kind, origin))
     }
 
     /// The dotted-path edge to a path the link reads whole off a computed argument (`f"{MODULE}.x"`),
@@ -7424,18 +7503,33 @@ impl<'p> Producers<'p> {
             if !is_loader && found.hit.is_some() && !named {
                 continue;
             }
+            let read = if is_loader {
+                self.loader_reads(owner, row)
+            } else {
+                None
+            };
             if is_loader {
-                self.loader_edge(owner, row, loader);
+                match &read {
+                    Some((texts, argument)) => {
+                        for text in texts {
+                            self.read_loader_edge(owner, row, loader, text, argument);
+                        }
+                    }
+                    None => self.loader_edge(owner, row, loader),
+                }
                 let callee = self.core.it.intern(&row.callee);
                 sites.insert((row.scope, callee, row.line, row.col));
             }
             // A call the walk repeats per item of a list has a `computed` row: the list decides.
-            // A relative name (`.x`) is read relative to `package=`, which the link does not read.
+            // A relative name (`.x`) is read only relative to the file's own `__name__`.
             let load = loads.get(&(row.line, row.col)).copied();
-            let exact = match load {
-                Some(load) => self.names_paths(owner, load),
-                None => matches!(&row.argument, Argument::Literal(text) if !text.starts_with('.')),
-            };
+            let exact = read.is_some()
+                || match load {
+                    Some(load) => self.names_paths(owner, load),
+                    None => {
+                        matches!(&row.argument, Argument::Literal(text) if !text.starts_with('.'))
+                    }
+                };
             if !exact && noted.insert((row.line, row.col)) {
                 let words = format!("{}(...) at line {}", row.callee, row.line);
                 self.note_computed_load(owner, words, load);
@@ -7459,8 +7553,9 @@ impl<'p> Producers<'p> {
     /// Each call of a registry's declared loader whose name matches no registry of that loader
     /// (`names_registry_file`), or is no literal the link can read: the link does not know which
     /// modules it loads, so it records the call (`registry_calls`). A call with no name matches a
-    /// loader of one registry, which loads its one file name. A callee that resolves to no
-    /// declared loader is not read.
+    /// loader of one registry, which loads its one file name. A loader whose own load the link
+    /// reads as its registries' files (`member_reads`) takes any computed name, and a literal
+    /// that is one of those modules. A callee that resolves to no declared loader is not read.
     fn registry_calls(&mut self, owner: usize) {
         if self.settings.registry_loaders.is_empty() {
             return;
@@ -7491,10 +7586,15 @@ impl<'p> Producers<'p> {
                 Argument::Opaque(what) => (format!("expr:{what}"), false),
                 Argument::Expr => ("expr".to_string(), false),
             };
+            // A loader whose own load the link reads as its registries' files (D221) loads one of
+            // them whatever name it gets; a literal still names a registry, or one of the files.
+            let members = self.member_loaders.get(&loader);
             let declared = if literal {
                 (modules.iter()).any(|module| names_registry_file(module, &name))
+                    || members.is_some_and(|members| members.contains(&name))
             } else {
-                matches!(row.argument, Argument::Missing) && modules.len() == 1
+                members.is_some()
+                    || (matches!(row.argument, Argument::Missing) && modules.len() == 1)
             };
             if declared {
                 continue;
@@ -7675,7 +7775,8 @@ impl<'p> Producers<'p> {
     }
 
     /// The text of the first-party module-level name a call hands its loader, when one module-level
-    /// assignment binds it, unconditionally, to a string literal and nothing else binds it.
+    /// assignment binds it, unconditionally, to a string literal and nothing else binds it: in the
+    /// module that binds it and along the import chain to it (`chain_fixed`).
     fn constant_text(&mut self, owner: usize, row: &CallRow, chain: &str) -> Option<String> {
         let core = &mut *self.core;
         let chain = core.it.intern(chain);
@@ -7691,6 +7792,10 @@ impl<'p> Producers<'p> {
             return None;
         }
         core.rec.read(Kind::Alias, origin.m, origin.s);
+        if !self.chain_fixed(hit) {
+            return None;
+        }
+        let core = &mut *self.core;
         let table = core.table(origin.m)?;
         let table = core.table_at(table);
         if (table.bindings.get(&origin.s)).is_none_or(|found| found.len() != 1) {
@@ -7719,6 +7824,342 @@ impl<'p> Producers<'p> {
         }
     }
 
+    /// The modules a loader call loads when the link reads its argument exactly, with the
+    /// word its edges keep as their `argument`:
+    /// - `literal`: a relative literal with the file's own `__name__` as the package
+    ///   (`import_module(".api", __name__)`), anchored by `own_relative`;
+    /// - `lookup`: a lookup in a module-level dict (`lookup_texts`), each relative value
+    ///   anchored by `own_relative` too;
+    /// - `registry`: a value a declared registry loader was handed (`member_reads`).
+    ///
+    /// None for anything else, which keeps the call's unknown.
+    fn loader_reads(&mut self, owner: usize, row: &CallRow) -> Option<(Vec<String>, &'static str)> {
+        if let Argument::Literal(text) = &row.argument
+            && text.starts_with('.')
+        {
+            return Some((vec![self.own_relative(owner, row, text)?], "literal"));
+        }
+        let Some(lookup) = row.lookup.as_ref() else {
+            return self.member_reads(owner, row);
+        };
+        let mut texts = Vec::new();
+        let mut seen = FxHashSet::default();
+        for text in self.lookup_texts(owner, row, lookup)? {
+            // Python ignores the package for an absolute name and anchors a relative one at it.
+            let text = if text.starts_with('.') {
+                self.own_relative(owner, row, &text)?
+            } else {
+                text
+            };
+            if seen.insert(text.clone()) {
+                texts.push(text);
+            }
+        }
+        Some((texts, "lookup"))
+    }
+
+    /// The modules a loader call in a declared registry loader loads, when the loader hands it a
+    /// value it was handed (D221): the files of the loader's registries. The config declares
+    /// that the function loads a member of its registries, so the name its callers pass does not
+    /// matter, and a call of the loader needs no registry name (`member_loaders`). The shape the
+    /// walk kept (`CallRow::shape`) must fit:
+    /// - a handed value alone (a parameter, a call of parameters) is any file of each registry;
+    /// - text around one handed piece is the files of each registry whose names it spells (the
+    ///   literal head of the glob's one wildcard segment, then the rest: `member_pattern`), and
+    ///   no module of the snapshot with that head and that end may be outside the registry, so a
+    ///   piece with dots cannot load one either.
+    ///
+    /// The loader's own module is no member: it is loaded already. None, and the call keeps its
+    /// unknown, for a call outside a declared loader, a shape that fits none of its registries, a
+    /// module outside one it fits, or no file at all.
+    fn member_reads(&mut self, owner: usize, row: &CallRow) -> Option<(Vec<String>, &'static str)> {
+        let shape = row.shape.as_ref()?;
+        let scope = usize::try_from(row.scope).ok()?;
+        let file = self.scopes[owner].file as usize;
+        if self.core.facts.files[file].defs[scope].kind == DefKind::Class {
+            return None;
+        }
+        let module = self.scopes[owner].module;
+        let qualname = self.scopes[owner].qualnames[scope];
+        let loader = format!("{}.{}", self.core.it.s(module), self.core.it.s(qualname));
+        let globs: Vec<String> = (self.settings.registry_loaders.iter())
+            .filter(|(declared, _)| *declared == loader)
+            .map(|(_, glob)| glob.clone())
+            .collect();
+        let alone = matches!(&shape[..], [None]);
+        let mut texts: Vec<String> = Vec::new();
+        let mut seen: FxHashSet<String> = FxHashSet::default();
+        for glob in &globs {
+            let members = self.registry_members(glob)?;
+            if !alone {
+                let (head, end) = member_pattern(glob)?;
+                let fits = match &shape[..] {
+                    [Some(text), None] => end.is_empty() && **text == head,
+                    [Some(text), None, Some(rest)] => **text == head && **rest == end,
+                    _ => false,
+                };
+                if !fits {
+                    continue;
+                }
+                if self.module_outside(&head, &end, &members) {
+                    return None;
+                }
+            }
+            // The loader's own module is loaded already: importing it again runs nothing.
+            let own = self.core.it.s(module);
+            for member in members {
+                if member != own && seen.insert(member.clone()) {
+                    texts.push(member);
+                }
+            }
+        }
+        if texts.is_empty() {
+            return None;
+        }
+        (self.member_loaders.entry(loader).or_default()).extend(seen);
+        Some((texts, "registry"))
+    }
+
+    /// The modules of the snapshot's own files a registry's glob matches, in file order; None
+    /// for a glob that does not compile.
+    fn registry_members(&self, glob: &str) -> Option<Vec<String>> {
+        let glob = Glob::new(glob).ok()?;
+        let index = &self.core.index;
+        let mut members = Vec::new();
+        for (file, facts) in self.core.facts.files.iter().enumerate() {
+            if index.site[file] || !glob.is_match(&facts.path) {
+                continue;
+            }
+            if let Some((module, _)) = index.module_of_file[file] {
+                members.push(self.core.it.s(module).to_string());
+            }
+        }
+        Some(members)
+    }
+
+    /// Whether a module of the snapshot's own files has `head`, at least one more character, and
+    /// `end`, and is no member: a name a loader builds as `head + piece + end` may load it.
+    fn module_outside(&self, head: &str, end: &str, members: &[String]) -> bool {
+        let members: FxHashSet<&str> = members.iter().map(String::as_str).collect();
+        let index = &self.core.index;
+        (index.module_of_file.iter().zip(&index.site))
+            .filter_map(|(module, site)| module.filter(|_| !*site))
+            .map(|(module, _)| self.core.it.s(module))
+            .any(|module| {
+                module.len() > head.len() + end.len()
+                    && module.starts_with(head)
+                    && module.ends_with(end)
+                    && !members.contains(module)
+            })
+    }
+
+    /// The absolute module a relative name (`.api`) names when the loader's package is the
+    /// file's own `__name__` (D220): anchored at the package, as `resolve_name` anchors it, in a
+    /// package's `__init__` whose `__name__` is its path. None for any other package, a plain
+    /// module (Python anchors at the module itself, which is no package), or a climb above the
+    /// top package.
+    fn own_relative(&mut self, owner: usize, row: &CallRow, text: &str) -> Option<String> {
+        let module = self.scopes[owner].module;
+        // Another file may set the package's `__name__` (`pkg.__name__ = "other"`), or change
+        // its names through a module value: the anchor is then unknown.
+        if !row.own_package
+            || !self.core.index.is_package(module)
+            || !self.name_is_path(module)
+            || self.stored_into(module, "__name__")
+            || self.module_poisoned(module)
+        {
+            return None;
+        }
+        let rest = text.trim_start_matches('.');
+        if !rest.is_empty() && !rest.split('.').all(is_identifier) {
+            return None;
+        }
+        let level = (text.len() - rest.len()) as u32;
+        let core = &mut *self.core;
+        let target = (!rest.is_empty()).then(|| core.it.intern(rest));
+        let path = absolute_import(&mut core.it, module, true, target, level)?;
+        Some(core.it.s(path).to_string())
+    }
+
+    /// Every text a loader's argument built from a lookup in a module-level dict can be: each
+    /// choice the walk kept, over each value of the dict its guard admits, its constants read as
+    /// `constant_text` reads them. None, and the call stays unread, unless the module binds the
+    /// dict and each constant once (no `global`, augmented or foreign write), no change through a
+    /// module value may rebind them, the dict's one unconditional assignment is a display of
+    /// string keys and string values, and it has a value.
+    fn lookup_texts(
+        &mut self,
+        owner: usize,
+        row: &CallRow,
+        lookup: &super::facts::Lookup,
+    ) -> Option<Vec<String>> {
+        let module = self.scopes[owner].module;
+        if self.module_poisoned(module) {
+            return None;
+        }
+        let values = self.dict_values(owner, &lookup.map)?;
+        let mut constants: FxHashMap<&str, String> = FxHashMap::default();
+        for choice in &lookup.choices {
+            for piece in &choice.pieces {
+                if let LookupPiece::Constant(name) = piece
+                    && !constants.contains_key(&**name)
+                {
+                    let name_sid = self.core.it.get(name)?;
+                    if name.contains('.')
+                        || self.module_bindings(module, name_sid) != 1
+                        || self.stored_into(module, name)
+                    {
+                        return None;
+                    }
+                    constants.insert(name, self.constant_text(owner, row, name)?);
+                }
+            }
+        }
+        // A `.get` that finds nothing gives `None`, which an f-string spells: a choice that would
+        // then name a module of the snapshot may load it, so the call stays unread. A guarded
+        // choice fails on `None.startswith` first.
+        for choice in lookup
+            .choices
+            .iter()
+            .filter(|choice| choice.guard.is_none())
+        {
+            let mut text = String::new();
+            for piece in &choice.pieces {
+                match piece {
+                    LookupPiece::Text(literal) => text.push_str(literal),
+                    LookupPiece::Constant(name) => text.push_str(&constants[&**name]),
+                    LookupPiece::Value => text.push_str("None"),
+                }
+            }
+            // A relative name loads where `loader_reads` anchors it (`pkg.None`).
+            let text = if text.starts_with('.') {
+                self.own_relative(owner, row, &text)?
+            } else {
+                text
+            };
+            let sid = self.core.it.intern(&text);
+            if self.core.exists(sid) {
+                return None;
+            }
+        }
+        let mut texts: Vec<String> = Vec::new();
+        let mut seen: FxHashSet<String> = FxHashSet::default();
+        for value in &values {
+            for choice in &lookup.choices {
+                if let Some((prefix, holds)) = &choice.guard
+                    && value.starts_with(&**prefix) != *holds
+                {
+                    continue;
+                }
+                let mut text = String::new();
+                for piece in &choice.pieces {
+                    match piece {
+                        LookupPiece::Text(literal) => text.push_str(literal),
+                        LookupPiece::Constant(name) => text.push_str(&constants[&**name]),
+                        LookupPiece::Value => text.push_str(value),
+                    }
+                }
+                if seen.insert(text.clone()) {
+                    texts.push(text);
+                }
+            }
+        }
+        (!texts.is_empty()).then_some(texts)
+    }
+
+    /// The values of a dict the owner's module binds once, unconditionally, to a display whose
+    /// keys and values are all string literals, and that no other file can reach; None for
+    /// anything else.
+    fn dict_values(&mut self, owner: usize, map: &str) -> Option<Vec<String>> {
+        let module = self.scopes[owner].module;
+        let name = self.core.it.get(map)?;
+        if self.module_bindings(module, name) != 1
+            || self.stored_into(module, map)
+            || self.map_shared(owner, name)
+        {
+            return None;
+        }
+        let facts = self.core.facts.clone();
+        let record = &facts.files[self.scopes[owner].file as usize];
+        let mut rows = record.assigns.iter().filter(|assign| {
+            assign.s == -1
+                && (assign.targets.iter())
+                    .any(|target| matches!(target, V::Chain(bound) if *bound == name))
+        });
+        let assign = rows.next()?;
+        if rows.next().is_some()
+            || assign.f != 0
+            || !matches!(assign.op, Op::Assign | Op::Annotated)
+        {
+            return None;
+        }
+        let Some(V::Dict(items)) = &assign.value else {
+            return None;
+        };
+        let mut values = Vec::with_capacity(items.len());
+        for (key, value) in items {
+            let (Some(V::Str(..)), V::Str(value, _)) = (key, value) else {
+                return None;
+            };
+            values.push(self.core.it.s(*value).to_string());
+        }
+        Some(values)
+    }
+
+    /// Whether another file may change the owner's module-level `map` in place, which no write
+    /// in the owner's own file shows (`M["k"] = v` or `M.update(...)` on the imported dict): it
+    /// imports the name under any alias, reaches it through a module alias (`lazy.M`), star
+    /// imports the module where the star may bind it (an `__all__` the link cannot read may), or
+    /// uses the module as a value no entry accounts for (`module_touched`).
+    fn map_shared(&mut self, owner: usize, map: Sid) -> bool {
+        let module = self.scopes[owner].module;
+        let star = star_names(self.core, module).is_none_or(|names| names.contains(&map));
+        let name = self.core.it.s(map).to_string();
+        self.module_touched(module) || self.name_used_elsewhere(owner, &name, star)
+    }
+
+    /// The resolution of a loader's literal argument: a first-party module or a name in one,
+    /// else an external module; unresolved for an empty or relative text.
+    fn literal_resolved(core: &mut Core, surface: Sid) -> Resolved {
+        let text = core.it.s(surface);
+        if text.is_empty() || text.starts_with('.') {
+            return UNRESOLVED;
+        }
+        match core.string_dotted(surface) {
+            None => Resolved {
+                res: Res::External,
+                target: Some(Ent {
+                    m: surface,
+                    s: EMPTY,
+                }),
+                via: None,
+            },
+            Some((resolved, _)) => resolved,
+        }
+    }
+
+    /// The `dynamic-import` edge of a loader call to one module the link reads off its argument
+    /// (`loader_reads`), resolved as a literal argument is.
+    fn read_loader_edge(
+        &mut self,
+        owner: usize,
+        row: &CallRow,
+        loader: Sid,
+        text: &str,
+        argument: &str,
+    ) {
+        let core = &mut *self.core;
+        let k = &self.settings.k;
+        let ctx = core.contexts(&mut self.scopes[owner], row.flags, row.scope);
+        let attrs = [(k.loader, loader), (k.argument, core.it.intern(argument))];
+        let surface = core.it.intern(text);
+        let resolved = Self::literal_resolved(core, surface);
+        let use_ = k.use_call;
+        self.push(
+            DYNAMIC, owner, row.scope, row.line, row.col, ctx, surface, resolved, use_, &attrs,
+        );
+    }
+
     /// The `dynamic-import` edge of a loader call.
     fn loader_edge(&mut self, owner: usize, row: &CallRow, loader: Sid) {
         let core = &mut *self.core;
@@ -7729,22 +8170,7 @@ impl<'p> Producers<'p> {
             Argument::Literal(text) => {
                 attrs.push((k.argument, core.it.intern("literal")));
                 let surface = core.it.intern(text);
-                let resolved = if text.is_empty() || text.starts_with('.') {
-                    UNRESOLVED
-                } else {
-                    match core.string_dotted(surface) {
-                        None => Resolved {
-                            res: Res::External,
-                            target: Some(Ent {
-                                m: surface,
-                                s: EMPTY,
-                            }),
-                            via: None,
-                        },
-                        Some((resolved, _)) => resolved,
-                    }
-                };
-                (surface, resolved)
+                (surface, Self::literal_resolved(core, surface))
             }
             other => {
                 let text = match other {

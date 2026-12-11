@@ -487,6 +487,7 @@ impl Link {
             path_lists: FxHashSet::default(),
             computed_loads: Vec::new(),
             registry_calls: Vec::new(),
+            member_loaders: FxHashMap::default(),
             limit_sites: Vec::new(),
             item_wrappers: Vec::new(),
             unread_causes: FxHashMap::default(),
