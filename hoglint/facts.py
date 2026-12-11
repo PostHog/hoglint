@@ -83,16 +83,12 @@ class FactNeeds:
 SITE_PACKAGES = "<site-packages>"
 
 
-def site_packages() -> Path:
-    """The site-packages directory of the project's Python (hoglint/project_python.py)."""
-    return ProjectPython.current().purelib
-
-
 def site_packages_files(packages: tuple[str, ...]) -> dict[str, str]:
     """Sources of the named distributions in the project's site-packages: record path ->
     path inside site-packages, which names the module. The record path is
-    `<site-packages>/<path inside>`; the file is `site_packages() / <path inside>`."""
-    site = site_packages()
+    `<site-packages>/<path inside>`; the file is that path under the project's site-packages
+    (`ProjectPython.purelib`)."""
+    site = ProjectPython.current().purelib
     out: dict[str, str] = {}
     for package in packages:
         root = site / package
@@ -121,7 +117,7 @@ class SitePackagesFiles:
 
     @staticmethod
     def of(packages: tuple[str, ...]) -> dict[str, str]:
-        site = site_packages()
+        site = ProjectPython.current().purelib
         key = SitePackagesFiles.STORE.key(str(site), *packages)
         stored = SitePackagesFiles.STORE.get(key)
         if stored is not None:

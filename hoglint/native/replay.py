@@ -75,7 +75,6 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from hoglint.cli import Commands, Run, RunMemo, Snapshots
-from hoglint.config import project_python
 from hoglint.core.memo import DROP_ENV as PACK_MEMO_DROP
 from hoglint.core.modules import longest_prefix
 from hoglint.ledger.cache import (
@@ -112,6 +111,7 @@ from hoglint.native.parity import (
 )
 from hoglint.native.predict import PairPrediction, Prediction, write_trace_dump
 from hoglint.native.source import batch_mode
+from hoglint.project_python import ProjectLookup
 from hoglint.report import HOOK_VIEW
 from hoglint.rules.base import IncompleteItem
 
@@ -349,7 +349,7 @@ class TreeCheck:
             with (
                 contextlib.redirect_stdout(printed),
                 commands.stores.as_current(),
-                project_python(self.repo).as_current(),
+                ProjectLookup.of_command(self.repo).as_current(),
             ):
                 code = commands.check(index=True, write_ledger=False, changed=False)
         finally:

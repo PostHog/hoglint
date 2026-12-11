@@ -181,9 +181,7 @@ class ChildRun:
 
 def hoglint_command(repo: Path, *args: str) -> list[str]:
     """This interpreter and this hoglint. `-P` keeps the working directory off the import path,
-    so a `hoglint` directory in the repo never shadows the engine. The child inherits this
-    environment and gets this repo, so it finds the same project's Python
-    (hoglint/project_python.py), also when hoglint runs outside the project's venv."""
+    so a `hoglint` directory in the repo never shadows the engine."""
     return [sys.executable, "-P", "-m", "hoglint", "--repo", str(repo), *args]
 
 
