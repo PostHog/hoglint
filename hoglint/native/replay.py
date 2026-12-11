@@ -75,6 +75,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from hoglint.cli import Commands, Run, RunMemo, Snapshots
+from hoglint.config import project_python
 from hoglint.core.memo import DROP_ENV as PACK_MEMO_DROP
 from hoglint.core.modules import longest_prefix
 from hoglint.ledger.cache import (
@@ -345,7 +346,11 @@ class TreeCheck:
         wall, cpu = time.perf_counter(), self.cpu()
         printed = io.StringIO()
         try:
-            with contextlib.redirect_stdout(printed), commands.stores.as_current():
+            with (
+                contextlib.redirect_stdout(printed),
+                commands.stores.as_current(),
+                project_python(self.repo).as_current(),
+            ):
                 code = commands.check(index=True, write_ledger=False, changed=False)
         finally:
             commands.snapshots.close()

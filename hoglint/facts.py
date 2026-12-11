@@ -6,12 +6,12 @@ import os
 import stat
 import time
 import shutil
-import sysconfig
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from hoglint.ledger.cache import FACTS, SITE_PACKAGES_ANSWERS, AnswerStore, cache_root
+from hoglint.project_python import ProjectPython
 
 BINARY_NAME = "hoglint-facts"
 # Where bin/build puts the binary when CARGO_TARGET_DIR is not set.
@@ -84,12 +84,12 @@ SITE_PACKAGES = "<site-packages>"
 
 
 def site_packages() -> Path:
-    """This interpreter's site-packages directory."""
-    return Path(sysconfig.get_paths()["purelib"])
+    """The site-packages directory of the project's Python (hoglint/project_python.py)."""
+    return ProjectPython.current().purelib
 
 
 def site_packages_files(packages: tuple[str, ...]) -> dict[str, str]:
-    """Sources of the named distributions in this interpreter's site-packages: record path ->
+    """Sources of the named distributions in the project's site-packages: record path ->
     path inside site-packages, which names the module. The record path is
     `<site-packages>/<path inside>`; the file is `site_packages() / <path inside>`."""
     site = site_packages()

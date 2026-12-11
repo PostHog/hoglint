@@ -269,6 +269,7 @@ DISCOVERY_KEYS = frozenset(
         "include",
         "scripts",
         "external",
+        "python",
         "tests",
         "migrations",
         "dataclass_decorators",
@@ -1681,6 +1682,11 @@ class SchemaBuilder:
     def read_discovery(self) -> None:
         discovery = self.raw.get("discovery", {})
         self.check_keys("discovery", discovery, DISCOVERY_KEYS)
+        # The interpreter itself is looked up once per run, in the repo (hoglint/project_python.py):
+        # a base commit's checkout holds no environment.
+        python = discovery.get("python")
+        if python is not None and (not isinstance(python, str) or not python):
+            self.fail("discovery.python", "must be a path to an interpreter")
         kinds = CoreConfig.from_discovery(discovery).dataclass_kinds
         for name in sorted(kinds.freeze - kinds.make):
             self.fail("discovery.frozen_dataclass_decorators", f"{name!r} is not in dataclass_decorators")

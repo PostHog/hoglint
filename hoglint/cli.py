@@ -39,7 +39,7 @@ from typing import Any
 
 from hoglint.ci.cli import add_ci_parser, run_ci
 from hoglint.compare import Comparer, CompareReport, RawPolicy, Scans, new_limit_sites
-from hoglint.config import CONFIG_FILE, Config, ConfigError, load_config
+from hoglint.config import CONFIG_FILE, Config, ConfigError, load_config, project_python
 from hoglint.config.explain import ConfigExplainer
 from hoglint.config.loader import PACK_PREFIX
 from hoglint.config.model import PYTHON_SLOT, TARGET_SLOT, VERSION_SLOT, RuleSpec
@@ -111,6 +111,7 @@ from hoglint.native.labels import NativeLabeler
 from hoglint.native.source import NativeGraphSource, batch_mode
 from hoglint.output import FORMAT, unjudged_json
 from hoglint.outputs.tach_map import TachMap
+from hoglint.project_python import ProjectPython
 from hoglint.report import HOOK_VIEW, Attributed, CheckReport, Policy, ReadTimeOwners, View, plural
 from hoglint.rules.base import EdgeRule
 from hoglint.rules.engine import Engine, RunResult, primitive_of
@@ -730,11 +731,13 @@ class LockPin:
 
     @staticmethod
     def running() -> str | None:
-        """The version of the installed hoglint this process runs; None when none is installed."""
-        try:
-            return importlib.metadata.version(DISTRIBUTION)
-        except importlib.metadata.PackageNotFoundError:
-            return None
+        """The version of the installed hoglint this process runs; None when none is installed.
+        Read next to this package, never by name on `sys.path`: a provider may add the project's
+        environment there, and the hoglint installed in it is not the one running."""
+        for found in importlib.metadata.distributions(path=[str(PACKAGE_DIR.parent)]):
+            if found.metadata["Name"] == DISTRIBUTION:
+                return found.version
+        return None
 
     @staticmethod
     def refuse_another(lock: Path) -> None:
@@ -784,10 +787,11 @@ class Version(argparse.Action):
 
 class EngineInstalls:
     """The engines base commits pin, each installed by `[engine] install` without its
-    dependencies into `engines/<version>` under the cache root. A base engine runs from there
-    under this process's interpreter, so it reads the third-party sources of this environment
-    (`hoglint.facts.site_packages`) as the head engine does. In an environment of its own it would
-    miss them, fail its producers, and make the head's unknowns look introduced.
+    dependencies into `engines/<version>` under the cache root. A base engine is installed for and
+    runs from there under the project's Python (hoglint/project_python.py), so it reads the
+    third-party sources the head engine reads (`hoglint.facts.site_packages`): an engine older
+    than the project's Python reads its own interpreter's site-packages. In an environment of its
+    own it would miss them, fail its producers, and make the head's unknowns look introduced.
 
     A kept install is used only when every file its RECORD lists is there at its size. The cache
     root's prune removes an install whole, by its last use (`Unit`), which each use marks: its
@@ -803,7 +807,7 @@ class EngineInstalls:
     def command(template: str, version: str, target: Path) -> list[str]:
         """The install command: the template's words, each with its slots filled, so a path with
         a space stays one word."""
-        slots = {VERSION_SLOT: version, TARGET_SLOT: str(target), PYTHON_SLOT: sys.executable}
+        slots = {VERSION_SLOT: version, TARGET_SLOT: str(target), PYTHON_SLOT: str(ProjectPython.current().executable)}
         words = []
         for template_word in shlex.split(template):
             word = template_word
@@ -982,12 +986,13 @@ class BaseEngines:
 
     @staticmethod
     def installed_engine(target: Path) -> BaseEngine:
-        """The engine installed in `target`, run by this interpreter with `target` first on its
-        path and without this engine's locators, so it finds its own module and extractor and this
-        environment's packages. It runs in `target`, so no package in the repo shadows it."""
+        """The engine installed in `target`, run by the project's Python with `target` first on its
+        path and without this engine's locators, so it finds its own module and extractor ahead of
+        any hoglint the project's environment holds, and that environment's packages. It runs in
+        `target`, so no package in the repo shadows it."""
         env = {name: value for name, value in git_env().items() if name not in ENGINE_LOCATORS}
         env["PYTHONPATH"] = str(target)
-        return BaseEngine("", (sys.executable, "-m", "hoglint"), env, target)
+        return BaseEngine("", (str(ProjectPython.current().executable), "-m", "hoglint"), env, target)
 
     def pinned(self, base_root: Path, config: Config) -> BaseEngine | None:
         """The installed engine at the version the base pins in `[engine] lock`: this process when
@@ -1040,6 +1045,7 @@ class BaseEngines:
             return BaseEngine(engine_id)
         binary = self.binary(native_id_of(base_root / crate), crate)
         env = {**git_env(), "PYTHONPATH": str(base_root / crate), "HOGLINT_FACTS_BIN": str(binary)}
+        # A source checkout's base runs with this interpreter's native module, built for it alone.
         return BaseEngine(engine_id, (sys.executable, "-m", "hoglint"), env)
 
     def unscanned(self, base_root: Path, config: Config) -> str:
@@ -2709,7 +2715,7 @@ def run_in(args: argparse.Namespace, work: Path) -> int:
     commands = Commands(repo, work)
     try:
         check_root(repo)
-        with commands.stores.as_current():
+        with commands.stores.as_current(), project_python(repo).as_current():
             return args.handler(commands, args)
     except (ConfigError, RepoRootError) as error:
         problems = error.problems

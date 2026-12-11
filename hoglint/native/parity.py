@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from hoglint.cli import Runner
-from hoglint.config import CONFIG_FILE, load_config
+from hoglint.config import CONFIG_FILE, load_config, project_python
 from hoglint.ledger.envelope import Envelope
 from hoglint.ledger.file import LedgerFile
 from hoglint.ledger.scan import ScanSummary
@@ -272,12 +272,13 @@ class Dump:
 
     def run(self) -> None:
         self.out.mkdir(parents=True, exist_ok=True)
-        graph, result, exceptions, files_root = self.check()
-        started = time.perf_counter()
-        summary = stored_summary(result, graph, (self.repo, files_root), exceptions)
-        started = self.lap("summary", started)
-        Tables(self.out).write(graph, result, summary)
-        self.lap("write", started)
+        with project_python(self.repo).as_current():
+            graph, result, exceptions, files_root = self.check()
+            started = time.perf_counter()
+            summary = stored_summary(result, graph, (self.repo, files_root), exceptions)
+            started = self.lap("summary", started)
+            Tables(self.out).write(graph, result, summary)
+            self.lap("write", started)
         self.timings["maxrss_gb"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e9, 3)
         (self.out / "timings.json").write_text(json.dumps(self.timings))
 

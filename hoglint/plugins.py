@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 
 from hoglint.ledger.listing import WorktreeListing
 from hoglint.model import Edge, EntityId
+from hoglint.project_python import ProjectPython
 
 if TYPE_CHECKING:
     from hoglint.core.memo import PackMemo, Tracer
@@ -305,8 +306,16 @@ class CoverageAdapter(Protocol):
     def narrowed(self, handle: Any, directory: str) -> str | None: ...
 
 
+def importable(plugin: object) -> None:
+    """Lets a plugin that declares `distributions` import them from the project's environment,
+    which may not be the one hoglint runs in (hoglint/project_python.py)."""
+    if getattr(plugin, "distributions", ()):
+        ProjectPython.current().make_importable()
+
+
 def open_coverage(adapter: CoverageAdapter, options: Mapping[str, Any], repo: Path) -> Any:
     """The adapter's handle for a run whose root is `repo`, through `open_run` when it has one."""
+    importable(adapter)
     open_run = getattr(adapter, "open_run", None)
     if open_run is not None:
         return open_run(options, repo)
