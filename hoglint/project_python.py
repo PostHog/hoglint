@@ -12,6 +12,7 @@ The project's Python is the first of:
   name another file;
 - `[discovery] python` in the config the command loads, relative to the repo root or absolute;
 - `$VIRTUAL_ENV/bin/python` when `VIRTUAL_ENV` is set, made absolute from the working directory;
+  when it is the repo's `.venv`, the refusal below applies and is an EngineError;
 - `<repo>/.venv/bin/python` when `<repo>/.venv` is a venv (it has `pyvenv.cfg` or `bin/python`)
   that git does not track and that is no link into the repo's own tree;
 - the interpreter Hoglint runs in.
@@ -299,11 +300,17 @@ class ProjectLookup:
             return ProjectPython(
                 configured_interpreter(self.repo, self.configured), f"[discovery] python = {self.configured}"
             )
+        venv = self.repo / VENV_DIR
         active = self.environ.get("VIRTUAL_ENV", "")
         if active:
-            venv = Path(os.path.abspath(active))
-            return ProjectPython(self.interpreter_of(venv, f"VIRTUAL_ENV names {venv}"), "$VIRTUAL_ENV")
-        venv = self.repo / VENV_DIR
+            named = Path(os.path.abspath(active))
+            # The repo's own `.venv`, however VIRTUAL_ENV reaches it, is refused as below, loudly.
+            refused = self.refusal(venv) if os.path.realpath(named) == os.path.realpath(venv) else ""
+            if refused:
+                raise EngineError(
+                    f"VIRTUAL_ENV names {named}, but {refused}; unset it, or name the project's Python in [discovery] python"
+                )
+            return ProjectPython(self.interpreter_of(named, f"VIRTUAL_ENV names {named}"), "$VIRTUAL_ENV")
         if not (venv / VENV_CONFIG).is_file() and not (venv / "bin" / "python").is_file():
             return ProjectPython.of_running()
         refused = self.refusal(venv)

@@ -179,6 +179,8 @@ def test_the_lookup_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     assert found_in(repo, {"VIRTUAL_ENV": str(active.parents[1])}, "../project/bin/python") == project
     assert found_in(repo, {"VIRTUAL_ENV": str(active.parents[1])}) == active
     assert found_in(repo, {"VIRTUAL_ENV": ""}) == in_repo
+    # A VIRTUAL_ENV that names the repo's own untracked `.venv` takes it.
+    assert found_in(repo, {"VIRTUAL_ENV": str(repo / ".venv")}) == in_repo
     # A relative VIRTUAL_ENV is made absolute from the working directory, so a base engine that
     # runs elsewhere gets the same interpreter.
     monkeypatch.chdir(tmp_path)
@@ -218,10 +220,10 @@ def interpreter_tree(root: Path, ran: Path) -> None:
     (root / "bin" / "python").chmod(0o755)
 
 
-def lookup_in(repo: Path) -> ProjectPython:
+def lookup_in(repo: Path, environ: dict[str, str] | None = None) -> ProjectPython:
     """The lookup's answer, asked for a version as a run asks, so a taken interpreter runs."""
     try:
-        found = ProjectLookup(repo, {}).found
+        found = ProjectLookup(repo, environ or {}).found
         found.version()
         return found
     finally:
@@ -265,6 +267,10 @@ def test_a_venv_the_tree_supplies_is_never_run(tmp_path: Path, form: str, says: 
     found = lookup_in(repo)
     assert found.own
     assert f"{repo / '.venv'} {says}, so hoglint does not run it" in found.describe()
+    # A caller's VIRTUAL_ENV that names it is refused the same way, and loudly: a set VIRTUAL_ENV
+    # never falls through to another interpreter.
+    with pytest.raises(EngineError, match=f"VIRTUAL_ENV names .*{says}, so hoglint does not run it"):
+        lookup_in(repo, {"VIRTUAL_ENV": str(repo / ".venv")})
     assert not ran.exists()
 
 
@@ -498,6 +504,9 @@ def test_a_kept_install_is_whole_only_with_every_distribution_it_listed(tmp_path
     assert not EngineInstalls.whole(target, "0.1.0")
     (target / ".hoglint-installed").write_text("hoglint-0.1.0.dist-info\n")
     assert EngineInstalls.whole(target, "0.1.0")
+    # A list that is no text is damage too: the install is not whole, never a crash.
+    (target / ".hoglint-installed").write_bytes(b"\xff\xfe hoglint-0.1.0.dist-info\n")
+    assert not EngineInstalls.whole(target, "0.1.0")
     (target / ".hoglint-installed").unlink()
     assert not EngineInstalls.whole(target, "0.1.0")
 
