@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.11
+
+**A commit check runs on four threads.** A staged run (`check --index`, as the pre-commit hook runs
+it) and the baseline it starts take four worker threads instead of one. On PostHog a full commit
+check goes from about 20 s to about 16 s at the same CPU and memory. `HOGLINT_THREADS` still sets
+the count.
+
 ## 0.3.10
 
 **A lazy facade import is read when its map decides the module.** A module `__getattr__` that looks

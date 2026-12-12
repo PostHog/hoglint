@@ -1329,3 +1329,12 @@ From the proposed Isolated rule "no unresolved dynamic import in a product's own
   - `Engine` and `apply_exceptions` take no date and `ExceptionReport` has no `expired`: expiry is the report's alone. `ExceptionsFile.read` moves to the shell as `cli.read_exceptions`.
 - Considered and rejected: making `today` a required argument of `Engine`. Nothing in a run's result needs it, so passing it in would keep a dead input in the core.
 - Delta: none in rows, tables or messages. One test that asserted the engine's own expired list now asserts the allow count; the expiry itself stays tested through the stored record (`tests/rules/test_attribution.py`).
+
+## The commit check's thread count (Dec 12)
+
+**D250 (architect, Dec 12). D6, fourth version: a staged run links on four threads.**
+- What prompted it: the third version kept the staged run on one thread because four threads gained nothing in paired runs on a 5 s check (Nov 10). A full commit check on PostHog now takes about 20 s, and the parts that run on threads, the rules' shared preparation and the link's producers, grew with it.
+- Measured on a Linux devbox: the hook's command (`check --index --lines`) as a full check of PostHog, 0.3.10 built from its tag, 6 ordinary commits, the lanes paired in the same minutes in rotating order, one check at a time at `nice -n 19`, load 1.1 to 1.6. One thread 20.44 s wall p50 (20.22 to 20.58), CPU 20.49 s; four threads 16.03 s (15.92 to 16.62), CPU 20.50 s. Paired per commit -4.32 s (-4.59 to -3.88). Max RSS 1.74 and 1.75 GB p50, 1.77 GB at most in either lane.
+- Decided: `STAGED_THREADS` is 4. `HOGLINT_THREADS` still overrides, and a run that is not staged still takes every core. Output is the same at any thread count (the determinism gate runs threads 1, 2, 4 and 8).
+- Why not every core: the staged run shares the machine with the other hooks and with other commits. Four is the count measured; more is not.
+- D6's first reason, many commits at once on few cores: each check takes the same CPU at four threads, so several at once cost the same CPU in total.
