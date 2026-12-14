@@ -426,7 +426,7 @@ pub struct Registry {
     pub name: String,
     glob: Glob,
     loader_module: String,
-    /// The callable that loads the files (`posthog.products.load_product_modules`).
+    /// The callable that loads the files (`app.registry.load_modules`).
     pub loader: String,
     /// The attribute the loader reads in each file.
     pub attribute: String,

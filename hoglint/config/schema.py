@@ -329,7 +329,7 @@ POLICY = "policy"
 # its framework and registries load it, who owns it, where its ledger is, which engine its base
 # pins, which files it generates. It lives in the root config alone, so a preset holds no fact of a
 # repo it does not know. A policy says what is enforced; it lives in the root config or a preset.
-# A pack's section (`[django]`, `[posthog]`, named by `[vocabulary] sections`) is a fact.
+# A pack's section (`[<pack>]`, named by `[vocabulary] sections`) is a fact.
 SECTION_PLACES = {
     "discovery": FACT,
     "registries": FACT,
@@ -357,8 +357,8 @@ MERGED_BY_DESIGN = frozenset({"assign", "vocabulary"})
 # A section a release removed, and what took its place: a config being checked that still has one
 # fails with this; a base commit's config is read without it (`build_config`'s `historical`).
 REMOVED_SECTIONS = {
-    "locks": "`[locks]` is gone. Lock A and lock D are rules: one with `offered = true` keeps only the rows "
-    "an export offers (`facade-bypass` in the PostHog preset), and `core-internals` blocks with a ledger. "
+    "locks": "`[locks]` is gone. Lock A and lock D are rules: lock A one with `offered = true`, which keeps only "
+    "the rows an export offers, and lock D a rule over core's internals that blocks with a ledger. "
     "Lock B and lock C are `removals = true` on a rule with `ledger = false`.",
 }
 # The roots of an edge selector's names (`src.x`, `dst.x`, `edge.x`).

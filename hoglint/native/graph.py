@@ -232,7 +232,7 @@ class NativeSink:
         self.fail_on(producer, kinds, conflict)
 
     def refine_staged(self, producer: str, kinds: frozenset[str], staged: Any) -> None:
-        """Applies refinements a link producer judged (`Link.django_uses`), as `refine` does."""
+        """Applies refinements a link producer judged (a pack's producer in the link), as `refine` does."""
         self.fail_on(producer, kinds, self.graph.link.refine_staged(producer, staged))
 
     def fail_on(

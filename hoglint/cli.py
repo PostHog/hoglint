@@ -942,7 +942,7 @@ class BaseEngines:
         return EngineId.crate_of(PACKAGE_DIR) is None
 
     # How long a base engine stopped by a forwarded TERM gets to remove its checkouts and exit. A
-    # hook's watchdog sends KILL a few seconds after its TERM (PostHog's after five), and this run
+    # hook's watchdog sends KILL a few seconds after its TERM (five, in one repo's hook), and this run
     # still has its own checkout to remove after the base engine exits.
     STOP_GRACE_SECONDS = 3
 

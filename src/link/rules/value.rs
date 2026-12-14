@@ -292,22 +292,22 @@ mod tests {
 
     #[test]
     fn a_zone_matches_a_plain_value_by_ancestry_and_another_zone_by_name() {
-        let facade = Zone {
-            name: "facade".into(),
-            chain: vec!["facade".into(), "backend".into()],
+        let api = Zone {
+            name: "api".into(),
+            chain: vec!["api".into(), "backend".into()],
         };
         let backend = Zone {
             name: "backend".into(),
             chain: vec!["backend".into()],
         };
-        assert_eq!(equals(&Value::Zone(&facade), &text("backend")), Truth::True);
+        assert_eq!(equals(&Value::Zone(&api), &text("backend")), Truth::True);
         assert_eq!(
-            equals(&Value::Zone(&facade), &Value::Zone(&backend)),
+            equals(&Value::Zone(&api), &Value::Zone(&backend)),
             Truth::False
         );
         let list = ["backend".to_string()];
         assert_eq!(
-            contained(&Value::Zone(&facade), &Value::List(&list)),
+            contained(&Value::Zone(&api), &Value::List(&list)),
             Truth::True
         );
     }

@@ -21,7 +21,7 @@ impl Failure {
 
 /// The deepest a tree may nest, in syntax nodes from the module down. The parser grows its own
 /// stack (ruff's `stacker` feature); the extractor's walkers recurse on `WALK_STACK`, so a deeper
-/// file is `too_deep`, an unreadable file, never a stack overflow. The deepest file in the `PostHog`
+/// file is `too_deep`, an unreadable file, never a stack overflow. The deepest file in the case-study
 /// monorepo nests 165 `ast` levels; `CPython` itself refuses 200 nested brackets and 100 indents.
 pub(crate) const MAX_DEPTH: u32 = 1000;
 

@@ -886,7 +886,7 @@ impl<'a> Env<'a> {
 
 impl<'a> Env<'a> {
     /// A name an export module keeps to itself is still exported when the same export, under the
-    /// same root, hands out its origin (a facade module's kept import of the facade's own enum):
+    /// same root, hands out its origin (an export module's kept import of the export's own enum):
     /// the importer names a name of the door it uses. Else it is not exported.
     fn kept_origin_exported(&self, endpoint: &Endpoint<'a>) -> Value<'a> {
         let cx = self.cx;
@@ -910,7 +910,7 @@ impl<'a> Env<'a> {
                 return Value::Bool(false);
             }
             // An origin its own module keeps is no hand-out: asking `exported` of it would ask
-            // this again with the same edge's origins, without end (a facade that rebinds an
+            // this again with the same edge's origins, without end (an export that rebinds an
             // imported name to itself, `WORKFLOWS = WORKFLOWS`).
             match self.hands_out(origin) {
                 Truth::True => {}

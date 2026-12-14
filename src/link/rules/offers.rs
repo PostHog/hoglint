@@ -1,11 +1,11 @@
 //! The exact offer of an edge: an export that hands the edge's origin object to the edge's source
 //! under a public name. A rule with `offered` words each row with the first one and keeps its rows
 //! by it, so a rule can tell a use that bypasses an export of the very same object
-//! (`facade-bypass` in the `PostHog` preset) from a use that no export covers.
+//! from a use that no export covers.
 //!
 //! An export module hands out an origin when it binds it by a module-scope import or rebind to a
 //! name it hands out (`Link::hand_outs`), and the origin belongs to the export module's own
-//! package (`[roles] group`; with no group role, the same `within` root): a product's facade
+//! package (`[roles] group`; with no group role, the same `within` root): a product's export
 //! offers that product's objects, also one an assignment gives the product from outside its
 //! directory, and never another product's. Whether the export reaches the source is the export's
 //! own `exported` judgment, audience included.

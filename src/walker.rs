@@ -5971,7 +5971,7 @@ impl<'a, 'w> Walker<'a, 'w> {
         if self.is_modules(expr) {
             // `sys.modules.get("<literal>")` names one module, as `sys.modules["<literal>"]`
             // does: `follow` reads what is done with it, and it reaches no name of this file
-            // (round 11, item 13: PostHog's `posthog/errors.py` looks up a driver module so).
+            // (round 11, item 13: a real repo's error module looks up a driver module so).
             if self.modules_get_literal() && !self.modules_names_only() {
                 self.push_computed(at, pos, "sys.modules", String::new());
                 return;
