@@ -3,7 +3,6 @@ from __future__ import annotations
 import sys
 import json
 import tomllib
-import datetime
 import subprocess
 from pathlib import Path
 
@@ -58,7 +57,7 @@ def run(
     parsed = None
     if exceptions is not None:
         parsed = ExceptionsFile.parse(tomllib.loads(exceptions), config)
-    return Engine(config, native_graph(graph), tmp_path, today=datetime.date(2026, 11, 9)).evaluate(ledger, parsed)
+    return Engine(config, native_graph(graph), tmp_path).evaluate(ledger, parsed)
 
 
 def messages(result: RunResult, rule: str) -> list[str]:
@@ -755,7 +754,7 @@ review_by = "2027-01-01"
 """
 
 
-def test_exceptions_allow_and_stale_or_expired_entries_are_reported(tmp_path: Path) -> None:
+def test_exceptions_allow_rows_and_stale_entries_are_reported(tmp_path: Path) -> None:
     builder = base_graph()
     for module in ("core.api", "core.views", "products.alerts.logic"):
         builder.edge("reference", module, "products.billing.models.Invoice", shape="write", detail="save")
@@ -775,8 +774,9 @@ def test_exceptions_allow_and_stale_or_expired_entries_are_reported(tmp_path: Pa
     assert accepted in result.scan
     assert not any(key[1][1] == "core.api" for key in result.scan)
     assert [e.index for e in result.exceptions.stale] == [1]
-    assert [e.index for e in result.exceptions.expired] == [0]
-    assert result.exit_code() == 1  # the stale entry fails; the expired one only reports
+    # The entry past its review date still allows its row; the report says it is past review.
+    assert result.exceptions.allows == {0: 1}
+    assert result.exit_code() == 1  # the stale entry fails
 
 
 def crossing_level(strict: bool) -> str:

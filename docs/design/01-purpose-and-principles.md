@@ -14,7 +14,7 @@
 - Core names no framework or company: Django and PostHog live in packs, and the engine's word for a public surface is `export`.
 - Every run is exact: a reused answer must equal a full run, and an oracle must prove it.
 - One native engine builds the graph and judges every rule, and a change names every row it moves.
-- The seam rule: Python hands Rust the config and the snapshot once and gets back the rows it prints.
+- The seam rule: Python hands Rust the config and the snapshot once and gets back the rows it prints; judging is a pure function of its inputs, and the shell does the I/O around it.
 - The principles below are numbered as `AGENTS.md` numbers them, and each there says how it is checked (D222).
 - Decided, not built: `hoglint impact`, one graph of what a change reaches, for other tools to read.
 
@@ -85,9 +85,14 @@ A cached or reused answer must equal a full run.
 D5 (the whole repo every run) is the current form.
 Any reuse must keep this property and prove it with an oracle (D59 point 3, D61).
 
-**Principle 7: the seam rule.**
+**Principle 7: the seam rule, a functional core in an imperative shell.**
 Python hands Rust the config and the snapshot once and gets back rows it prints.
 A call per row, or an object per row that nobody prints, is the defect to look for (D47 revised; see `05-engine.md`).
+- Judging is a pure function of the snapshot, the config and the facts (D223).
+  The link, the rules, `compare.py`, `lines.py`, `watched.py`, `closure.py` and `selectors.py` read no file, run no process, read no environment or clock and print nothing; `tests/core/test_pure_core.py` holds it.
+  The shell (`cli.py`, `hook.py`, the stores) does the I/O before and after; a date decides only at report time, from the stored review dates.
+- The known exception: providers, which the labeler opens while rules run, over a root written from the snapshot (D40), and which run their own code against the installed environment.
+  The research's list of inputs that can bypass the snapshot (the environment, Django settings, files outside the index, the owners files; `docs/research/engine-prior-art.md`) names them: they reach a run's keys through the files a provider declares, not through purity.
 
 ## Why
 

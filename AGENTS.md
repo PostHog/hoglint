@@ -67,11 +67,14 @@ A principle marked `[review]`, or a part of one, is the one to reread before you
 6. **Every run is exact.**
    Any reuse of a stored answer must equal a full run, and an oracle must prove it.
    Checked by: `[bin/prove: determinism (model repository), store modes (model repository)]`; `[review]` that a new reuse brings its own oracle.
-7. **The seam rule.**
+7. **The seam rule: a functional core in an imperative shell.**
    Python hands Rust the config and the snapshot once and gets back rows it prints.
    A call per row, or an object per row that nobody prints, is the defect to look for.
    A call per printed item on the few items a report shows, such as owners at report time (`PathLabels`, one module at a time), is the allowed form; a call per graph row is not.
-   Checked by: `[review]`.
+   Judging is a pure function of the snapshot, the config and the facts: the link and the rules, ledger growth and moves (`compare.py`), hook line attribution (`lines.py`), the watched sets and closures, and entity selectors read no file, run no process, read no environment or clock and print nothing.
+   The shell (`cli.py`, `hook.py`, the stores) reads git, files and the clock before, and writes and prints after; a date decides only at report time, from stored review dates.
+   The known exception is the providers: the labeler opens them while rules run, over a root written from the snapshot (`PluginRoots`, D40), and they run their own code against the installed environment, so purity does not hold for them (`docs/research/engine-prior-art.md` lists the environment and the owners files among the inputs that bypass the snapshot).
+   Checked by: `[test: tests/core/test_pure_core.py]` for the judging modules and the link (its trace file and stage timers excepted); `[review]` for a module that starts to judge and is not in the test's list, and for the per-row seam.
 
 ## Build, test, lint
 

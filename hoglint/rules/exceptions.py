@@ -14,7 +14,6 @@ from __future__ import annotations
 import tomllib
 import datetime
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
 from hoglint.config.model import Config
@@ -66,12 +65,6 @@ class ExceptionsFile:
     entries: list[ExceptionEntry] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
     raw: list[dict[str, Any]] = field(default_factory=list)
-
-    @staticmethod
-    def read(path: Path, config: Config) -> ExceptionsFile:
-        if not path.is_file():
-            return ExceptionsFile()
-        return ExceptionsFile.from_text(path.read_text(), config, path.name)
 
     @staticmethod
     def from_text(text: str, config: Config, name: str) -> ExceptionsFile:
@@ -192,13 +185,13 @@ class ExceptionReport:
     match fit but its scope does not counts for the entry that allowed it, or for none."""
 
     stale: list[ExceptionEntry] = field(default_factory=list)
-    expired: list[ExceptionEntry] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
     allows: dict[int, int] = field(default_factory=dict)
 
 
-def apply_exceptions(runs: dict[str, RuleRun], exceptions: ExceptionsFile, today: datetime.date) -> ExceptionReport:
-    """Marks the rows an exception allows and reports entries that are stale or past review."""
+def apply_exceptions(runs: dict[str, RuleRun], exceptions: ExceptionsFile) -> ExceptionReport:
+    """Marks the rows an exception allows and reports entries that are stale. Whether an entry is past
+    its review date is the report's to say, from the stored dates and the day it prints (`ExceptionsRecord`)."""
     allows: dict[int, int] = {}
     by_rule: dict[str, list[ExceptionEntry]] = {}
     for entry in exceptions.entries:
@@ -224,6 +217,4 @@ def apply_exceptions(runs: dict[str, RuleRun], exceptions: ExceptionsFile, today
     for entry in exceptions.entries:
         if entry.index not in allows:
             report.stale.append(entry)
-        if entry.review_by < today:
-            report.expired.append(entry)
     return report
