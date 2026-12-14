@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import datetime
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +17,7 @@ from rules.support import GraphBuilder, native_graph, shape_config
 
 def run_shape(tmp_path: Path, name: str, graph: Graph, files: dict[str, str] | None = None) -> RunResult:
     config = shape_config(tmp_path, name, files)
-    return Engine(config, native_graph(graph), tmp_path, today=datetime.date(2026, 11, 9)).evaluate()
+    return Engine(config, native_graph(graph), tmp_path).evaluate()
 
 
 def found(result: RunResult, rule: str) -> list[tuple[str, ...]]:

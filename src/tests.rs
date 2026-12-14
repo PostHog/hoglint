@@ -467,7 +467,7 @@ def wire():
 #[test]
 fn a_mention_name_away_from_a_callee_gets_a_mentions_row() {
     let source = r#"app.discover()
-Celery("x").discover(force=True)
+Worker("x").discover(force=True)
 run = app.discover
 partial(app.discover, force=True)()
 getattr(app, "discover")()
@@ -545,7 +545,7 @@ if TYPE_CHECKING:
 #[test]
 fn uses_and_callees_count_per_scope() {
     let source = r#"import os
-from django import forms
+from webkit import forms
 
 def f():
     os.path.join("a", "b")
@@ -566,7 +566,7 @@ def f():
 
 #[test]
 fn listed_names_are_the_imports_used_only_inside_literals() {
-    let source = r#"from app.temporal import WORKFLOWS, create_schedule, run_job, load_all
+    let source = r#"from app.workflow import WORKFLOWS, create_schedule, run_job, load_all
 from app import plugins
 
 schedules = [create_schedule, run_job]

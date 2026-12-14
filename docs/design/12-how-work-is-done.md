@@ -1,7 +1,7 @@
 # 12. How the work is done: gates, verification, reviews, lessons
 
 > Design record by topic, compiled Nov 11, 2026, from the decision log and the research.
-> Current as of Dec 2, 2026.
+> Current as of Dec 14, 2026.
 
 ## As it stands
 
@@ -86,6 +86,15 @@ N2's bar was 0.45 s; it met it with 1.1-1.4 s.
 
 **Before proposing a change to a decided design, read the decision and its alternatives, and say in the proposal what was decided before and why** (architect's rule, Nov 11, after the count-ledger idea was turned down).
 `docs/design/` exists for this rule.
+
+**Every addition names the caller that acts on its answer and the decision it replaces** (owner, Dec 14, D222).
+A rule kind, a command, a flag, a config key, a column or a pack that no caller acts on is not added.
+Taken from PostMono's rules for a change to its core, where the same rule keeps the planner from growing jobs that belong to other tools.
+
+**Each fixed principle says how it is checked** (owner, Dec 14, D222).
+`AGENTS.md` marks each principle, or each part of one, with the test, the `bin/prove` check or the model repository that fails when it breaks, or with `[review]` when nothing but a reader checks it.
+An agent then knows which principles a green run already covers, and which it must check by hand.
+Taken from PostMono's `AGENTS.md`, which marks each rule `[lint: <test>]` or `[review]`.
 
 ## What went wrong, and the rule each mistake left
 

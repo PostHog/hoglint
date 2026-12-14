@@ -127,6 +127,13 @@ PAGES = PACKAGE_DIR / "pages"
 NO_HOOKS = ("-c", "core.hooksPath=/dev/null")
 
 
+def read_exceptions(path: Path, config: Config) -> ExceptionsFile:
+    """The exceptions file at `path`, or no entries when there is none."""
+    if not path.is_file():
+        return ExceptionsFile()
+    return ExceptionsFile.from_text(path.read_text(), config, path.name)
+
+
 # ── snapshots ─────────────────────────────────────────────────────
 
 
@@ -503,7 +510,7 @@ class Runner:
         judged = PolicyFiles(config).anchored(policy_root, code_root)
         graph = self.source.build(code_root, judged)
         files_root = self.files_root(code_root, "", config)
-        engine = Engine(judged, graph, files_root, self.today, self.index_of(graph))
+        engine = Engine(judged, graph, files_root, self.index_of(graph))
         return graph, engine.evaluate()
 
     def run(
@@ -534,8 +541,8 @@ class Runner:
         if ledger is None:
             ledger = LedgerFile.read(policy_root / config.ledger.file)
         if exceptions is None:
-            exceptions = ExceptionsFile.read(policy_root / config.ledger.exceptions, config)
-        engine = Engine(judged, graph, files_root, self.today, self.index_of(graph))
+            exceptions = read_exceptions(policy_root / config.ledger.exceptions, config)
+        engine = Engine(judged, graph, files_root, self.index_of(graph))
         try:
             result = engine.evaluate(ledger, exceptions, rewrite_ledger)
         except ConfigError as error:
@@ -664,7 +671,7 @@ class LocalEngine:
         """The envelope a run of `tree` in `repo` under the policy at `policy_root` would have,
         before the run. `historical`: the policy is a base commit's (`load_config`)."""
         config = load_config(policy_root, policy_root / CONFIG_FILE, historical=historical)
-        exceptions = ExceptionsFile.read(policy_root / config.ledger.exceptions, config)
+        exceptions = read_exceptions(policy_root / config.ledger.exceptions, config)
         policy = policy_digest(config, exceptions.raw, exceptions.problems, policy_root)
         return Envelope(self.inputs(repo, tree, config), self.id, policy, self.framework(config)), config
 
@@ -942,7 +949,7 @@ class BaseEngines:
         return EngineId.crate_of(PACKAGE_DIR) is None
 
     # How long a base engine stopped by a forwarded TERM gets to remove its checkouts and exit. A
-    # hook's watchdog sends KILL a few seconds after its TERM (PostHog's after five), and this run
+    # hook's watchdog sends KILL a few seconds after its TERM (five, in one repo's hook), and this run
     # still has its own checkout to remove after the base engine exits.
     STOP_GRACE_SECONDS = 3
 
@@ -1706,7 +1713,7 @@ class Commands:
         as without `--lines`."""
         files_root = self.runner.files_root(self.repo, tree, config)
         ledger = LedgerFile.read(policy_root / config.ledger.file)
-        exceptions = ExceptionsFile.read(policy_root / config.ledger.exceptions, config)
+        exceptions = read_exceptions(policy_root / config.ledger.exceptions, config)
         changes = self.staged_policy(config, view.staged, ledger, exceptions)
         # Recorded growth needs no judgment of moves.
         head = None if changed or record_growth else self.head_ledger(config)
@@ -2213,7 +2220,7 @@ class Commands:
         so it always runs."""
         files_root = self.runner.files_root(self.repo, tree, config)
         ledger = LedgerFile.read(policy_root / config.ledger.file)
-        exceptions = ExceptionsFile.read(policy_root / config.ledger.exceptions, config)
+        exceptions = read_exceptions(policy_root / config.ledger.exceptions, config)
         if self.memo is not None and claimed_level(config) is None:
             stored = self.memo.read(key, config, policy_root, ALL_SECTIONS)
             if stored is not None and stored.covers(renames.modules(), triples=True):
@@ -2289,7 +2296,7 @@ class Commands:
     @staticmethod
     def base_policy(base: CompareBase, config: Config) -> tuple[ExceptionsFile, str]:
         """The base's exceptions file and its policy digest, as the base's key names it."""
-        exceptions = ExceptionsFile.read(base.policy / config.ledger.exceptions, config)
+        exceptions = read_exceptions(base.policy / config.ledger.exceptions, config)
         return exceptions, policy_digest(config, exceptions.raw, exceptions.problems, base.policy)
 
     def base_key(self, base: CompareBase, config: Config, policy: str, engine: BaseEngine, framework: str) -> Envelope:

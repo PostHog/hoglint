@@ -18,7 +18,7 @@ reads the rows of a public callable in a module its `from` and the source-only p
 where the row's own module is such a module, or where the exporting module is one and holds the
 producer's copy of the slot. This holds at every depth: the fields of a class a slot names are left
 to the signature rule where it reads their rows. A slot no signature rule reads, such as a method of
-a class handed out from outside a facade, is judged in full, with one slot policy: the parts of the
+a class handed out from outside an export, is judged in full, with one slot policy: the parts of the
 named rules' selections that do not read only the source. A type the row names that every named
 rule's selection leaves out (an opaque payload) is not judged as unknown here either.
 

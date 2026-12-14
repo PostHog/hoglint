@@ -6,7 +6,6 @@ levels last (they read every result). Nothing here deletes an edge.
 
 from __future__ import annotations
 
-import datetime
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -367,13 +366,11 @@ class Engine:
         config: Config,
         graph: Graph,
         repo_root: Path | None = None,
-        today: datetime.date | None = None,
         index: GraphIndex | None = None,
     ) -> None:
         self.config = config
         self.graph = graph
         self.repo_root = repo_root
-        self.today = today or datetime.date.today()
         index = index or index_of(graph)
         self.labeler = labeler_class(index)(config, graph, repo_root, index)
 
@@ -508,7 +505,7 @@ class Engine:
         result.limits = limit_sites(self.graph)
         result.wrappers = item_wrappers(self.graph)
         if exceptions is not None:
-            result.exceptions = apply_exceptions(result.runs, exceptions, self.today)
+            result.exceptions = apply_exceptions(result.runs, exceptions)
         result.scan = self.scan_lines(result)
         if rewrite_ledger:
             ledger = LedgerFile(SCHEMA_VERSION, exists=True)

@@ -885,8 +885,8 @@ fn member_pattern(glob: &str) -> Option<(String, String)> {
 }
 
 /// Whether a registry's files (`module`, a glob) are the module a loader's name names: the glob
-/// ends with the name written as a path, a module file or a package (`facade.temporal` names
-/// `products/{product}/backend/facade/temporal.py`).
+/// ends with the name written as a path, a module file or a package (`api.jobs` names
+/// `apps/{app}/api/jobs.py`).
 pub fn names_registry_file(module: &str, name: &str) -> bool {
     let parts: Vec<&str> = name.split('.').collect();
     if parts.iter().any(|part| part.is_empty()) {
@@ -6202,7 +6202,7 @@ impl<'p> Producers<'p> {
     /// modules, at the import that hands each one out. An `__all__` it cannot read is one
     /// unresolved row: what the module hands out is unknown. So is a handed-out name the engine
     /// cannot follow to a def. A def in a file of the same export and root (the same product's
-    /// facade) gets no rows here: that file reports it.
+    /// export) gets no rows here: that file reports it.
     fn hand_out(&mut self, owner: usize) {
         let facts = self.core.facts.clone();
         let handed = HandedOut::new(self.core, &self.scopes[owner]);
@@ -7257,7 +7257,7 @@ impl<'p> Producers<'p> {
         let core = &mut *self.core;
         let dotted = core.it.intern(prefix);
         if core.is_external(dotted) {
-            // A library path (`os.path.`, `django.contrib.`): the leaf is its attribute, and no
+            // A library path (`os.path.`, `email.mime.`): the leaf is its attribute, and no
             // first-party file is behind it.
             return Some(true);
         }
@@ -7655,7 +7655,7 @@ impl<'p> Producers<'p> {
                 let sid = self.core.ent_sid(ent);
                 self.core.it.s(sid).to_string()
             });
-            // A library's binding (Temporal's own `defn`, `posthoganalytics.scoped`), or a
+            // A library's binding (a workflow library's own `defn`, an analytics client's `scoped`), or a
             // first-party definition; anything unresolved qualifies as neither.
             let library = match resolved.res {
                 Res::External => true,

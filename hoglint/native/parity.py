@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from hoglint.cli import Runner
+from hoglint.cli import Runner, read_exceptions
 from hoglint.config import CONFIG_FILE, load_config
 from hoglint.ledger.envelope import Envelope
 from hoglint.ledger.file import LedgerFile
@@ -262,7 +262,7 @@ class Dump:
             raise RuntimeError(f"the engine read no module under {self.repo}: nothing to compare")
         started = self.lap("graph", started)
         ledger = LedgerFile.read(self.repo / config.ledger.file)
-        exceptions = ExceptionsFile.read(self.repo / config.ledger.exceptions, config)
+        exceptions = read_exceptions(self.repo / config.ledger.exceptions, config)
         # The root `check` gives rules and providers: plugin directories of declared inputs, and
         # existence questions answered from the snapshot's listing.
         files_root = Runner(source).files_root(self.repo, "", config)

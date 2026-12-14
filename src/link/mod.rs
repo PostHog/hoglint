@@ -240,7 +240,7 @@ pub struct LinkConfig {
 pub struct RegistryConfig {
     pub module: String,
     pub attribute: String,
-    /// The callable that loads the files (`posthog.products.load_product_modules`).
+    /// The callable that loads the files (`app.registry.load_modules`).
     #[serde(default)]
     pub loader: String,
 }

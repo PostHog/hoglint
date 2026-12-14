@@ -232,7 +232,7 @@ class Pack(Protocol):
     tuple[str, ...]`: the `kind` facts of those symbols. The predictor compares every symbol of
     such a kind in both trees."""
 
-    name: str  # the config section it owns, e.g. "django"
+    name: str  # the config section it owns, named after the pack
     allowed_keys: frozenset[str]
     edge_kinds: frozenset[str]  # kinds of the edges only it makes (see ProducerStep); a failure marks these incomplete
     # Kinds of the edges it refines but does not make (see ProducerStep). A failure of the whole

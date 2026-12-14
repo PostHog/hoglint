@@ -1,7 +1,7 @@
 # Hoglint design record, by topic
 
 > The design record of Hoglint, sorted by topic, compiled Nov 11, 2026.
-> Current as of Dec 4, 2026. The chronological history is in `docs/history/`; the studies behind it are in `docs/research/`.
+> Current as of Dec 14, 2026. The chronological history is in `docs/history/`; the studies behind it are in `docs/research/`.
 
 ## As it stands
 
@@ -46,7 +46,7 @@ The page's sections then follow: what is decided now, why, what was considered a
 
 | Page | One line |
 |---|---|
-| `01-purpose-and-principles.md` | What Hoglint replaces; the fixed principles (the test skip's safety, no edge deleted, unknown never clean, a cache never wrong, no framework names in core, exact runs, one graph engine with every changed row named) |
+| `01-purpose-and-principles.md` | What Hoglint replaces; the test skip's safety as the root, then the seven fixed principles, numbered as `AGENTS.md` numbers them (no edge deleted, unknown never clean, a cache never wrong, no framework names in core, one graph engine with every changed row named, exact runs, the seam rule) |
 | `02-policy-exceptions-ledger.md` | Three files; facts in the root config, policy in presets; ledger identity, equality and growth per product; move, export and policy admission; removal records and clean packages; owners; no noise in the ledger |
 | `03-levels-and-isolated.md` | The Isolated test skip specified apart from lint acceptance; claims; the watched files and `hoglint watched`; written limits; who owns an incomplete result; levels from rules |
 | `04-rules.md` | Ten rule primitives and levels; selectors and domains; scoping by zone, tier, context and export; graph rules; reads past an import and relays; the locks as rules; rule states |

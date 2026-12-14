@@ -27,7 +27,7 @@ SNAPSHOT_PRODUCER = "snapshot"
 # The threads a staged run (pre-commit) takes: it runs beside other hooks (D6).
 STAGED_THREADS = 1
 # The facts of a third-party file: what module tables and class ancestry read, and the binding
-# counts that tell a setting Django's defaults bind once (the Django pack's setting loads).
+# counts that tell a setting a framework's defaults bind once (a pack's setting loads).
 LITE_KINDS = ("imports", "defs", "assigns", "binds")
 
 

@@ -380,9 +380,7 @@ def test_a_summary_holds_no_absolute_path_and_no_day(tmp_path: Path) -> None:
     graph = GraphBuilder().module("app.a", "app.b").edge("import", "app.a", "app.b").graph
     entry = {"rule": "flags", "match": {"src.module": "gone"}, "reason": "r", "owners": ["t"], "scope": "prod"}
     exceptions = ExceptionsFile.parse({"schema": 1, "exception": [{**entry, "review_by": "2026-01-01"}]}, config)
-    result = Engine(anchored, native_graph(graph), code_root, today=datetime.date(2026, 11, 9)).evaluate(
-        None, exceptions
-    )
+    result = Engine(anchored, native_graph(graph), code_root).evaluate(None, exceptions)
     summary = ScanSummary.from_run(result, graph, Envelope(), roots=(policy_root, code_root), exceptions=exceptions)
     assert str(tmp_path) not in json.dumps(summary.to_json())
     shown = [f.shown for f in summary.findings]

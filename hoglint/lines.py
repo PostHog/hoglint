@@ -87,7 +87,7 @@ OUTSIDE_MOVED = (
     "Run `{program} check --write-ledger`, then stage {ledger}."
 )
 # A row outside the staged lines that HEAD does not have: a change on a staged line can break code
-# on a line the commit does not touch, such as an untouched caller of a name a facade stops exporting.
+# on a line the commit does not touch, such as an untouched caller of a name an export stops handing out.
 OUTSIDE_CAUSED = (
     OUTSIDE_LEAD + ". This commit may have caused {them}: a change on a staged line can break code on lines "
     "the commit does not change. Run `{program} check --index` to see {them}."
