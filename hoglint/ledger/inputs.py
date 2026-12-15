@@ -133,6 +133,7 @@ class InputDigests:
 
     @staticmethod
     def compute(listing: Listing, patterns: InputPatterns) -> str:
+        # inherit relies on only the path, mode and followed blob of matching files.
         hasher = hashlib.sha256()
         for path in sorted((path for path in listing.modes if patterns.matches(path)), key=str.encode):
             hasher.update(f"{path}\0{listing.modes[path]}\0{listing.blob(path) or ''}\0".encode())
@@ -142,6 +143,8 @@ class InputDigests:
         """The digest for `tree`; empty when there is no tree."""
         if not tree:
             return ""
+        if not self.stores.on(INPUTS_STORE.name):
+            return self.compute(TreeListing.of(repo, tree), patterns)
         key = (tree, patterns.digest())
         found = self.known.get(key)
         if found is None:
@@ -157,6 +160,8 @@ class InputDigests:
     def inherit(self, head: str, tree: str, patterns: InputPatterns, changed: set[str]) -> bool:
         """Reuse HEAD only when no input changed. A matching link could have a changed
         target outside the patterns. Keep the answer for when this tree becomes HEAD."""
+        if not self.stores.on(INPUTS_STORE.name):
+            return False
         pattern = patterns.digest()
         found = self.known.get((head, pattern))
         if found is None or found[1] or any(map(patterns.matches, changed)):

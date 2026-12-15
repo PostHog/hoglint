@@ -48,7 +48,7 @@ from hoglint.facts import find_binary
 from hoglint.hook import add_hook_parser, run_hook
 from hoglint.index import GraphIndex, index_of
 from hoglint.ledger import parsed
-from hoglint.ledger.cache import ENGINES, PARSED, AnswerStore, RunStores
+from hoglint.ledger.cache import ENGINES, INPUTS_STORE, PARSED, AnswerStore, RunStores
 from hoglint.ledger.couplings import CouplingScan
 from hoglint.ledger.envelope import (
     ENGINE,
@@ -571,7 +571,8 @@ class Runner:
         caller already read them. With `rewrite_ledger` the run is judged against the ledger it
         would write, not the file. `historical`: the policy is a base commit's (`load_config`)."""
         code_root = code_root or policy_root
-        config = config or load_config(policy_root, policy_root / CONFIG_FILE, historical=historical)
+        if config is None:
+            config = load_config(policy_root, policy_root / CONFIG_FILE, historical=historical)
         files_root = files_root or self.files_root(code_root, tree, config)
         judged = PolicyFiles(config).anchored(policy_root, code_root, always=bool(tree))
         graph = self.source.build(code_root, judged, staged, tree)
@@ -1227,7 +1228,10 @@ class Baselines:
         head_tree = self.snapshots.tree_of("HEAD")
         wanted, config = self.engine.envelope_at(policy_root, self.repo, head_tree, loaded=loaded)
         own = wanted
-        if diff is None or not self.engine.digests.inherit(head_tree, tree, RunInputs.of(config).patterns, diff.paths):
+        inherited = diff is not None and self.engine.digests.inherit(
+            head_tree, tree, RunInputs.of(config).patterns, diff.paths
+        )
+        if not inherited:
             own = dataclasses.replace(wanted, inputs=self.engine.inputs(self.repo, tree, config))
         if not head_tree:
             return Baseline(own, "nothing (no commit yet)", config, staged=staged, ref="nothing")
@@ -1481,6 +1485,7 @@ class Commands:
         line to HEAD's ledger, so the added lines need judging; else None."""
         if head is None:
             return None
+        # A shared ledger has no growth against itself and needs no second sort.
         if (head is ledger or not grown_lines(head, ledger)) and not grown_lines(head, LedgerFile(lines=scan)):
             return None
         return self.module_renames("HEAD", config, tree)
@@ -1757,10 +1762,12 @@ class Commands:
     def check_head(
         self, config: Config, ledger: LedgerFile, tree: str, staged: StagedLines | None, policy_paths: list[str] | None
     ) -> LedgerFile | None:
-        # The raw diff includes both sides of renames and the policy list includes every
-        # extends target. HEAD reads the ledger blob itself, so never substitute a link.
+        """HEAD's ledger under the staged policy. When the diff misses the entire extends
+        chain, HEAD has the same policy hash. The same regular ledger blob then gives the
+        same ledger. A link would give its own text at HEAD and its target in the index."""
         if (
-            staged is not None
+            self.stores.on(INPUTS_STORE.name)
+            and staged is not None
             and policy_paths is not None
             and staged.paths.isdisjoint(policy_paths)
             and ledger.exists
@@ -1807,7 +1814,9 @@ class Commands:
         # Only a staged policy is an immutable snapshot for the lifetime of the check.
         loaded = (config, exceptions) if index else None
         baseline = (
-            None if changed else self.baselines.prepare(policy_root, tree, index, line_scope, view.staged, loaded)
+            None
+            if changed
+            else self.baselines.prepare(policy_root, tree, index, defer=line_scope, diff=view.staged, loaded=loaded)
         )
         if baseline is not None and self.memo is not None and not write_ledger:
             stored = self.memo.lookup(baseline, policy_root)

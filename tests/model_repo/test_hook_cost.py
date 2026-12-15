@@ -135,3 +135,74 @@ def test_changed_policy_paths_retry_full_listing(repo: Path, tmp_path: Path) -> 
     git(repo, "add", "-A")
     assert hook(repo, "--json-out", str(output))[0] == 0
     assert output.read_bytes() == expected
+
+
+@pytest.mark.parametrize("change", ["none", "text", "rename", "mode", "link", "extends", "exceptions", "initial"])
+def test_staged_reuse_matches_full_reads(repo: Path, tmp_path: Path, change: str) -> None:
+    if change == "text":
+        write(repo, "unrelated.txt", "change")
+    elif change == "rename":
+        git(repo, "mv", "posthog/api/routing.py", "posthog/api/moved.py")
+    elif change == "mode":
+        (repo / "hoglint.ledger").chmod(0o755)
+    elif change == "link":
+        ledger = repo / "hoglint.ledger"
+        ledger.rename(repo / "target.txt")
+        ledger.symlink_to("target.txt")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-qm", "link")
+        write(repo, "target.txt", "# schema=1\n")
+    elif change == "extends":
+        path = repo / "tools/hoglint/presets/posthog.toml"
+        path.write_text(path.read_text() + "\n# edit\n")
+    elif change == "exceptions":
+        write(repo, "hoglint.exceptions.toml", "schema = 1\n# edit\n")
+    elif change == "initial":
+        git(repo, "checkout", "--orphan", "initial")
+    git(repo, "add", "-A")
+    commands = cli.Commands(repo, tmp_path)
+    snapshots = commands.snapshots
+    try:
+        tree = snapshots.write_tree()
+        head = snapshots.tree_of("HEAD")
+        staged = cli.StagedLines.files(repo, head, tree)
+        root, paths = snapshots.policy_of(tree)
+        config = cli.load_config(root)
+        ledger = cli.LedgerFile.read(root / config.ledger.file)
+        reused = commands.check_head(config, ledger, tree, staged, paths)
+        assert reused == commands.head_ledger(config)
+        assert (reused is ledger) == (change in {"none", "text", "rename"})
+        patterns = cli.RunInputs.of(config).patterns
+        digest = commands.engine.inputs(repo, head, config)
+        inherited = commands.engine.digests.inherit(head, tree, patterns, staged.paths)
+        if inherited:
+            assert digest == cli.InputDigests.compute(cli.TreeListing.of(repo, tree), patterns)
+        assert inherited == (change in {"none", "text", "exceptions", "extends"})
+    finally:
+        snapshots.close()
+        cli.BlobReader.close_all()
+
+
+def test_cold_hook_recomputes_both_trees(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write(repo, "cold.txt", "change")
+    git(repo, "add", "-A")
+    expected = hook(repo)
+    assert expected[0] == 0
+    monkeypatch.setenv("HOGLINT_NO_ANSWER_CACHE", "1")
+    calls = []
+    compute = cli.InputDigests.compute
+    read = cli.Commands.head_ledger
+
+    def counted(listing, patterns):
+        calls.append("digest")
+        return compute(listing, patterns)
+
+    def head(self, config):
+        calls.append("ledger")
+        return read(self, config)
+
+    monkeypatch.setattr(cli.InputDigests, "compute", staticmethod(counted))
+    monkeypatch.setattr(cli.Commands, "head_ledger", head)
+    assert hook(repo) == expected
+    assert calls.count("ledger") == 1
+    assert calls.count("digest") >= 2
