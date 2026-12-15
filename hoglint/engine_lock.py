@@ -30,7 +30,10 @@ def closure(packages: list[Package], engine: str) -> dict[str, list[Package]]:
         version = edge.get("version", "")
         matches = [p for p in index[name] if not version or p.get("version") == version]
         entries = reached.setdefault(name, [])
-        for extra in ("", *edge.get("extra", [])):
+        extras = edge.get("extra", [])
+        if not isinstance(extras, list) or not all(isinstance(extra, str) for extra in extras):
+            raise EngineError(f"the base engine lock has an invalid extra for {name}")
+        for extra in ("", *extras):
             key = name, version, extra
             if key in seen:
                 continue

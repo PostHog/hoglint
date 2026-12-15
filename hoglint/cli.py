@@ -886,7 +886,8 @@ class EngineInstalls:
         if locked:
             # Constraints restrict the files uv may choose without making every optional
             # or platform-specific dependency a direct requirement.
-            command.extend(["--require-hashes", "--constraints", "-"])
+            # A source build could run a backend outside the locked dependency graph.
+            command.extend(["--require-hashes", "--no-build", "--constraints", "-"])
         try:
             completed = subprocess.run(
                 command, cwd=self.repo, input=locked or None, capture_output=True, text=True, check=False, env=git_env()
@@ -906,7 +907,7 @@ class EngineInstalls:
         (target / INSTALLED).write_text("".join(f"{info}\n" for info in infos))
 
     def kept(self, version: str, locked: str = "") -> Path:
-        suffix = "-" + hashlib.sha256(locked.encode()).hexdigest() if locked else ""
+        suffix = "-wheels-" + hashlib.sha256(locked.encode()).hexdigest() if locked else ""
         return self.root / f"{version}-py{ProjectPython.current().version()}{suffix}"
 
     def keep(self, version: str, fresh: Path, kept: Path) -> Path:

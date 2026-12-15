@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import tarfile
 import zipfile
 from pathlib import Path
 
@@ -76,6 +77,10 @@ def pin(root: Path, hashes: dict[str, str], install: str = "") -> Path:
     config = root / "hoglint.toml"
     config.write_text("schema = 1\n" + (f'[engine]\ninstall = "{install}"\n' if install else ""))
     (root / "uv.lock").write_text(base_lock(hashes))
+    return install_pin(root)
+
+
+def install_pin(root: Path) -> Path:
     commands = Commands(root, root)
     engine = commands.base_engines.pinned(root, load_config(root))
     assert engine is not None
@@ -97,9 +102,8 @@ def test_tampered_wheel_is_refused(tmp_path: Path, wheels: dict[str, str], name:
 @pytest.mark.parametrize("name", ["hoglint", "middle", "leaf"])
 def test_partial_hashes_name_the_package(tmp_path: Path, wheels: dict[str, str], name: str) -> None:
     del wheels[name]
-    with pytest.raises(EngineError, match=name) as failed:
+    with pytest.raises(EngineError, match=f"no hash for {name}"):
         pin(tmp_path, wheels)
-    assert "hash" in str(failed.value).lower()
 
 
 def test_verified_install_depends_on_the_locked_requirements(tmp_path: Path, wheels: dict[str, str]) -> None:
@@ -168,3 +172,44 @@ def test_invalid_hash_does_not_reach_the_installer(tmp_path: Path, wheels: dict[
     wheels["middle"] = "sha256:invalid"
     with pytest.raises(EngineError, match="invalid hash for middle"):
         pin(tmp_path, wheels)
+
+
+def test_source_only_dependency_cannot_run_a_build_backend(tmp_path: Path, wheels: dict[str, str]) -> None:
+    directory = tmp_path / "local wheels"
+    (directory / "leaf-1.0-py3-none-any.whl").unlink()
+    source = tmp_path / "leaf-1.0"
+    source.mkdir()
+    marker = tmp_path / "backend-ran"
+    (source / "pyproject.toml").write_text(
+        '[build-system]\nrequires = []\nbuild-backend = "backend"\nbackend-path = ["."]\n'
+    )
+    (source / "backend.py").write_text(f"from pathlib import Path\nPath({str(marker)!r}).touch()\n")
+    archive = directory / "leaf-1.0.tar.gz"
+    with tarfile.open(archive, "w:gz") as out:
+        out.add(source, arcname=source.name)
+    digest = "sha256:" + hashlib.sha256(archive.read_bytes()).hexdigest()
+    del wheels["leaf"]
+    lock = base_lock(wheels).replace('name = "leaf"\n', f'name = "leaf"\nsdist = {{hash = "{digest}"}}\n')
+    (tmp_path / "uv.lock").write_text(lock)
+    (tmp_path / "hoglint.toml").write_text("schema = 1\n")
+    with pytest.raises(EngineError, match="did not install") as failed:
+        install_pin(tmp_path)
+    assert "leaf" in str(failed.value)
+    assert not marker.exists()
+
+
+def test_wheel_cannot_add_a_dependency_absent_from_the_lock(tmp_path: Path, wheels: dict[str, str]) -> None:
+    directory = tmp_path / "local wheels"
+    wheel(directory, "unlisted", "", "")
+    wheels["leaf"] = wheel(directory, "leaf", "Requires-Dist: unlisted", "")
+    with pytest.raises(EngineError, match="did not install") as failed:
+        pin(tmp_path, wheels)
+    assert "unlisted" in str(failed.value)
+
+
+def test_extra_must_be_a_list(tmp_path: Path, wheels: dict[str, str]) -> None:
+    lock = base_lock(wheels).replace('extra = ["speed"]', 'extra = "speed"')
+    (tmp_path / "uv.lock").write_text(lock)
+    (tmp_path / "hoglint.toml").write_text("schema = 1\n")
+    with pytest.raises(EngineError, match="invalid extra for middle"):
+        install_pin(tmp_path)

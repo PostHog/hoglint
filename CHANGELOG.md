@@ -3,8 +3,9 @@
 ## 0.3.11
 
 **`compare` checks the base engine and its dependencies against the base lock.** The default
-installer verifies the locked hashes and reuses an install only for the same locked requirements.
-A missing hash in a partially hashed set or a mismatch makes `compare` exit 3 and name the package.
+installer requires matching wheels and reuses an install only for the same locked requirements.
+An ambiguous pin, a missing hash in a partially hashed set, a hash mismatch or a missing compatible
+wheel makes `compare` exit 3 and name the package.
 Locks without hashes and explicit `[engine] install` commands keep their previous behavior.
 
 **Hoglint reads the project's environment, not the one it runs in.** The third-party sources that

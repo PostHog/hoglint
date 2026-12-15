@@ -1351,3 +1351,4 @@ From the proposed Isolated rule "no unresolved dynamic import in a product's own
 - The implicit default supplies exact pins and SHA-256 archive hashes for the engine and its runtime dependency graph to uv. Constraints let uv choose packages for the project's Python. A partial set or hash mismatch fails the base run with exit 3. A lock with no hashes for this graph keeps the old behavior.
 - The cache key includes the digest of those constraints. A previous unchecked install or a changed dependency cannot satisfy it.
 - Rejected adding a configuration key or rewriting project commands. Explicit installers keep control of verification, even when their text matches the default.
+- Review follow-up. Hash-checked installs disable source builds because a source archive can request an unchecked build backend. Keep wheel-only installs separate from any earlier install that allowed builds. Reject ambiguous pins and malformed extra lists before invoking uv.
