@@ -40,6 +40,7 @@ from hoglint.ledger.removals import RemovalHit, RemovalResult
 from hoglint.ledger.scan import ScanSummary
 from hoglint.model import FindingStatus, IncompleteCause, IncompleteKind
 from hoglint.native.labels import ModuleOwners
+from hoglint.output import LINE_REPORT_FORMAT
 from hoglint.report import (
     PAGE,
     Attributed,
@@ -922,6 +923,7 @@ class LineReport(CheckReport):
             self.unknown_json(item, cause, True) for item, cause in self.unknowns() if self.unknown_blocks(item, cause)
         ]
         return {
+            "format": LINE_REPORT_FORMAT,
             **self.verdict_json(),
             "lines": self.scope_json(),
             "findings": [

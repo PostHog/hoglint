@@ -12,9 +12,7 @@ CI and other programs read it; a person reads the text.
 
 ## `--json-out <path>`
 
-With `--json-out <path>`, `check` and `compare` print the text and also write JSON. The file matches `--json` except for `check --index --lines` when a line report exists (including exit 3). That hook file keeps `format`, `command`, `exit_code`, `verdict`, `attribution` and `counts`. Its `lines` holds `outside`, `head_skipped`, `blocking`, `by_rule` and `staged`.
-
-The hook lists blocking findings and staged advisories with `rule`, `identity`, `status`, `staged`, `blocking`, `owners`, `path` and `line`. Blocking unknowns carry `rule`, `key`, `reason`, `staged`, `blocking`, `path` and `line`. Blocking problems carry `kind` and `blocking`. Each list keeps full report order, without a display limit. Use `--json` for every row.
+With `--json-out <path>`, `check` and `compare` print the text and also write JSON. The file uses format 1 except when `check --index --lines` produces a line report. That compact file uses format 2, including when a line report exits 3. Config errors, merge conflicts and failures before a line report exists still use format 1.
 
 - The exit code is the same as without it. The file is written whatever the verdict: a block, exit 2 and exit 3.
 - When hoglint could not run at all, where `--json` prints nothing, the file gets an object with one problem of kind `could-not-run`, exit code 3. A file that an earlier run wrote is never left for this run's.
@@ -26,9 +24,23 @@ The object is built from the same rows and problems the text prints, so the two 
 
 ## The format
 
-`format` is the version of this contract, now `1`.
-It is not the format of `hoglint watched`.
-A key that changes meaning or goes away moves the format; a new key does not.
+`format` versions the JSON contract independently of `hoglint watched`. Removing a key or changing its meaning changes the version. Adding a key does not. Full `--json` reports use format 1, including `check --index --lines --json`.
+
+### Format 2 for `check --index --lines --json-out`
+
+The compact file contains only the keys below. Counts and attribution have the same meaning as in the full report. Each list preserves full report order without a display limit.
+
+| Key | What it holds |
+|---|---|
+| `format` | `2`. |
+| `command` | `check`. |
+| `exit_code`, `verdict`, `attribution`, `counts` | As in format 1. Counts cover the full report. |
+| `lines` | The format 1 fields `outside`, `head_skipped`, `blocking`, `by_rule` and `staged`. |
+| `findings` | Blocking findings and staged advisories. Each has `rule`, `identity`, `status`, `staged`, `blocking`, `owners`, `path` and `line`. |
+| `unknowns` | Blocking unknowns. Each has `rule`, `key`, `reason`, `staged`, `blocking`, `path` and `line`. |
+| `problems` | Blocking problems. Each has `kind` and `blocking`. |
+
+Use `--json` for the headline, rule guidance, advisory unknowns and complete rows.
 
 ## `check --json`
 

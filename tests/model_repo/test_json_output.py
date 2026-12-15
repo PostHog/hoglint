@@ -776,12 +776,12 @@ def run_cli(repo: Path, *args: str) -> tuple[int, str, str]:
 
 
 @pytest.mark.parametrize(
-    ("change", "code"),
-    [(one_finding, 1), (config_error, 2)],
+    ("change", "code", "file_format"),
+    [(one_finding, 1, 2), (config_error, 2, 1)],
     ids=["one-finding", "staged-config-error"],
 )
 def test_hook_file_projects_full_json_and_preserves_text(
-    base: Path, tmp_path: Path, change: Callable[[Path], None], code: int
+    base: Path, tmp_path: Path, change: Callable[[Path], None], code: int, file_format: int
 ) -> None:
     repo = tmp_path / "repo"
     shutil.copytree(base, repo, symlinks=True)
@@ -794,10 +794,14 @@ def test_hook_file_projects_full_json_and_preserves_text(
         as_json = run_cli(repo, "check", "--index", "--lines", "--json")
         as_text = run_cli(repo, "check", "--index", "--lines")
     assert (printed[0], as_json[0], as_text[0]) == (code, code, code)
-    assert target.read_text() == dumps(projected(json.loads(as_json[1])))
+    full = json.loads(as_json[1])
+    assert full["format"] == 1
+    assert set(full) == CHECK_KEYS
+    assert json.loads(target.read_text())["format"] == file_format
+    assert target.read_text() == dumps(projected(full))
     assert (printed[1], printed[2]) == (as_text[1], as_text[2])
     assert printed[1] + printed[2]
-    assert json.loads(as_json[1])["exit_code"] == code
+    assert full["exit_code"] == code
 
 
 def test_json_out_that_cannot_be_written_keeps_the_verdict(base: Path, tmp_path: Path) -> None:
@@ -1077,7 +1081,8 @@ def test_the_short_view_of_compare_builds_no_row_data(monkeypatch: pytest.Monkey
 def projected(full):
     if full.get("lines") is None:
         return full
-    result = {k: full[k] for k in ("format", "command", "exit_code", "verdict", "attribution", "counts")}
+    result = {k: full[k] for k in ("command", "exit_code", "verdict", "attribution", "counts")}
+    result["format"] = 2
     result["lines"] = {k: full["lines"][k] for k in ("outside", "head_skipped", "blocking", "by_rule", "staged")}
     result["problems"] = [{"kind": p["kind"], "blocking": True} for p in full["problems"] if p["blocking"]]
     result["findings"] = [

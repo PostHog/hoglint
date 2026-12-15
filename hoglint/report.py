@@ -1025,7 +1025,6 @@ class CheckReport:
         code = self.exit_code()
         advisory, old_unknowns, accepted = self.counts()
         return {
-            "format": FORMAT,
             "command": "check",
             "exit_code": code,
             "verdict": VERDICTS[code],
@@ -1058,6 +1057,7 @@ class CheckReport:
         used |= {item["rule"] for problem, _ in problems for item in problem.items if "rule" in item}
         summary = self.summary
         return {
+            "format": FORMAT,
             **self.verdict_json(),
             "headline": self.headline_line(),
             "findings": findings,
