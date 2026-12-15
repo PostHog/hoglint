@@ -461,7 +461,7 @@ def test_the_deadline_stops_every_process_the_compare_started(tmp_path: Path) ->
         (("hoglint.toml", "schema = 1\n[rules.x]\nprimitive = 'nope'\n"), {}, 2, "block"),
         (
             ("products/billing/more.py", "def more():\n    return 2\n"),
-            {"CARGO_TARGET_DIR": "/no/such/target"},
+            {"CARGO_TARGET_DIR": "/no/such/target", "HOGLINT_NATIVE_DIR": "/no/such/target/python"},
             3,
             "could-not-run",
         ),
