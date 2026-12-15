@@ -78,7 +78,13 @@ def test_changed_target_behind_unchanged_source_link(repo: Path, tmp_path: Path)
         head = snapshots.tree_of("HEAD")
         diff = cli.StagedLines.files(repo, head, tree)
         assert diff.paths == {"target.txt"}
-        assert not commands.baselines.same_inputs(tree, cli.load_config(repo), diff)
+        patterns = cli.RunInputs.of(cli.load_config(repo)).patterns
+        digests = cli.InputDigests(tmp_path)
+        before = digests.of(repo, head, patterns)
+        cached = cli.InputDigests(tmp_path)
+        assert cached.of(repo, head, patterns) == before
+        assert not cached.inherit(head, tree, patterns, diff.paths)
+        assert cached.of(repo, tree, patterns) != before
     finally:
         snapshots.close()
         cli.BlobReader.close_all()
@@ -91,3 +97,14 @@ def test_quiet_report_does_not_open_providers(repo: Path, tmp_path: Path, monkey
     assert hook(repo, "--json-out", str(output))[0] == 0
     monkeypatch.setattr("hoglint.report.ProviderRunner", lambda *args: pytest.fail("opened unused report providers"))
     assert hook(repo, "--json-out", str(output))[0] == 0
+
+
+def test_successive_unrelated_commits_reuse_head_inputs(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write(repo, "first.txt", "one")
+    git(repo, "add", "-A")
+    assert hook(repo)[0] == 0
+    git(repo, "commit", "-qm", "first")
+    write(repo, "second.txt", "two")
+    git(repo, "add", "-A")
+    monkeypatch.setattr(cli.InputDigests, "compute", lambda *args: pytest.fail("hashed the previous staged tree"))
+    assert hook(repo)[0] == 0

@@ -1192,9 +1192,10 @@ def test_a_stored_inputs_digest_that_is_not_one_is_computed_again_and_replaced(t
     patterns = InputPatterns(SOURCE_INPUTS)
     digest = InputDigests(tmp_path / "cache").of(repo, tree, patterns)
     (stored_file,) = (tmp_path / "cache" / "inputs").iterdir()
+    original = stored_file.read_bytes()
     stored_file.write_bytes(stored)
     assert InputDigests(tmp_path / "cache").of(repo, tree, patterns) == digest
-    assert stored_file.read_text() == digest
+    assert stored_file.read_bytes() == original
 
 
 COVERED = (

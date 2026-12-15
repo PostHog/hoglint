@@ -1192,7 +1192,7 @@ class Baselines:
         head_tree = self.snapshots.tree_of("HEAD")
         wanted, config = self.engine.envelope_at(policy_root, self.repo, head_tree, loaded=loaded)
         own = wanted
-        if not (head_tree and diff is not None and self.same_inputs(tree, config, diff)):
+        if diff is None or not self.engine.digests.inherit(head_tree, tree, RunInputs.of(config).patterns, diff.paths):
             own = dataclasses.replace(wanted, inputs=self.engine.inputs(self.repo, tree, config))
         if not head_tree:
             return Baseline(own, "nothing (no commit yet)", config, staged=staged, ref="nothing")
@@ -1208,11 +1208,6 @@ class Baselines:
             own, f"HEAD (tree {short}, not computed)", config, staged=staged, deferred=True, head=wanted
         )
         return deferred if defer else self.resolve(deferred, policy_root)
-
-    def same_inputs(self, tree: str, config: Config, diff: StagedLines) -> bool:
-        """A matching link can change through a target outside the input patterns."""
-        matches = RunInputs.of(config).patterns.matches
-        return not any(map(matches, diff.paths)) and not any(map(matches, TreeListing.of(self.repo, tree).link_oids))
 
     def resolve(self, baseline: Baseline, policy_root: Path) -> Baseline:
         """A deferred baseline with HEAD's summary computed by one run of HEAD's tree and stored;

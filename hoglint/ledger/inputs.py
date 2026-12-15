@@ -33,7 +33,7 @@ SOURCE_INPUTS = tuple(f"**/*{suffix}" for suffix in SOURCE_SUFFIXES)
 INPUTS_DIGEST_CHARS = 40
 PATTERN_DIGEST_CHARS = 16
 # What an inputs digest hashes; a cached digest of another layout is never read.
-DIGEST_LAYOUT = "l2"
+DIGEST_LAYOUT = "l3"
 # A stored digest of any other form is damaged, so it is a miss.
 STORED_DIGEST = re.compile(f"[0-9a-f]{{{INPUTS_DIGEST_CHARS}}}")
 
@@ -129,7 +129,7 @@ class InputDigests:
     def __init__(self, cache: Path, stores: RunStores | None = None) -> None:
         self.root = cache / INPUTS
         self.stores = stores or RunStores.current()
-        self.known: dict[tuple[str, str], str] = {}
+        self.known: dict[tuple[str, str], tuple[str, bool]] = {}
 
     @staticmethod
     def compute(listing: Listing, patterns: InputPatterns) -> str:
@@ -144,24 +144,52 @@ class InputDigests:
             return ""
         key = (tree, patterns.digest())
         found = self.known.get(key)
-        if found is not None:
-            return found
-        path = self.root / f"{tree}-{key[1]}-{DIGEST_LAYOUT}"
-        self.stores.opened(INPUTS_STORE.name)
-        try:
-            found = path.read_text().strip()
-        except (OSError, UnicodeDecodeError):
-            found = ""
-        if not STORED_DIGEST.fullmatch(found):
-            found = self.compute(TreeListing.of(repo, tree), patterns)
-            self.keep(path, found)
-        self.known[key] = found
-        return found
+        if found is None:
+            self.stores.opened(INPUTS_STORE.name)
+            found = self.read(key)
+            if found is None:
+                listing = TreeListing.of(repo, tree)
+                found = self.compute(listing, patterns), any(map(patterns.matches, listing.link_oids))
+                self.keep(key, found)
+            self.known[key] = found
+        return found[0]
 
-    @staticmethod
-    def keep(path: Path, digest: str) -> None:
+    def inherit(self, head: str, tree: str, patterns: InputPatterns, changed: set[str]) -> bool:
+        """Reuse HEAD only when no input changed. A matching link could have a changed
+        target outside the patterns. Keep the answer for when this tree becomes HEAD."""
+        pattern = patterns.digest()
+        found = self.known.get((head, pattern))
+        if found is None or found[1] or any(map(patterns.matches, changed)):
+            return False
+        key = tree, pattern
+        if key not in self.known:
+            self.known[key] = found
+            self.keep(key, found)
+        return True
+
+    def path(self, key: tuple[str, str]) -> Path:
+        return self.root / f"{key[0]}-{key[1]}-{DIGEST_LAYOUT}"
+
+    def read(self, key: tuple[str, str]) -> tuple[str, bool] | None:
+        path = self.path(key)
         try:
-            write_atomic(path, digest.encode())
+            body, checksum = path.read_text(encoding="ascii").splitlines()
+            digest, links = body.split()
+        except (OSError, ValueError):
+            return None
+        if not STORED_DIGEST.fullmatch(digest) or links not in ("0", "1"):
+            return None
+        if hashlib.sha256(f"{path.name} {body}".encode()).hexdigest() != checksum:
+            return None
+        return digest, links == "1"
+
+    def keep(self, key: tuple[str, str], found: tuple[str, bool]) -> None:
+        path = self.path(key)
+        digest, links = found
+        body = f"{digest} {int(links)}"
+        checksum = hashlib.sha256(f"{path.name} {body}".encode()).hexdigest()
+        try:
+            write_atomic(path, f"{body}\n{checksum}".encode())
         except OSError:
             return
 
