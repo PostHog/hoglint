@@ -407,6 +407,25 @@ class TreeListing(Listing):
         return entries
 
     @staticmethod
+    def selected(repo: Path, tree: str, paths: list[str]) -> Listing | None:
+        """Ask git for exact paths. Unusual pathspecs and links need the complete listing."""
+        if not paths or sum(len(os.fsencode(path)) + 1 for path in paths) > 32768:
+            return None
+        for path in paths:
+            if any(part in ("", ".", "..") for part in path.split("/")) or "\0" in path:
+                return None
+        try:
+            output = git(repo, "--literal-pathspecs", "ls-tree", "-z", tree, "--", *paths)
+        except (OSError, subprocess.CalledProcessError):
+            return None
+        entries = TreeListing.parse(output)
+        if any(mode == LINK_MODE for mode, _ in entries.values()):
+            return None
+        modes = {path: mode for path, (mode, _) in entries.items()}
+        blobs = {path: oid for path, (_, oid) in entries.items()}
+        return Listing(repo, modes, blobs, {})
+
+    @staticmethod
     def of(repo: Path, tree: str) -> TreeListing:
         key = (repo.resolve(), tree)
         found = TreeListing.taken.get(key)

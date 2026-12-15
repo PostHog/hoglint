@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 from array import array
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from functools import cached_property
 from pathlib import Path
 from typing import Any
@@ -221,12 +221,31 @@ class ModuleOwners:
     the config and what the providers give that path, with no link, so a stored summary reads them
     as a run does. Each module is read once, when a finding of it is shown."""
 
-    def __init__(self, config: Config, modules: Mapping[str, str], providers: ProviderRunner) -> None:
+    def __init__(
+        self,
+        config: Config,
+        modules: Mapping[str, str],
+        providers: ProviderRunner | Callable[[], ProviderRunner],
+        *,
+        fallback: ModuleOwners | None = None,
+    ) -> None:
         self.config = config
         self.field = config.roles.owner
         self.modules = modules
-        self.providers = providers
+        self._providers = providers
+        self.fallback = fallback
         self.of_module = Memo(self.find)
+
+    def for_modules(self, names: set[str]) -> ModuleOwners:
+        # A namespace with no path takes its label from all of its descendants.
+        if not names.issubset(self.modules):
+            return self
+        paths = {name: self.modules[name] for name in names}
+        return ModuleOwners(self.config, paths, lambda: self.providers, fallback=self)
+
+    @cached_property
+    def providers(self) -> ProviderRunner:
+        return self._providers if isinstance(self._providers, ProviderRunner) else self._providers()
 
     @cached_property
     def labels(self) -> Any:
@@ -244,6 +263,8 @@ class ModuleOwners:
         if self.config.fields[self.field].on == "symbol":
             return ()
         path = self.modules.get(owner)
+        if path is None and self.fallback is not None:
+            return self.fallback.of_module(owner)
         given = self.providers.values(path).get(self.field) if path is not None else None
         provided = provider_value(self.config.fields[self.field], given)
         with engine_errors():

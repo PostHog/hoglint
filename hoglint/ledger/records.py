@@ -229,6 +229,30 @@ class StoredFindings:
         value = status.value
         return [FindingRecord.from_json(row) for row in self.rows if row[self.STATUS] == value]
 
+    def split_new(self, advisory: frozenset[str]) -> tuple[StoredFindings, StoredFindings]:
+        """Separate new rows by rule before decoding witnesses for the line report."""
+        required, hints = StoredFindings(), StoredFindings()
+        new = FindingStatus.NEW.value
+        for row in self.rows:
+            if row[self.STATUS] == new:
+                (hints if row[self.RULE] in advisory else required).rows.append(row)
+        return required, hints
+
+    def on_lines(
+        self, chosen: Callable[[str, int], bool], new_module: Callable[[Iterable[str]], bool]
+    ) -> list[FindingRecord]:
+        """A new file owns even line zero. Only a row without a place falls back to its modules."""
+        out = []
+        for row in self.rows:
+            places = [(w[self.WITNESS_PATH], w[self.WITNESS_LINE]) for w in row[self.WITNESSES] if w[self.WITNESS_PATH]]
+            shown = row[self.SHOWN]
+            if shown is not None and shown[self.SHOWN_PATH]:
+                places.append((shown[self.SHOWN_PATH], shown[self.SHOWN_LINE]))
+            owned = any(chosen(path, int(line)) for path, line in places) if places else new_module(row[self.SUBJECTS])
+            if owned:
+                out.append(FindingRecord.from_json(row))
+        return out
+
     def placed(self, status: FindingStatus, chosen: Callable[[str, int], bool]) -> list[FindingRecord]:
         """The findings of `status` with a place (a witness, or where the finding is shown, with
         a file and a line) that `chosen` picks. Only those rows are decoded."""

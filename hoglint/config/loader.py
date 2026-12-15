@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from hoglint.ledger import parsed
 from hoglint.ledger.errors import ConfigError
 
 PACKS_DIR = Path(__file__).resolve().parent.parent / "packs"
@@ -114,7 +115,7 @@ class ConfigLoader:
         if label in merged.files:
             return
         try:
-            raw = tomllib.loads(path.read_text())
+            raw = parsed.table(path.read_text())
         except (OSError, tomllib.TOMLDecodeError) as error:
             merged.problems.append(f"{label}: cannot read: {error}")
             return

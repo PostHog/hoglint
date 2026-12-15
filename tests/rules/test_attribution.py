@@ -1046,13 +1046,13 @@ def test_a_staged_check_reads_only_the_tree_it_captured_from_the_index(
     policy_of = Snapshots.policy_of
     captured = []
 
-    def stage_a_third_after_the_capture(self: Snapshots, tree: str) -> tuple[Path, list[str]]:
+    def stage_a_third_after_the_capture(self: Snapshots, tree: str, narrow: bool = False) -> tuple[Path, list[str]]:
         captured.append(tree)
         (repo / "core/loader.py").write_text(
             SECOND_LOADER.replace("return", "importlib.import_module(name)\n    return")
         )
         git_in(repo, "add", "-A")
-        return policy_of(self, tree)
+        return policy_of(self, tree, narrow=narrow)
 
     monkeypatch.setattr(Snapshots, "policy_of", stage_a_third_after_the_capture)
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
@@ -1195,9 +1195,10 @@ def test_a_stored_inputs_digest_that_is_not_one_is_computed_again_and_replaced(t
     patterns = InputPatterns(SOURCE_INPUTS)
     digest = InputDigests(tmp_path / "cache").of(repo, tree, patterns)
     (stored_file,) = (tmp_path / "cache" / "inputs").iterdir()
+    original = stored_file.read_bytes()
     stored_file.write_bytes(stored)
     assert InputDigests(tmp_path / "cache").of(repo, tree, patterns) == digest
-    assert stored_file.read_text() == digest
+    assert stored_file.read_bytes() == original
 
 
 COVERED = (

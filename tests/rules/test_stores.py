@@ -91,7 +91,7 @@ def test_the_first_failed_store_warns_in_one_line_with_its_own_text(
         ({"HOGLINT_PACK_MEMO": "trace", "HOGLINT_LINK_TRACE": "1"}, {"pack-memo"}, "trace", True),
         (
             {"HOGLINT_PACK_MEMO": "off", "HOGLINT_NO_ANSWER_CACHE": "1"},
-            {"pack-memo", "site-packages", "turbo"},
+            {"pack-memo", "site-packages", "turbo", "parsed", "inputs", "policy-hints"},
             "off",
             False,
         ),

@@ -12,6 +12,13 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
+from hoglint.config.loader import read_table
+from hoglint.config.model import Config
+from hoglint.ledger import parsed
+from hoglint.rules.exceptions import ExceptionsFile
+
 ROOT = Path(__file__).resolve().parents[2]
 HOGLINT = ROOT / "hoglint"
 # The Python modules that judge: rules, ledger growth and moves, hook line attribution, the watched
@@ -55,3 +62,11 @@ def test_the_link_has_no_effects_but_its_trace() -> None:
     assert link
     found = effects(link, RUST_EFFECTS)
     assert found == [], "the link does I/O; do it in the shell and pass the data in"
+
+
+def test_judging_parsers_do_not_reach_the_answer_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "classification.toml"
+    path.write_text("entry = []")
+    monkeypatch.setattr(parsed, "table", lambda *args, **kwargs: pytest.fail("judgment reached the syntax cache"))
+    assert read_table(path) == {"entry": []}
+    assert not ExceptionsFile.from_text("schema = 1", Config(), "exceptions.toml").problems
