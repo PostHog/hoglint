@@ -48,7 +48,7 @@ from hoglint.facts import find_binary
 from hoglint.hook import add_hook_parser, run_hook
 from hoglint.index import GraphIndex, index_of
 from hoglint.ledger import parsed
-from hoglint.ledger.cache import ENGINES, INPUTS_STORE, PARSED, AnswerStore, RunStores
+from hoglint.ledger.cache import ENGINES, INPUTS_STORE, POLICY_HINTS, JsonStore, RunStores, answer_key
 from hoglint.ledger.couplings import CouplingScan
 from hoglint.ledger.envelope import (
     ENGINE,
@@ -199,7 +199,7 @@ class Calls:
             pool.shutdown(wait=True, cancel_futures=True)
 
 
-policy_hints = AnswerStore(PARSED, __file__)
+policy_hints = JsonStore(POLICY_HINTS)
 
 
 class Snapshots:
@@ -276,7 +276,7 @@ class Snapshots:
         that checks the tree's policy loads it."""
         # A previous path list is only a hint. Git supplies every blob from the current
         # tree. An unseen extends path must be retried before validating the config.
-        key = policy_hints.key("policy-paths", str(self.repo))
+        key = answer_key(os.fsencode(self.repo))
         hint = policy_hints.get(key) if narrow else []
         selected = None
         if not isinstance(hint, list) or not all(isinstance(path, str) for path in hint):
@@ -1764,7 +1764,8 @@ class Commands:
     def check_head(
         self, config: Config, ledger: LedgerFile, tree: str, staged: StagedLines | None, policy_paths: list[str] | None
     ) -> LedgerFile | None:
-        """HEAD's ledger under the staged policy. When the diff misses the entire extends
+        """HEAD's ledger under the staged policy. Disabling the inputs store forces a full
+        HEAD read for the cold comparison. When the diff misses the entire extends
         chain, HEAD has the same policy hash. The same regular ledger blob then gives the
         same ledger. A link would give its own text at HEAD and its target in the index."""
         if (

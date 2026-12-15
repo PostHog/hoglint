@@ -16,8 +16,12 @@ of the files it reads, or the state of the directories it walks, and the code th
 It is a cache (D28): an entry that is missing, not whole, or does not match its checksum is a
 miss; the caller computes the answer again and puts it, which replaces the entry. An I/O error
 warns once and is a miss. Entries live under `answers/<kind>/`, inside the root's size and age
-bounds (see `CacheRoot` in store.py). `HOGLINT_NO_ANSWER_CACHE=1` turns every answer store off,
-so a run computes everything.
+bounds (see `CacheRoot` in store.py). `HOGLINT_NO_ANSWER_CACHE=1` turns off every answer store, the
+inputs store and the policy hints. A cold check lists the whole policy tree, reads HEAD's
+ledger and computes both input digests instead of reusing either shortcut.
+
+The policy-hints directory holds the last policy paths seen at a repository location.
+These are suggestions for a Git query. Only the current tree supplies file contents.
 """
 
 from __future__ import annotations
@@ -173,6 +177,7 @@ SITE_PACKAGES_ANSWERS = Store(
 )
 TURBO_ANSWERS = Store("turbo", f"{ANSWERS}/turbo", shared=False, warning=CACHE_WARNING, switch=OFF_SWITCH, off="1")
 PARSED = Store("parsed", f"{ANSWERS}/parsed", shared=False, warning=CACHE_WARNING, switch=OFF_SWITCH, off="1")
+POLICY_HINTS = Store("policy-hints", "policy-hints", shared=False, warning=CACHE_WARNING, switch=OFF_SWITCH, off="1")
 ANSWER_STORES = (SITE_PACKAGES_ANSWERS, TURBO_ANSWERS, PARSED)
 STORES = StoreList(
     (
@@ -185,6 +190,7 @@ STORES = StoreList(
         SITE_PACKAGES_ANSWERS,
         TURBO_ANSWERS,
         PARSED,
+        POLICY_HINTS,
     ),
     (
         Recording("trace-dump", TRACE_ENV),
@@ -265,34 +271,19 @@ class RunStores:
         return self.values[TRACE_ENV] == "1"
 
 
-class AnswerStore:
-    """Answers of one kind by key. An entry is the sha256 of its JSON body, a newline, and the body.
-    A key starts with the bytes of `code`, the module that computes the answer, and the
-    interpreter's version."""
+class JsonStore:
+    """Atomic JSON files with a checksum. The caller defines what a key identifies."""
 
-    def __init__(self, store: Store, code: str) -> None:
+    def __init__(self, store: Store) -> None:
         self.store = store
         self.kind = Path(store.directory).name
-        self.code = Path(code)
-
-    @cached_property
-    def code_bytes(self) -> bytes:
-        return self.code.read_bytes()
-
-    @staticmethod
-    def off() -> bool:
-        """Whether this run turned the answer stores off."""
-        stores = RunStores.current()
-        return not any(stores.on(store.name) for store in ANSWER_STORES)
-
-    def key(self, *parts: str | bytes) -> str:
-        return answer_key(self.code_bytes, sys.version, *parts)
+        self.description = self.kind
 
     def path(self, key: str) -> Path:
         return cache_root() / self.store.directory / f"{key}.json"
 
     def get(self, key: str) -> Any | None:
-        """The stored answer; None for a miss."""
+        """The stored value; None for a miss."""
         stores = RunStores.current()
         if not stores.on(self.store.name):
             return None
@@ -303,7 +294,7 @@ class AnswerStore:
         except FileNotFoundError:
             return None
         except OSError as error:
-            stores.fail(self.store.name, error, f"reading a stored {self.kind} answer")
+            stores.fail(self.store.name, error, f"reading a stored {self.description}")
             return None
         checksum, body = data[:CHECKSUM_CHARS], data[CHECKSUM_CHARS + 1 :]
         if data[CHECKSUM_CHARS : CHECKSUM_CHARS + 1] != b"\n" or hashlib.sha256(body).hexdigest().encode() != checksum:
@@ -324,12 +315,36 @@ class AnswerStore:
         try:
             write_atomic(self.path(key), hashlib.sha256(body).hexdigest().encode() + b"\n" + body)
         except OSError as error:
-            stores.fail(self.store.name, error, f"storing a {self.kind} answer")
+            stores.fail(self.store.name, error, f"storing a {self.description}")
 
     @staticmethod
     def touch(path: Path) -> None:
-        """Refreshes the entry's time, so the pruner keeps an answer in use."""
+        """Refreshes the entry's time, so the pruner keeps an entry in use."""
         try:
             os.utime(path)
         except OSError:
             return
+
+
+class AnswerStore(JsonStore):
+    """Answers of one kind by key. An entry is the sha256 of its JSON body, a newline, and the body.
+    A key starts with the bytes of `code`, the module that computes the answer, and the
+    interpreter's version."""
+
+    def __init__(self, store: Store, code: str) -> None:
+        super().__init__(store)
+        self.description = f"{self.kind} answer"
+        self.code = Path(code)
+
+    @cached_property
+    def code_bytes(self) -> bytes:
+        return self.code.read_bytes()
+
+    @staticmethod
+    def off() -> bool:
+        """Whether this run turned the answer stores off."""
+        stores = RunStores.current()
+        return not any(stores.on(store.name) for store in ANSWER_STORES)
+
+    def key(self, *parts: str | bytes) -> str:
+        return answer_key(self.code_bytes, sys.version, *parts)

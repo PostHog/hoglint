@@ -21,6 +21,8 @@
 
 ## Decided
 
+**D224 (Dec 15, 2026).** Project the line report for `check --index --lines --json-out`, including exit 3. Defer immutable plugin listings and ownership providers until first use.
+
 **The bar** (owner, Nov 11): the design targets a pre-commit hook that runs on every commit in 2 to 3 s.
 It may check a subset (the staged files and everything related) if the lint quality is on par with a full check.
 - The architect's reading (D60): about 2.2 s or less on a quiet machine.
@@ -120,6 +122,8 @@ PostHog's hook prints Hoglint's text, and its telemetry needs the run's data wit
 
 ## Why
 
+**D224 (Dec 15, 2026).** The hook reader needs counts, scope, blocking rows and staged advisories. Resolving every owner and building rows outside that scope costs time even on a stored hit.
+
 - **N7 spike** (33 consecutive main-branch commits plus 3 hub commits, 48 trees): in 32 of 33 commits every changed edge, finding and label sat in a changed file.
   A change to a file with over 2,500 importers moved no importer's edge.
   Reach, cycle and coverage results never moved.
@@ -133,6 +137,8 @@ PostHog's hook prints Hoglint's text, and its telemetry needs the run's data wit
 - **The line scope** (Dec 4): Hoglint's "new" means "not in the ledger", not "new in this commit". A row on a line the commit did not touch can come from an earlier commit on the branch, or be reached through files the commit does not stage, and blocking it is a wrong block, which costs more than a miss. PostHog's hook filtered Hoglint's text by staged lines for this; that coupled two repos through Hoglint's wording. With the scope in Hoglint, the hook reads the exit code only. Sources: the blind hook-shape review and a second opinion (not published).
 
 ## The three roads turned down
+
+**D224 (Dec 15, 2026).** Keep `--json` complete because other readers need every row. Working tree listings stay eager because files can change during the command.
 
 | Road | Why turned down | Evidence | Who, when |
 |---|---|---|---|
@@ -177,7 +183,3 @@ Also turned down:
 ## Sources
 
 `docs/history/decision-log-3.md` ("After the N7 spike", "The second opinion on the architecture", "N8 spike", "N9 spike", D59 in three parts, "The owner's calls of Nov 11", D60, D61, D69); `docs/research/incremental-plan.md`; `docs/research/spike-n7.md`, `spike-n8.md`, `spike-n9.md`; `docs/research/second-opinion-reuse.md`.
-
-## D224 (Dec 15, 2026)
-
-Decided to project the line report for `check --index --lines --json-out`, including exit 3. The hook reader needs counts, scope, blocking rows and staged advisories. Building every row and resolving every owner to discard them costs time even on a stored hit. We rejected narrowing stdout because `--json` serves readers that need the full report.

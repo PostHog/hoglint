@@ -25,6 +25,8 @@ The fact cache, the run summaries and the pack memo are per machine, shared by a
 
 ## Decided
 
+**D224 (Dec 15, 2026).** Cache policy syntax by text, kind, parser code and Python version in the shell. Keep repository-local path hints in a separate store. A hint only selects paths to query from the current Git tree. Retry a complete listing on links or missing dependencies. Persist an inherited digest under the new tree only when no matching input changed and the old tree has no matching links.
+
 **Facts are keyed by (extractor build id, blob oid)** (architect, D4).
 A snapshot is a list of (path, blob id): the index, a commit, or the working tree.
 There are no checkouts.
@@ -127,6 +129,8 @@ Restore one only from a writer you trust, such as a main-branch CI run that no p
 
 ## Why
 
+**D224 (Dec 15, 2026).** Source edits can invalidate summaries while leaving policy syntax unchanged. A stored path list saves a full listing on a hit. Disabling the answer cache also disables hints, the inputs store, digest inheritance and HEAD ledger reuse so cold checks exercise the full reads.
+
 - Content keys: a cache hit reads no file, and staged mode reads the right policy.
 - One summary type serves five readers, and an exact key cannot drift from a clean run.
 - D28: an adversarial review showed that one editor save could poison a machine-wide fact entry for good.
@@ -149,6 +153,8 @@ Restore one only from a writer you trust, such as a main-branch CI run that no p
   So 500 MB could not hold them, and the size trim removed rows that the next check needs.
 
 ## Considered and rejected
+
+**D224 (Dec 15, 2026).** A repository path cannot identify a parsed answer because staged bytes can change in place. Only the expendable list of paths to try uses that key.
 
 | Idea | Why rejected | Who, when | Source |
 |---|---|---|---|
@@ -181,7 +187,3 @@ Restore one only from a writer you trust, such as a main-branch CI run that no p
 ## Sources
 
 `docs/history/decision-log.md` (D3, D4, D10, D14, D16, D19); `docs/history/decision-log-2.md` (D28, D32-D34, D37, D40, D41); `docs/history/decision-log-3.md` (D56, D57); `docs/research/spike-n5.md`; not published (the progress log).
-
-## D224 (Dec 15, 2026)
-
-Decided to store decoded policy tables and ledger data under `answers/parsed`. The shell can skip repeated decoding even when source changes invalidate a summary. We rejected keying by path because a staged edit can change the bytes in place. The key covers the text, kind, parser code and Python version. Judging uses the supplied data and has no access to this store.

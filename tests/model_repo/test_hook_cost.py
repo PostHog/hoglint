@@ -206,3 +206,23 @@ def test_cold_hook_recomputes_both_trees(repo: Path, monkeypatch: pytest.MonkeyP
     assert hook(repo) == expected
     assert calls.count("ledger") == 1
     assert calls.count("digest") >= 2
+
+
+def test_policy_hints_are_separate_from_content_answers(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cache = tmp_path / "cache"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(cache))
+    snapshots = cli.Commands(repo, tmp_path).snapshots
+    try:
+        tree = snapshots.write_tree()
+        with cli.RunStores({}).as_current():
+            _, paths = snapshots.policy_of(tree)
+        hints = list((cache / "hoglint/policy-hints").glob("*.json"))
+        assert len(hints) == 1
+        assert cli.policy_hints.get(hints[0].stem) == paths
+        with cli.RunStores({"HOGLINT_NO_ANSWER_CACHE": "1"}).as_current():
+            assert cli.policy_hints.get(hints[0].stem) is None
+    finally:
+        snapshots.close()
+        cli.BlobReader.close_all()

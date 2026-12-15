@@ -1335,3 +1335,4 @@ From the proposed Isolated rule "no unresolved dynamic import in a product's own
 - Even a stored summary hit paid for repeated parsing and building rows outside the staged scope.
 - The shell caches syntax by content. A path alone cannot distinguish staged revisions. Cold reads remain the reference.
 - The file written by `check --index --lines --json-out` carries the hook reader's fields when there is a line report. Narrowing `--json` would lose rows for other readers. Text, exit codes and full JSON stay the same.
+- Repository-local hints only suggest paths to read from the current tree. Keep them outside content-keyed answers. Store proven equal input digests for successive commits and open immutable listings and report providers on demand. The cold switch disables hints, input caching, digest inheritance and HEAD ledger reuse together with answer caching.
