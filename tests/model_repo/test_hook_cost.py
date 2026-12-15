@@ -226,3 +226,62 @@ def test_policy_hints_are_separate_from_content_answers(
     finally:
         snapshots.close()
         cli.BlobReader.close_all()
+
+
+@pytest.mark.parametrize("change", ["unchanged", "superset", "extends", "data", "link", "brackets"])
+def test_narrow_policy_matches_full_read(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    config = repo / "hoglint.toml"
+    original = config.read_text()
+    data = "products/db_routing.yaml"
+    without_data = "".join(line for line in original.splitlines(keepends=True) if data not in line)
+    if change == "data":
+        config.write_text(without_data)
+    elif change == "brackets":
+        bracketed = "products/[routing].yaml"
+        (repo / data).rename(repo / bracketed)
+        config.write_text(original.replace(data, bracketed))
+    git(repo, "add", "-A")
+    snapshots = cli.Commands(repo, tmp_path).snapshots
+    try:
+        _, hint = snapshots.policy_of(snapshots.write_tree())
+        if change == "superset":
+            config.write_text(without_data)
+        elif change == "extends":
+            write(repo, "added.toml", "schema = 1\n")
+            config.write_text(original.replace("extends = [", 'extends = ["added.toml", '))
+        elif change == "data":
+            config.write_text(original)
+        elif change == "link":
+            ledger = repo / "hoglint.ledger"
+            ledger.rename(repo / "target.txt")
+            ledger.symlink_to("target.txt")
+        git(repo, "add", "-A")
+        tree = snapshots.write_tree()
+        complete = cli.TreeListing.of
+        reads = []
+
+        def track(repo, tree):
+            reads.append(tree)
+            return complete(repo, tree)
+
+        monkeypatch.setattr(cli.TreeListing, "of", staticmethod(track))
+
+        def read(narrow: bool):
+            root, paths = snapshots.policy_of(tree, narrow=narrow)
+            contents = {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+            return paths, contents, snapshots.policy_blobs.pop(tree)
+
+        actual = read(True)
+        assert reads == ([tree] if change in {"extends", "data", "link"} else [])
+        assert actual == read(False)
+        if change == "superset":
+            assert set(hint) - set(actual[0]) == {data}
+        elif change == "data":
+            assert set(actual[0]) - set(hint) == {data}
+        elif change == "brackets":
+            assert Path(bracketed) in actual[1]
+    finally:
+        snapshots.close()
+        cli.BlobReader.close_all()
