@@ -82,3 +82,12 @@ def test_changed_target_behind_unchanged_source_link(repo: Path, tmp_path: Path)
     finally:
         snapshots.close()
         cli.BlobReader.close_all()
+
+
+def test_quiet_report_does_not_open_providers(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write(repo, "unrelated.txt", "change")
+    git(repo, "add", "-A")
+    output = tmp_path / "report.json"
+    assert hook(repo, "--json-out", str(output))[0] == 0
+    monkeypatch.setattr("hoglint.report.ProviderRunner", lambda *args: pytest.fail("opened unused report providers"))
+    assert hook(repo, "--json-out", str(output))[0] == 0

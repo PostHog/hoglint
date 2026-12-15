@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 from array import array
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from functools import cached_property
 from pathlib import Path
 from typing import Any
@@ -221,12 +221,18 @@ class ModuleOwners:
     the config and what the providers give that path, with no link, so a stored summary reads them
     as a run does. Each module is read once, when a finding of it is shown."""
 
-    def __init__(self, config: Config, modules: Mapping[str, str], providers: ProviderRunner) -> None:
+    def __init__(
+        self, config: Config, modules: Mapping[str, str], providers: ProviderRunner | Callable[[], ProviderRunner]
+    ) -> None:
         self.config = config
         self.field = config.roles.owner
         self.modules = modules
-        self.providers = providers
+        self._providers = providers
         self.of_module = Memo(self.find)
+
+    @cached_property
+    def providers(self) -> ProviderRunner:
+        return self._providers if isinstance(self._providers, ProviderRunner) else self._providers()
 
     @cached_property
     def labels(self) -> Any:

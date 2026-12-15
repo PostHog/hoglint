@@ -304,7 +304,7 @@ class ReadTimeOwners(ModuleOwners):
     Summaries never store owners (D12), so an owners file edit needs no new summary."""
 
     def __init__(self, config: Config, modules: Mapping[str, str], root: Path) -> None:
-        super().__init__(config, modules, ProviderRunner(config.providers.values(), root))
+        super().__init__(config, modules, lambda: ProviderRunner(config.providers.values(), root))
 
 
 class CheckReport:
