@@ -483,16 +483,29 @@ class WorktreeListing(Listing):
     GIT_INDEX_FILE), then each file `git status` reports as modified, untracked or in conflict,
     read from disk, and without each file it reports deleted or renamed away in the working
     tree. A link the index holds is read by its blob, one git status reports by `readlink`. One
-    per repo per process: the listing of the status the rest of the run reads."""
+    per repo per process: the listing of the status the rest of the run reads. `gitlinks` are
+    the index's submodule entries, which hold no file of this repo."""
+
+    def __init__(
+        self,
+        repo: Path,
+        modes: dict[str, str],
+        blobs: dict[str, str],
+        link_oids: dict[str, str],
+        disk: Iterable[str] = (),
+        gitlinks: Iterable[str] = (),
+    ) -> None:
+        super().__init__(repo, modes, blobs, link_oids, disk)
+        self.gitlinks = frozenset(gitlinks)
 
     @staticmethod
     def index_entries(repo: Path) -> dict[str, tuple[str, str]]:
-        """path -> (mode, blob oid) of stage 0 entries; a conflicted path is in the status as a
-        file to read from disk."""
+        """path -> (mode, blob oid) of stage 0 entries, submodules too; a conflicted path is in
+        the status as a file to read from disk."""
         return {
             record.path: (record.mode, record.oid)
             for record in parse_index(git(repo, "ls-files", "-s", "-z", index=True))
-            if record.stage == "0" and record.mode != SUBMODULE_MODE
+            if record.stage == "0"
         }
 
     @staticmethod
@@ -508,6 +521,9 @@ class WorktreeListing(Listing):
     @staticmethod
     def build(repo: Path, status: list[StatusEntry]) -> WorktreeListing:
         entries = WorktreeListing.index_entries(repo)
+        gitlinks = [path for path, (mode, _) in entries.items() if mode == SUBMODULE_MODE]
+        for path in gitlinks:
+            del entries[path]
         dirty: dict[str, str] = {}
         for entry in status:
             if entry.left_worktree:
@@ -521,7 +537,7 @@ class WorktreeListing(Listing):
         modes = {**{path: mode for path, (mode, _) in entries.items()}, **dirty}
         blobs = {path: oid for path, (mode, oid) in entries.items() if mode != LINK_MODE}
         links = {path: oid for path, (mode, oid) in entries.items() if mode == LINK_MODE}
-        return WorktreeListing(repo, modes, blobs, links, dirty)
+        return WorktreeListing(repo, modes, blobs, links, dirty, gitlinks)
 
     @staticmethod
     def of(repo: Path) -> WorktreeListing:

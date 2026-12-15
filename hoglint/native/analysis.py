@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from hoglint.core.analysis import AnalysisOptions, registered_needs
 from hoglint.core.catalog import core_edge_kinds, core_fact_kinds
 from hoglint.core.discovery import Discovery, Inventory
-from hoglint.facts import FactNeeds, SitePackagesFiles, site_packages
+from hoglint.facts import FactNeeds, SitePackagesFiles
 from hoglint.native import bridge
 from hoglint.native.build import NativeBuild, NativeStore
 from hoglint.native.config import link_config
@@ -22,6 +22,7 @@ from hoglint.native.factdb import FactDatabase
 from hoglint.native.graph import NativeGraph
 from hoglint.native.snapshot import BlobSnapshot
 from hoglint.plugins import REGISTRY, ProducerFailure
+from hoglint.project_python import ProjectPython
 
 SNAPSHOT_PRODUCER = "snapshot"
 # The threads a staged run (pre-commit) takes: it runs beside other hooks (D6).
@@ -119,6 +120,7 @@ class NativeAnalysis:
         started = time.perf_counter()
         snapshot = self.blob_snapshot()
         external = SitePackagesFiles.of(config.external_packages)
+        site = ProjectPython.current().purelib
         inventory = Discovery(config).run(snapshot)
         timings["snapshot"] = time.perf_counter() - started
         started = time.perf_counter()
@@ -129,7 +131,7 @@ class NativeAnalysis:
         link, (hits, extracted) = native.link_blobs(
             str(self.options.repo),
             blobs,
-            [(record, str(site_packages() / inside)) for record, inside in external.items()],
+            [(record, str(site / inside)) for record, inside in external.items()],
             options,
             json.dumps(link_config(config, inventory.analyzed, external)),
             str(database.path) if database is not None else None,

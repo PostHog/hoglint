@@ -1,21 +1,21 @@
 """What the native link reads besides facts: the core config, the analyzed files, site-packages
-paths and the interpreter's builtin names."""
+paths and the builtin names of the project's Python."""
 
 from __future__ import annotations
 
-import builtins
 from collections.abc import Mapping
 from typing import Any
 
 from hoglint.core.config import CoreConfig
 from hoglint.ledger.cache import TRACE_ENV, RunStores
+from hoglint.project_python import ProjectPython
 
 # The trace switch is declared with the run's stores; its name stays importable here.
 __all__ = ["TRACE_ENV", "link_config"]
 
 
 def link_config(config: CoreConfig, analyzed: tuple[str, ...], external: Mapping[str, str]) -> dict[str, Any]:
-    """The JSON the link takes. Builtins come from this interpreter."""
+    """The JSON the link takes. Builtins are the project's: a name its Python has resolves there."""
     return {
         "source_roots": list(config.source_roots),
         "first_party": list(config.first_party),
@@ -42,7 +42,7 @@ def link_config(config: CoreConfig, analyzed: tuple[str, ...], external: Mapping
             {"module": module, "attribute": attribute, "loader": loader}
             for module, attribute, loader in config.registries
         ],
-        "builtins": sorted(dir(builtins)),
+        "builtins": list(ProjectPython.current().builtins),
         "external": sorted(external.items()),
         "analyzed": list(analyzed),
         "trace": RunStores.current().trace_on(),

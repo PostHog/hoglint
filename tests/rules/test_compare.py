@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from hoglint.cli import ENGINE_LOCATORS, BaseEngines, CompareBase, EngineInstalls, LockPin, Snapshots
+from hoglint.cli import ENGINE_LOCATORS, RUN_INSTALLED, BaseEngines, CompareBase, EngineInstalls, LockPin, Snapshots
 from hoglint.compare import Comparer, CompareReport, RawPolicy, Scans
 from hoglint.config.model import DEFAULT_INSTALL
 from hoglint.facts import find_binary
@@ -905,6 +905,19 @@ info.mkdir()
 (info / "METADATA").write_text(f"Metadata-Version: 2.1\\nName: hoglint\\nVersion: {{version}}\\n")
 (info / "RECORD").write_text(f"hoglint/bin/hoglint-facts,,{{binary.stat().st_size}}\\n")
 """
+# Added to STUB_INSTALL for an install with dependencies, as the default template makes one: the
+# files of this engine's dependency distributions, `.pth` files too, copied into the target.
+STUB_DEPENDENCIES = """
+import importlib.metadata
+for name in {dependencies!r}:
+    for file in importlib.metadata.distribution(name).files or ():
+        source = Path(file.locate())
+        if ".." not in file.parts and source.is_file():
+            (target / file).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(source, target / file)
+"""
+# The distributions an installed engine needs beside its own (pyproject.toml's dependencies).
+ENGINE_DEPENDENCIES = ("meteorjson", "meteorjson-orjson", "pyyaml")
 
 
 def installed_engine(root: Path) -> Path:
@@ -919,9 +932,10 @@ def installed_engine(root: Path) -> Path:
     return site
 
 
-def stub_install(root: Path, site: Path, silent: bool, main: str | None = None) -> str:
+def stub_install(root: Path, site: Path, silent: bool, main: str | None = None, with_dependencies: bool = False) -> str:
     """An install template for `[engine] install`, and the stub it runs; both log to root/engine.log.
-    `main` replaces the installed engine's `__main__.py` (`PINNED_MAIN`)."""
+    `main` replaces the installed engine's `__main__.py` (`PINNED_MAIN`); `with_dependencies`
+    installs the engine's dependencies next to it."""
     pinned_binary = root / "pinned-facts"
     pinned_binary.write_text(
         f'#!/bin/sh\n[ "$1" = "--build-id" ] && echo pinned-build && exit 0\nexec {find_binary()} "$@"\n'
@@ -930,7 +944,10 @@ def stub_install(root: Path, site: Path, silent: bool, main: str | None = None) 
     log, native = str(root / "engine.log"), str(bridge.built_module_dir())
     main = main or PINNED_MAIN.format(log=log, silent=silent, locators=ENGINE_LOCATORS)
     stub = root / "install.py"
-    stub.write_text(STUB_INSTALL.format(log=log, site=str(site), native=native, main=main, binary=str(pinned_binary)))
+    code = STUB_INSTALL.format(log=log, site=str(site), native=native, main=main, binary=str(pinned_binary))
+    if with_dependencies:
+        code += STUB_DEPENDENCIES.format(dependencies=ENGINE_DEPENDENCIES)
+    stub.write_text(code)
     return f"{shlex.quote(sys.executable)} {shlex.quote(str(stub))} {{version}} {{target}}"
 
 
@@ -956,7 +973,6 @@ def test_compare_installs_the_pinned_engine_and_runs_it_under_this_interpreter(
         "uv",
         "pip",
         "install",
-        "--no-deps",
         "--python",
         sys.executable,
         "--target",
@@ -965,7 +981,7 @@ def test_compare_installs_the_pinned_engine_and_runs_it_under_this_interpreter(
     ]
     assert EngineInstalls.command(DEFAULT_INSTALL, "0.1.0", target) == installs
     engine = BaseEngines.installed_engine(target)
-    assert engine.command == (sys.executable, "-m", "hoglint")
+    assert engine.command == (sys.executable, "-c", RUN_INSTALLED, str(target))
     assert {name: engine.env.get(name) for name in ENGINE_LOCATORS} == {
         name: str(target) if name == "PYTHONPATH" else None for name in ENGINE_LOCATORS
     }
@@ -1034,7 +1050,8 @@ def test_an_installed_engine_scans_the_base_with_the_version_the_base_pins(
     assert list((repo.parent / "repo-cache").rglob("native-pinned-build"))
     # A kept install that lost a file to the cache's prune is installed again, never used.
     calls = engine_calls(log)
-    (repo.parent / "repo-cache" / "hoglint" / "engines" / pin / "hoglint" / "bin" / "hoglint-facts").unlink()
+    kept = repo.parent / "repo-cache" / "hoglint" / "engines" / f"{pin}-py{sys.version_info[0]}.{sys.version_info[1]}"
+    (kept / "hoglint" / "bin" / "hoglint-facts").unlink()
     pruned = hoglint(repo, "compare", "--base", "base", package_root=site)
     assert pruned.returncode == code, pruned.stdout + pruned.stderr
     assert engine_calls(log)[len(calls) :] == [["install", pin], ["engine-id", [], sys.executable]]

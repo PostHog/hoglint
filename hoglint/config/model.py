@@ -318,21 +318,22 @@ class LedgerSpec:
     exceptions: str = "hoglint.exceptions.toml"
 
 
-# What an install template holds where the pinned version, the directory to install into and this
-# process's interpreter go.
+# What an install template holds where the pinned version, the directory to install into and the
+# project's Python (hoglint/project_python.py) go.
 VERSION_SLOT = "{version}"
 TARGET_SLOT = "{target}"
 PYTHON_SLOT = "{python}"
 DEFAULT_LOCK = "uv.lock"
-DEFAULT_INSTALL = "uv pip install --no-deps --python {python} --target {target} hoglint=={version}"
+DEFAULT_INSTALL = "uv pip install --python {python} --target {target} hoglint=={version}"
 
 
 @dataclass(frozen=True, slots=True)
 class EngineSpec:
     """How `compare` finds and installs the engine a base commit pins, when hoglint runs
     installed: `lock` is the lock file whose `hoglint` entry pins the version, and `install` the
-    command that installs `hoglint` at that version, without its dependencies, into a directory.
-    The installed engine runs under this process's interpreter, so it reads the same environment."""
+    command that installs `hoglint` at that version, with its dependencies, into a directory.
+    The installed engine runs under the project's Python, so it reads the environment the head
+    reads, and takes its own dependencies from that directory, never from the project's."""
 
     lock: str = DEFAULT_LOCK
     install: str = DEFAULT_INSTALL

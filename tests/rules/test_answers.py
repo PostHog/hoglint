@@ -13,6 +13,8 @@ from hoglint.ledger.cache import OFF_SWITCH
 from hoglint.ledger.inputs import InputPatterns, TreeFiles
 from hoglint.ledger.listing import TreeListing
 from hoglint.plugins import PLUGIN_ROOTS
+from hoglint.project_python import ProjectLookup
+from stub_site import stub_site_lookup
 
 from rules.test_compare import git_in, write_files
 
@@ -51,7 +53,7 @@ class SiteCase:
         for path in SITE_FILES:
             (self.site / path).parent.mkdir(parents=True, exist_ok=True)
             (self.site / path).write_text("")
-        monkeypatch.setattr(facts, "site_packages", lambda: self.site)
+        monkeypatch.setattr(ProjectLookup, "running", stub_site_lookup(self.site))
         monkeypatch.setattr(facts, "SETTLED_NS", 0)
 
     def lookup(self) -> object:
