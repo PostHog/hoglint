@@ -31,6 +31,14 @@ engine does not support makes `compare` exit 3 with a message that names both ve
 project's Python's builtin names, and one of another Python version is a store miss, as a name can
 be a builtin in one and not in the other. Summaries of older engines are read as before.
 
+**A commit check pays less before it starts.** A staged check reuses parsed config, policy and
+ledger values by their content, reuses staged inputs equal to the ones it last verified, lists the
+tree once, and loads ownership providers and unused modules only when it needs them.
+`check --index --lines --json-out` writes a compact line report, `format` 2, with the fields the
+hook's reader uses and owners only for its rows; `--json` and every other output are unchanged.
+On PostHog a commit with no Python change goes from about 4 s to under 1 s, and a one-file commit
+from about 21 s to about 17 s.
+
 **A commit check runs on four threads.** A staged run (`check --index`, as the pre-commit hook runs
 it) and the baseline it starts take four worker threads instead of one. On PostHog a full commit
 check goes from about 20 s to about 16 s at the same CPU and memory. `HOGLINT_THREADS` still sets
