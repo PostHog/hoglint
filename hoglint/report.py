@@ -239,8 +239,8 @@ class View:
     `rerun` is the command that printed it, which the output names for more rows. `program` is
     the command a reader runs for a hint. `staged` is the line scope of `check --index --lines`
     (lines.py), read once the staged tree is written. `json`: one JSON object of every row
-    instead of the text (output.py). `json_out`: the text as usual, and the same object written
-    to this file."""
+    instead of the text (output.py). `json_out`: the text as usual, with JSON in a file.
+    For a line report, `hook_file` selects the compact projection for that file."""
 
     rerun: str = "hoglint check"
     all: bool = False
@@ -249,6 +249,7 @@ class View:
     staged: StagedLines | None = None
     json: bool = False
     json_out: Path | None = None
+    hook_file: bool = False
 
     def publish(self, data: Callable[[], dict[str, Any]], text: Callable[[], str] | None = None) -> None:
         """Prints a report: its JSON object with `--json`, else its text, and with `--json-out` also
@@ -303,7 +304,7 @@ class ReadTimeOwners(ModuleOwners):
     Summaries never store owners (D12), so an owners file edit needs no new summary."""
 
     def __init__(self, config: Config, modules: Mapping[str, str], root: Path) -> None:
-        super().__init__(config, modules, ProviderRunner(config.providers.values(), root))
+        super().__init__(config, modules, lambda: ProviderRunner(config.providers.values(), root))
 
 
 class CheckReport:
@@ -350,11 +351,14 @@ class CheckReport:
     def new(self) -> list[FindingRecord]:
         return [f for f in self.summary.findings.with_status(FindingStatus.NEW) if self.keep(f)]
 
+    def required_findings(self) -> list[FindingRecord]:
+        return [f for f in self.new() if f.rule not in self.summary.advisory]
+
     def violations(self) -> list[FindingRecord]:
-        return [f for f in self.new() if f.rule not in self.summary.advisory and f.key not in self.moved]
+        return [f for f in self.required_findings() if f.key not in self.moved]
 
     def moved_findings(self) -> list[FindingRecord]:
-        return [f for f in self.new() if f.rule not in self.summary.advisory and f.key in self.moved]
+        return [f for f in self.required_findings() if f.key in self.moved]
 
     def advisory(self) -> list[FindingRecord]:
         return [f for f in self.new() if f.rule in self.summary.advisory]
@@ -402,10 +406,14 @@ class CheckReport:
             raise ValueError(f"the summary keeps no message for {finding.rule} {' '.join(finding.identity)}")
         return f"{finding.rule}: {shown.message}"
 
+    @property
+    def display_owners(self) -> ModuleOwners:
+        return self.owners
+
     def place(self, finding: FindingRecord) -> list[str]:
         shown = finding.shown
         site = f"{shown.path}:{shown.line}" if shown is not None and shown.path else ""
-        owners = self.owners.of_module(finding.owner)
+        owners = self.display_owners.of_module(finding.owner)
         if not site and not owners:
             return []
         listed = f"  [{', '.join(owners)}]" if owners else ""
@@ -763,10 +771,13 @@ class CheckReport:
 
     # ── views ──
 
+    def advisory_count(self) -> int:
+        return len(self.advisory())
+
     def counts(self) -> tuple[int, int, int]:
         """(advisory rows, old unknowns, old findings in the ledger)."""
         old_unknowns = len(self.summary.incomplete) - len(self.blocking_unknowns())
-        return len(self.advisory()), old_unknowns, self.summary.findings.count(FindingStatus.ACCEPTED)
+        return self.advisory_count(), old_unknowns, self.summary.findings.count(FindingStatus.ACCEPTED)
 
     def advisory_unknowns_count(self) -> str:
         """The count of advisory rules' unknowns for the summary lines, when there are any."""
@@ -949,7 +960,7 @@ class CheckReport:
             "path": path,
             "line": shown.line if shown is not None and path else None,
             "module": finding.owner or None,
-            "owners": list(self.owners.of_module(finding.owner)),
+            "owners": list(self.display_owners.of_module(finding.owner)),
             "subjects": list(finding.subjects),
             "unknown": finding.unknown,
             "witnesses": [
@@ -1009,9 +1020,31 @@ class CheckReport:
             "explain": f"{self.program} explain {name}" if spec is not None else None,
         }
 
+    def verdict_json(self) -> dict[str, Any]:
+        summary = self.summary
+        code = self.exit_code()
+        advisory, old_unknowns, accepted = self.counts()
+        return {
+            "command": "check",
+            "exit_code": code,
+            "verdict": VERDICTS[code],
+            "attribution": (
+                {"against": self.attributed.ref or self.attributed.against, "counts": self.tally()}
+                if self.attributed is not None
+                else None
+            ),
+            "counts": {
+                "new": len(self.violations()),
+                "advisory": advisory,
+                "moved": len(self.moved_findings()),
+                "accepted": accepted,
+                "old_unknowns": old_unknowns,
+                "advisory_unknowns": len(summary.advisory_incomplete),
+            },
+        }
+
     def to_json(self) -> dict[str, Any]:
         """The report as format 1 of the JSON contract: every row, sorted, none cut."""
-        code = self.exit_code()
         findings = sorted(self.finding_rows(), key=row_order)
         unknowns = sorted((self.unknown_json(item, cause) for item, cause in self.unknowns()), key=row_order)
         advisory_unknowns = sorted(
@@ -1023,34 +1056,18 @@ class CheckReport:
         used = {row["rule"] for row in rows} | {problem.see for problem, _ in problems if problem.see}
         used |= {item["rule"] for problem, _ in problems for item in problem.items if "rule" in item}
         summary = self.summary
-        advisory, old_unknowns, accepted = self.counts()
         return {
             "format": FORMAT,
-            "command": "check",
-            "exit_code": code,
-            "verdict": VERDICTS[code],
+            **self.verdict_json(),
             "headline": self.headline_line(),
             "findings": findings,
             "unknowns": unknowns,
             "advisory_unknowns": advisory_unknowns,
-            "attribution": (
-                {"against": self.attributed.ref or self.attributed.against, "counts": self.tally()}
-                if self.attributed is not None
-                else None
-            ),
             "problems": [self.problem_json(problem, blocking) for problem, blocking in problems],
             "rules": {name: self.rule_json(name) for name in sorted(used)},
             "levels": {
                 name: {"pass": len(passing), "fail": len(summary.level_failures.get(name, {}))}
                 for name, passing in summary.levels.items()
-            },
-            "counts": {
-                "new": len(self.violations()),
-                "advisory": advisory,
-                "moved": len(self.moved_findings()),
-                "accepted": accepted,
-                "old_unknowns": old_unknowns,
-                "advisory_unknowns": len(summary.advisory_incomplete),
             },
             "notes": [
                 {"text": note, "exception": label, "review_by": review_by} for note, label, review_by in self.expired()

@@ -7,8 +7,6 @@ import sys
 import argparse
 from pathlib import Path
 
-from hoglint.ci.facts import FactCache, FactsCommand
-from hoglint.ci.report import run_report
 from hoglint.ledger.cache import cache_root
 
 GITHUB = "github"
@@ -40,6 +38,8 @@ def add_ci_parser(sub: argparse._SubParsersAction) -> None:
 
 
 def run_facts(args: argparse.Namespace) -> int:
+    from hoglint.ci.facts import FactCache, FactsCommand  # noqa: PLC0415 - only archive commands need zip support
+
     command = FactsCommand(FactCache(cache_root(), args.staging), sys.stdout, args.format == GITHUB)
     if args.facts_command == "stage":
         return command.stage()
@@ -52,5 +52,7 @@ def run_facts(args: argparse.Namespace) -> int:
 
 def run_ci(args: argparse.Namespace) -> int:
     if args.ci_command == "report":
+        from hoglint.ci.report import run_report  # noqa: PLC0415 - only CI renders annotations
+
         return run_report(args.output, args.stderr, args.status, args.base, args.repo.resolve(), sys.stdout)
     return run_facts(args)

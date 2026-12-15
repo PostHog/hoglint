@@ -1,13 +1,14 @@
 # 7. Speed and memory: what was measured, what worked, what did not
 
 > Design record by topic, compiled Nov 11, 2026, from the decision log and the research.
-> Current as of Dec 4, 2026.
+> Current as of Dec 12, 2026.
 
 ## As it stands
 
 - The pre-commit check targets 2 to 3 s per commit on a loaded laptop, about 2.2 s on a quiet one.
 - Memory has no target; it is measured as the physical footprint, with RSS next to it.
 - The newest real-size timing of a staged check is about 3.6 s on one thread and 3.2 s on four, at 1.16 GB.
+- A full commit check of PostHog (0.3.10, Dec 11) takes about 20.4 s on one thread and 16.0 s on four at the same CPU, at 1.75 GB RSS; the hook runs on four threads (D250).
 - No real-size timing in this record shows the target met; the reuse plan in `08-fast-hook.md` is the road to it.
 - A check whose input set has a stored summary takes about 0.55 s wall.
 - The line-scoped hook is timed on the model repository only, at about half a second, not at real size.
@@ -43,6 +44,8 @@ So it needs about 2.2 s or less on a quiet machine.
 | Nov 10, ad83640b66e (N2b + N3a) | 3.62-3.93 s CPU | 3.39-3.44 s | 1.37 GB | |
 | Nov 11, 461ef834c48 | about 3.6 s (analysis 1.05, Django pack 0.44, PostHog pack 0.59, rules 0.93, rest about 0.6) | about 3.2 s | footprint 1.16 GB, RSS 1.31 GB | normal power, moderate load |
 | Nov 11, 4719fd5 (N3b and fixes) | 5.17 to 4.79 s against 4328924, median gap -0.43 s | 4.61 to 4.21 s | RSS 1.31 to 1.20 GB; footprint 1.16 GB | under heavy load, so absolute times are high |
+| Dec 11, 0.3.10, full check (the hook's command) | 20.44 s (20.22-20.58), CPU 20.49 s | 16.03 s (15.92-16.62), CPU 20.50 s | 1.75 GB RSS | Linux devbox, quiet, paired per commit (D250) |
+| Dec 12, 0.3.10, three full checks at once on 6 cores | 21.73 s per check (21.67-23.39), last done 23.12 s | 19.82 s (18.14-20.01), last done 19.84 s | 5.3 GB RSS summed | Linux devbox, pinned with taskset, paired (D250) |
 
 **Reference tools** (same snapshot, Nov 10, under load): `ruff check` 1.4 s wall, 17-19 s CPU, 0.39 GB; `tach check` 2.3 s, 10 s CPU, 0.22 GB; `ty check` 9.9 s, 105 s CPU, 7.2 GB; `hoglint check --index` 4.9 s, 4.7 s CPU, 1.40 GB.
 The CI checks Hoglint replaces, measured together under load: tach 2.3 s, `lint-imports --no-cache` 18.3 s, `hogli product:lint --all` 42.8 s.

@@ -1330,6 +1330,13 @@ From the proposed Isolated rule "no unresolved dynamic import in a product's own
 - Considered and rejected: making `today` a required argument of `Engine`. Nothing in a run's result needs it, so passing it in would keep a dead input in the core.
 - Delta: none in rows, tables or messages. One test that asserted the engine's own expired list now asserts the allow count; the expiry itself stays tested through the stored record (`tests/rules/test_attribution.py`).
 
+**D224 (owner, Dec 15, 2026, hook costs). Reuse parsed policy data and project the hook file.**
+
+- Even a stored summary hit paid for repeated parsing and building rows outside the staged scope.
+- The shell caches syntax by content. A path alone cannot distinguish staged revisions. Cold reads remain the reference.
+- The file written by `check --index --lines --json-out` carries the hook reader's fields when there is a line report. Narrowing `--json` would lose rows for other readers. Text, exit codes and full JSON stay the same.
+- Repository-local hints only suggest paths to read from the current tree. Keep them outside content-keyed answers. Store proven equal input digests for successive commits and open immutable listings and report providers on demand. The cold switch disables hints, input caching, digest inheritance and HEAD ledger reuse together with answer caching.
+
 ## The project's environment, apart from Hoglint's own (Dec 11)
 
 **D232 (the owner, Dec 11, on hook telemetry of Dec 9 to 11). Hoglint reads the project's environment, not its own interpreter's.**
@@ -1352,3 +1359,11 @@ From the proposed Isolated rule "no unresolved dynamic import in a product's own
 - The cache key includes the digest of those constraints. A previous unchecked install or a changed dependency cannot satisfy it.
 - Rejected adding a configuration key or rewriting project commands. Explicit installers keep control of verification, even when their text matches the default.
 - Review follow-up. Hash-checked installs disable source builds because a source archive can request an unchecked build backend. Keep wheel-only installs separate from any earlier install that allowed builds. Reject ambiguous pins and malformed extra lists before invoking uv.
+## The commit check's thread count (Dec 12)
+
+**D250 (architect, Dec 12). D6, fourth version: a staged run links on four threads.**
+- What prompted it: the third version kept the staged run on one thread because four threads gained nothing in paired runs on a 5 s check (Nov 10). A full commit check on PostHog now takes about 20 s, and the parts that run on threads, the rules' shared preparation and the link's producers, grew with it.
+- Measured on a Linux devbox: the hook's command (`check --index --lines`) as a full check of PostHog, 0.3.10 built from its tag, 6 ordinary commits, the lanes paired in the same minutes in rotating order, one check at a time at `nice -n 19`, load 1.1 to 1.6. One thread 20.44 s wall p50 (20.22 to 20.58), CPU 20.49 s; four threads 16.03 s (15.92 to 16.62), CPU 20.50 s. Paired per commit -4.32 s (-4.59 to -3.88). Max RSS 1.74 and 1.75 GB p50, 1.77 GB at most in either lane.
+- Decided: `STAGED_THREADS` is 4. `HOGLINT_THREADS` still overrides, and a run that is not staged still takes every core. Output is the same at any thread count (the determinism gate runs threads 1, 2, 4 and 8).
+- Why not every core: the staged run shares the machine with the other hooks and with other commits. Four is the count measured; more is not.
+- D6's first reason, many commits at once on few cores, measured (Dec 12): three full checks of 0.3.10 started together on three of those commits, all pinned with `taskset` to the same 6 cores, the lanes paired, 3 rounds each. One thread: 21.73 s per check p50 (21.67 to 23.39), the last of the three done at 23.12 s. Four threads (12 threads on 6 cores): 19.82 s (18.14 to 20.01), the last done at 19.84 s. CPU per check 20.80 and 20.96 s, summed peak RSS 5.29 and 5.32 GB. So four threads stay faster when they oversubscribe the cores, at the same CPU and memory. One check alone on the same 6 cores took 23.18 s on one thread and 18.70 s on four; pinned runs are slower than the unpinned ones above, and why the pinned single check at one thread is slower than each of three at once is not known.

@@ -18,8 +18,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from hoglint.ledger.listing import WorktreeListing
 from hoglint.plugins import PLUGIN_ROOTS, REGISTRY
 
@@ -48,6 +46,8 @@ class YamlClaims:
 
 def claim_value(path: str, text: str, key: str) -> bool:
     """The key's value in one file: False when the file does not set it."""
+    import yaml  # noqa: PLC0415 - a stored summary needs no claim parser
+
     try:
         data = yaml.safe_load(text)
     except yaml.YAMLError as error:
