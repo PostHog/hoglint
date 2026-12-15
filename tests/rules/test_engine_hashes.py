@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import hashlib
-import subprocess
 import tarfile
 import zipfile
+import subprocess
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
+from unittest.mock import patch
 
 from hoglint.cli import Commands
 from hoglint.config import load_config
