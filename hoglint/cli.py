@@ -19,6 +19,7 @@ import json
 import shlex
 import shutil
 import signal
+import hashlib
 import tomllib
 import argparse
 import datetime
@@ -42,8 +43,9 @@ from hoglint.compare import Comparer, CompareReport, RawPolicy, Scans, new_limit
 from hoglint.config import CONFIG_FILE, Config, ConfigError, load_config
 from hoglint.config.explain import ConfigExplainer
 from hoglint.config.loader import PACK_PREFIX
-from hoglint.config.model import PYTHON_SLOT, TARGET_SLOT, VERSION_SLOT, RuleSpec
+from hoglint.config.model import DEFAULT_INSTALL, PYTHON_SLOT, TARGET_SLOT, VERSION_SLOT, RuleSpec
 from hoglint.config.schema import as_tuple
+from hoglint.engine_lock import constraints
 from hoglint.facts import find_binary
 from hoglint.hook import add_hook_parser, run_hook
 from hoglint.index import GraphIndex, index_of
@@ -776,21 +778,27 @@ class LockPin:
     def read(lock: Path) -> str | None:
         """None when the file or its hoglint entry is absent. A file that does not read, or that
         pins more than one version, is an EngineError: the base engine is unknown, not absent."""
+        return LockPin.load(lock)[0]
+
+    @staticmethod
+    def load(lock: Path) -> tuple[str | None, list[dict[str, Any]]]:
+        """Read the version and its dependency graph from the same lock bytes."""
         try:
             data = parsed.table(lock.read_text())
         except FileNotFoundError:
-            return None
+            return None, []
         except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
             raise EngineError(
                 f"{lock.name} does not read, so the {DISTRIBUTION} it pins is unknown: {error}"
             ) from error
-        entries = [e for e in data.get("package", []) if isinstance(e, dict) and e.get("name") == DISTRIBUTION]
+        packages = [e for e in data.get("package", []) if isinstance(e, dict)]
+        entries = [e for e in packages if e.get("name") == DISTRIBUTION]
         versions = sorted({str(entry.get("version", "")) for entry in entries})
         if not versions:
-            return None
+            return None, []
         if len(versions) > 1 or not versions[0]:
             raise EngineError(f"{lock.name} pins {DISTRIBUTION} at {versions}, so the base engine is unknown")
-        return versions[0]
+        return versions[0], packages
 
     @staticmethod
     def running() -> str | None:
@@ -845,9 +853,6 @@ class Version(argparse.Action):
         parser.exit()
 
 
-# The directory under the cache root that holds the engines base commits pin, one per version.
-
-
 # The distributions an engine install holds, one dist-info name per line, written when the
 # install is done: a kept install is whole only when each one listed is.
 INSTALLED = ".hoglint-installed"
@@ -855,7 +860,8 @@ INSTALLED = ".hoglint-installed"
 
 class EngineInstalls:
     """The engines base commits pin, each installed by `[engine] install` with its dependencies
-    into `engines/<version>-py<project Python's version>` under the cache root. A base engine is
+    under `engines/` by version, project Python and, for hash-checked installs, the digest
+    of the locked constraints. A base engine is
     installed for and runs from there under the project's Python (hoglint/project_python.py), so
     it reads the third-party sources the head engine reads: an engine reads its own interpreter's
     site-packages. In an environment of its own it would miss them, fail its producers, and make
@@ -920,13 +926,18 @@ class EngineInstalls:
         project = ProjectPython.current()
         return f"{DISTRIBUTION}=={version} for Python {project.version()}, {project.describe()}"
 
-    def install(self, version: str, template: str, target: Path) -> None:
+    def install(self, version: str, template: str, target: Path, locked: str) -> None:
         """An install that does not run, fails or leaves a file out is an EngineError. A project's
         Python that the engine's version does not support fails here: the installer says why."""
         command = self.command(template, version, target)
+        if locked:
+            # Constraints restrict the files uv may choose without making every optional
+            # or platform-specific dependency a direct requirement.
+            # A source build could run a backend outside the locked dependency graph.
+            command.extend(["--require-hashes", "--no-build", "--constraints", "-"])
         try:
             completed = subprocess.run(
-                command, cwd=self.repo, capture_output=True, text=True, check=False, env=git_env()
+                command, cwd=self.repo, input=locked or None, capture_output=True, text=True, check=False, env=git_env()
             )
         except OSError as error:
             shutil.rmtree(target, ignore_errors=True)
@@ -942,13 +953,13 @@ class EngineInstalls:
             )
         (target / INSTALLED).write_text("".join(f"{info}\n" for info in infos))
 
-    def kept(self, version: str) -> Path:
-        return self.root / f"{version}-py{ProjectPython.current().version()}"
+    def kept(self, version: str, locked: str = "") -> Path:
+        suffix = "-wheels-" + hashlib.sha256(locked.encode()).hexdigest() if locked else ""
+        return self.root / f"{version}-py{ProjectPython.current().version()}{suffix}"
 
-    def keep(self, version: str, fresh: Path) -> Path:
+    def keep(self, version: str, fresh: Path, kept: Path) -> Path:
         """Puts a fresh install where a missing or broken one was, and returns where it is now.
         Another run may have put a whole one there meanwhile; then that one is used."""
-        kept = self.kept(version)
         if self.whole(kept, version):
             shutil.rmtree(fresh, ignore_errors=True)
             Unit.mark_used(kept)
@@ -962,9 +973,9 @@ class EngineInstalls:
         Unit.mark_used(kept)
         return kept
 
-    def target(self, version: str, template: str) -> Path:
+    def target(self, version: str, template: str, locked: str = "") -> Path:
         """The directory that holds `version`: the kept install when it is whole, else a fresh one."""
-        kept = self.kept(version)
+        kept = self.kept(version, locked)
         if self.whole(kept, version):
             Unit.mark_used(kept)
             return kept
@@ -973,8 +984,8 @@ class EngineInstalls:
             fresh = Path(tempfile.mkdtemp(prefix=".install-", dir=self.root))
         except OSError:
             fresh = Path(tempfile.mkdtemp(prefix="engine-", dir=self.work_dir))
-        self.install(version, template, fresh)
-        return self.keep(version, fresh)
+        self.install(version, template, fresh, locked)
+        return self.keep(version, fresh, kept)
 
 
 class Terminated(BaseException):
@@ -1099,12 +1110,14 @@ class BaseEngines:
         it runs that version, else that version installed by `[engine] install`, which is asked
         for its id before any scan, so its summaries are stored and found under its own id. None
         when the base pins no version."""
-        version = LockPin.read(base_root / config.engine.lock)
+        version, packages = LockPin.load(base_root / config.engine.lock)
         if version is None:
             return None
         if version == LockPin.running():
             return BaseEngine(self.local.id)
-        engine = self.installed_engine(self.installs.target(version, config.engine.install))
+        template = config.engine.install
+        locked = constraints(packages, DISTRIBUTION) if template is None else ""
+        engine = self.installed_engine(self.installs.target(version, template or DEFAULT_INSTALL, locked))
         completed = self.run(engine, ["engine-id"])
         printed = completed.stdout.split()
         if completed.returncode != 0 or not printed:

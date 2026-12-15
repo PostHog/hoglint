@@ -16,7 +16,6 @@ from typing import TYPE_CHECKING, Any
 from hoglint import adapters  # noqa: F401 - registers the builtin coverage adapters and providers
 from hoglint.config.loader import NAMED_SECTIONS, ONE_HOME, ConfigError, MergedConfig
 from hoglint.config.model import (
-    DEFAULT_INSTALL,
     DEFAULT_LOCK,
     TARGET_SLOT,
     VERSION_SLOT,
@@ -1618,14 +1617,16 @@ class SchemaBuilder:
         table = self.raw.get("engine", {})
         self.check_keys("engine", table, ENGINE_KEYS, RENAMED_ENGINE_KEYS)
         lock = snapshot_path(str(table.get("lock", DEFAULT_LOCK)))
-        spec = EngineSpec(lock, str(table.get("install", DEFAULT_INSTALL)))
-        if VERSION_SLOT not in spec.install:
+        if "install" not in table:
+            return EngineSpec(lock)
+        install = str(table["install"])
+        if VERSION_SLOT not in install:
             self.fail("engine.install", f"needs {VERSION_SLOT}, which compare replaces with the version the base pins")
-        if TARGET_SLOT not in spec.install:
+        if TARGET_SLOT not in install:
             self.fail(
                 "engine.install", f"needs {TARGET_SLOT}, which compare replaces with the directory to install into"
             )
-        return spec
+        return EngineSpec(lock, install)
 
     def read_roles(self, rules: dict[str, RuleSpec]) -> Roles:
         table = self.raw.get("roles", {})

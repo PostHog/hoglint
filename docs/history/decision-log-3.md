@@ -1360,3 +1360,11 @@ From the proposed Isolated rule "no unresolved dynamic import in a product's own
 - Decided: `STAGED_THREADS` is 4. `HOGLINT_THREADS` still overrides, and a run that is not staged still takes every core. Output is the same at any thread count (the determinism gate runs threads 1, 2, 4 and 8).
 - Why not every core: the staged run shares the machine with the other hooks and with other commits. Four is the count measured; more is not.
 - D6's first reason, many commits at once on few cores, measured (Dec 12): three full checks of 0.3.10 started together on three of those commits, all pinned with `taskset` to the same 6 cores, the lanes paired, 3 rounds each. One thread: 21.73 s per check p50 (21.67 to 23.39), the last of the three done at 23.12 s. Four threads (12 threads on 6 cores): 19.82 s (18.14 to 20.01), the last done at 19.84 s. CPU per check 20.80 and 20.96 s, summed peak RSS 5.29 and 5.32 GB. So four threads stay faster when they oversubscribe the cores, at the same CPU and memory. One check alone on the same 6 cores took 23.18 s on one thread and 18.70 s on four; pinned runs are slower than the unpinned ones above, and why the pinned single check at one thread is slower than each of three at once is not known.
+
+**D251 (driver, Dec 15, 2026). Verify files installed for a base engine against its commit's lock.**
+
+- D232 installs dependencies alongside the base engine. A version pin alone permits files the locked project never selected.
+- The implicit default supplies exact pins and SHA-256 archive hashes for the engine and its runtime dependency graph to uv. Constraints let uv choose packages for the project's Python. A partial set or hash mismatch fails the base run with exit 3. A lock with no hashes for this graph keeps the old behavior.
+- The cache key includes the digest of those constraints. A previous unchecked install or a changed dependency cannot satisfy it.
+- Rejected adding a configuration key or rewriting project commands. Explicit installers keep control of verification, even when their text matches the default.
+- Review follow-up. Hash-checked installs disable source builds because a source archive can request an unchecked build backend. Keep wheel-only installs separate from any earlier install that allowed builds. Reject ambiguous pins and malformed extra lists before invoking uv.

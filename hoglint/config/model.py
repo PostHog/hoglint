@@ -336,7 +336,8 @@ class EngineSpec:
     reads, and takes its own dependencies from that directory, never from the project's."""
 
     lock: str = DEFAULT_LOCK
-    install: str = DEFAULT_INSTALL
+    # An explicit command owns verification, even if it spells the default verbatim.
+    install: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

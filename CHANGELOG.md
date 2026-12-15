@@ -2,6 +2,12 @@
 
 ## 0.3.11
 
+**`compare` checks the base engine and its dependencies against the base lock.** The default
+installer requires matching wheels and reuses an install only for the same locked requirements.
+An ambiguous pin, a missing hash in a partially hashed set, a hash mismatch or a missing compatible
+wheel makes `compare` exit 3 and name the package.
+Locks without hashes and explicit `[engine] install` commands keep their previous behavior.
+
 **Hoglint reads the project's environment, not the one it runs in.** The third-party sources that
 `[discovery] external` names, the builtin names and the packages a provider imports now come from
 the project's Python, so `uvx --from hoglint==<pin> hoglint check` reads Django from the project's
@@ -17,7 +23,7 @@ tracks, or a link from `.venv` into the repo, is never run; the missing-external
 `{python}` in `[engine] install` is now the project's Python, so an older engine installed for the
 base reads the same third-party sources as the head, also when the head runs through `uvx`. The
 default `[engine] install` no longer passes `--no-deps`: the engine's dependencies go into its
-install, kept per Python version in `engines/<version>-py<X.Y>`, so the project's venv need not hold
+install, kept per Python version under `engines/`, so the project's venv need not hold
 them. A custom `[engine] install` with `--no-deps` must drop it. A project's Python that the pinned
 engine does not support makes `compare` exit 3 with a message that names both versions.
 

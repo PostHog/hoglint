@@ -62,6 +62,26 @@ A `.venv` that git tracks in any form, or a link from `.venv` into the repo's tr
 | 2 | Hoglint cannot decide: new code that it cannot judge, a base that pins no Hoglint, or a config error. |
 | 3 | Hoglint could not run. It prints one line that says why. For `compare`, also a base engine that cannot install, start or answer: the change was not judged, and the full output says why. |
 
+## Installing the base engine for `compare`
+
+When an installed Hoglint needs another engine version, the default installer reads the base
+commit's `uv.lock` (or the file named by `[engine] lock`). It follows runtime dependencies
+and requested extras. With no hashes in that set, the default installs by engine version as before.
+
+If any package in that set has hashes, every package needs a single pin and at least one SHA-256
+hash. Hoglint passes the locked versions and hashes to `uv` and disables source builds. A build
+backend could otherwise run code outside the lock. A changed set of pins or hashes gets a
+separate cached install.
+
+`compare` exits 3 and names the package when a hash is missing, a file fails verification or
+no compatible wheel is available. The lock check follows all dependency edges before `uv`
+selects packages for the project's Python. It therefore also refuses multiple pins for one
+package split by environment markers, or a Git or local path dependency without a hash, even
+if that dependency applies only on another platform.
+
+An explicit `[engine] install` command still controls its own verification. When the base pins
+the version already running, Hoglint uses that engine without installing anything.
+
 ## The pre-commit hook
 
 `hoglint help hook` prints what the hook checks, what each exit code means for the commit, and what to do about each problem.

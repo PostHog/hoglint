@@ -39,7 +39,8 @@
   `bin/prove --real` reads each snapshot's own preset.
 
 **compare's base engine** (architect, Nov 17):
-- When the base commit pins another Hoglint version, `compare` installs that version with its dependencies (`[engine] install`, by default `uv pip install --python {python} --target {target}`) into `engines/<version>-py<X.Y>` under the cache root, one per version of the project's Python, since the dependencies' compiled parts fit one. The install lists its distributions in a file written last, and a kept install is reused only when every listed one is whole.
+- When the base commit pins another Hoglint version, `compare` installs that version with its dependencies (`[engine] install`, by default `uv pip install --python {python} --target {target}`) into `engines/` under the cache root, one per version of the project's Python, since the dependencies' compiled parts fit one. The install lists its distributions in a file written last, and a kept install is reused only when every listed one is whole.
+  D251 adds a digest of sorted pins and archive hashes to the directory name for verified installs. The implicit default passes them to `uv pip install --require-hashes --no-build` as constraints. Source builds could run an unverified build backend. Partial hashes fail with the package name. Hashless installs and explicit commands keep their original cache and command.
   Until D232 the install was `--no-deps` into `engines/<version>`, a name the current engine never reads.
   It installs it for and runs it under the project's Python (D232; the head's interpreter before), so both engines read the same third-party sources: an older engine reads its own interpreter's site-packages, so under `uvx` it would read none.
   The project's Python runs it with the install as a site directory (`RUN_INSTALLED`), so the `.pth` files of its dependencies run: meteorjson provides `orjson` through one, which a directory on `PYTHONPATH` alone never runs.
@@ -84,6 +85,8 @@
 
 ## Why
 
+- A lock can change an allowed file or a dependency without changing the engine version. Reusing an earlier install by version alone would skip verification (D251).
+
 - Own repo: frequent coordinated source changes between the tool and the monorepo do not happen.
   Hoglint can iterate, release and build on its own, and the monorepo pins a version.
   `compare` can then run its base engine from the base pin.
@@ -97,6 +100,7 @@
 
 | Idea | Why rejected | Who, when | Source |
 |---|---|---|---|
+| Add hash flags to every installer | Project commands have their own syntax and trust policy. Only the default invokes uv directly. | Driver, Dec 15 | D251 |
 | A Rust crate inside the monorepo's `rust/` workspace | Toolchain conflict; coupled CI steps | Plan default; separate crate (owner, Nov 9) | `docs/research/adversarial-reviews.md` |
 | Repack everything the source repo holds when extracting history | When extracting history from a partial clone, pack only the objects the new history reaches | Architect, Nov 11 | `docs/history/decision-log-3.md` |
 | The PostHog pack as the monorepo's own plugin ("The PostHog pack's home", Nov 10) | Packs in two places, loaded two ways | Owner, Nov 17 | not published |
