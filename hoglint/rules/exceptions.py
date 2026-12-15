@@ -17,7 +17,6 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from hoglint.config.model import Config
-from hoglint.ledger import parsed
 from hoglint.rules.base import RuleRun, contexts_of
 from hoglint.selectors import render_data
 
@@ -71,7 +70,7 @@ class ExceptionsFile:
     def from_text(text: str, config: Config, name: str) -> ExceptionsFile:
         """The file's entries from its text, such as the text a commit holds."""
         try:
-            data = parsed.table(text)
+            data = tomllib.loads(text)
         except tomllib.TOMLDecodeError as error:
             return ExceptionsFile(problems=[f"{name}: {error}"])
         return ExceptionsFile.parse(data, config, name)

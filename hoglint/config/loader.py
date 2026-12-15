@@ -15,6 +15,7 @@ Merge rules:
 from __future__ import annotations
 
 import copy
+import json
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -49,7 +50,7 @@ ONE_HOME = (
 def read_table(path: Path) -> dict[str, Any]:
     """A TOML file, or JSON when the name ends in `.json`."""
     text = path.read_text()
-    return parsed.table(text, as_json=path.suffix == ".json")
+    return json.loads(text) if path.suffix == ".json" else tomllib.loads(text)
 
 
 class ConfigError(Exception):

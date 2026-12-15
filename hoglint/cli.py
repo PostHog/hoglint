@@ -128,11 +128,19 @@ PAGES = PACKAGE_DIR / "pages"
 NO_HOOKS = ("-c", "core.hooksPath=/dev/null")
 
 
+def parse_exceptions(text: str, config: Config, name: str) -> ExceptionsFile:
+    try:
+        data = parsed.table(text)
+    except tomllib.TOMLDecodeError as error:
+        return ExceptionsFile(problems=[f"{name}: {error}"])
+    return ExceptionsFile.parse(data, config, name)
+
+
 def read_exceptions(path: Path, config: Config) -> ExceptionsFile:
     """The exceptions file at `path`, or no entries when there is none."""
     if not path.is_file():
         return ExceptionsFile()
-    return ExceptionsFile.from_text(path.read_text(), config, path.name)
+    return parse_exceptions(path.read_text(), config, path.name)
 
 
 # ── snapshots ─────────────────────────────────────────────────────
@@ -355,7 +363,7 @@ class Snapshots:
         text = self.text_at(ref, path)
         if text is None:
             return ExceptionsFile()
-        return ExceptionsFile.from_text(text, config, posixpath.basename(path))
+        return parse_exceptions(text, config, posixpath.basename(path))
 
     def merge_base(self, ref: str, head: str = "HEAD") -> str:
         """Asked once per run."""

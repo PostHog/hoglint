@@ -111,16 +111,22 @@ class LedgerFile:
         if row is not None and row[0] == key:
             _, schema, lines, problems, conflicted = row
             return LedgerFile(
-                schema, {(r, tuple(parts)): n for r, parts, n in lines}, problems, True, source, conflicted
+                schema=schema,
+                lines={(rule, tuple(parts)): count for rule, parts, count in lines},
+                problems=problems,
+                exists=True,
+                source=source,
+                conflicted=conflicted,
             )
         ledger = LedgerFile.from_source(text, source)
+        # A ledger count can exceed the integer range of the wire format.
         with contextlib.suppress(TypeError, OverflowError):
             ledgers.put(
                 key,
                 [
                     key,
                     ledger.schema,
-                    [[r, parts, n] for (r, parts), n in ledger.lines.items()],
+                    [[rule, parts, count] for (rule, parts), count in ledger.lines.items()],
                     ledger.problems,
                     ledger.conflicted,
                 ],

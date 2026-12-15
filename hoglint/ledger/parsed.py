@@ -39,7 +39,9 @@ def decode(value: Any) -> Any:
             return datetime.time.fromisoformat(value["time"])
         if "datetime" in value:
             return datetime.datetime.fromisoformat(value["datetime"])
-        return float(value["float"])
+        if "float" in value:
+            return float(value["float"])
+        raise ValueError("unknown scalar in stored syntax")
     return value
 
 
