@@ -108,3 +108,30 @@ def test_successive_unrelated_commits_reuse_head_inputs(repo: Path, monkeypatch:
     git(repo, "add", "-A")
     monkeypatch.setattr(cli.InputDigests, "compute", lambda *args: pytest.fail("hashed the previous staged tree"))
     assert hook(repo)[0] == 0
+
+
+def test_quiet_hook_needs_no_complete_listing(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert hook(repo)[0] == 0
+    write(repo, "quiet.txt", "text")
+    git(repo, "add", "-A")
+    output = tmp_path / "quiet.json"
+    monkeypatch.setattr(cli.TreeListing, "of", lambda *args: pytest.fail("asked for every file"))
+    assert hook(repo, "--json-out", str(output))[0] == 0
+
+
+def test_changed_policy_paths_retry_full_listing(repo: Path, tmp_path: Path) -> None:
+    assert hook(repo)[0] == 0
+    config = repo / "hoglint.toml"
+    preset = "tools/hoglint/presets/posthog.toml"
+    replacement = "moved [preset].toml"
+    (repo / preset).rename(repo / replacement)
+    config.write_text(config.read_text().replace(preset, replacement))
+    git(repo, "add", "-A")
+    output = tmp_path / "policy.json"
+    assert hook(repo, "--json-out", str(output))[0] == 0
+    expected = output.read_bytes()
+    (repo / replacement).rename(repo / "target.toml")
+    (repo / replacement).symlink_to("target.toml")
+    git(repo, "add", "-A")
+    assert hook(repo, "--json-out", str(output))[0] == 0
+    assert output.read_bytes() == expected

@@ -48,7 +48,7 @@ from hoglint.facts import find_binary
 from hoglint.hook import add_hook_parser, run_hook
 from hoglint.index import GraphIndex, index_of
 from hoglint.ledger import parsed
-from hoglint.ledger.cache import ENGINES, RunStores
+from hoglint.ledger.cache import ENGINES, PARSED, AnswerStore, RunStores
 from hoglint.ledger.couplings import CouplingScan
 from hoglint.ledger.envelope import (
     ENGINE,
@@ -191,6 +191,9 @@ class Calls:
             pool.shutdown(wait=True, cancel_futures=True)
 
 
+policy_hints = AnswerStore(PARSED, __file__)
+
+
 class Snapshots:
     """Captures the index as a git tree, writes a tree's policy into a scratch directory, checks
     out commits, and names their trees."""
@@ -201,6 +204,7 @@ class Snapshots:
         self.worktrees: list[Path] = []
         self.trees: dict[str, str] = {}
         self.calls = Calls()
+        self.policy_blobs: dict[str, set[str]] = {}
 
     def write_tree(self) -> str:
         """The index as a git tree: the one read of the index a staged run makes. Empty when the
@@ -248,27 +252,44 @@ class Snapshots:
             pending.extend(e for e in entries if isinstance(e, str) and not e.startswith(PACK_PREFIX))
         return sorted(written | behind_links)
 
-    def config_of(self, tree: str) -> tuple[TreeFiles, Path, list[str]]:
+    def config_of(self, tree: str, files: TreeFiles | None = None) -> tuple[TreeFiles, Path, list[str]]:
         """The tree's config and the files it extends, written alone into a scratch directory,
         the tree's files to write more from, and the paths of the config's `extends` chain."""
-        files = TreeFiles(TreeListing.of(self.repo, tree))
+        files = files or TreeFiles(TreeListing.of(self.repo, tree))
         target = Path(tempfile.mkdtemp(prefix="policy-", dir=self.work_dir))
         paths = self.write_config(files, target)
         return files, target, paths
 
-    def policy_of(self, tree: str) -> tuple[Path, list[str]]:
+    def policy_of(self, tree: str, narrow: bool = False) -> tuple[Path, list[str]]:
         """The tree's policy, written alone into a scratch directory: the config and the files it
         extends, then the ledger, the exceptions and the data files the policy names; and the
         paths of those files. The code is read from the tree by blob id, so nothing else of the
         tree is written. The config is read here for those paths only (`historical`); a caller
         that checks the tree's policy loads it."""
-        files, target, paths = self.config_of(tree)
+        # A previous path list is only a hint. Git supplies every blob from the current
+        # tree. An unseen extends path must be retried before validating the config.
+        key = policy_hints.key("policy-paths", str(self.repo))
+        hint = policy_hints.get(key) if narrow else []
+        selected = None
+        if not isinstance(hint, list) or not all(isinstance(path, str) for path in hint):
+            hint = []
+        if hint:
+            selected = TreeListing.selected(self.repo, tree, hint)
+        files, target, paths = self.config_of(tree, TreeFiles(selected) if selected else None)
+        if selected and not set(paths).issubset(hint):
+            return self.policy_of(tree)
         if not (target / CONFIG_FILE).is_file():
             return target, paths
         config = load_config(target, target / CONFIG_FILE, historical=True)
         named = [config.ledger.file, config.ledger.exceptions, *PolicyFiles(config).paths()]
+        wanted = [*paths, *named]
+        if selected and not set(named).issubset(hint):
+            return self.policy_of(tree)
         files.write(target, named)
-        return target, [*paths, *named]
+        self.policy_blobs[tree] = set(wanted).intersection(files.listing.blobs)
+        if not selected:
+            policy_hints.put(key, wanted)
+        return target, wanted
 
     def commit(self, ref: str) -> Path:
         """A detached git worktree of the commit, so discovery can list files with git. git runs
@@ -503,8 +524,14 @@ class Runner:
         paths `config`'s input patterns cover. `config` is the policy as loaded, before its data
         files are anchored, as the run's key reads it."""
         inputs = RunInputs.of(config)
-        listing = GraphSource.listing_of(repo, tree)
-        return TreeFiles(listing, self.source.work_dir, inputs.patterns, inputs.plugin_patterns).run_root()
+        # A working tree must be captured now. An immutable git tree can wait for a reader.
+        files = TreeFiles(
+            (lambda: TreeListing.of(repo, tree)) if tree else GraphSource.listing_of(repo),
+            self.source.work_dir,
+            inputs.patterns,
+            inputs.plugin_patterns,
+        )
+        return files.run_root()
 
     def evaluate(self, config: Config, code_root: Path, policy_root: Path) -> tuple[Graph, RunResult]:
         """One policy over the working tree of one code root, with no ledger and no exceptions."""
@@ -1390,7 +1417,9 @@ class Commands:
         if not BaseEngines.installed():
             return
         if tree:
-            TreeFiles(TreeListing.of(self.repo, tree)).write(policy_root, [config.engine.lock])
+            lock = config.engine.lock
+            listing = TreeListing.selected(self.repo, tree, [lock]) or TreeListing.of(self.repo, tree)
+            TreeFiles(listing).write(policy_root, [lock])
         LockPin.refuse_another(policy_root / config.engine.lock)
 
     def worktree_tree(self, config: Config) -> str:
@@ -1634,7 +1663,7 @@ class Commands:
             self.snapshots.calls.start(("staged-files", head, tree), lambda: StagedLines.files(self.repo, head, tree))
         policy_root: Path | None = None
         try:
-            policy_root, policy_paths = self.snapshots.policy_of(tree)
+            policy_root, policy_paths = self.snapshots.policy_of(tree, narrow=lines)
             config = load_config(policy_root, policy_root / CONFIG_FILE)
             self.refuse_another_pin(config, policy_root, tree)
             if lines:
@@ -1727,7 +1756,7 @@ class Commands:
             and policy_paths is not None
             and staged.paths.isdisjoint(policy_paths)
             and ledger.exists
-            and config.ledger.file in TreeListing.of(self.repo, tree).blobs
+            and config.ledger.file in self.snapshots.policy_blobs.get(tree, set())
         ):
             return ledger
         return self.head_ledger(config)

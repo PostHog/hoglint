@@ -16,7 +16,7 @@ from __future__ import annotations
 import re
 import hashlib
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from functools import cached_property
 from pathlib import Path
 from typing import ClassVar
@@ -205,16 +205,21 @@ class TreeFiles:
 
     def __init__(
         self,
-        listing: Listing,
+        listing: Listing | Callable[[], Listing],
         work_dir: Path | None = None,
         asked: InputPatterns | None = None,
         declared: InputPatterns | None = None,
     ) -> None:
-        self.listing = listing
+        self._listing = listing
         self.work_dir = work_dir
         self.asked = asked
         self.declared = declared
         self.plugin_roots: dict[tuple[str, ...], Path] = {}
+
+    @cached_property
+    def listing(self) -> Listing:
+        """A stored line report may need no plugin files at all."""
+        return self._listing if isinstance(self._listing, Listing) else self._listing()
 
     @cached_property
     def declared_bytes(self) -> dict[str, bytes]:
