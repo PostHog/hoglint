@@ -16,7 +16,7 @@ from __future__ import annotations
 import re
 import hashlib
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from functools import cached_property
 from pathlib import Path
 from typing import ClassVar
@@ -33,7 +33,7 @@ SOURCE_INPUTS = tuple(f"**/*{suffix}" for suffix in SOURCE_SUFFIXES)
 INPUTS_DIGEST_CHARS = 40
 PATTERN_DIGEST_CHARS = 16
 # What an inputs digest hashes; a cached digest of another layout is never read.
-DIGEST_LAYOUT = "l2"
+DIGEST_LAYOUT = "l3"
 # A stored digest of any other form is damaged, so it is a miss.
 STORED_DIGEST = re.compile(f"[0-9a-f]{{{INPUTS_DIGEST_CHARS}}}")
 
@@ -129,10 +129,11 @@ class InputDigests:
     def __init__(self, cache: Path, stores: RunStores | None = None) -> None:
         self.root = cache / INPUTS
         self.stores = stores or RunStores.current()
-        self.known: dict[tuple[str, str], str] = {}
+        self.known: dict[tuple[str, str], tuple[str, bool]] = {}
 
     @staticmethod
     def compute(listing: Listing, patterns: InputPatterns) -> str:
+        # inherit relies on only the path, mode and followed blob of matching files.
         hasher = hashlib.sha256()
         for path in sorted((path for path in listing.modes if patterns.matches(path)), key=str.encode):
             hasher.update(f"{path}\0{listing.modes[path]}\0{listing.blob(path) or ''}\0".encode())
@@ -142,26 +143,58 @@ class InputDigests:
         """The digest for `tree`; empty when there is no tree."""
         if not tree:
             return ""
+        if not self.stores.on(INPUTS_STORE.name):
+            return self.compute(TreeListing.of(repo, tree), patterns)
         key = (tree, patterns.digest())
         found = self.known.get(key)
-        if found is not None:
-            return found
-        path = self.root / f"{tree}-{key[1]}-{DIGEST_LAYOUT}"
-        self.stores.opened(INPUTS_STORE.name)
-        try:
-            found = path.read_text().strip()
-        except (OSError, UnicodeDecodeError):
-            found = ""
-        if not STORED_DIGEST.fullmatch(found):
-            found = self.compute(TreeListing.of(repo, tree), patterns)
-            self.keep(path, found)
-        self.known[key] = found
-        return found
+        if found is None:
+            self.stores.opened(INPUTS_STORE.name)
+            found = self.read(key)
+            if found is None:
+                listing = TreeListing.of(repo, tree)
+                found = self.compute(listing, patterns), any(map(patterns.matches, listing.link_oids))
+                self.keep(key, found)
+            self.known[key] = found
+        return found[0]
 
-    @staticmethod
-    def keep(path: Path, digest: str) -> None:
+    def inherit(self, head: str, tree: str, patterns: InputPatterns, changed: set[str]) -> bool:
+        """Reuse HEAD only when no input changed. A matching link could have a changed
+        target outside the patterns. Keep the answer for when this tree becomes HEAD."""
+        if not self.stores.on(INPUTS_STORE.name):
+            return False
+        pattern = patterns.digest()
+        found = self.known.get((head, pattern))
+        if found is None or found[1] or any(map(patterns.matches, changed)):
+            return False
+        key = tree, pattern
+        if key not in self.known:
+            self.known[key] = found
+            self.keep(key, found)
+        return True
+
+    def path(self, key: tuple[str, str]) -> Path:
+        return self.root / f"{key[0]}-{key[1]}-{DIGEST_LAYOUT}"
+
+    def read(self, key: tuple[str, str]) -> tuple[str, bool] | None:
+        path = self.path(key)
         try:
-            write_atomic(path, digest.encode())
+            body, checksum = path.read_text(encoding="ascii").splitlines()
+            digest, links = body.split()
+        except (OSError, ValueError):
+            return None
+        if not STORED_DIGEST.fullmatch(digest) or links not in ("0", "1"):
+            return None
+        if hashlib.sha256(f"{path.name} {body}".encode()).hexdigest() != checksum:
+            return None
+        return digest, links == "1"
+
+    def keep(self, key: tuple[str, str], found: tuple[str, bool]) -> None:
+        path = self.path(key)
+        digest, links = found
+        body = f"{digest} {int(links)}"
+        checksum = hashlib.sha256(f"{path.name} {body}".encode()).hexdigest()
+        try:
+            write_atomic(path, f"{body}\n{checksum}".encode())
         except OSError:
             return
 
@@ -177,16 +210,21 @@ class TreeFiles:
 
     def __init__(
         self,
-        listing: Listing,
+        listing: Listing | Callable[[], Listing],
         work_dir: Path | None = None,
         asked: InputPatterns | None = None,
         declared: InputPatterns | None = None,
     ) -> None:
-        self.listing = listing
+        self._listing = listing
         self.work_dir = work_dir
         self.asked = asked
         self.declared = declared
         self.plugin_roots: dict[tuple[str, ...], Path] = {}
+
+    @cached_property
+    def listing(self) -> Listing:
+        """A stored line report may need no plugin files at all."""
+        return self._listing if isinstance(self._listing, Listing) else self._listing()
 
     @cached_property
     def declared_bytes(self) -> dict[str, bytes]:

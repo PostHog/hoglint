@@ -13,7 +13,7 @@
 - A run where a producer, a provider or a reader failed is never stored, and such a stored summary is a miss (D163).
 - The pack memo reuses a pack item's output when every read the item made answers the same again.
 - The prune bounds the cache root at 1 GB for stale data and never removes what a run read since yesterday.
-- An engine install (`engines/<version>`) and an extractor (`extractors/<native id>`) are pruned whole, by the last use each use marks (`.last-used`), under the same bound; one goes in a single rename, so a reader never finds part of one (Dec 8 review, wave 2).
+- An engine install (`engines/<version>-py<X.Y>`) and an extractor (`extractors/<native id>`) are pruned whole, by the last use each use marks (`.last-used`), under the same bound; one goes in a single rename, so a reader never finds part of one (Dec 8 review, wave 2).
 - `summary import` refuses a summary whose envelope fields are no plain names, since the store joins them into a path (D187, Dec 8).
 - Only `facts/` may be copied to another machine; `extractors/` and `engines/` hold executables and are never copied.
 - CI can publish run summaries with `hoglint summary export`; a pull request's `compare` reads the base's summary or scans the base on a miss.
@@ -24,6 +24,8 @@
 The fact cache, the run summaries and the pack memo are per machine, shared by all worktrees, under one cache root: `hoglint` under `XDG_CACHE_HOME`, which defaults to `.cache` in the home directory (D3, D10, D19).
 
 ## Decided
+
+**D224 (Dec 15, 2026).** Cache policy syntax by text, kind, parser code and Python version in the shell. Keep repository-local path hints in a separate store. A hint only selects paths to query from the current Git tree. Retry a complete listing on links or missing dependencies. Persist an inherited digest under the new tree only when no matching input changed and the old tree has no matching links.
 
 **Facts are keyed by (extractor build id, blob oid)** (architect, D4).
 A snapshot is a list of (path, blob id): the index, a commit, or the working tree.
@@ -127,6 +129,8 @@ Restore one only from a writer you trust, such as a main-branch CI run that no p
 
 ## Why
 
+**D224 (Dec 15, 2026).** Source edits can invalidate summaries while leaving policy syntax unchanged. A stored path list saves a full listing on a hit. Disabling the answer cache also disables hints, the inputs store, digest inheritance and HEAD ledger reuse so cold checks exercise the full reads.
+
 - Content keys: a cache hit reads no file, and staged mode reads the right policy.
 - One summary type serves five readers, and an exact key cannot drift from a clean run.
 - D28: an adversarial review showed that one editor save could poison a machine-wide fact entry for good.
@@ -149,6 +153,8 @@ Restore one only from a writer you trust, such as a main-branch CI run that no p
   So 500 MB could not hold them, and the size trim removed rows that the next check needs.
 
 ## Considered and rejected
+
+**D224 (Dec 15, 2026).** A repository path cannot identify a parsed answer because staged bytes can change in place. Only the expendable list of paths to try uses that key.
 
 | Idea | Why rejected | Who, when | Source |
 |---|---|---|---|

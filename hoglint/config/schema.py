@@ -269,6 +269,7 @@ DISCOVERY_KEYS = frozenset(
         "include",
         "scripts",
         "external",
+        "python",
         "tests",
         "migrations",
         "dataclass_decorators",

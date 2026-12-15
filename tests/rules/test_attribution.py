@@ -48,11 +48,13 @@ from hoglint.model import FindingStatus, IncompleteCause, IncompleteKind
 from hoglint.native.source import NativeGraphSource
 from hoglint.packs.posthog.owners import OWNERS_YAML
 from hoglint.plugins import ProducerFailure
+from hoglint.project_python import ProjectLookup
 from hoglint.report import View
 from hoglint.rules.engine import Engine
 from hoglint.rules.exceptions import ExceptionsFile
 from hoglint.source import GraphSource
 from native.require import native_required
+from stub_site import stub_site_lookup
 
 from rules.support import GraphBuilder, config_from, native_graph, write_config
 from rules.test_compare import CONFIG, FILES, git_in, has_extractor, hoglint, needs_extractor, write_files
@@ -551,8 +553,9 @@ def test_a_unit_that_cannot_be_moved_aside_is_not_counted_as_pruned(
 
 def test_a_used_engine_install_and_extractor_are_marked(tmp_path: Path) -> None:
     engines = EngineInstalls(tmp_path, tmp_path, tmp_path / "engines")
-    kept = tmp_path / "engines" / "0.1.0"
-    write_files(kept, {"hoglint/a.py": "x", "hoglint-0.1.0.dist-info/RECORD": "hoglint/a.py,,1\n"})
+    kept = engines.kept("0.1.0")
+    record = {"hoglint-0.1.0.dist-info/RECORD": "hoglint/a.py,,1\n", ".hoglint-installed": "hoglint-0.1.0.dist-info\n"}
+    write_files(kept, {"hoglint/a.py": "x", **record})
     assert engines.target("0.1.0", "unused") == kept
     assert (kept / LAST_USED).is_file()
 
@@ -1043,13 +1046,13 @@ def test_a_staged_check_reads_only_the_tree_it_captured_from_the_index(
     policy_of = Snapshots.policy_of
     captured = []
 
-    def stage_a_third_after_the_capture(self: Snapshots, tree: str) -> tuple[Path, list[str]]:
+    def stage_a_third_after_the_capture(self: Snapshots, tree: str, narrow: bool = False) -> tuple[Path, list[str]]:
         captured.append(tree)
         (repo / "core/loader.py").write_text(
             SECOND_LOADER.replace("return", "importlib.import_module(name)\n    return")
         )
         git_in(repo, "add", "-A")
-        return policy_of(self, tree)
+        return policy_of(self, tree, narrow=narrow)
 
     monkeypatch.setattr(Snapshots, "policy_of", stage_a_third_after_the_capture)
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
@@ -1192,9 +1195,10 @@ def test_a_stored_inputs_digest_that_is_not_one_is_computed_again_and_replaced(t
     patterns = InputPatterns(SOURCE_INPUTS)
     digest = InputDigests(tmp_path / "cache").of(repo, tree, patterns)
     (stored_file,) = (tmp_path / "cache" / "inputs").iterdir()
+    original = stored_file.read_bytes()
     stored_file.write_bytes(stored)
     assert InputDigests(tmp_path / "cache").of(repo, tree, patterns) == digest
-    assert stored_file.read_text() == digest
+    assert stored_file.read_bytes() == original
 
 
 COVERED = (
@@ -1396,7 +1400,7 @@ def test_the_framework_digest_comes_from_distribution_metadata(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, edited: str, content: str, changes: bool
 ) -> None:
     write_files(tmp_path, SITE)
-    monkeypatch.setattr(Framework, "site", staticmethod(lambda: tmp_path))
+    monkeypatch.setattr(ProjectLookup, "running", stub_site_lookup(tmp_path))
     before = Framework.digest(("django", "rest_framework"))
     (tmp_path / edited).write_text(content)
     assert (Framework.digest(("django", "rest_framework")) != before) is changes
@@ -1423,7 +1427,7 @@ def test_an_editable_install_and_a_wheel_of_the_same_code_have_one_digest(
     monkeypatch.syspath_prepend(str(tmp_path / "checkout"))
     digests = []
     for site in ("wheel", "editable"):
-        monkeypatch.setattr(Framework, "site", staticmethod(lambda site=site: tmp_path / site))
+        monkeypatch.setattr(ProjectLookup, "running", stub_site_lookup(tmp_path / site))
         digests.append(Framework.digest(("plugin_code",)))
     (tmp_path / "checkout/plugin_code/rules/check.py").write_text("def check():\n    return 1\n")
     assert digests[0] == digests[1] != Framework.digest(("plugin_code",))
@@ -1450,7 +1454,7 @@ def test_a_provider_declares_the_distributions_it_imports_and_fails_without_them
 ) -> None:
     config = load_config(tmp_path, write_config(tmp_path, PROVIDER_CONFIG))
     assert Framework.packages_of(config) == ("django", "owners_yaml")
-    monkeypatch.setattr(Framework, "site", staticmethod(lambda: tmp_path))
+    monkeypatch.setattr(ProjectLookup, "running", stub_site_lookup(tmp_path))
     failures = ProviderRunner(config.providers.values(), tmp_path).failures
     assert failures == {"owners": "ModuleNotFoundError: no installed distribution ships owners_yaml"}
 

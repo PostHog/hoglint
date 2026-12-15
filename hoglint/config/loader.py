@@ -21,6 +21,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from hoglint.ledger import parsed
+from hoglint.ledger.errors import ConfigError
+
 PACKS_DIR = Path(__file__).resolve().parent.parent / "packs"
 PACK_PREFIX = "hoglint:"
 
@@ -49,14 +52,6 @@ def read_table(path: Path) -> dict[str, Any]:
     """A TOML file, or JSON when the name ends in `.json`."""
     text = path.read_text()
     return json.loads(text) if path.suffix == ".json" else tomllib.loads(text)
-
-
-class ConfigError(Exception):
-    """One or more problems in the policy files. hoglint runs no rule while any exists."""
-
-    def __init__(self, problems: list[str]) -> None:
-        self.problems = problems
-        super().__init__("\n".join(problems))
 
 
 def is_patch_op(value: Any) -> bool:
@@ -120,7 +115,7 @@ class ConfigLoader:
         if label in merged.files:
             return
         try:
-            raw = tomllib.loads(path.read_text())
+            raw = parsed.table(path.read_text())
         except (OSError, tomllib.TOMLDecodeError) as error:
             merged.problems.append(f"{label}: cannot read: {error}")
             return

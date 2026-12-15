@@ -15,6 +15,8 @@ from typing import Any
 # The version of the JSON contract of `check --json` and `compare --json`. It moves when a key
 # changes meaning or goes away; a new key does not move it.
 FORMAT = 1
+# The compact line report omits keys that full-report readers require.
+LINE_REPORT_FORMAT = 2
 # The verdict word of each exit code.
 VERDICTS = {0: "pass", 1: "fail", 2: "undecided", 3: "not-judged"}
 

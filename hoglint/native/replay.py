@@ -111,6 +111,7 @@ from hoglint.native.parity import (
 )
 from hoglint.native.predict import PairPrediction, Prediction, write_trace_dump
 from hoglint.native.source import batch_mode
+from hoglint.project_python import ProjectLookup
 from hoglint.report import HOOK_VIEW
 from hoglint.rules.base import IncompleteItem
 
@@ -345,7 +346,11 @@ class TreeCheck:
         wall, cpu = time.perf_counter(), self.cpu()
         printed = io.StringIO()
         try:
-            with contextlib.redirect_stdout(printed), commands.stores.as_current():
+            with (
+                contextlib.redirect_stdout(printed),
+                commands.stores.as_current(),
+                ProjectLookup.of_command(self.repo).as_current(),
+            ):
                 code = commands.check(index=True, write_ledger=False, changed=False)
         finally:
             commands.snapshots.close()

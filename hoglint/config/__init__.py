@@ -8,6 +8,7 @@ from hoglint.config.loader import PACK_PREFIX, PACKS_DIR, ConfigError, ConfigLoa
 from hoglint.config.model import Config
 from hoglint.config.schema import build_config
 from hoglint.plugins import PACK_MODULE_PREFIX, import_plugins
+from hoglint.project_python import ProjectLookup
 
 CONFIG_FILE = "hoglint.toml"
 
@@ -22,13 +23,26 @@ def plugin_modules(merged: MergedConfig) -> list[str]:
 def load_config(
     repo_root: Path, config_file: Path | None = None, packs_dir: Path = PACKS_DIR, historical: bool = False
 ) -> Config:
-    """`historical` reads a base commit's config (`build_config`)."""
+    """`historical` reads a base commit's config (`build_config`). Any other load gives the
+    command's lookup of the project's Python its `[discovery] python`; a base commit's checkout
+    holds no environment."""
     path = config_file if config_file is not None else repo_root / CONFIG_FILE
     merged = ConfigLoader(repo_root, packs_dir).load(path)
     problems = import_plugins(plugin_modules(merged))
     if problems:
         raise ConfigError(problems)
-    return build_config(merged, historical)
+    config = build_config(merged, historical)
+    if not historical:
+        ProjectLookup.note_config(config.discovery.get("python"))
+    return config
 
 
-__all__ = ["CONFIG_FILE", "Config", "ConfigError", "ConfigLoader", "MergedConfig", "build_config", "load_config"]
+__all__ = [
+    "CONFIG_FILE",
+    "Config",
+    "ConfigError",
+    "ConfigLoader",
+    "MergedConfig",
+    "build_config",
+    "load_config",
+]

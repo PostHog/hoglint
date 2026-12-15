@@ -18,10 +18,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from hoglint import facts
-from hoglint.ledger.envelope import Framework
-from hoglint.native import analysis as native_analysis
 from hoglint.native.parity import LIST_OUTPUTS, VALUE_OUTPUTS, Dump, read_lines
+from stub_site import stub_site_lookup
 
 HERE = Path(__file__).resolve().parent
 TREE = HERE / "repo"
@@ -69,28 +67,12 @@ MESSAGES_HEADER = """\
 """
 
 
-def stub_site_packages() -> Path:
-    return SITE
-
-
 @contextmanager
 def stub_site() -> Iterator[None]:
     """The engine reads the stub `django` and `rest_framework` sources as site-packages, so the
-    model repository needs neither installed. Each module that looks site-packages up is patched
-    where it holds the function."""
-    patches: list[tuple[object, str, object]] = [
-        (facts, "site_packages", stub_site_packages),
-        (native_analysis, "site_packages", stub_site_packages),
-        (Framework, "site", staticmethod(stub_site_packages)),
-    ]
-    saved = [(owner, name, vars(owner)[name]) for owner, name, _ in patches]
-    for owner, name, replacement in patches:
-        setattr(owner, name, replacement)
-    try:
+    model repository needs neither installed."""
+    with stub_site_lookup(SITE).as_current():
         yield
-    finally:
-        for owner, name, original in saved:
-            setattr(owner, name, original)
 
 
 def quoted(text: str) -> str:

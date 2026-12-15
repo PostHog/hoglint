@@ -47,7 +47,8 @@ from hoglint.config.schema import as_tuple
 from hoglint.facts import find_binary
 from hoglint.hook import add_hook_parser, run_hook
 from hoglint.index import GraphIndex, index_of
-from hoglint.ledger.cache import ENGINES, RunStores
+from hoglint.ledger import parsed
+from hoglint.ledger.cache import ENGINES, INPUTS_STORE, POLICY_HINTS, JsonStore, RunStores, answer_key
 from hoglint.ledger.couplings import CouplingScan
 from hoglint.ledger.envelope import (
     ENGINE,
@@ -111,6 +112,7 @@ from hoglint.native.labels import NativeLabeler
 from hoglint.native.source import NativeGraphSource, batch_mode
 from hoglint.output import FORMAT, unjudged_json
 from hoglint.outputs.tach_map import TachMap
+from hoglint.project_python import ProjectLookup, ProjectPython
 from hoglint.report import HOOK_VIEW, Attributed, CheckReport, Policy, ReadTimeOwners, View, plural
 from hoglint.rules.base import EdgeRule
 from hoglint.rules.engine import Engine, RunResult, primitive_of
@@ -127,11 +129,19 @@ PAGES = PACKAGE_DIR / "pages"
 NO_HOOKS = ("-c", "core.hooksPath=/dev/null")
 
 
+def parse_exceptions(text: str, config: Config, name: str) -> ExceptionsFile:
+    try:
+        data = parsed.table(text)
+    except tomllib.TOMLDecodeError as error:
+        return ExceptionsFile(problems=[f"{name}: {error}"])
+    return ExceptionsFile.parse(data, config, name)
+
+
 def read_exceptions(path: Path, config: Config) -> ExceptionsFile:
     """The exceptions file at `path`, or no entries when there is none."""
     if not path.is_file():
         return ExceptionsFile()
-    return ExceptionsFile.from_text(path.read_text(), config, path.name)
+    return parse_exceptions(path.read_text(), config, path.name)
 
 
 # ── snapshots ─────────────────────────────────────────────────────
@@ -190,6 +200,9 @@ class Calls:
             pool.shutdown(wait=True, cancel_futures=True)
 
 
+policy_hints = JsonStore(POLICY_HINTS)
+
+
 class Snapshots:
     """Captures the index as a git tree, writes a tree's policy into a scratch directory, checks
     out commits, and names their trees."""
@@ -200,6 +213,7 @@ class Snapshots:
         self.worktrees: list[Path] = []
         self.trees: dict[str, str] = {}
         self.calls = Calls()
+        self.policy_blobs: dict[str, set[str]] = {}
 
     def write_tree(self) -> str:
         """The index as a git tree: the one read of the index a staged run makes. Empty when the
@@ -240,34 +254,51 @@ class Snapshots:
                 behind_links.update([*followed, *([final] if final is not None else [])])
             files.write(target, [path])
             try:
-                extends = tomllib.loads((target / path).read_text()).get("extends", [])
+                extends = parsed.table((target / path).read_text()).get("extends", [])
             except (OSError, tomllib.TOMLDecodeError):
                 continue
             entries = [extends] if isinstance(extends, str) else extends
             pending.extend(e for e in entries if isinstance(e, str) and not e.startswith(PACK_PREFIX))
         return sorted(written | behind_links)
 
-    def config_of(self, tree: str) -> tuple[TreeFiles, Path, list[str]]:
+    def config_of(self, tree: str, files: TreeFiles | None = None) -> tuple[TreeFiles, Path, list[str]]:
         """The tree's config and the files it extends, written alone into a scratch directory,
         the tree's files to write more from, and the paths of the config's `extends` chain."""
-        files = TreeFiles(TreeListing.of(self.repo, tree))
+        files = files or TreeFiles(TreeListing.of(self.repo, tree))
         target = Path(tempfile.mkdtemp(prefix="policy-", dir=self.work_dir))
         paths = self.write_config(files, target)
         return files, target, paths
 
-    def policy_of(self, tree: str) -> tuple[Path, list[str]]:
+    def policy_of(self, tree: str, narrow: bool = False) -> tuple[Path, list[str]]:
         """The tree's policy, written alone into a scratch directory: the config and the files it
         extends, then the ledger, the exceptions and the data files the policy names; and the
         paths of those files. The code is read from the tree by blob id, so nothing else of the
         tree is written. The config is read here for those paths only (`historical`); a caller
         that checks the tree's policy loads it."""
-        files, target, paths = self.config_of(tree)
+        # A previous path list is only a hint. Git supplies every blob from the current
+        # tree. An unseen extends path must be retried before validating the config.
+        key = answer_key(os.fsencode(self.repo))
+        hint = policy_hints.get(key) if narrow else []
+        selected = None
+        if not isinstance(hint, list) or not all(isinstance(path, str) for path in hint):
+            hint = []
+        if hint:
+            selected = TreeListing.selected(self.repo, tree, hint)
+        files, target, paths = self.config_of(tree, TreeFiles(selected) if selected else None)
+        if selected and not set(paths).issubset(hint):
+            return self.policy_of(tree)
         if not (target / CONFIG_FILE).is_file():
             return target, paths
         config = load_config(target, target / CONFIG_FILE, historical=True)
         named = [config.ledger.file, config.ledger.exceptions, *PolicyFiles(config).paths()]
+        wanted = [*paths, *named]
+        if selected and not set(named).issubset(hint):
+            return self.policy_of(tree)
         files.write(target, named)
-        return target, [*paths, *named]
+        self.policy_blobs[tree] = set(wanted).intersection(files.listing.blobs)
+        if not selected:
+            policy_hints.put(key, wanted)
+        return target, wanted
 
     def commit(self, ref: str) -> Path:
         """A detached git worktree of the commit, so discovery can list files with git. git runs
@@ -333,7 +364,7 @@ class Snapshots:
         text = self.text_at(ref, path)
         if text is None:
             return ExceptionsFile()
-        return ExceptionsFile.from_text(text, config, posixpath.basename(path))
+        return parse_exceptions(text, config, posixpath.basename(path))
 
     def merge_base(self, ref: str, head: str = "HEAD") -> str:
         """Asked once per run."""
@@ -502,8 +533,14 @@ class Runner:
         paths `config`'s input patterns cover. `config` is the policy as loaded, before its data
         files are anchored, as the run's key reads it."""
         inputs = RunInputs.of(config)
-        listing = GraphSource.listing_of(repo, tree)
-        return TreeFiles(listing, self.source.work_dir, inputs.patterns, inputs.plugin_patterns).run_root()
+        # A working tree must be captured now. An immutable git tree can wait for a reader.
+        files = TreeFiles(
+            (lambda: TreeListing.of(repo, tree)) if tree else GraphSource.listing_of(repo),
+            self.source.work_dir,
+            inputs.patterns,
+            inputs.plugin_patterns,
+        )
+        return files.run_root()
 
     def evaluate(self, config: Config, code_root: Path, policy_root: Path) -> tuple[Graph, RunResult]:
         """One policy over the working tree of one code root, with no ledger and no exceptions."""
@@ -524,17 +561,19 @@ class Runner:
         files_root: Path | None = None,
         historical: bool = False,
         exceptions: ExceptionsFile | None = None,
+        config: Config | None = None,
     ) -> Run:
         """Policy (config, ledger, exceptions) from one root, code from another, or both from one.
 
         The policy's data files are read from the policy root, whatever the code root. `tree`
         reads the code and every side input from that git tree by blob id; without it they come
         from the code root's working tree as git sees it. `files_root` is the snapshot's root when
-        the caller made one. `ledger` and `exceptions` stand in for the policy root's files when the
+        the caller made one. `config`, `ledger` and `exceptions` stand in for the policy root's files when the
         caller already read them. With `rewrite_ledger` the run is judged against the ledger it
         would write, not the file. `historical`: the policy is a base commit's (`load_config`)."""
         code_root = code_root or policy_root
-        config = load_config(policy_root, policy_root / CONFIG_FILE, historical=historical)
+        if config is None:
+            config = load_config(policy_root, policy_root / CONFIG_FILE, historical=historical)
         files_root = files_root or self.files_root(code_root, tree, config)
         judged = PolicyFiles(config).anchored(policy_root, code_root, always=bool(tree))
         graph = self.source.build(code_root, judged, staged, tree)
@@ -666,12 +705,21 @@ class LocalEngine:
         return Envelope(self.inputs(run.root, tree, run.config), self.id, policy, self.framework(run.config))
 
     def envelope_at(
-        self, policy_root: Path, repo: Path, tree: str, historical: bool = False
+        self,
+        policy_root: Path,
+        repo: Path,
+        tree: str,
+        historical: bool = False,
+        loaded: tuple[Config, ExceptionsFile] | None = None,
     ) -> tuple[Envelope, Config]:
         """The envelope a run of `tree` in `repo` under the policy at `policy_root` would have,
-        before the run. `historical`: the policy is a base commit's (`load_config`)."""
-        config = load_config(policy_root, policy_root / CONFIG_FILE, historical=historical)
-        exceptions = read_exceptions(policy_root / config.ledger.exceptions, config)
+        before the run. `loaded` supplies the config and exceptions already read from that root.
+        `historical`: the policy is a base commit's (`load_config`)."""
+        if loaded is None:
+            config = load_config(policy_root, policy_root / CONFIG_FILE, historical=historical)
+            exceptions = read_exceptions(policy_root / config.ledger.exceptions, config)
+        else:
+            config, exceptions = loaded
         policy = policy_digest(config, exceptions.raw, exceptions.problems, policy_root)
         return Envelope(self.inputs(repo, tree, config), self.id, policy, self.framework(config)), config
 
@@ -682,6 +730,15 @@ DISTRIBUTION = "hoglint"
 # a pinned engine, they would run this engine's code under the pinned engine's name.
 ENGINE_LOCATORS = frozenset(
     {"PYTHONPATH", "HOGLINT_FACTS_BIN", "HOGLINT_NATIVE_DIR", "HOGLINT_BASE_FACTS_BIN", "CARGO_TARGET_DIR"}
+)
+
+
+# How the project's Python runs an installed engine: its target as a site directory, so the
+# `.pth` files its dependencies install run (meteorjson provides `orjson` through one), which a
+# directory on PYTHONPATH alone never runs. PYTHONPATH keeps the target first on the path.
+RUN_INSTALLED = (
+    "import runpy, site, sys; site.addsitedir(sys.argv.pop(1)); "
+    "runpy.run_module('hoglint', run_name='__main__', alter_sys=True)"
 )
 
 
@@ -720,7 +777,7 @@ class LockPin:
         """None when the file or its hoglint entry is absent. A file that does not read, or that
         pins more than one version, is an EngineError: the base engine is unknown, not absent."""
         try:
-            data = tomllib.loads(lock.read_text())
+            data = parsed.table(lock.read_text())
         except FileNotFoundError:
             return None
         except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
@@ -737,11 +794,13 @@ class LockPin:
 
     @staticmethod
     def running() -> str | None:
-        """The version of the installed hoglint this process runs; None when none is installed."""
-        try:
-            return importlib.metadata.version(DISTRIBUTION)
-        except importlib.metadata.PackageNotFoundError:
-            return None
+        """The version of the installed hoglint this process runs; None when none is installed.
+        Read next to this package, never by name on `sys.path`: a provider may add the project's
+        environment there, and the hoglint installed in it is not the one running."""
+        for found in importlib.metadata.distributions(path=[str(PACKAGE_DIR.parent)]):
+            if found.metadata["Name"] == DISTRIBUTION:
+                return found.version
+        return None
 
     @staticmethod
     def refuse_another(lock: Path) -> None:
@@ -789,14 +848,24 @@ class Version(argparse.Action):
 # The directory under the cache root that holds the engines base commits pin, one per version.
 
 
-class EngineInstalls:
-    """The engines base commits pin, each installed by `[engine] install` without its
-    dependencies into `engines/<version>` under the cache root. A base engine runs from there
-    under this process's interpreter, so it reads the third-party sources of this environment
-    (`hoglint.facts.site_packages`) as the head engine does. In an environment of its own it would
-    miss them, fail its producers, and make the head's unknowns look introduced.
+# The distributions an engine install holds, one dist-info name per line, written when the
+# install is done: a kept install is whole only when each one listed is.
+INSTALLED = ".hoglint-installed"
 
-    A kept install is used only when every file its RECORD lists is there at its size. The cache
+
+class EngineInstalls:
+    """The engines base commits pin, each installed by `[engine] install` with its dependencies
+    into `engines/<version>-py<project Python's version>` under the cache root. A base engine is
+    installed for and runs from there under the project's Python (hoglint/project_python.py), so
+    it reads the third-party sources the head engine reads: an engine reads its own interpreter's
+    site-packages. In an environment of its own it would miss them, fail its producers, and make
+    the head's unknowns look introduced. Its dependencies come from the install, never from the
+    project's environment, which need not hold them; their compiled parts fit one Python version,
+    which the directory names. An install of an older engine without its dependencies sat in
+    `engines/<version>`, a name this one never reads.
+
+    A kept install is used only when every distribution its install listed (`INSTALLED`) is there,
+    with every file its RECORD lists at its size. The cache
     root's prune removes an install whole, by its last use (`Unit`), which each use marks: its
     files keep the old times the wheel gave them. A cache that cannot hold an install only costs a
     fresh install in the run's work directory."""
@@ -810,7 +879,7 @@ class EngineInstalls:
     def command(template: str, version: str, target: Path) -> list[str]:
         """The install command: the template's words, each with its slots filled, so a path with
         a space stays one word."""
-        slots = {VERSION_SLOT: version, TARGET_SLOT: str(target), PYTHON_SLOT: sys.executable}
+        slots = {VERSION_SLOT: version, TARGET_SLOT: str(target), PYTHON_SLOT: str(ProjectPython.current().executable)}
         words = []
         for template_word in shlex.split(template):
             word = template_word
@@ -820,19 +889,40 @@ class EngineInstalls:
         return words
 
     @staticmethod
-    def whole(target: Path, version: str) -> bool:
-        """Whether `target` holds every file the RECORD of `version` lists, at the size it gives."""
-        record = target / f"{DISTRIBUTION}-{version}.dist-info" / "RECORD"
+    def records_whole(target: Path, infos: list[str], version: str) -> bool:
+        """Whether `infos` (dist-info directory names) hold `version` and every file the RECORD of
+        each lists is in `target` at the size it gives."""
+        if f"{DISTRIBUTION}-{version}.dist-info" not in infos:
+            return False
         try:
-            for path, _, size in csv.reader(record.read_text().splitlines()):
-                if size and (target / path).stat().st_size != int(size):
-                    return False
+            for info in infos:
+                for path, _, size in csv.reader((target / info / "RECORD").read_text().splitlines()):
+                    if size and (target / path).stat().st_size != int(size):
+                        return False
         except (OSError, ValueError):
             return False
         return True
 
+    @staticmethod
+    def whole(target: Path, version: str) -> bool:
+        """Whether `target` holds whole every distribution its install listed (`INSTALLED`,
+        written last). A dependency that went together with its dist-info is still on the list,
+        so that install is not whole; nor is one without the list."""
+        try:
+            infos = (target / INSTALLED).read_text().split()
+        except (OSError, ValueError):  # ValueError: a list that is no UTF-8 text
+            return False
+        return EngineInstalls.records_whole(target, infos, version)
+
+    @staticmethod
+    def for_project(version: str) -> str:
+        """The engine at `version` and the project's Python it is installed for, as a message names them."""
+        project = ProjectPython.current()
+        return f"{DISTRIBUTION}=={version} for Python {project.version()}, {project.describe()}"
+
     def install(self, version: str, template: str, target: Path) -> None:
-        """An install that does not run, fails or leaves a file out is an EngineError."""
+        """An install that does not run, fails or leaves a file out is an EngineError. A project's
+        Python that the engine's version does not support fails here: the installer says why."""
         command = self.command(template, version, target)
         try:
             completed = subprocess.run(
@@ -841,19 +931,24 @@ class EngineInstalls:
         except OSError as error:
             shutil.rmtree(target, ignore_errors=True)
             raise EngineError(
-                f"the base engine {DISTRIBUTION}=={version} did not install ({command[0]}): {error}"
+                f"the base engine {self.for_project(version)} did not install ({command[0]}): {error}"
             ) from error
-        if completed.returncode != 0 or not self.whole(target, version):
+        infos = sorted(info.parent.name for info in target.glob("*.dist-info/RECORD"))
+        if completed.returncode != 0 or not self.records_whole(target, infos, version):
             shutil.rmtree(target, ignore_errors=True)
             raise EngineError(
-                f"the base engine {DISTRIBUTION}=={version} did not install (exit {completed.returncode}):\n"
+                f"the base engine {self.for_project(version)} did not install (exit {completed.returncode}):\n"
                 f"{completed.stderr[-2000:]}"
             )
+        (target / INSTALLED).write_text("".join(f"{info}\n" for info in infos))
+
+    def kept(self, version: str) -> Path:
+        return self.root / f"{version}-py{ProjectPython.current().version()}"
 
     def keep(self, version: str, fresh: Path) -> Path:
         """Puts a fresh install where a missing or broken one was, and returns where it is now.
         Another run may have put a whole one there meanwhile; then that one is used."""
-        kept = self.root / version
+        kept = self.kept(version)
         if self.whole(kept, version):
             shutil.rmtree(fresh, ignore_errors=True)
             Unit.mark_used(kept)
@@ -869,7 +964,7 @@ class EngineInstalls:
 
     def target(self, version: str, template: str) -> Path:
         """The directory that holds `version`: the kept install when it is whole, else a fresh one."""
-        kept = self.root / version
+        kept = self.kept(version)
         if self.whole(kept, version):
             Unit.mark_used(kept)
             return kept
@@ -963,7 +1058,8 @@ class BaseEngines:
         try:
             process = subprocess.Popen(
                 command,
-                env=dict(engine.env),
+                # The base checkout holds no environment: the engine gets the project's Python.
+                env={**engine.env, **ProjectLookup.child_env()},
                 cwd=engine.cwd,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -989,12 +1085,14 @@ class BaseEngines:
 
     @staticmethod
     def installed_engine(target: Path) -> BaseEngine:
-        """The engine installed in `target`, run by this interpreter with `target` first on its
-        path and without this engine's locators, so it finds its own module and extractor and this
-        environment's packages. It runs in `target`, so no package in the repo shadows it."""
+        """The engine installed in `target`, run by the project's Python with `target` first on its
+        path and without this engine's locators, so it finds its own module, dependencies and
+        extractor ahead of any the project's environment holds, and that environment's packages.
+        `RUN_INSTALLED` adds `target` as a site directory, so the `.pth` files of its dependencies
+        run. It runs in `target`, so no package in the repo shadows it."""
         env = {name: value for name, value in git_env().items() if name not in ENGINE_LOCATORS}
         env["PYTHONPATH"] = str(target)
-        return BaseEngine("", (sys.executable, "-m", "hoglint"), env, target)
+        return BaseEngine("", (str(ProjectPython.current().executable), "-c", RUN_INSTALLED, str(target)), env, target)
 
     def pinned(self, base_root: Path, config: Config) -> BaseEngine | None:
         """The installed engine at the version the base pins in `[engine] lock`: this process when
@@ -1011,7 +1109,7 @@ class BaseEngines:
         printed = completed.stdout.split()
         if completed.returncode != 0 or not printed:
             raise EngineError(
-                f"the base engine {DISTRIBUTION}=={version} gave no engine id (exit {completed.returncode}):\n"
+                f"the base engine {EngineInstalls.for_project(version)} gave no engine id (exit {completed.returncode}):\n"
                 f"{completed.stderr[-2000:]}"
             )
         return dataclasses.replace(engine, id=printed[-1])
@@ -1047,6 +1145,7 @@ class BaseEngines:
             return BaseEngine(engine_id)
         binary = self.binary(native_id_of(base_root / crate), crate)
         env = {**git_env(), "PYTHONPATH": str(base_root / crate), "HOGLINT_FACTS_BIN": str(binary)}
+        # A source checkout's base runs with this interpreter's native module, built for it alone.
         return BaseEngine(engine_id, (sys.executable, "-m", "hoglint"), env)
 
     def unscanned(self, base_root: Path, config: Config) -> str:
@@ -1166,14 +1265,28 @@ class Baselines:
         # evaluate HEAD's whole tree a second time.
         self.config_problems: dict[tuple[Path, str], list[str]] = {}
 
-    def prepare(self, policy_root: Path, tree: str, staged: bool, defer: bool = False) -> Baseline:
+    def prepare(
+        self,
+        policy_root: Path,
+        tree: str,
+        staged: bool,
+        defer: bool = False,
+        diff: StagedLines | None = None,
+        loaded: tuple[Config, ExceptionsFile] | None = None,
+    ) -> Baseline:
         """`tree` is the tree the run reads: a staged run's, written from the index, or HEAD's for
         a working tree that holds HEAD's inputs; empty for a run of the working tree itself. With
         `defer`, a summary the store misses is not computed here but by `resolve`, when the run
-        turns out to need it."""
+        turns out to need it. `diff` supplies the staged changes against HEAD and `loaded`
+        the config and exceptions from the same policy root."""
         head_tree = self.snapshots.tree_of("HEAD")
-        wanted, config = self.engine.envelope_at(policy_root, self.repo, head_tree)
-        own = dataclasses.replace(wanted, inputs=self.engine.inputs(self.repo, tree, config))
+        wanted, config = self.engine.envelope_at(policy_root, self.repo, head_tree, loaded=loaded)
+        own = wanted
+        inherited = diff is not None and self.engine.digests.inherit(
+            head_tree, tree, RunInputs.of(config).patterns, diff.paths
+        )
+        if not inherited:
+            own = dataclasses.replace(wanted, inputs=self.engine.inputs(self.repo, tree, config))
         if not head_tree:
             return Baseline(own, "nothing (no commit yet)", config, staged=staged, ref="nothing")
         short = head_tree[:12]
@@ -1370,7 +1483,9 @@ class Commands:
         if not BaseEngines.installed():
             return
         if tree:
-            TreeFiles(TreeListing.of(self.repo, tree)).write(policy_root, [config.engine.lock])
+            lock = config.engine.lock
+            listing = TreeListing.selected(self.repo, tree, [lock]) or TreeListing.of(self.repo, tree)
+            TreeFiles(listing).write(policy_root, [lock])
         LockPin.refuse_another(policy_root / config.engine.lock)
 
     def worktree_tree(self, config: Config) -> str:
@@ -1424,7 +1539,8 @@ class Commands:
         line to HEAD's ledger, so the added lines need judging; else None."""
         if head is None:
             return None
-        if not grown_lines(head, ledger) and not grown_lines(head, LedgerFile(lines=scan)):
+        # A shared ledger has no growth against itself and needs no second sort.
+        if (head is ledger or not grown_lines(head, ledger)) and not grown_lines(head, LedgerFile(lines=scan)):
             return None
         return self.module_renames("HEAD", config, tree)
 
@@ -1483,7 +1599,7 @@ class Commands:
     def ledger_growth(head: LedgerFile | None, ledger: LedgerFile, moved: frozenset[LineKey]) -> list[LineChange]:
         """The rule lines the ledger file adds or raises against HEAD's ledger, under HEAD's policy,
         that did not only move: new debt recorded by hand or by a re-record, which needs a person."""
-        if head is None:
+        if head is None or head is ledger:
             return []
         return [change for change in grown_lines(head, ledger) if change[0] not in moved]
 
@@ -1614,14 +1730,24 @@ class Commands:
             self.snapshots.calls.start(("staged-files", head, tree), lambda: StagedLines.files(self.repo, head, tree))
         policy_root: Path | None = None
         try:
-            policy_root, policy_paths = self.snapshots.policy_of(tree)
+            policy_root, policy_paths = self.snapshots.policy_of(tree, narrow=lines)
             config = load_config(policy_root, policy_root / CONFIG_FILE)
             self.refuse_another_pin(config, policy_root, tree)
             if lines:
                 files = self.staged_files(head, tree)
                 view = dataclasses.replace(view, staged=StagedLines.read(self.repo, head, tree, policy_paths, files))
             return self.check_tree(
-                policy_root, config, tree, True, write_ledger, changed, record_growth, view, drop_levels, base
+                policy_root,
+                config,
+                tree,
+                True,
+                write_ledger,
+                changed,
+                record_growth,
+                view,
+                drop_levels,
+                base,
+                policy_paths,
             )
         except ConfigError as error:
             if not lines:
@@ -1687,6 +1813,24 @@ class Commands:
             staged_exceptions = exceptions
         return StagedPolicy.of(head_ledger, staged_ledger, head_exceptions, staged_exceptions)
 
+    def check_head(
+        self, config: Config, ledger: LedgerFile, tree: str, staged: StagedLines | None, policy_paths: list[str] | None
+    ) -> LedgerFile | None:
+        """HEAD's ledger under the staged policy. Disabling the inputs store forces a full
+        HEAD read for the cold comparison. When the diff misses the entire extends
+        chain, HEAD has the same policy hash. The same regular ledger blob then gives the
+        same ledger. A link would give its own text at HEAD and its target in the index."""
+        if (
+            self.stores.on(INPUTS_STORE.name)
+            and staged is not None
+            and policy_paths is not None
+            and staged.paths.isdisjoint(policy_paths)
+            and ledger.exists
+            and config.ledger.file in self.snapshots.policy_blobs.get(tree, set())
+        ):
+            return ledger
+        return self.head_ledger(config)
+
     def check_tree(
         self,
         policy_root: Path,
@@ -1699,6 +1843,7 @@ class Commands:
         view: View,
         drop_levels: bool,
         base: str,
+        policy_paths: list[str] | None = None,
     ) -> int:
         """`check` of `tree` under the policy at `policy_root`, whose ledger and exceptions file are
         read once here: for a run of the index, they are the staged ones.
@@ -1716,13 +1861,18 @@ class Commands:
         exceptions = read_exceptions(policy_root / config.ledger.exceptions, config)
         changes = self.staged_policy(config, view.staged, ledger, exceptions)
         # Recorded growth needs no judgment of moves.
-        head = None if changed or record_growth else self.head_ledger(config)
+        head = None if changed or record_growth else self.check_head(config, ledger, tree, view.staged, policy_paths)
         line_scope = view.staged is not None and not write_ledger
         judge_removals = not line_scope and any(rule.removals for rule in config.rules.values())
         if judge_removals and not changed:
             self.start_removal_reads(config, tree, base)
-        defer = line_scope
-        baseline = None if changed else self.baselines.prepare(policy_root, tree, index, defer)
+        # Only a staged policy is an immutable snapshot for the lifetime of the check.
+        loaded = (config, exceptions) if index else None
+        baseline = (
+            None
+            if changed
+            else self.baselines.prepare(policy_root, tree, index, defer=line_scope, diff=view.staged, loaded=loaded)
+        )
         if baseline is not None and self.memo is not None and not write_ledger:
             stored = self.memo.lookup(baseline, policy_root)
             renames = None if stored is None else self.move_renames(head, ledger, stored.lines, config, tree)
@@ -1756,6 +1906,8 @@ class Commands:
             self.repo,
             staged=index,
             rewrite_ledger=write_ledger,
+            config=config if index else None,
+            ledger=ledger if index else None,
             tree=tree,
             files_root=files_root,
             exceptions=exceptions,
@@ -1910,7 +2062,7 @@ class Commands:
                 changes or StagedPolicy(),
                 head_skipped,
             )
-            view.publish(scoped.to_json, scoped.render)
+            view.publish(scoped.hook_json if view.hook_file else scoped.to_json, scoped.render)
             return scoped.exit_code()
         report = CheckReport(summary, owners, today, policy, view, touched, attributed, grown, moved, removals)
         view.publish(report.to_json, report.render)
@@ -2305,6 +2457,15 @@ class Commands:
         summary under it (`warm_base`)."""
         return Envelope(self.engine.inputs(self.repo, base.tree, config), engine.id, policy, framework)
 
+    def note_project_python(self) -> None:
+        """Gives the lookup of the project's Python the head config's `[discovery] python`, for a
+        command whose config loads are all a commit's (`historical`), which name none. Not in an
+        engine another one started: that one handed the project's Python on, and its repo may be
+        a base checkout."""
+        if ProjectLookup.handed_on() or not (self.repo / CONFIG_FILE).is_file():
+            return
+        load_config(self.repo, self.repo / CONFIG_FILE)
+
     def warm_base(self, base_sha: str, out: Path) -> int:
         """`hook warm`'s child: stores the base summary that `compare --base <base_sha>` reads
         before it scans the base, and writes {"outcome": "stored" or "warmed", "base_engine": id}
@@ -2315,6 +2476,7 @@ class Commands:
         scope is empty, as a branch that renames no module reads it; a branch that renames modules
         scans the base at push. Raises EngineError when the base has no config, its engine cannot
         run, or the store holds no summary after the scan."""
+        self.note_project_python()
         self.base_engines.current = os.environ.get(BASE_ENGINE_ENV, BASE_ENGINE_PINNED) == BASE_ENGINE_CURRENT
         base = CompareBase(self.snapshots, base_sha, self.snapshots.tree_of(base_sha))
         if base.config is None:
@@ -2408,6 +2570,7 @@ class Commands:
         """One summary of code under this repo's policy and this engine: what a newer engine asks
         of a base engine (see `BaseEngines.scan`). `tree` is the code's git tree id, if it is one;
         then the run reads the code and its side inputs from that tree, through `code_root`'s git."""
+        self.note_project_python()
         scope = frozenset(json.loads(scope_file.read_text())) if scope_file is not None else frozenset()
         run = self.runner.run(self.repo, code_root=code_root, tree=tree, historical=True)
         summary_of(run, self.engine.envelope(run, tree), scope).write(out)
@@ -2434,6 +2597,7 @@ class Commands:
             self.summaries.put(summary.envelope, summary)
             sys.stdout.write(f"{summary.envelope.key()}\n")
             return 0
+        self.note_project_python()
         key, root, tree = self.commit_key(ref)
         if action == "export":
             if file is None:
@@ -2491,7 +2655,7 @@ def add_view_arguments(command: argparse.ArgumentParser) -> None:
         "--json-out",
         type=Path,
         metavar="PATH",
-        help="also write the JSON object that --json prints to this file, and print the text as usual; the exit "
+        help="also write JSON (the hook projection with --lines) to this file, and print the text as usual; the exit "
         "code is the same. A file that cannot be written costs one line on stderr, never the verdict",
     )
 
@@ -2513,12 +2677,20 @@ def view_of(args: argparse.Namespace, rerun: str) -> View:
     if getattr(args, "index", False):
         rerun += " --index"
     program = program_name() if getattr(args, "lines", False) else "hoglint"
-    return View(rerun=rerun, all=args.all, rule=args.rule, program=program, json=args.json, json_out=args.json_out)
+    return View(
+        hook_file=bool(getattr(args, "lines", False) and args.json_out),
+        rerun=rerun,
+        all=args.all,
+        rule=args.rule,
+        program=program,
+        json=args.json,
+        json_out=args.json_out,
+    )
 
 
 def refuse_flag_conflicts(commands: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     """`check --lines` is the hook's mode: it reads the index and prints its own view. `--json`
-    and `--json-out` hold every row, so they take no `--rule`, and a JSON check judges: it writes
+    and `--json-out` report on every rule, so they take no `--rule`, and a JSON check judges: it writes
     no ledger and is not the advisory `--changed`. `--json` prints the object where `--json-out`
     prints the text, so a run takes one of them."""
     if args.command not in ("check", "compare"):
@@ -2716,7 +2888,7 @@ def run_in(args: argparse.Namespace, work: Path) -> int:
     commands = Commands(repo, work)
     try:
         check_root(repo)
-        with commands.stores.as_current():
+        with commands.stores.as_current(), ProjectLookup.of_command(repo).as_current():
             return args.handler(commands, args)
     except (ConfigError, RepoRootError) as error:
         problems = error.problems

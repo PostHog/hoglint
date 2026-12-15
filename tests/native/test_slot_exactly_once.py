@@ -36,10 +36,10 @@ from pathlib import Path
 
 import pytest
 
-from hoglint import facts
-from hoglint.native import analysis as native_analysis
 from hoglint.native.parity import read_lines
+from hoglint.project_python import ProjectLookup
 from rules.support import PRESET
+from stub_site import stub_site_lookup
 
 # The shared harness: the native engine's tables of a repo, which must fail no file.
 from native.test_contract_slots import clean_dump
@@ -668,8 +668,7 @@ def run_batch(work: Path, monkeypatch: pytest.MonkeyPatch, trees: list[Files]) -
     """The native engine over one batch; it must fail no file and give no finding outside a tree."""
     site = work / "site-packages"
     write_site_packages(site)
-    for module_ in (facts, native_analysis):
-        monkeypatch.setattr(module_, "site_packages", lambda: site)
+    monkeypatch.setattr(ProjectLookup, "running", stub_site_lookup(site))
     out = clean_dump(work, {}, batch_repo(trees), monkeypatch)
     per_tree, stray = findings_by_tree(out, len(trees))
     assert stray == []
