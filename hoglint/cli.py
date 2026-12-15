@@ -2007,8 +2007,6 @@ class Commands:
                 changes or StagedPolicy(),
                 head_skipped,
             )
-            if view.hook_file:
-                owners.modules = scoped.hook_modules()
             view.publish(scoped.hook_json if view.hook_file else scoped.to_json, scoped.render)
             return scoped.exit_code()
         report = CheckReport(summary, owners, today, policy, view, touched, attributed, grown, moved, removals)

@@ -40,6 +40,7 @@ from hoglint.ledger.removals import RemovalHit, RemovalResult, RemovalRow
 from hoglint.ledger.scan import ScanSummary
 from hoglint.lines import LineReport, StagedLines, StagedPolicy
 from hoglint.model import FindingStatus, IncompleteCause, IncompleteKind
+from hoglint.native.labels import ModuleOwners
 from hoglint.output import dumps, unjudged_json
 from hoglint.report import CheckReport, Policy, ReadTimeOwners, View
 from native.require import native_module
@@ -1127,7 +1128,15 @@ def test_projected_owners(base: Path, tmp_path: Path, monkeypatch: pytest.Monkey
     start = root.read_text()
     target = tmp_path / "file"
     calls = set()
-    find = ReadTimeOwners.find
+    original_owners = []
+    init = ReadTimeOwners.__init__
+
+    def remember(self, config, modules, root):
+        init(self, config, modules, root)
+        original_owners.append((self, modules))
+
+    monkeypatch.setattr(ReadTimeOwners, "__init__", remember)
+    find = ModuleOwners.find
     sizes = []
 
     def track(self, owner):
@@ -1135,7 +1144,7 @@ def test_projected_owners(base: Path, tmp_path: Path, monkeypatch: pytest.Monkey
         sizes.append(len(self.modules))
         return find(self, owner)
 
-    monkeypatch.setattr(ReadTimeOwners, "find", track)
+    monkeypatch.setattr(ModuleOwners, "find", track)
 
     def check(owner: str):
         git(repo, "add", "-A")
@@ -1144,6 +1153,8 @@ def test_projected_owners(base: Path, tmp_path: Path, monkeypatch: pytest.Monkey
         code, text, err = run_cli(repo, "check", "--index", "--lines", "--json-out", str(target))
         assert code == 1, (code, text, err)
         looked = calls.copy()
+        assert original_owners
+        assert all(owners.modules is modules for owners, modules in original_owners)
         assert max(sizes) <= len(looked)
         full = json.loads(run_cli(repo, "check", "--index", "--lines", "--json")[1])
         small = json.loads(target.read_text())
@@ -1202,6 +1213,5 @@ def test_hook_skips_unstaged_advisory_records(monkeypatch: pytest.MonkeyPatch) -
 
     monkeypatch.setattr(FindingRecord, "from_json", staticmethod(track))
     scoped = report()
-    scoped.hook_modules()
     scoped.render()
     assert scoped.hook_json() == expected

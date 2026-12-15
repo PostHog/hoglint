@@ -406,10 +406,14 @@ class CheckReport:
             raise ValueError(f"the summary keeps no message for {finding.rule} {' '.join(finding.identity)}")
         return f"{finding.rule}: {shown.message}"
 
+    @property
+    def display_owners(self) -> ModuleOwners:
+        return self.owners
+
     def place(self, finding: FindingRecord) -> list[str]:
         shown = finding.shown
         site = f"{shown.path}:{shown.line}" if shown is not None and shown.path else ""
-        owners = self.owners.of_module(finding.owner)
+        owners = self.display_owners.of_module(finding.owner)
         if not site and not owners:
             return []
         listed = f"  [{', '.join(owners)}]" if owners else ""
@@ -956,7 +960,7 @@ class CheckReport:
             "path": path,
             "line": shown.line if shown is not None and path else None,
             "module": finding.owner or None,
-            "owners": list(self.owners.of_module(finding.owner)),
+            "owners": list(self.display_owners.of_module(finding.owner)),
             "subjects": list(finding.subjects),
             "unknown": finding.unknown,
             "witnesses": [

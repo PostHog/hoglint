@@ -39,6 +39,7 @@ from hoglint.ledger.records import FindingRecord, IncompleteRecord, StoredFindin
 from hoglint.ledger.removals import RemovalHit, RemovalResult
 from hoglint.ledger.scan import ScanSummary
 from hoglint.model import FindingStatus, IncompleteCause, IncompleteKind
+from hoglint.native.labels import ModuleOwners
 from hoglint.report import (
     PAGE,
     Attributed,
@@ -459,6 +460,7 @@ class LineReport(CheckReport):
         self.head_scan = head_scan
         self.changes = changes
         self.head_skipped = head_skipped
+        self.hook_file = view.hook_file
 
     # ── scope ──
 
@@ -638,13 +640,12 @@ class LineReport(CheckReport):
     def staged_advisories(self) -> list[FindingRecord]:
         return self.new_rows[1].on_lines(self.staged.on_line, self.module_is_new)
 
-    def hook_modules(self) -> dict[str, str]:
-        modules = self.summary.modules
+    @cached_property
+    def display_owners(self) -> ModuleOwners:
+        if not self.hook_file:
+            return self.owners
         requested = {f.owner for f in [*self.findings.blocking, *self.staged_advisories] if f.owner}
-        # A namespace with no path takes its label from all of its descendants.
-        if any(name not in modules for name in requested):
-            return dict(modules)
-        return {name: modules[name] for name in requested}
+        return self.owners.for_modules(requested)
 
     def advisory_lines(self) -> list[str]:
         out = []

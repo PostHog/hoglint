@@ -230,6 +230,13 @@ class ModuleOwners:
         self._providers = providers
         self.of_module = Memo(self.find)
 
+    def for_modules(self, names: set[str]) -> ModuleOwners:
+        # A namespace with no path takes its label from all of its descendants.
+        if not names.issubset(self.modules):
+            return self
+        paths = {name: self.modules[name] for name in names}
+        return ModuleOwners(self.config, paths, lambda: self.providers)
+
     @cached_property
     def providers(self) -> ProviderRunner:
         return self._providers if isinstance(self._providers, ProviderRunner) else self._providers()
