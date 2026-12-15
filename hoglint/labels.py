@@ -15,7 +15,7 @@ from typing import Any
 
 from hoglint.config.model import ProviderSpec
 from hoglint.model import Context
-from hoglint.plugins import PLUGIN_ROOTS, REGISTRY, Provided
+from hoglint.plugins import PLUGIN_ROOTS, REGISTRY, Provided, importable
 from hoglint.selectors import State, Value
 
 HANDOUT_ZONES = "handout_zones"
@@ -64,6 +64,7 @@ class ProviderRunner:
             raise FileNotFoundError("no repo root to read provider files from")
         provider = REGISTRY.providers[spec.use]
         options = dict(spec.options)
+        importable(provider)
         return provider.open(options, PLUGIN_ROOTS.of(self.repo_root, provider, options))
 
     def values(self, path: str) -> dict[str, Candidate]:

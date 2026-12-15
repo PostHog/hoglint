@@ -347,4 +347,6 @@ class AnswerStore(JsonStore):
         return not any(stores.on(store.name) for store in ANSWER_STORES)
 
     def key(self, *parts: str | bytes) -> str:
+        # An answer is what this code computed under this interpreter; what it read of the project
+        # (a site-packages path) is one of the parts.
         return answer_key(self.code_bytes, sys.version, *parts)

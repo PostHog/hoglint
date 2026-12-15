@@ -8,15 +8,15 @@ from typing import Any
 
 import pytest
 
-from hoglint import facts
 from hoglint.config import CONFIG_FILE, load_config
-from hoglint.native import analysis as native_analysis
 from hoglint.native.parity import read_lines
 from hoglint.native.rules import NativeRuleContext
 from hoglint.native.source import NativeGraphSource
+from hoglint.project_python import ProjectLookup
 from hoglint.rules import exports
 from hoglint.rules.engine import Engine
 from rules.support import PRESET
+from stub_site import stub_site_lookup
 
 from native.require import native_module
 from native.test_contract_slots import clean_dump, findings_of
@@ -163,8 +163,7 @@ def site_packages(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for path, text in SITE_PACKAGES.items():
         (site / path).parent.mkdir(parents=True, exist_ok=True)
         (site / path).write_text(text)
-    for module in (facts, native_analysis):
-        monkeypatch.setattr(module, "site_packages", lambda: site)
+    monkeypatch.setattr(ProjectLookup, "running", stub_site_lookup(site))
 
 
 BODIES = (

@@ -22,6 +22,7 @@ from hoglint.native.graph import NativeGraph, NativeSink
 from hoglint.native.memo_store import MemoStore, engine_id
 from hoglint.native.queries import NativePackQueries
 from hoglint.plugins import Pack
+from hoglint.project_python import ProjectPython
 from hoglint.source import GraphSource, PackRoot, active_packs, run_packs
 
 
@@ -123,7 +124,10 @@ class NativeGraphSource(GraphSource):
                 config_key,
                 sorted(build.external.items()),
                 sorted(build.first_party.roots),
+                # The interpreter that runs the packs' code, and the builtins the link read: the
+                # project's Python may be another one.
                 sys.version,
+                ProjectPython.current().builtins,
             ]
         )
         store = None
