@@ -35,11 +35,11 @@ from hoglint.compare import BASE_PREDATES, CompareReport
 from hoglint.ledger.envelope import EngineError, Framework
 from hoglint.ledger.growth import GrowthResult
 from hoglint.ledger.listing import WorktreeStatus
-from hoglint.ledger.records import IncompleteRecord, StoredFindings
+from hoglint.ledger.records import FindingRecord, IncompleteRecord, ShownRecord, StoredFindings
 from hoglint.ledger.removals import RemovalHit, RemovalResult, RemovalRow
 from hoglint.ledger.scan import ScanSummary
 from hoglint.lines import LineReport, StagedLines, StagedPolicy
-from hoglint.model import IncompleteCause, IncompleteKind
+from hoglint.model import FindingStatus, IncompleteCause, IncompleteKind
 from hoglint.output import dumps, unjudged_json
 from hoglint.report import CheckReport, Policy, ReadTimeOwners, View
 from native.require import native_module
@@ -1174,3 +1174,34 @@ def test_projected_owners(base: Path, tmp_path: Path, monkeypatch: pytest.Monkey
         monkeypatch.setattr(Framework, "digest", staticmethod(lambda *args: "new-version"))
         monkeypatch.setattr(CodeownersFile, "owners", lambda *_: frozenset({"@updated"}))
         check("@updated")
+
+
+def test_hook_skips_unstaged_advisory_records(monkeypatch: pytest.MonkeyPatch) -> None:
+    def advisory(path: str, line: int) -> FindingRecord:
+        shown = ShownRecord("message", path, line) if path else None
+        return FindingRecord("hint", (path,), FindingStatus.NEW, shown, (), "", ("new",), False, False)
+
+    rows = [advisory("old.py", 1), advisory("new.py", 0), advisory("", 0)]
+    summary = ScanSummary(findings=StoredFindings.of(rows), advisory=frozenset({"hint"}), modules={"new": "new.py"})
+    staged = StagedLines(new_files={"new.py"}, paths={"new.py"})
+
+    def report() -> LineReport:
+        return LineReport(
+            summary, OWNERS, DAY, POLICY, View(), None, [], frozenset(), None, staged, no_head, StagedPolicy()
+        )
+
+    expected = report().hook_json()
+    assert expected["counts"]["advisory"] == 3
+    assert len(expected["findings"]) == 2
+    decode = FindingRecord.from_json
+
+    def track(row):
+        result = decode(row)
+        assert result != rows[0]
+        return result
+
+    monkeypatch.setattr(FindingRecord, "from_json", staticmethod(track))
+    scoped = report()
+    scoped.hook_modules()
+    scoped.render()
+    assert scoped.hook_json() == expected

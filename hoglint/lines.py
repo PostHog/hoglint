@@ -35,7 +35,7 @@ from hoglint.ledger.file import (
 )
 from hoglint.ledger.listing import SOURCE_SUFFIXES, TreeListing, git_bytes
 from hoglint.ledger.obligations import Attribution
-from hoglint.ledger.records import FindingRecord, IncompleteRecord
+from hoglint.ledger.records import FindingRecord, IncompleteRecord, StoredFindings
 from hoglint.ledger.removals import RemovalHit, RemovalResult
 from hoglint.ledger.scan import ScanSummary
 from hoglint.model import FindingStatus, IncompleteCause, IncompleteKind
@@ -625,8 +625,18 @@ class LineReport(CheckReport):
     # ── words ──
 
     @cached_property
+    def new_rows(self) -> tuple[StoredFindings, StoredFindings]:
+        return self.summary.findings.split_new(self.summary.advisory)
+
+    def required_findings(self) -> list[FindingRecord]:
+        return list(self.new_rows[0])
+
+    def advisory_count(self) -> int:
+        return len(self.new_rows[1])
+
+    @cached_property
     def staged_advisories(self) -> list[FindingRecord]:
-        return [f for f in self.advisory() if self.owns(f)]
+        return self.new_rows[1].on_lines(self.staged.on_line, self.module_is_new)
 
     def hook_modules(self) -> dict[str, str]:
         modules = self.summary.modules

@@ -351,11 +351,14 @@ class CheckReport:
     def new(self) -> list[FindingRecord]:
         return [f for f in self.summary.findings.with_status(FindingStatus.NEW) if self.keep(f)]
 
+    def required_findings(self) -> list[FindingRecord]:
+        return [f for f in self.new() if f.rule not in self.summary.advisory]
+
     def violations(self) -> list[FindingRecord]:
-        return [f for f in self.new() if f.rule not in self.summary.advisory and f.key not in self.moved]
+        return [f for f in self.required_findings() if f.key not in self.moved]
 
     def moved_findings(self) -> list[FindingRecord]:
-        return [f for f in self.new() if f.rule not in self.summary.advisory and f.key in self.moved]
+        return [f for f in self.required_findings() if f.key in self.moved]
 
     def advisory(self) -> list[FindingRecord]:
         return [f for f in self.new() if f.rule in self.summary.advisory]
@@ -764,10 +767,13 @@ class CheckReport:
 
     # ── views ──
 
+    def advisory_count(self) -> int:
+        return len(self.advisory())
+
     def counts(self) -> tuple[int, int, int]:
         """(advisory rows, old unknowns, old findings in the ledger)."""
         old_unknowns = len(self.summary.incomplete) - len(self.blocking_unknowns())
-        return len(self.advisory()), old_unknowns, self.summary.findings.count(FindingStatus.ACCEPTED)
+        return self.advisory_count(), old_unknowns, self.summary.findings.count(FindingStatus.ACCEPTED)
 
     def advisory_unknowns_count(self) -> str:
         """The count of advisory rules' unknowns for the summary lines, when there are any."""
