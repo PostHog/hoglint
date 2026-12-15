@@ -12,7 +12,7 @@ CI and other programs read it; a person reads the text.
 
 ## `--json-out <path>`
 
-With `--json-out <path>`, `check` and `compare` print the text and also write JSON. The file matches `--json` except for a judged `check --index --lines`. That hook file keeps `format`, `command`, `exit_code`, `verdict`, `attribution` and `counts`. Its `lines` holds `outside`, `head_skipped`, `blocking`, `by_rule` and `staged`.
+With `--json-out <path>`, `check` and `compare` print the text and also write JSON. The file matches `--json` except for `check --index --lines` when a line report exists (including exit 3). That hook file keeps `format`, `command`, `exit_code`, `verdict`, `attribution` and `counts`. Its `lines` holds `outside`, `head_skipped`, `blocking`, `by_rule` and `staged`.
 
 The hook lists blocking findings and staged advisories with `rule`, `identity`, `status`, `staged`, `blocking`, `owners`, `path` and `line`. Blocking unknowns carry `rule`, `key`, `reason`, `staged`, `blocking`, `path` and `line`. Blocking problems carry `kind` and `blocking`. Each list keeps full report order, without a display limit. Use `--json` for every row.
 

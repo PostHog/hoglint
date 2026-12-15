@@ -1215,3 +1215,40 @@ def test_hook_skips_unstaged_advisory_records(monkeypatch: pytest.MonkeyPatch) -
     scoped = report()
     scoped.render()
     assert scoped.hook_json() == expected
+
+
+@pytest.mark.parametrize(("case", "code"), [("unknown", 2), ("extractor", 3), ("dropped", 1), ("moved", 0)])
+def test_hook_projection_edges(case: str, code: int) -> None:
+    path = "core/api.py"
+    staged = StagedLines(added={path: {3}}, paths={path})
+    changes = StagedPolicy()
+    moved = frozenset()
+    if case in {"unknown", "extractor"}:
+        item = extractor_unknown(path, 3)
+        if case == "unknown":
+            item = dataclasses.replace(item, cause=IncompleteCause.INTRODUCED)
+        summary = ScanSummary(incomplete=[item])
+    else:
+        shown = ShownRecord("message", path, 3 if case == "moved" else 1)
+        row = FindingRecord("required", ("api",), FindingStatus.NEW, shown, (), "", ("core.api",), False, False)
+        summary = ScanSummary(findings=StoredFindings.of([row]), lines={row.key: 1})
+        if case == "moved":
+            moved = frozenset({row.key})
+        else:
+            staged = StagedLines(paths={POLICY.ledger})
+            changes = StagedPolicy(ledger_removed=((row.key, 1, 0),))
+    report = LineReport(summary, OWNERS, DAY, POLICY, View(), None, [], moved, None, staged, no_head, changes)
+    full = report.to_json()
+    assert full["exit_code"] == code
+    if case == "moved":
+        assert [(f["status"], f["staged"], f["blocking"]) for f in full["findings"]] == [("moved", True, False)]
+    elif case == "dropped":
+        assert [(p["kind"], p["blocking"]) for p in full["problems"]] == [("ledger-dropped", True)]
+    else:
+        assert [(u["staged"], u["blocking"], u["reason"]) for u in full["unknowns"]] == [
+            (True, code == 2, "a part of hoglint failed here")
+        ]
+        assert [p["blocking"] for p in full["problems"]] == [code == 2]
+    compact = report.hook_json()
+    assert compact == projected(full)
+    assert reader(compact) == reader(full)

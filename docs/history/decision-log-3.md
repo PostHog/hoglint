@@ -1329,3 +1329,9 @@ From the proposed Isolated rule "no unresolved dynamic import in a product's own
   - `Engine` and `apply_exceptions` take no date and `ExceptionReport` has no `expired`: expiry is the report's alone. `ExceptionsFile.read` moves to the shell as `cli.read_exceptions`.
 - Considered and rejected: making `today` a required argument of `Engine`. Nothing in a run's result needs it, so passing it in would keep a dead input in the core.
 - Delta: none in rows, tables or messages. One test that asserted the engine's own expired list now asserts the allow count; the expiry itself stays tested through the stored record (`tests/rules/test_attribution.py`).
+
+**D224 (owner, Dec 15, 2026, hook costs). Reuse parsed policy data and project the hook file.**
+
+- Even a stored summary hit paid for repeated parsing and building rows outside the staged scope.
+- The shell caches syntax by content. A path alone cannot distinguish staged revisions. Cold reads remain the reference.
+- The file written by `check --index --lines --json-out` carries the hook reader's fields when there is a line report. Narrowing `--json` would lose rows for other readers. Text, exit codes and full JSON stay the same.

@@ -567,7 +567,7 @@ class Runner:
         The policy's data files are read from the policy root, whatever the code root. `tree`
         reads the code and every side input from that git tree by blob id; without it they come
         from the code root's working tree as git sees it. `files_root` is the snapshot's root when
-        the caller made one. `ledger` and `exceptions` stand in for the policy root's files when the
+        the caller made one. `config`, `ledger` and `exceptions` stand in for the policy root's files when the
         caller already read them. With `rewrite_ledger` the run is judged against the ledger it
         would write, not the file. `historical`: the policy is a base commit's (`load_config`)."""
         code_root = code_root or policy_root
@@ -712,7 +712,8 @@ class LocalEngine:
         loaded: tuple[Config, ExceptionsFile] | None = None,
     ) -> tuple[Envelope, Config]:
         """The envelope a run of `tree` in `repo` under the policy at `policy_root` would have,
-        before the run. `historical`: the policy is a base commit's (`load_config`)."""
+        before the run. `loaded` supplies the config and exceptions already read from that root.
+        `historical`: the policy is a base commit's (`load_config`)."""
         if loaded is None:
             config = load_config(policy_root, policy_root / CONFIG_FILE, historical=historical)
             exceptions = read_exceptions(policy_root / config.ledger.exceptions, config)
@@ -1224,7 +1225,8 @@ class Baselines:
         """`tree` is the tree the run reads: a staged run's, written from the index, or HEAD's for
         a working tree that holds HEAD's inputs; empty for a run of the working tree itself. With
         `defer`, a summary the store misses is not computed here but by `resolve`, when the run
-        turns out to need it."""
+        turns out to need it. `diff` supplies the staged changes against HEAD and `loaded`
+        the config and exceptions from the same policy root."""
         head_tree = self.snapshots.tree_of("HEAD")
         wanted, config = self.engine.envelope_at(policy_root, self.repo, head_tree, loaded=loaded)
         own = wanted

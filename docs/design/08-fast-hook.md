@@ -177,3 +177,7 @@ Also turned down:
 ## Sources
 
 `docs/history/decision-log-3.md` ("After the N7 spike", "The second opinion on the architecture", "N8 spike", "N9 spike", D59 in three parts, "The owner's calls of Nov 11", D60, D61, D69); `docs/research/incremental-plan.md`; `docs/research/spike-n7.md`, `spike-n8.md`, `spike-n9.md`; `docs/research/second-opinion-reuse.md`.
+
+## D224 (Dec 15, 2026)
+
+Decided to project the line report for `check --index --lines --json-out`, including exit 3. The hook reader needs counts, scope, blocking rows and staged advisories. Building every row and resolving every owner to discard them costs time even on a stored hit. We rejected narrowing stdout because `--json` serves readers that need the full report.
