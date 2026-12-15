@@ -14,12 +14,12 @@ from hoglint.native.analysis import NativeAnalysis
 @pytest.mark.parametrize(
     ("staged", "override", "threads"),
     [
-        (True, "", 1),  # pre-commit, and the baseline it starts, link on one thread
+        (True, "", 4),  # pre-commit, and the baseline it starts
         (False, "", 0),  # every core
         (True, "3", 3),
     ],
 )
-def test_a_staged_run_takes_one_thread_unless_told_otherwise(
+def test_a_staged_run_takes_four_threads_unless_told_otherwise(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, staged: bool, override: str, threads: int
 ) -> None:
     monkeypatch.setenv("HOGLINT_THREADS", override)

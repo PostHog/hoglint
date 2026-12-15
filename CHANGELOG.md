@@ -25,6 +25,11 @@ engine does not support makes `compare` exit 3 with a message that names both ve
 project's Python's builtin names, and one of another Python version is a store miss, as a name can
 be a builtin in one and not in the other. Summaries of older engines are read as before.
 
+**A commit check runs on four threads.** A staged run (`check --index`, as the pre-commit hook runs
+it) and the baseline it starts take four worker threads instead of one. On PostHog a full commit
+check goes from about 20 s to about 16 s at the same CPU and memory. `HOGLINT_THREADS` still sets
+the count.
+
 ## 0.3.10
 
 **A lazy facade import is read when its map decides the module.** A module `__getattr__` that looks

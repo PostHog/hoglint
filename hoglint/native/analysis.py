@@ -25,8 +25,9 @@ from hoglint.plugins import REGISTRY, ProducerFailure
 from hoglint.project_python import ProjectPython
 
 SNAPSHOT_PRODUCER = "snapshot"
-# The threads a staged run (pre-commit) takes: it runs beside other hooks (D6).
-STAGED_THREADS = 1
+# The threads a staged run (pre-commit) takes: not every core, because it runs beside other hooks
+# and other commits (D6, D250).
+STAGED_THREADS = 4
 # The facts of a third-party file: what module tables and class ancestry read, and the binding
 # counts that tell a setting a framework's defaults bind once (a pack's setting loads).
 LITE_KINDS = ("imports", "defs", "assigns", "binds")
@@ -66,7 +67,7 @@ class NativeAnalysis:
         return core | (self.options.needs if self.options.needs is not None else registered_needs())
 
     def threads(self) -> int:
-        """Worker threads for extraction and the link: HOGLINT_THREADS, else one for a staged run
+        """Worker threads for extraction and the link: HOGLINT_THREADS, else four for a staged run
         (pre-commit) and the baseline it starts, else every core (0). Output is the same at any
         thread count."""
         override = os.environ.get("HOGLINT_THREADS")
