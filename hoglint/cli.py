@@ -525,6 +525,7 @@ class Runner:
         files_root: Path | None = None,
         historical: bool = False,
         exceptions: ExceptionsFile | None = None,
+        config: Config | None = None,
     ) -> Run:
         """Policy (config, ledger, exceptions) from one root, code from another, or both from one.
 
@@ -535,7 +536,7 @@ class Runner:
         caller already read them. With `rewrite_ledger` the run is judged against the ledger it
         would write, not the file. `historical`: the policy is a base commit's (`load_config`)."""
         code_root = code_root or policy_root
-        config = load_config(policy_root, policy_root / CONFIG_FILE, historical=historical)
+        config = config or load_config(policy_root, policy_root / CONFIG_FILE, historical=historical)
         files_root = files_root or self.files_root(code_root, tree, config)
         judged = PolicyFiles(config).anchored(policy_root, code_root, always=bool(tree))
         graph = self.source.build(code_root, judged, staged, tree)
@@ -667,12 +668,20 @@ class LocalEngine:
         return Envelope(self.inputs(run.root, tree, run.config), self.id, policy, self.framework(run.config))
 
     def envelope_at(
-        self, policy_root: Path, repo: Path, tree: str, historical: bool = False
+        self,
+        policy_root: Path,
+        repo: Path,
+        tree: str,
+        historical: bool = False,
+        loaded: tuple[Config, ExceptionsFile] | None = None,
     ) -> tuple[Envelope, Config]:
         """The envelope a run of `tree` in `repo` under the policy at `policy_root` would have,
         before the run. `historical`: the policy is a base commit's (`load_config`)."""
-        config = load_config(policy_root, policy_root / CONFIG_FILE, historical=historical)
-        exceptions = read_exceptions(policy_root / config.ledger.exceptions, config)
+        if loaded is None:
+            config = load_config(policy_root, policy_root / CONFIG_FILE, historical=historical)
+            exceptions = read_exceptions(policy_root / config.ledger.exceptions, config)
+        else:
+            config, exceptions = loaded
         policy = policy_digest(config, exceptions.raw, exceptions.problems, policy_root)
         return Envelope(self.inputs(repo, tree, config), self.id, policy, self.framework(config)), config
 
@@ -1167,14 +1176,24 @@ class Baselines:
         # evaluate HEAD's whole tree a second time.
         self.config_problems: dict[tuple[Path, str], list[str]] = {}
 
-    def prepare(self, policy_root: Path, tree: str, staged: bool, defer: bool = False) -> Baseline:
+    def prepare(
+        self,
+        policy_root: Path,
+        tree: str,
+        staged: bool,
+        defer: bool = False,
+        diff: StagedLines | None = None,
+        loaded: tuple[Config, ExceptionsFile] | None = None,
+    ) -> Baseline:
         """`tree` is the tree the run reads: a staged run's, written from the index, or HEAD's for
         a working tree that holds HEAD's inputs; empty for a run of the working tree itself. With
         `defer`, a summary the store misses is not computed here but by `resolve`, when the run
         turns out to need it."""
         head_tree = self.snapshots.tree_of("HEAD")
-        wanted, config = self.engine.envelope_at(policy_root, self.repo, head_tree)
-        own = dataclasses.replace(wanted, inputs=self.engine.inputs(self.repo, tree, config))
+        wanted, config = self.engine.envelope_at(policy_root, self.repo, head_tree, loaded=loaded)
+        own = wanted
+        if not (head_tree and diff is not None and self.same_inputs(tree, config, diff)):
+            own = dataclasses.replace(wanted, inputs=self.engine.inputs(self.repo, tree, config))
         if not head_tree:
             return Baseline(own, "nothing (no commit yet)", config, staged=staged, ref="nothing")
         short = head_tree[:12]
@@ -1189,6 +1208,11 @@ class Baselines:
             own, f"HEAD (tree {short}, not computed)", config, staged=staged, deferred=True, head=wanted
         )
         return deferred if defer else self.resolve(deferred, policy_root)
+
+    def same_inputs(self, tree: str, config: Config, diff: StagedLines) -> bool:
+        """A matching link can change through a target outside the input patterns."""
+        matches = RunInputs.of(config).patterns.matches
+        return not any(map(matches, diff.paths)) and not any(map(matches, TreeListing.of(self.repo, tree).link_oids))
 
     def resolve(self, baseline: Baseline, policy_root: Path) -> Baseline:
         """A deferred baseline with HEAD's summary computed by one run of HEAD's tree and stored;
@@ -1425,7 +1449,7 @@ class Commands:
         line to HEAD's ledger, so the added lines need judging; else None."""
         if head is None:
             return None
-        if not grown_lines(head, ledger) and not grown_lines(head, LedgerFile(lines=scan)):
+        if (head is ledger or not grown_lines(head, ledger)) and not grown_lines(head, LedgerFile(lines=scan)):
             return None
         return self.module_renames("HEAD", config, tree)
 
@@ -1484,7 +1508,7 @@ class Commands:
     def ledger_growth(head: LedgerFile | None, ledger: LedgerFile, moved: frozenset[LineKey]) -> list[LineChange]:
         """The rule lines the ledger file adds or raises against HEAD's ledger, under HEAD's policy,
         that did not only move: new debt recorded by hand or by a re-record, which needs a person."""
-        if head is None:
+        if head is None or head is ledger:
             return []
         return [change for change in grown_lines(head, ledger) if change[0] not in moved]
 
@@ -1622,7 +1646,17 @@ class Commands:
                 files = self.staged_files(head, tree)
                 view = dataclasses.replace(view, staged=StagedLines.read(self.repo, head, tree, policy_paths, files))
             return self.check_tree(
-                policy_root, config, tree, True, write_ledger, changed, record_growth, view, drop_levels, base
+                policy_root,
+                config,
+                tree,
+                True,
+                write_ledger,
+                changed,
+                record_growth,
+                view,
+                drop_levels,
+                base,
+                policy_paths,
             )
         except ConfigError as error:
             if not lines:
@@ -1688,6 +1722,21 @@ class Commands:
             staged_exceptions = exceptions
         return StagedPolicy.of(head_ledger, staged_ledger, head_exceptions, staged_exceptions)
 
+    def check_head(
+        self, config: Config, ledger: LedgerFile, tree: str, staged: StagedLines | None, policy_paths: list[str] | None
+    ) -> LedgerFile | None:
+        # The raw diff includes both sides of renames and the policy list includes every
+        # extends target. HEAD reads the ledger blob itself, so never substitute a link.
+        if (
+            staged is not None
+            and policy_paths is not None
+            and staged.paths.isdisjoint(policy_paths)
+            and ledger.exists
+            and config.ledger.file in TreeListing.of(self.repo, tree).blobs
+        ):
+            return ledger
+        return self.head_ledger(config)
+
     def check_tree(
         self,
         policy_root: Path,
@@ -1700,6 +1749,7 @@ class Commands:
         view: View,
         drop_levels: bool,
         base: str,
+        policy_paths: list[str] | None = None,
     ) -> int:
         """`check` of `tree` under the policy at `policy_root`, whose ledger and exceptions file are
         read once here: for a run of the index, they are the staged ones.
@@ -1717,13 +1767,16 @@ class Commands:
         exceptions = read_exceptions(policy_root / config.ledger.exceptions, config)
         changes = self.staged_policy(config, view.staged, ledger, exceptions)
         # Recorded growth needs no judgment of moves.
-        head = None if changed or record_growth else self.head_ledger(config)
+        head = None if changed or record_growth else self.check_head(config, ledger, tree, view.staged, policy_paths)
         line_scope = view.staged is not None and not write_ledger
         judge_removals = not line_scope and any(rule.removals for rule in config.rules.values())
         if judge_removals and not changed:
             self.start_removal_reads(config, tree, base)
-        defer = line_scope
-        baseline = None if changed else self.baselines.prepare(policy_root, tree, index, defer)
+        # Only a staged policy is an immutable snapshot for the lifetime of the check.
+        loaded = (config, exceptions) if index else None
+        baseline = (
+            None if changed else self.baselines.prepare(policy_root, tree, index, line_scope, view.staged, loaded)
+        )
         if baseline is not None and self.memo is not None and not write_ledger:
             stored = self.memo.lookup(baseline, policy_root)
             renames = None if stored is None else self.move_renames(head, ledger, stored.lines, config, tree)
@@ -1757,6 +1810,8 @@ class Commands:
             self.repo,
             staged=index,
             rewrite_ledger=write_ledger,
+            config=config if index else None,
+            ledger=ledger if index else None,
             tree=tree,
             files_root=files_root,
             exceptions=exceptions,

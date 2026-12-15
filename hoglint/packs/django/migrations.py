@@ -18,7 +18,6 @@ from functools import cache, cached_property
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
-import yaml
 import orjson
 
 from hoglint.core import records as records_module
@@ -403,6 +402,8 @@ class AliasProjection:
         if routing is None:
             return
         path = routing.path if routing.path.is_absolute() else repo_root / routing.path
+        import yaml  # noqa: PLC0415 - only a configured route needs the parser
+
         routes = (yaml.safe_load(path.read_text()) or {}).get("routes", [])
         self.route = {r["app_label"]: r["database"] for r in routes}
 

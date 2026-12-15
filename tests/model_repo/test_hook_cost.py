@@ -1,0 +1,84 @@
+"""Work a staged check can rule out from the two immutable git trees."""
+
+import sys
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from hoglint import cli
+
+from model_repo.test_hook_lines import (
+    base as base,  # noqa: PLC0414
+    hook,
+    repo as repo,  # noqa: PLC0414
+)
+from model_repo.test_hook_output import git, write
+
+
+def test_hook_imports() -> None:
+    script = """import sys
+import hoglint.cli
+assert not {'hoglint.ci.report', 'hoglint.ci.facts', 'yaml'}.intersection(sys.modules)
+"""
+    subprocess.run([sys.executable, "-c", script], check=True)
+
+
+def test_same_policy(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write(repo, "notes.txt", "unrelated")
+    git(repo, "add", "-A")
+    expected = hook(repo)
+    assert expected[0] == 0
+    monkeypatch.setattr(cli.Snapshots, "ledger_at", lambda *args: pytest.fail("read unchanged ledger"))
+    monkeypatch.setattr(cli.Commands, "head_policy_hash", lambda *args: pytest.fail("read unchanged policy"))
+    assert hook(repo) == expected
+
+
+def test_unrelated_input(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write(repo, "other.txt", "unrelated")
+    git(repo, "add", "-A")
+    monkeypatch.setattr(cli.InputDigests, "compute", lambda *args: pytest.fail("hashed unchanged inputs"))
+    assert hook(repo)[0] == 0
+
+
+def test_live_check_reads_staged_policy_once(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cli.RunMemo, "lookup", lambda *args: None)
+    loads = []
+    original = cli.load_config
+
+    def load(*args, **kwargs):
+        if not kwargs.get("historical"):
+            loads.append("config")
+        return original(*args, **kwargs)
+
+    reads = []
+    read = cli.LedgerFile.read
+
+    def read_once(path):
+        reads.append(path)
+        return read(path)
+
+    monkeypatch.setattr(cli, "load_config", load)
+    monkeypatch.setattr(cli.LedgerFile, "read", staticmethod(read_once))
+    assert hook(repo)[0] == 0
+    assert (len(loads), len(reads)) == (1, 1)
+
+
+def test_changed_target_behind_unchanged_source_link(repo: Path, tmp_path: Path) -> None:
+    write(repo, "target.txt", "x = 1")
+    (repo / "linked.py").symlink_to("target.txt")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "link")
+    write(repo, "target.txt", "x = 2")
+    git(repo, "add", "-A")
+    commands = cli.Commands(repo, tmp_path)
+    snapshots = commands.snapshots
+    try:
+        tree = snapshots.write_tree()
+        head = snapshots.tree_of("HEAD")
+        diff = cli.StagedLines.files(repo, head, tree)
+        assert diff.paths == {"target.txt"}
+        assert not commands.baselines.same_inputs(tree, cli.load_config(repo), diff)
+    finally:
+        snapshots.close()
+        cli.BlobReader.close_all()
