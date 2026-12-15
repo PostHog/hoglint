@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.12
+
+**Compare uses the base lock for hash-checked installs.** Project-wide uv constraints and
+release cutoffs no longer block a locked wheel. If the base engine comes from a mirror,
+the installer uses the registry in the lock. Hashless installs and explicit `[engine] install`
+commands keep their previous behavior.
+
 ## 0.3.11
 
 **`compare` checks the base engine and its dependencies against the base lock.** The default

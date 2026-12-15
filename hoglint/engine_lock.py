@@ -80,3 +80,13 @@ def constraints(packages: list[Package], engine: str) -> str:
         return "".join(constraint(name, reached[name]) for name in sorted(reached))
     except (AttributeError, KeyError, TypeError) as error:
         raise EngineError(f"the base engine lock has invalid dependency or hash data: {error}") from error
+
+
+def engine_registry(packages: list[Package], engine: str) -> str:
+    """The unique engine entry already checked by constraints supplies the install index."""
+    package = next(p for p in packages if p.get("name") == engine)
+    source = package.get("source", {})
+    registry = source.get("registry", "") if isinstance(source, dict) else None
+    if not isinstance(registry, str):
+        raise EngineError(f"the base engine lock has an invalid registry for {engine}")
+    return registry

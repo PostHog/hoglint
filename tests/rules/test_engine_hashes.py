@@ -213,3 +213,46 @@ def test_extra_must_be_a_list(tmp_path: Path, wheels: dict[str, str]) -> None:
     (tmp_path / "hoglint.toml").write_text("schema = 1\n")
     with pytest.raises(EngineError, match="invalid extra for middle"):
         install_pin(tmp_path)
+
+
+@pytest.fixture
+def registry(tmp_path: Path, wheels: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> str:
+    monkeypatch.delenv("UV_NO_CONFIG", raising=False)
+    monkeypatch.delenv("UV_NO_INDEX")
+    monkeypatch.delenv("UV_FIND_LINKS")
+    index = tmp_path / "simple"
+    for name in wheels:
+        directory = index / name
+        directory.mkdir(parents=True)
+        path = next((tmp_path / "local wheels").glob(f"{name}-*.whl"))
+        path.rename(directory / path.name)
+        (directory / "index.html").write_text(
+            f'<a href="{path.name}" data-upload-time="2026-01-01T00:00:00Z">{path.name}</a>'
+        )
+    return index.as_uri()
+
+
+@pytest.mark.parametrize("setting", ['constraint-dependencies = ["unrelated<9"]', 'exclude-newer = "2000-01-01"'])
+def test_project_settings_do_not_change_a_verified_install(
+    tmp_path: Path, wheels: dict[str, str], registry: str, monkeypatch: pytest.MonkeyPatch, setting: str
+) -> None:
+    monkeypatch.setenv("UV_DEFAULT_INDEX", registry)
+    (tmp_path / "pyproject.toml").write_text(f"[tool.uv]\n{setting}\n")
+    assert (pin(tmp_path, wheels) / "leaf").is_dir()
+
+
+def test_verified_install_uses_the_locked_registry(tmp_path: Path, wheels: dict[str, str], registry: str) -> None:
+    (tmp_path / "hoglint.toml").write_text("schema = 1\n")
+    lock = base_lock(wheels).replace('version = "1.0"', f'version = "1.0"\nsource = {{registry = "{registry}"}}')
+    (tmp_path / "uv.lock").write_text(lock)
+    assert (install_pin(tmp_path) / "leaf").is_dir()
+
+
+@pytest.mark.parametrize("install", ["", DEFAULT_INSTALL])
+def test_unverified_installs_keep_project_settings(
+    tmp_path: Path, wheels: dict[str, str], registry: str, monkeypatch: pytest.MonkeyPatch, install: str
+) -> None:
+    monkeypatch.setenv("UV_DEFAULT_INDEX", registry)
+    (tmp_path / "pyproject.toml").write_text('[tool.uv]\nexclude-newer = "2000-01-01"\n')
+    with pytest.raises(EngineError, match="exclude-newer"):
+        pin(tmp_path, wheels if install else {}, install)
