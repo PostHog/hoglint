@@ -285,3 +285,13 @@ def test_narrow_policy_matches_full_read(
     finally:
         snapshots.close()
         cli.BlobReader.close_all()
+
+
+def test_narrow_owners_delegate_unrequested_modules(repo: Path) -> None:
+    preset = repo / "tools/hoglint/presets/posthog.toml"
+    preset.write_text(preset.read_text() + '\n[[assign]]\nmatch = "other.py"\nset = { owners = ["@other"] }\n')
+    owners = cli.ReadTimeOwners(cli.load_config(repo), {"first": "first.py", "other": "other.py"}, repo)
+    narrowed = owners.for_modules({"first"})
+    assert set(narrowed.modules) == {"first"}
+    assert owners.of_module("other") == ("@other",)
+    assert narrowed.of_module("other") == owners.of_module("other")

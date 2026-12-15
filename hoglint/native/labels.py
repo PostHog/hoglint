@@ -222,12 +222,18 @@ class ModuleOwners:
     as a run does. Each module is read once, when a finding of it is shown."""
 
     def __init__(
-        self, config: Config, modules: Mapping[str, str], providers: ProviderRunner | Callable[[], ProviderRunner]
+        self,
+        config: Config,
+        modules: Mapping[str, str],
+        providers: ProviderRunner | Callable[[], ProviderRunner],
+        *,
+        fallback: ModuleOwners | None = None,
     ) -> None:
         self.config = config
         self.field = config.roles.owner
         self.modules = modules
         self._providers = providers
+        self.fallback = fallback
         self.of_module = Memo(self.find)
 
     def for_modules(self, names: set[str]) -> ModuleOwners:
@@ -235,7 +241,7 @@ class ModuleOwners:
         if not names.issubset(self.modules):
             return self
         paths = {name: self.modules[name] for name in names}
-        return ModuleOwners(self.config, paths, lambda: self.providers)
+        return ModuleOwners(self.config, paths, lambda: self.providers, fallback=self)
 
     @cached_property
     def providers(self) -> ProviderRunner:
@@ -257,6 +263,8 @@ class ModuleOwners:
         if self.config.fields[self.field].on == "symbol":
             return ()
         path = self.modules.get(owner)
+        if path is None and self.fallback is not None:
+            return self.fallback.of_module(owner)
         given = self.providers.values(path).get(self.field) if path is not None else None
         provided = provider_value(self.config.fields[self.field], given)
         with engine_errors():
