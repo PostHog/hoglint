@@ -172,7 +172,8 @@ SITE_PACKAGES_ANSWERS = Store(
     "site-packages", f"{ANSWERS}/site-packages", shared=False, warning=CACHE_WARNING, switch=OFF_SWITCH, off="1"
 )
 TURBO_ANSWERS = Store("turbo", f"{ANSWERS}/turbo", shared=False, warning=CACHE_WARNING, switch=OFF_SWITCH, off="1")
-ANSWER_STORES = (SITE_PACKAGES_ANSWERS, TURBO_ANSWERS)
+PARSED = Store("parsed", f"{ANSWERS}/parsed", shared=False, warning=CACHE_WARNING, switch=OFF_SWITCH, off="1")
+ANSWER_STORES = (SITE_PACKAGES_ANSWERS, TURBO_ANSWERS, PARSED)
 STORES = StoreList(
     (
         FACT_STORE,
@@ -183,6 +184,7 @@ STORES = StoreList(
         EXTRACTOR_STORE,
         SITE_PACKAGES_ANSWERS,
         TURBO_ANSWERS,
+        PARSED,
     ),
     (
         Recording("trace-dump", TRACE_ENV),

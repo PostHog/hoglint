@@ -15,11 +15,12 @@ Merge rules:
 from __future__ import annotations
 
 import copy
-import json
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from hoglint.ledger import parsed
 
 PACKS_DIR = Path(__file__).resolve().parent.parent / "packs"
 PACK_PREFIX = "hoglint:"
@@ -48,7 +49,7 @@ ONE_HOME = (
 def read_table(path: Path) -> dict[str, Any]:
     """A TOML file, or JSON when the name ends in `.json`."""
     text = path.read_text()
-    return json.loads(text) if path.suffix == ".json" else tomllib.loads(text)
+    return parsed.table(text, as_json=path.suffix == ".json")
 
 
 class ConfigError(Exception):
@@ -120,7 +121,7 @@ class ConfigLoader:
         if label in merged.files:
             return
         try:
-            raw = tomllib.loads(path.read_text())
+            raw = parsed.table(path.read_text())
         except (OSError, tomllib.TOMLDecodeError) as error:
             merged.problems.append(f"{label}: cannot read: {error}")
             return

@@ -47,6 +47,7 @@ from hoglint.config.schema import as_tuple
 from hoglint.facts import find_binary
 from hoglint.hook import add_hook_parser, run_hook
 from hoglint.index import GraphIndex, index_of
+from hoglint.ledger import parsed
 from hoglint.ledger.cache import ENGINES, RunStores
 from hoglint.ledger.couplings import CouplingScan
 from hoglint.ledger.envelope import (
@@ -240,7 +241,7 @@ class Snapshots:
                 behind_links.update([*followed, *([final] if final is not None else [])])
             files.write(target, [path])
             try:
-                extends = tomllib.loads((target / path).read_text()).get("extends", [])
+                extends = parsed.table((target / path).read_text()).get("extends", [])
             except (OSError, tomllib.TOMLDecodeError):
                 continue
             entries = [extends] if isinstance(extends, str) else extends
@@ -720,7 +721,7 @@ class LockPin:
         """None when the file or its hoglint entry is absent. A file that does not read, or that
         pins more than one version, is an EngineError: the base engine is unknown, not absent."""
         try:
-            data = tomllib.loads(lock.read_text())
+            data = parsed.table(lock.read_text())
         except FileNotFoundError:
             return None
         except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
