@@ -70,23 +70,22 @@ def constraint(name: str, entries: list[Package]) -> str:
     return f"{name}=={version}" + "".join(f" --hash={digest}" for digest in allowed) + "\n"
 
 
-def constraints(packages: list[Package], engine: str) -> str:
+def constraints(packages: list[Package], engine: str) -> tuple[str, tuple[str, ...]]:
     """An empty result preserves the original install for an entirely unhashed pin.
     Constraints let the installer select the dependencies needed on this platform."""
     try:
         reached = closure(packages, engine)
         if not any(hashes(package) for entries in reached.values() for package in entries):
-            return ""
-        return "".join(constraint(name, reached[name]) for name in sorted(reached))
+            return "", ()
+        pins = "".join(constraint(name, reached[name]) for name in sorted(reached))
+        # The closure visits the engine first. Ignore unrelated project indexes.
+        registries: dict[str, None] = {}
+        for name, (entry,) in reached.items():
+            registry = entry.get("source", {}).get("registry", "")
+            if not isinstance(registry, str):
+                raise EngineError(f"the base engine lock has an invalid registry for {name}")
+            if registry:
+                registries[registry] = None
+        return pins, tuple(registries)
     except (AttributeError, KeyError, TypeError) as error:
         raise EngineError(f"the base engine lock has invalid dependency or hash data: {error}") from error
-
-
-def engine_registry(packages: list[Package], engine: str) -> str:
-    """The unique engine entry already checked by constraints supplies the install index."""
-    package = next(p for p in packages if p.get("name") == engine)
-    source = package.get("source", {})
-    registry = source.get("registry", "") if isinstance(source, dict) else None
-    if not isinstance(registry, str):
-        raise EngineError(f"the base engine lock has an invalid registry for {engine}")
-    return registry

@@ -3,9 +3,11 @@
 ## 0.3.12
 
 **Compare uses the base lock for hash-checked installs.** Project-wide uv constraints and
-release cutoffs no longer block a locked wheel. If the base engine comes from a mirror,
-the installer uses the registry in the lock. Hashless installs and explicit `[engine] install`
-commands keep their previous behavior.
+release cutoffs no longer block a locked wheel. Verified installs ignore uv config files and
+environment overrides for config, release dates and dependencies. Supply private index
+credentials through the environment or keyring. Wheels may come from any registry in the
+locked dependency graph. Each package still needs one pin and hashes, and source builds
+remain disabled. Hashless installs and explicit `[engine] install` commands are unchanged.
 
 ## 0.3.11
 

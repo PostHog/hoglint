@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+import subprocess
 import tarfile
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -165,7 +167,9 @@ def test_hashes_include_all_archives_in_a_stable_order() -> None:
         "wheels": [{"hash": third}, {"hash": first}],
         "sdist": {"hash": second},
     }
-    assert constraints([package], "hoglint") == f"hoglint==1.0 --hash={first} --hash={second} --hash={third}\n"
+    pins, registries = constraints([package], "hoglint")
+    assert registries == ()
+    assert pins == f"hoglint==1.0 --hash={first} --hash={second} --hash={third}\n"
 
 
 def test_invalid_hash_does_not_reach_the_installer(tmp_path: Path, wheels: dict[str, str]) -> None:
@@ -256,3 +260,32 @@ def test_unverified_installs_keep_project_settings(
     (tmp_path / "pyproject.toml").write_text('[tool.uv]\nexclude-newer = "2000-01-01"\n')
     with pytest.raises(EngineError, match="exclude-newer"):
         pin(tmp_path, wheels if install else {}, install)
+
+
+def test_verified_install_isolates_only_uv_resolution_settings(
+    tmp_path: Path, wheels: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    removed = {"UV_CONFIG_FILE", "UV_EXCLUDE_NEWER", "UV_EXCLUDE_NEWER_PACKAGE", "UV_OVERRIDE"}
+    kept = {"UV_NATIVE_TLS": "true", "UV_KEYRING_PROVIDER": "disabled", "UV_INDEX_LOCAL_USERNAME": "reader"}
+    for key in removed:
+        monkeypatch.setenv(key, "unused")
+    for key, value in kept.items():
+        monkeypatch.setenv(key, value)
+    with patch("hoglint.cli.subprocess.run", wraps=subprocess.run) as run:
+        assert (pin(tmp_path, wheels) / "leaf").is_dir()
+    [env] = [call.kwargs["env"] for call in run.call_args_list if "--require-hashes" in call.args[0]]
+    assert not removed.intersection(env)
+    assert kept.items() <= env.items()
+
+
+def test_locked_dependency_can_use_a_second_registry(tmp_path: Path, wheels: dict[str, str], registry: str) -> None:
+    other = tmp_path / "second"
+    other.mkdir()
+    (tmp_path / "simple" / "leaf").rename(other / "leaf")
+    (tmp_path / "hoglint.toml").write_text("schema = 1\n")
+    lock = base_lock(wheels)
+    for name in wheels:
+        index = other.as_uri() if name == "leaf" else registry
+        lock = lock.replace(f'name = "{name}"\n', f'name = "{name}"\nsource = {{registry = "{index}"}}\n')
+    (tmp_path / "uv.lock").write_text(lock)
+    assert (install_pin(tmp_path) / "leaf").is_dir()
