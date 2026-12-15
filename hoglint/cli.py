@@ -1911,7 +1911,9 @@ class Commands:
                 changes or StagedPolicy(),
                 head_skipped,
             )
-            view.publish(scoped.to_json, scoped.render)
+            if view.hook_file:
+                owners.modules = scoped.hook_modules()
+            view.publish(scoped.hook_json if view.hook_file else scoped.to_json, scoped.render)
             return scoped.exit_code()
         report = CheckReport(summary, owners, today, policy, view, touched, attributed, grown, moved, removals)
         view.publish(report.to_json, report.render)
@@ -2492,7 +2494,7 @@ def add_view_arguments(command: argparse.ArgumentParser) -> None:
         "--json-out",
         type=Path,
         metavar="PATH",
-        help="also write the JSON object that --json prints to this file, and print the text as usual; the exit "
+        help="also write JSON (the hook projection with --lines) to this file, and print the text as usual; the exit "
         "code is the same. A file that cannot be written costs one line on stderr, never the verdict",
     )
 
@@ -2514,12 +2516,20 @@ def view_of(args: argparse.Namespace, rerun: str) -> View:
     if getattr(args, "index", False):
         rerun += " --index"
     program = program_name() if getattr(args, "lines", False) else "hoglint"
-    return View(rerun=rerun, all=args.all, rule=args.rule, program=program, json=args.json, json_out=args.json_out)
+    return View(
+        hook_file=bool(getattr(args, "lines", False) and args.json_out),
+        rerun=rerun,
+        all=args.all,
+        rule=args.rule,
+        program=program,
+        json=args.json,
+        json_out=args.json_out,
+    )
 
 
 def refuse_flag_conflicts(commands: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     """`check --lines` is the hook's mode: it reads the index and prints its own view. `--json`
-    and `--json-out` hold every row, so they take no `--rule`, and a JSON check judges: it writes
+    and `--json-out` report on every rule, so they take no `--rule`, and a JSON check judges: it writes
     no ledger and is not the advisory `--changed`. `--json` prints the object where `--json-out`
     prints the text, so a run takes one of them."""
     if args.command not in ("check", "compare"):

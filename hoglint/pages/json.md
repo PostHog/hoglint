@@ -12,8 +12,9 @@ CI and other programs read it; a person reads the text.
 
 ## `--json-out <path>`
 
-`check` and `compare` take `--json-out <path>`: the run prints its text as usual and writes the same object that `--json` prints to the file, from the same run.
-A hook can show the text to a person and hand the object to telemetry without a second scan.
+With `--json-out <path>`, `check` and `compare` print the text and also write JSON. The file matches `--json` except for a judged `check --index --lines`. That hook file keeps `format`, `command`, `exit_code`, `verdict`, `attribution` and `counts`. Its `lines` holds `outside`, `head_skipped`, `blocking`, `by_rule` and `staged`.
+
+The hook lists blocking findings and staged advisories with `rule`, `identity`, `status`, `staged`, `blocking`, `owners`, `path` and `line`. Blocking unknowns carry `rule`, `key`, `reason`, `staged`, `blocking`, `path` and `line`. Blocking problems carry `kind` and `blocking`. Each list keeps full report order, without a display limit. Use `--json` for every row.
 
 - The exit code is the same as without it. The file is written whatever the verdict: a block, exit 2 and exit 3.
 - When hoglint could not run at all, where `--json` prints nothing, the file gets an object with one problem of kind `could-not-run`, exit code 3. A file that an earlier run wrote is never left for this run's.

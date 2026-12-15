@@ -51,6 +51,7 @@ from hoglint.report import (
     plural,
     problem_count,
     pronoun,
+    row_order,
 )
 from hoglint.rules.exceptions import ExceptionEntry, ExceptionsFile
 from hoglint.rules.page import SAFETY_LABELS
@@ -623,11 +624,21 @@ class LineReport(CheckReport):
 
     # ── words ──
 
+    @cached_property
+    def staged_advisories(self) -> list[FindingRecord]:
+        return [f for f in self.advisory() if self.owns(f)]
+
+    def hook_modules(self) -> dict[str, str]:
+        modules = self.summary.modules
+        requested = {f.owner for f in [*self.findings.blocking, *self.staged_advisories] if f.owner}
+        # A namespace with no path takes its label from all of its descendants.
+        if any(name not in modules for name in requested):
+            return dict(modules)
+        return {name: modules[name] for name in requested}
+
     def advisory_lines(self) -> list[str]:
         out = []
-        for finding in self.advisory():
-            if not self.owns(finding):
-                continue
+        for finding in self.staged_advisories:
             shown = finding.shown
             module = finding.subjects[0] if finding.subjects else ""
             place = place_of(shown.path, shown.line) if shown is not None and shown.path else module
@@ -832,21 +843,9 @@ class LineReport(CheckReport):
         owned, others = self.problems_split
         return [*((problem, self.judged) for problem in owned), *((problem, False) for problem in others)]
 
-    def lines_json(self) -> dict[str, Any] | None:
-        """What the line scope adds: the counts of what blocks and of what CI judges, the new
-        findings per rule, on and off the staged lines, the debt on changed lines (each row at its
-        first changed place, none cut), what the commit stages of the ledger and the exceptions
-        file, and the exceptions it adds that allow a finding. `head_skipped` says the run did not
-        compute HEAD's summary; `outside.unattributed_unknowns` counts the unknowns off the staged
-        lines that `outside` therefore leaves out."""
+    def scope_json(self) -> dict[str, Any]:
         findings = self.findings
         owned, others = self.problems_split
-        debt = []
-        for path, line, finding in self.debt:
-            row = self.finding_json(finding, FindingStatus.ACCEPTED.value, False)
-            debt.append({**row, "path": path, "line": line, "staged": True})
-        _, recorded_rows = self.debt_split
-        recorded = sorted({finding.key for _, _, finding in recorded_rows})
         staged_counts = Counter(finding.rule for finding in findings.blocking)
         outside_counts = Counter(finding.rule for finding in [*findings.uncovered, *findings.outside])
         by_rule = {
@@ -865,14 +864,32 @@ class LineReport(CheckReport):
             "head_skipped": self.head_skipped,
             "blocking": {"findings": len(findings.blocking), "problems": len(owned) if self.judged else 0},
             "by_rule": by_rule,
-            "debt": debt,
-            "debt_advice": self.debt_advice(),
-            "recorded_debt": [key_json(key) for key in recorded],
-            "recorded_debt_advice": self.recorded_advice() if recorded else None,
             "staged": {
                 "ledger": {"added": changes.ledger_added, "removed": len(changes.ledger_removed)},
                 "exceptions": {"added": len(changes.exceptions_added), "removed": changes.exceptions_removed},
             },
+        }
+
+    def lines_json(self) -> dict[str, Any] | None:
+        """What the line scope adds: the counts of what blocks and of what CI judges, the new
+        findings per rule, on and off the staged lines, the debt on changed lines (each row at its
+        first changed place, none cut), what the commit stages of the ledger and the exceptions
+        file, and the exceptions it adds that allow a finding. `head_skipped` says the run did not
+        compute HEAD's summary; `outside.unattributed_unknowns` counts the unknowns off the staged
+        lines that `outside` therefore leaves out."""
+        debt = []
+        for path, line, finding in self.debt:
+            row = self.finding_json(finding, FindingStatus.ACCEPTED.value, False)
+            debt.append({**row, "path": path, "line": line, "staged": True})
+        _, recorded_rows = self.debt_split
+        recorded = sorted({finding.key for _, _, finding in recorded_rows})
+        changes = self.changes
+        return {
+            **self.scope_json(),
+            "debt": debt,
+            "debt_advice": self.debt_advice(),
+            "recorded_debt": [key_json(key) for key in recorded],
+            "recorded_debt_advice": self.recorded_advice() if recorded else None,
             "allowing_exceptions": [
                 {
                     "exception": entry.label(),
@@ -883,4 +900,28 @@ class LineReport(CheckReport):
                 for entry, count in self.allowing
             ],
             "exception_notice": self.exception_notice(),
+        }
+
+    def hook_json(self) -> dict[str, Any]:
+        """Sort selected rows before projecting them. Discarded fields can break ties.
+        Readers deduplicate by identity, so no display limit applies here."""
+        rows = [self.finding_json(f, "new", True) for f in self.findings.blocking]
+        rows.extend(self.finding_json(f, "advisory", False) for f in self.staged_advisories)
+        unknowns = [
+            self.unknown_json(item, cause, True) for item, cause in self.unknowns() if self.unknown_blocks(item, cause)
+        ]
+        return {
+            **self.verdict_json(),
+            "lines": self.scope_json(),
+            "findings": [
+                {k: row[k] for k in ("rule", "identity", "status", "staged", "blocking", "owners", "path", "line")}
+                for row in sorted(rows, key=row_order)
+            ],
+            "unknowns": [
+                {k: row[k] for k in ("rule", "key", "reason", "staged", "blocking", "path", "line")}
+                for row in sorted(unknowns, key=row_order)
+            ],
+            "problems": [
+                {"kind": problem.kind, "blocking": True} for problem, blocking in self.json_problems() if blocking
+            ],
         }

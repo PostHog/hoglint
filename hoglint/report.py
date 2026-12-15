@@ -249,6 +249,7 @@ class View:
     staged: StagedLines | None = None
     json: bool = False
     json_out: Path | None = None
+    hook_file: bool = False
 
     def publish(self, data: Callable[[], dict[str, Any]], text: Callable[[], str] | None = None) -> None:
         """Prints a report: its JSON object with `--json`, else its text, and with `--json-out` also
@@ -1009,9 +1010,32 @@ class CheckReport:
             "explain": f"{self.program} explain {name}" if spec is not None else None,
         }
 
+    def verdict_json(self) -> dict[str, Any]:
+        summary = self.summary
+        code = self.exit_code()
+        advisory, old_unknowns, accepted = self.counts()
+        return {
+            "format": FORMAT,
+            "command": "check",
+            "exit_code": code,
+            "verdict": VERDICTS[code],
+            "attribution": (
+                {"against": self.attributed.ref or self.attributed.against, "counts": self.tally()}
+                if self.attributed is not None
+                else None
+            ),
+            "counts": {
+                "new": len(self.violations()),
+                "advisory": advisory,
+                "moved": len(self.moved_findings()),
+                "accepted": accepted,
+                "old_unknowns": old_unknowns,
+                "advisory_unknowns": len(summary.advisory_incomplete),
+            },
+        }
+
     def to_json(self) -> dict[str, Any]:
         """The report as format 1 of the JSON contract: every row, sorted, none cut."""
-        code = self.exit_code()
         findings = sorted(self.finding_rows(), key=row_order)
         unknowns = sorted((self.unknown_json(item, cause) for item, cause in self.unknowns()), key=row_order)
         advisory_unknowns = sorted(
@@ -1023,34 +1047,17 @@ class CheckReport:
         used = {row["rule"] for row in rows} | {problem.see for problem, _ in problems if problem.see}
         used |= {item["rule"] for problem, _ in problems for item in problem.items if "rule" in item}
         summary = self.summary
-        advisory, old_unknowns, accepted = self.counts()
         return {
-            "format": FORMAT,
-            "command": "check",
-            "exit_code": code,
-            "verdict": VERDICTS[code],
+            **self.verdict_json(),
             "headline": self.headline_line(),
             "findings": findings,
             "unknowns": unknowns,
             "advisory_unknowns": advisory_unknowns,
-            "attribution": (
-                {"against": self.attributed.ref or self.attributed.against, "counts": self.tally()}
-                if self.attributed is not None
-                else None
-            ),
             "problems": [self.problem_json(problem, blocking) for problem, blocking in problems],
             "rules": {name: self.rule_json(name) for name in sorted(used)},
             "levels": {
                 name: {"pass": len(passing), "fail": len(summary.level_failures.get(name, {}))}
                 for name, passing in summary.levels.items()
-            },
-            "counts": {
-                "new": len(self.violations()),
-                "advisory": advisory,
-                "moved": len(self.moved_findings()),
-                "accepted": accepted,
-                "old_unknowns": old_unknowns,
-                "advisory_unknowns": len(summary.advisory_incomplete),
             },
             "notes": [
                 {"text": note, "exception": label, "review_by": review_by} for note, label, review_by in self.expired()

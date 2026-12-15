@@ -19,6 +19,7 @@ import contextlib
 import subprocess
 import dataclasses
 from collections.abc import Callable, Iterator
+from hashlib import sha256
 from pathlib import Path
 from typing import Any, cast
 
@@ -28,9 +29,10 @@ from hoglint import (
     cli,
     compare as compare_module,
 )
+from hoglint.adapters.codeowners import CodeownersFile
 from hoglint.cli import Commands, main
 from hoglint.compare import BASE_PREDATES, CompareReport
-from hoglint.ledger.envelope import EngineError
+from hoglint.ledger.envelope import EngineError, Framework
 from hoglint.ledger.growth import GrowthResult
 from hoglint.ledger.listing import WorktreeStatus
 from hoglint.ledger.records import IncompleteRecord, StoredFindings
@@ -777,7 +779,7 @@ def run_cli(repo: Path, *args: str) -> tuple[int, str, str]:
     [(one_finding, 1), (config_error, 2)],
     ids=["one-finding", "staged-config-error"],
 )
-def test_json_out_writes_what_json_prints_and_prints_the_text(
+def test_hook_file_projects_full_json_and_preserves_text(
     base: Path, tmp_path: Path, change: Callable[[Path], None], code: int
 ) -> None:
     repo = tmp_path / "repo"
@@ -791,7 +793,7 @@ def test_json_out_writes_what_json_prints_and_prints_the_text(
         as_json = run_cli(repo, "check", "--index", "--lines", "--json")
         as_text = run_cli(repo, "check", "--index", "--lines")
     assert (printed[0], as_json[0], as_text[0]) == (code, code, code)
-    assert target.read_text() == as_json[1]
+    assert target.read_text() == dumps(projected(json.loads(as_json[1])))
     assert (printed[1], printed[2]) == (as_text[1], as_text[2])
     assert printed[1] + printed[2]
     assert json.loads(as_json[1])["exit_code"] == code
@@ -1069,3 +1071,106 @@ def test_the_short_view_of_compare_builds_no_row_data(monkeypatch: pytest.Monkey
     report = CompareReport(resolved=[("public-surface", ("billing.models.Invoice", "core.api"))])
     assert "resolved 1" in report.render(0, "hoglint compare --base base")
     assert "findings resolved (1)" in report.render_all()
+
+
+def projected(full):
+    if full.get("lines") is None:
+        return full
+    result = {k: full[k] for k in ("format", "command", "exit_code", "verdict", "attribution", "counts")}
+    result["lines"] = {k: full["lines"][k] for k in ("outside", "head_skipped", "blocking", "by_rule", "staged")}
+    result["problems"] = [{"kind": p["kind"], "blocking": True} for p in full["problems"] if p["blocking"]]
+    result["findings"] = [
+        {k: row[k] for k in ("rule", "identity", "status", "staged", "blocking", "owners", "path", "line")}
+        for row in full["findings"]
+        if row["blocking"] or (row["status"] == "advisory" and row["staged"])
+    ]
+    result["unknowns"] = [
+        {k: row[k] for k in ("rule", "key", "reason", "staged", "blocking", "path", "line")}
+        for row in full["unknowns"]
+        if row["blocking"]
+    ]
+    return result
+
+
+def reader(data: dict[str, Any]) -> tuple:
+    rows = [*data["findings"], *data["unknowns"]]
+    unique: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        identity = row.get("identity") or row.get("key") or ""
+        fields = identity if isinstance(identity, list) else [identity]
+        if row["blocking"]:
+            unique.setdefault(sha256("\0".join([row["rule"], *map(str, fields)]).encode()).hexdigest(), row)
+    lines = data["lines"]
+    return (
+        list(unique)[:100],
+        [(r["rule"], "reason" in r, r.get("owners", [])) for r in unique.values()],
+        [r["rule"] for r in data["findings"] if r["status"] == "advisory" and r["staged"]],
+        [p["kind"] for p in data["problems"] if p["blocking"]],
+        lines["outside"],
+        lines["staged"],
+        lines["by_rule"],
+        data["attribution"],
+    )
+
+
+def test_projected_owners(base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = tmp_path / "repo"
+    shutil.copytree(base, repo, symlinks=True)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setenv("HOGLINT_PACK_MEMO", "off")
+    one_finding(repo)
+    touch_lines(repo, "posthog/api/routing.py", (1,))
+    preset = repo / "tools/hoglint/presets/posthog.toml"
+    original = preset.read_text()
+    write(repo, "ALT", "*.py @third\n")
+    root = repo / "hoglint.toml"
+    start = root.read_text()
+    target = tmp_path / "file"
+    calls = set()
+    find = ReadTimeOwners.find
+    sizes = []
+
+    def track(self, owner):
+        calls.add(owner)
+        sizes.append(len(self.modules))
+        return find(self, owner)
+
+    monkeypatch.setattr(ReadTimeOwners, "find", track)
+
+    def check(owner: str):
+        git(repo, "add", "-A")
+        calls.clear()
+        sizes.clear()
+        code, text, err = run_cli(repo, "check", "--index", "--lines", "--json-out", str(target))
+        assert code == 1, (code, text, err)
+        looked = calls.copy()
+        assert max(sizes) <= len(looked)
+        full = json.loads(run_cli(repo, "check", "--index", "--lines", "--json")[1])
+        small = json.loads(target.read_text())
+        assert target.read_text() == dumps(projected(full))
+        assert reader(full) == reader(small)
+        assert any(row["status"] == "advisory" for row in small["findings"])
+        assert owner in {o for row in small["findings"] if row["blocking"] for o in row["owners"]}
+        assert looked <= {
+            row["module"]
+            for row in full["findings"]
+            if row["blocking"] or (row["status"] == "advisory" and row["staged"])
+        }
+
+    with stub_site():
+        for team in ("alpha", "beta"):
+            preset.write_text(
+                original + f'\n[[assign]]\nmatch = "{ONE_FINDING[0]}"\nset = {{ owners = ["@{team}"] }}\n'
+            )
+            check("@" + team)
+        preset.write_text(original)
+        provider = '\n[providers.codeowners]\nuse = "codeowners"\nfile = "CODEOWNERS"\nsets = ["owners"]\n'
+        root.write_text(start + provider)
+        for label in ("first", "second"):
+            write(repo, "CODEOWNERS", "*.py @" + label + "\n")
+            check("@" + label)
+        root.write_text(start + provider.replace("CODEOWNERS", "ALT"))
+        check("@third")
+        monkeypatch.setattr(Framework, "digest", staticmethod(lambda *args: "new-version"))
+        monkeypatch.setattr(CodeownersFile, "owners", lambda *_: frozenset({"@updated"}))
+        check("@updated")
