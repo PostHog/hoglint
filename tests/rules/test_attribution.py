@@ -828,6 +828,55 @@ def test_an_edit_changes_only_the_ids_whose_sources_it_touches(tmp_path: Path, e
     assert {section for section in SECTIONS if before.digest(section) != ids[section]} == changed
 
 
+LOCK = """version = 4
+
+[[package]]
+name = "hoglint-facts"
+version = "0.1.0"
+dependencies = [
+ "regex",
+]
+
+[[package]]
+name = "hoglint-native"
+version = "0.3.12"
+dependencies = [
+ "hoglint-facts",
+]
+
+[[package]]
+name = "regex"
+version = "1.1.0"
+source = "registry+https://example.org"
+checksum = "abc"
+"""
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "changes_facts"),
+    [("0.3.12", "0.3.13", False), ("0.1.0", "0.2.0", False), ("1.1.0", "1.2.0", True), ("abc", "def", True)],
+)
+def test_fact_lock_versions(tmp_path: Path, old: str, new: str, changes_facts: bool) -> None:
+    write_files(tmp_path, {**ENGINE_FILES, "Cargo.lock": LOCK})
+    sources = EngineSources.read(tmp_path)
+    assert sources is not None
+    ids = {section: sources.digest(section) for section in SECTIONS}
+    (tmp_path / "Cargo.lock").write_text(LOCK.replace(old, new))
+    assert (sources.digest(FACTS) != ids[FACTS]) == changes_facts
+    assert sources.digest(NATIVE) != ids[NATIVE]
+    assert sources.digest(ENGINE) != ids[ENGINE]
+
+
+def test_fact_lock_keeps_registry_versions_even_for_a_workspace_name(tmp_path: Path) -> None:
+    lock = LOCK.replace('name = "regex"', 'name = "hoglint-native"')
+    write_files(tmp_path, {**ENGINE_FILES, "Cargo.lock": lock})
+    sources = EngineSources.read(tmp_path)
+    assert sources is not None
+    original = sources.digest(FACTS)
+    (tmp_path / "Cargo.lock").write_text(lock.replace("1.1.0", "1.2.0"))
+    assert sources.digest(FACTS) != original
+
+
 CRATE = Path(__file__).resolve().parents[2]
 
 

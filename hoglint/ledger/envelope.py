@@ -59,6 +59,21 @@ SOURCE_DIGEST_BYTES = 8
 MISSING = "missing"
 
 
+def fact_lock(data: bytes) -> bytes:
+    """Omit only workspace version lines in Cargo's generated layout, as in src/sources.rs."""
+    lines = data.splitlines(keepends=True)
+    for i in range(2, len(lines)):
+        following = lines[i + 1].strip() if i + 1 < len(lines) else b""
+        if (
+            lines[i - 2].strip() == b"[[package]]"
+            and lines[i - 1].strip() in (b'name = "hoglint-native"', b'name = "hoglint-facts"')
+            and lines[i].startswith(b'version = "')
+            and following in (b"", b"dependencies = [")
+        ):
+            lines[i] = b""
+    return b"".join(lines)
+
+
 def short_digest(parts: Iterable[str | bytes]) -> str:
     return answer_key(*parts, chars=DIGEST_CHARS)
 
@@ -188,7 +203,8 @@ class EngineSources:
         for rel in self.files(section):
             hasher.update(rel.encode())
             hasher.update(b"\0")
-            hasher.update((self.crate / rel).read_bytes())
+            data = (self.crate / rel).read_bytes()
+            hasher.update(fact_lock(data) if section == FACTS and rel == "Cargo.lock" else data)
             hasher.update(b"\0")
         return hasher.digest()[:SOURCE_DIGEST_BYTES].hex()
 

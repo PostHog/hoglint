@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.13
+
+**Facts survive version-only releases.** A release that changes no extractor source and no
+dependency keeps the fact cache, so the first check after such an upgrade extracts nothing
+again. The facts id hashes Cargo.lock without the version lines of Hoglint's own packages;
+the native and engine ids still hash the whole lockfile. The release that ships this starts
+one new fact namespace.
+
 ## 0.3.12
 
 **Compare uses the base lock for hash-checked installs.** Project-wide uv constraints and
