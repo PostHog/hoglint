@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import tarfile
 import zipfile
+import threading
+import subprocess
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+from unittest.mock import patch
 
-from hoglint.cli import Commands
+from hoglint.cli import Commands, CompareBase
 from hoglint.config import load_config
 from hoglint.config.model import DEFAULT_INSTALL
 from hoglint.engine_lock import constraints
@@ -165,7 +171,9 @@ def test_hashes_include_all_archives_in_a_stable_order() -> None:
         "wheels": [{"hash": third}, {"hash": first}],
         "sdist": {"hash": second},
     }
-    assert constraints([package], "hoglint") == f"hoglint==1.0 --hash={first} --hash={second} --hash={third}\n"
+    pins, registries = constraints([package], "hoglint")
+    assert registries == ()
+    assert pins == f"hoglint==1.0 --hash={first} --hash={second} --hash={third}\n"
 
 
 def test_invalid_hash_does_not_reach_the_installer(tmp_path: Path, wheels: dict[str, str]) -> None:
@@ -213,3 +221,133 @@ def test_extra_must_be_a_list(tmp_path: Path, wheels: dict[str, str]) -> None:
     (tmp_path / "hoglint.toml").write_text("schema = 1\n")
     with pytest.raises(EngineError, match="invalid extra for middle"):
         install_pin(tmp_path)
+
+
+@pytest.fixture
+def registry(tmp_path: Path, wheels: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> str:
+    monkeypatch.delenv("UV_NO_CONFIG", raising=False)
+    monkeypatch.delenv("UV_NO_INDEX")
+    monkeypatch.delenv("UV_FIND_LINKS")
+    index = tmp_path / "simple"
+    for name in wheels:
+        directory = index / name
+        directory.mkdir(parents=True)
+        path = next((tmp_path / "local wheels").glob(f"{name}-*.whl"))
+        path.rename(directory / path.name)
+        (directory / "index.html").write_text(
+            f'<a href="{path.name}" data-upload-time="2026-01-01T00:00:00Z">{path.name}</a>'
+        )
+    return index.as_uri()
+
+
+@pytest.mark.parametrize("setting", ['constraint-dependencies = ["unrelated<9"]', 'exclude-newer = "2000-01-01"'])
+def test_project_settings_do_not_change_a_verified_install(
+    tmp_path: Path, wheels: dict[str, str], registry: str, monkeypatch: pytest.MonkeyPatch, setting: str
+) -> None:
+    monkeypatch.setenv("UV_DEFAULT_INDEX", registry)
+    (tmp_path / "pyproject.toml").write_text(f"[tool.uv]\n{setting}\n")
+    assert (pin(tmp_path, wheels) / "leaf").is_dir()
+
+
+def test_verified_install_uses_the_locked_registry(tmp_path: Path, wheels: dict[str, str], registry: str) -> None:
+    (tmp_path / "hoglint.toml").write_text("schema = 1\n")
+    lock = base_lock(wheels).replace('version = "1.0"', f'version = "1.0"\nsource = {{registry = "{registry}"}}')
+    (tmp_path / "uv.lock").write_text(lock)
+    assert (install_pin(tmp_path) / "leaf").is_dir()
+
+
+@pytest.mark.parametrize("install", ["", DEFAULT_INSTALL])
+def test_unverified_installs_keep_project_settings(
+    tmp_path: Path, wheels: dict[str, str], registry: str, monkeypatch: pytest.MonkeyPatch, install: str
+) -> None:
+    monkeypatch.setenv("UV_DEFAULT_INDEX", registry)
+    (tmp_path / "pyproject.toml").write_text('[tool.uv]\nexclude-newer = "2000-01-01"\n')
+    with pytest.raises(EngineError, match="exclude-newer"):
+        pin(tmp_path, wheels if install else {}, install)
+
+
+def test_verified_install_isolates_only_uv_resolution_settings(
+    tmp_path: Path, wheels: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    removed = {"UV_CONFIG_FILE", "UV_EXCLUDE_NEWER", "UV_EXCLUDE_NEWER_PACKAGE", "UV_OVERRIDE"}
+    kept = {"UV_NATIVE_TLS": "true", "UV_KEYRING_PROVIDER": "disabled", "UV_INDEX_LOCAL_USERNAME": "reader"}
+    for key in removed:
+        monkeypatch.setenv(key, "unused")
+    for key, value in kept.items():
+        monkeypatch.setenv(key, value)
+    with patch("hoglint.cli.subprocess.run", wraps=subprocess.run) as run:
+        assert (pin(tmp_path, wheels) / "leaf").is_dir()
+    [env] = [call.kwargs["env"] for call in run.call_args_list if "--require-hashes" in call.args[0]]
+    assert not removed.intersection(env)
+    assert kept.items() <= env.items()
+
+
+def test_locked_dependency_can_use_a_second_registry(tmp_path: Path, wheels: dict[str, str], registry: str) -> None:
+    other = tmp_path / "second"
+    other.mkdir()
+    (tmp_path / "simple" / "leaf").rename(other / "leaf")
+    (tmp_path / "hoglint.toml").write_text("schema = 1\n")
+    lock = base_lock(wheels)
+    for name in wheels:
+        index = other.as_uri() if name == "leaf" else registry
+        lock = lock.replace(f'name = "{name}"\n', f'name = "{name}"\nsource = {{registry = "{index}"}}\n')
+    (tmp_path / "uv.lock").write_text(lock)
+    assert (install_pin(tmp_path) / "leaf").is_dir()
+
+
+@pytest.mark.usefixtures("registry")
+@pytest.mark.parametrize("filename", ["pyproject.toml", "uv.toml"])
+def test_locked_registry_uses_base_index_credentials(
+    tmp_path: Path, wheels: dict[str, str], monkeypatch: pytest.MonkeyPatch, filename: str
+) -> None:
+    monkeypatch.delenv("UV_OFFLINE")
+    monkeypatch.setenv("UV_INDEX_TEAM_WHEELS_USERNAME", "team")
+    monkeypatch.setenv("UV_INDEX_TEAM_WHEELS_PASSWORD", "token")
+    expected = "Basic " + base64.b64encode(b"team:token").decode()
+
+    class PrivateIndex(SimpleHTTPRequestHandler):
+        def do_GET(self) -> None:
+            if self.headers.get("Authorization") != expected:
+                self.send_response(401)
+                self.send_header("WWW-Authenticate", 'Basic realm="wheels"')
+                self.end_headers()
+                return
+            super().do_GET()
+
+    handler = partial(PrivateIndex, directory=tmp_path)
+    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        url = f"http://127.0.0.1:{server.server_port}/simple"
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        (repo / "hoglint.toml").write_text("schema = 1\n")
+        lock = base_lock(wheels)
+        engine_url = url
+        if filename == "uv.toml":
+            # Make the private index secondary and give uv.toml precedence over pyproject.toml.
+            public = tmp_path / "public"
+            public.mkdir()
+            (tmp_path / "simple" / "hoglint").rename(public / "hoglint")
+            (repo / "pyproject.toml").write_text(f'[[tool.uv.index]]\nname = "other"\nurl = "{url}"\n')
+            engine_url = public.as_uri()
+        for name in wheels:
+            index = engine_url if name == "hoglint" else url
+            lock = lock.replace(f'name = "{name}"\n', f'name = "{name}"\nsource = {{registry = "{index}"}}\n')
+        (repo / "uv.lock").write_text(lock)
+        prefix = "tool.uv." if filename == "pyproject.toml" else ""
+        (repo / filename).write_text(f'[[{prefix}index]]\nname = "team-wheels"\nurl = "{url}/"\n')
+        git_in(repo, "init", "-q")
+        git_in(repo, "add", "-A")
+        git_in(repo, "commit", "-qm", "base")
+        (repo / filename).unlink()
+        commands = Commands(repo, tmp_path)
+        base = CompareBase(commands.snapshots, "HEAD", commands.snapshots.tree_of("HEAD"))
+        assert base.config is not None
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            engine = commands.base_engines.pinned(base.policy, base.config)
+            assert engine is not None
+            assert engine.id == "local-id"
+        finally:
+            server.shutdown()
+            thread.join()

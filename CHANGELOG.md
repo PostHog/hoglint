@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.12
+
+**Compare uses the base lock for hash-checked installs.** Project-wide uv constraints and
+release cutoffs no longer block a locked wheel. Verified installs read only index names and
+URLs from the base commit's `uv.toml` or `pyproject.toml`, so named-index credentials in
+`UV_INDEX_<NAME>_USERNAME` and `UV_INDEX_<NAME>_PASSWORD` work for locked registries.
+They ignore environment overrides for config, release dates and dependencies.
+Wheels may come from any registry in the locked dependency graph. Each package still
+needs one pin and hashes, and source builds remain disabled. Hashless installs and explicit `[engine] install` commands are unchanged.
+
 ## 0.3.11
 
 **`compare` checks the base engine and its dependencies against the base lock.** The default

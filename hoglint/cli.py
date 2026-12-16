@@ -45,7 +45,7 @@ from hoglint.config.explain import ConfigExplainer
 from hoglint.config.loader import PACK_PREFIX
 from hoglint.config.model import DEFAULT_INSTALL, PYTHON_SLOT, TARGET_SLOT, VERSION_SLOT, RuleSpec
 from hoglint.config.schema import as_tuple
-from hoglint.engine_lock import constraints
+from hoglint.engine_lock import constraints, named_registries
 from hoglint.facts import find_binary
 from hoglint.hook import add_hook_parser, run_hook
 from hoglint.index import GraphIndex, index_of
@@ -499,7 +499,11 @@ class CompareBase:
         self.config: Config | None = None
         if (self.policy / CONFIG_FILE).is_file():
             self.config = load_config(self.policy, self.policy / CONFIG_FILE, historical=True)
-            TreeFiles(TreeListing.of(snapshots.repo, tree)).write(self.policy, [self.config.engine.lock])
+            files = TreeFiles(TreeListing.of(snapshots.repo, tree))
+            paths = [self.config.engine.lock]
+            if self.config.engine.install is None:
+                paths.append("uv.toml" if "uv.toml" in files.listing.modes else "pyproject.toml")
+            files.write(self.policy, paths)
         self.root: Path | None = None
 
     def checkout(self) -> Path:
@@ -926,18 +930,29 @@ class EngineInstalls:
         project = ProjectPython.current()
         return f"{DISTRIBUTION}=={version} for Python {project.version()}, {project.describe()}"
 
-    def install(self, version: str, template: str, target: Path, locked: str) -> None:
+    def install(self, version: str, template: str, target: Path, locked: str, registries: tuple[str, ...] = ()) -> None:
         """An install that does not run, fails or leaves a file out is an EngineError. A project's
         Python that the engine's version does not support fails here: the installer says why."""
         command = self.command(template, version, target)
+        env = git_env()
         if locked:
             # Constraints restrict the files uv may choose without making every optional
             # or platform-specific dependency a direct requirement.
             # A source build could run a backend outside the locked dependency graph.
-            command.extend(["--require-hashes", "--no-build", "--constraints", "-"])
+            # Project-wide constraints and release cutoffs can contradict the base lock.
+            command.extend(["--no-config", "--require-hashes", "--no-build", "--constraints", "-"])
+            for key in ("UV_CONFIG_FILE", "UV_EXCLUDE_NEWER", "UV_EXCLUDE_NEWER_PACKAGE", "UV_OVERRIDE"):
+                env.pop(key, None)
+            if registries and (len(registries) > 1 or registries[0].rstrip("/") != "https://pypi.org/simple"):
+                command.append(f"--default-index={registries[0]}")
+            if len(registries) > 1:
+                # A higher-priority index can have the name without the pinned version.
+                # Every candidate still needs the exact pin and a matching wheel hash.
+                command.append("--index-strategy=unsafe-best-match")
+                command.extend(f"--index={url}" for url in registries[1:])
         try:
             completed = subprocess.run(
-                command, cwd=self.repo, input=locked or None, capture_output=True, text=True, check=False, env=git_env()
+                command, cwd=self.repo, input=locked or None, capture_output=True, text=True, check=False, env=env
             )
         except OSError as error:
             shutil.rmtree(target, ignore_errors=True)
@@ -973,7 +988,7 @@ class EngineInstalls:
         Unit.mark_used(kept)
         return kept
 
-    def target(self, version: str, template: str, locked: str = "") -> Path:
+    def target(self, version: str, template: str, locked: str = "", registries: tuple[str, ...] = ()) -> Path:
         """The directory that holds `version`: the kept install when it is whole, else a fresh one."""
         kept = self.kept(version, locked)
         if self.whole(kept, version):
@@ -984,7 +999,7 @@ class EngineInstalls:
             fresh = Path(tempfile.mkdtemp(prefix=".install-", dir=self.root))
         except OSError:
             fresh = Path(tempfile.mkdtemp(prefix="engine-", dir=self.work_dir))
-        self.install(version, template, fresh, locked)
+        self.install(version, template, fresh, locked, registries)
         return self.keep(version, fresh, kept)
 
 
@@ -1116,8 +1131,9 @@ class BaseEngines:
         if version == LockPin.running():
             return BaseEngine(self.local.id)
         template = config.engine.install
-        locked = constraints(packages, DISTRIBUTION) if template is None else ""
-        engine = self.installed_engine(self.installs.target(version, template or DEFAULT_INSTALL, locked))
+        locked, registries = constraints(packages, DISTRIBUTION) if template is None else ("", ())
+        registries = named_registries(base_root, registries)
+        engine = self.installed_engine(self.installs.target(version, template or DEFAULT_INSTALL, locked, registries))
         completed = self.run(engine, ["engine-id"])
         printed = completed.stdout.split()
         if completed.returncode != 0 or not printed:

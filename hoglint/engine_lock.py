@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import re
+import tomllib
 from collections import defaultdict
+from pathlib import Path
 from typing import Any
 
 from hoglint.ledger.errors import EngineError
@@ -70,13 +72,48 @@ def constraint(name: str, entries: list[Package]) -> str:
     return f"{name}=={version}" + "".join(f" --hash={digest}" for digest in allowed) + "\n"
 
 
-def constraints(packages: list[Package], engine: str) -> str:
+def constraints(packages: list[Package], engine: str) -> tuple[str, tuple[str, ...]]:
     """An empty result preserves the original install for an entirely unhashed pin.
     Constraints let the installer select the dependencies needed on this platform."""
     try:
         reached = closure(packages, engine)
         if not any(hashes(package) for entries in reached.values() for package in entries):
-            return ""
-        return "".join(constraint(name, reached[name]) for name in sorted(reached))
+            return "", ()
+        pins = "".join(constraint(name, reached[name]) for name in sorted(reached))
+        # The closure visits the engine first. Ignore unrelated project indexes.
+        registries: dict[str, None] = {}
+        for name, (entry,) in reached.items():
+            registry = entry.get("source", {}).get("registry", "")
+            if not isinstance(registry, str):
+                raise EngineError(f"the base engine lock has an invalid registry for {name}")
+            if registry:
+                registries[registry] = None
+        return pins, tuple(registries)
     except (AttributeError, KeyError, TypeError) as error:
         raise EngineError(f"the base engine lock has invalid dependency or hash data: {error}") from error
+
+
+def named_registries(root: Path, registries: tuple[str, ...]) -> tuple[str, ...]:
+    """Recover uv credential names only for indexes already selected by the base lock."""
+    if not registries:
+        return ()
+    config = root / "uv.toml"
+    try:
+        if config.is_file():
+            settings = tomllib.loads(config.read_text(encoding="utf-8"))
+        else:
+            project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+            settings = project.get("tool", {}).get("uv", {})
+        indexes = settings.get("index", [])
+    except (OSError, ValueError, AttributeError):
+        return registries
+    if not isinstance(indexes, list):
+        return registries
+    names: dict[str, str] = {}
+    for index in indexes:
+        if not isinstance(index, dict):
+            continue
+        name, url = index.get("name"), index.get("url")
+        if isinstance(url, str) and isinstance(name, str) and re.fullmatch(r"[a-zA-Z0-9._-]+", name):
+            names.setdefault(url.rstrip("/"), name)
+    return tuple(f"{name}={url}" if (name := names.get(url.rstrip("/"))) else url for url in registries)
