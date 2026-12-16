@@ -16,6 +16,8 @@
 # An id is the first 8 bytes, in hex, of the sha256 of: for [engine] only, the protocol line
 # (`protocol 8`) and a NUL byte; then, for each of the section's files sorted by path (bytewise),
 # the path, NUL, the file's bytes, NUL. build.rs and envelope.py both compute them from this file.
+# Only [facts] omits the version lines of the two workspace packages (hoglint-native and
+# hoglint-facts) in Cargo.lock. Keep all dependency bytes and the complete native and engine inputs.
 # The protocol is the run summary format version (PROTOCOL in hoglint/ledger/envelope.py).
 
 [facts]

@@ -31,6 +31,11 @@ The fact cache, the run summaries and the pack memo are per machine, shared by a
 A snapshot is a list of (path, blob id): the index, a commit, or the working tree.
 There are no checkouts.
 
+A release changes the version of `hoglint-native` in Cargo.lock even when the extractor stays the same.
+For the facts id alone, the Rust and Python source hashers omit the version lines of the two workspace packages in Cargo's generated lockfile.
+Dependency versions, sources, checksums and edges still count. The native and engine ids still cover the whole lockfile.
+The first release with this key starts a new namespace. Later version-only releases can reuse it.
+
 **One fact database per facts id** (D19): SQLite in WAL mode, insert-or-ignore, shared by all worktrees.
 - Each entry holds the record as JSON for the Python packs, compressed with lz4 one key at a time (since layout 4).
   It also holds a binary body for the link, uncompressed (D57 as it stands).

@@ -147,11 +147,36 @@ impl SourceList {
         for (rel, bytes) in files {
             hasher.update(rel.as_bytes());
             hasher.update([0]);
-            hasher.update(bytes);
+            if section == FACTS && rel == "Cargo.lock" {
+                hasher.update(fact_lock(bytes));
+            } else {
+                hasher.update(bytes);
+            }
             hasher.update([0]);
         }
         hex(&hasher.finalize()[..DIGEST_BYTES])
     }
+}
+
+/// Match only Cargo's generated workspace headers. A registry or git
+/// package has a source line after its version, even for the same name.
+/// Keep in sync with `fact_lock` in `hoglint/ledger/envelope.py`.
+fn fact_lock(bytes: &[u8]) -> Vec<u8> {
+    let mut lines: Vec<_> = bytes.split_inclusive(|&b| b == b'\n').collect();
+    for i in 2..lines.len() {
+        let next = lines.get(i + 1).copied().unwrap_or_default().trim_ascii();
+        if lines[i - 2].trim_ascii() == b"[[package]]"
+            && matches!(
+                lines[i - 1].trim_ascii(),
+                br#"name = "hoglint-native""# | br#"name = "hoglint-facts""#
+            )
+            && lines[i].starts_with(b"version = \"")
+            && (next.is_empty() || next == b"dependencies = [")
+        {
+            lines[i] = b"";
+        }
+    }
+    lines.concat()
 }
 
 /// `bytes` as lowercase hex, two digits each.
@@ -204,6 +229,35 @@ mod tests {
             })
             .collect();
         list.digest(section, &files)
+    }
+
+    #[test]
+    fn fact_lock_versions() {
+        let list = SourceList::parse(LIST).unwrap();
+        let lock = r#"version = 4
+
+[[package]]
+name = "hoglint-native"
+version = "0.3.12"
+dependencies = [
+ "hoglint-facts",
+]
+
+[[package]]
+name = "regex"
+version = "1.1.0"
+source = "registry+https://example.org"
+checksum = "abc"
+"#;
+        let facts = |text: &str| {
+            list.digest(
+                FACTS,
+                &[("Cargo.lock".to_owned(), text.as_bytes().to_vec())],
+            )
+        };
+        assert_ne!(facts(lock), facts(&lock.replace("1.1.0", "1.2.0")));
+        assert_ne!(facts(lock), facts(&lock.replace("abc", "def")));
+        assert_eq!(facts(lock), facts(&lock.replace("0.3.12", "0.3.13")));
     }
 
     #[test]
