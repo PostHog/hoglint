@@ -45,7 +45,7 @@ from hoglint.config.explain import ConfigExplainer
 from hoglint.config.loader import PACK_PREFIX
 from hoglint.config.model import DEFAULT_INSTALL, PYTHON_SLOT, TARGET_SLOT, VERSION_SLOT, RuleSpec
 from hoglint.config.schema import as_tuple
-from hoglint.engine_lock import constraints
+from hoglint.engine_lock import constraints, named_registries
 from hoglint.facts import find_binary
 from hoglint.hook import add_hook_parser, run_hook
 from hoglint.index import GraphIndex, index_of
@@ -499,7 +499,11 @@ class CompareBase:
         self.config: Config | None = None
         if (self.policy / CONFIG_FILE).is_file():
             self.config = load_config(self.policy, self.policy / CONFIG_FILE, historical=True)
-            TreeFiles(TreeListing.of(snapshots.repo, tree)).write(self.policy, [self.config.engine.lock])
+            files = TreeFiles(TreeListing.of(snapshots.repo, tree))
+            paths = [self.config.engine.lock]
+            if self.config.engine.install is None:
+                paths.append("uv.toml" if "uv.toml" in files.listing.modes else "pyproject.toml")
+            files.write(self.policy, paths)
         self.root: Path | None = None
 
     def checkout(self) -> Path:
@@ -1128,6 +1132,7 @@ class BaseEngines:
             return BaseEngine(self.local.id)
         template = config.engine.install
         locked, registries = constraints(packages, DISTRIBUTION) if template is None else ("", ())
+        registries = named_registries(base_root, registries)
         engine = self.installed_engine(self.installs.target(version, template or DEFAULT_INSTALL, locked, registries))
         completed = self.run(engine, ["engine-id"])
         printed = completed.stdout.split()

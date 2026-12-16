@@ -73,13 +73,16 @@ hash. Hoglint passes the locked versions and hashes to `uv` and disables source 
 backend could otherwise run code outside the lock. A changed set of pins or hashes gets a
 separate cached install.
 
-For these verified installs, Hoglint ignores uv configuration files and removes
+For verified installs, Hoglint runs uv with `--no-config`. It reads only index names and URLs
+from the base commit's `uv.toml` (`[[index]]`) or, if absent, `pyproject.toml` (`[[tool.uv.index]]`).
+When an index URL matches a locked registry, Hoglint passes its name to uv so named-index
+credentials work for both the default index and additional indexes. Hoglint removes
 `UV_CONFIG_FILE`, `UV_EXCLUDE_NEWER`, `UV_EXCLUDE_NEWER_PACKAGE` and `UV_OVERRIDE` from
 the installer's environment. Other uv environment settings still apply, including TLS
 (`UV_NATIVE_TLS`), keyring (`UV_KEYRING_PROVIDER`) and index credentials
 (`UV_INDEX_<NAME>_USERNAME` and `UV_INDEX_<NAME>_PASSWORD`).
 
-Hoglint uses the registries recorded for the engine and its dependencies. A sole PyPI
+Hoglint uses the registries recorded for the engine and its dependencies. A sole unnamed PyPI
 registry or no registry leaves uv's default index in place. For a mirror or multiple
 registries, the first registry (engine first) becomes the default. With multiple registries,
 uv searches across them for the pinned versions. A wheel can come from any of those
