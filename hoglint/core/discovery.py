@@ -63,5 +63,5 @@ class Discovery:
     def run(self, snapshot: Snapshot) -> Inventory:
         files = [rel for rel in snapshot.source_paths(SOURCE_PATTERNS) if not self.is_skipped(rel)]
         excludes = self.config.exclude_globs
-        analyzed = [rel for rel in files if not excludes.matches(rel)]
+        analyzed = excludes.unmatched(files)
         return Inventory(root=snapshot.root, files=tuple(files), analyzed=tuple(analyzed))

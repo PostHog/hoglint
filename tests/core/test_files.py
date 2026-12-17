@@ -24,6 +24,29 @@ def test_excludes_follow_gitignore_globs(path: str, excluded: bool) -> None:
     assert PathGlobs(TACH_EXCLUDES).matches(path) is excluded
 
 
+@pytest.mark.parametrize("patterns", [(), TACH_EXCLUDES, ("*.pyi", "pkg/**/test_*.py", "a/b")])
+def test_batched_excludes_match_individual_paths_in_order(patterns: tuple[str, ...]) -> None:
+    globs = PathGlobs(patterns)
+    paths = [
+        "main.py",
+        "main.pyi",
+        "a/b/c.py",
+        "a/b/deep/m.py",
+        "a/b.py",
+        "docs/a.py",
+        "pkg/x/test_a.py",
+        "pkg/x/keep.py",
+        "a/docs/main.py",
+        "pkg/x/stub.pyi",
+        "products/x/evals/run.py",
+        "pkg/x/keep.py",
+        "/root.py",
+        "a//b/c.py",
+        "",
+    ]
+    assert globs.unmatched(paths) == [path for path in paths if not globs.matches(path)]
+
+
 @pytest.mark.parametrize(
     ("dotted", "case_insensitive", "expected"),
     [

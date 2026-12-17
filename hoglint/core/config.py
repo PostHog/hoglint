@@ -118,6 +118,25 @@ class PathGlobs:
                 return True
         return False
 
+    def unmatched(self, paths: list[str]) -> list[str]:
+        """Keep paths in order, testing shared directory prefixes once per batch."""
+        parents: dict[str, bool] = {}
+        kept = []
+        for path in paths:
+            parent, slash, name = path.rpartition("/")
+            if slash:
+                if parent not in parents:
+                    parents[parent] = self.matches(parent)
+                if parents[parent]:
+                    continue
+            # The parent accounts for all earlier components and anchored prefixes.
+            if self.component_res and any(regex.match(name) for regex in self.component_res):
+                continue
+            if self.anchored_res and any(regex.match(path) for regex in self.anchored_res):
+                continue
+            kept.append(path)
+        return kept
+
 
 @dataclass(frozen=True)
 class CoreConfig:
