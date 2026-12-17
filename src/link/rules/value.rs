@@ -160,6 +160,21 @@ impl<'a> Value<'a> {
         }
     }
 
+    /// Visit the same members as `members`, stopping at the first match.
+    fn any_member(&self, mut test: impl FnMut(&str) -> bool) -> bool {
+        match self {
+            Value::Zone(zone) => zone.chain.iter().any(|name| test(name)),
+            Value::Set(items) => items.iter().copied().any(test),
+            Value::List(items) => items.iter().any(|item| test(item)),
+            Value::Contexts(bits) => CONTEXT_NAMES
+                .iter()
+                .enumerate()
+                .any(|(bit, name)| bits & (1 << bit) != 0 && test(name)),
+            Value::Bool(value) => test(if *value { "true" } else { "false" }),
+            other => test(&other.scalar()),
+        }
+    }
+
     /// `selectors.set_members`: `subset_of` reads a plain string as a comma-separated set.
     fn set_members(&self) -> Vec<Cow<'_, str>> {
         match self {
@@ -214,8 +229,7 @@ pub fn contained(left: &Value, right: &Value) -> Truth {
     if left.is_none() || right.is_none() {
         return Truth::False;
     }
-    let right = right.members();
-    Truth::of(left.members().iter().any(|item| right.contains(item)))
+    Truth::of(left.any_member(|item| right.any_member(|other| other == item)))
 }
 
 pub fn subset(left: &Value, right: &Value) -> Truth {
@@ -288,6 +302,43 @@ mod tests {
 
     fn text(value: &str) -> Value<'_> {
         Value::text(value)
+    }
+
+    #[test]
+    fn containment_matches_the_materialized_members() {
+        let zone = Zone {
+            name: "api".into(),
+            chain: vec!["api".into(), "backend".into()],
+        };
+        let names = ["backend".into(), "test".into(), "true".into()];
+        let values = [
+            text(""),
+            text("false"),
+            text("test"),
+            text("Test"),
+            Value::Bool(true),
+            Value::Bool(false),
+            Value::Set(vec![]),
+            Value::Set(vec!["api", "false"]),
+            Value::List(&names),
+            Value::Zone(&zone),
+            Value::Contexts(0),
+            Value::Contexts(3),
+            Value::Contexts(u8::MAX),
+        ];
+        for left in &values {
+            for right in &values {
+                let members = right.members();
+                let expected = left.members().iter().any(|item| members.contains(item));
+                assert_eq!(
+                    contained(left, right),
+                    Truth::of(expected),
+                    "{left:?} in {right:?}"
+                );
+            }
+        }
+        assert_eq!(contained(&Value::None, &Value::Unknown), Truth::Unknown);
+        assert_eq!(contained(&Value::None, &text("None")), Truth::False);
     }
 
     #[test]
