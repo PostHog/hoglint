@@ -240,6 +240,16 @@ SHAPES: dict[str, tuple[dict[str, str], str]] = {
     "lz_xitem": ({**PLUS, PATCH: ITEM_WRITE}, READ_THING),
     "lz_xupd": ({**PLUS, PATCH: UPDATE}, READ_THING),
     "lz_xattr": ({**PLUS, PATCH: ATTRIBUTE_WRITE}, READ_THING),
+    # The shared scan must include later, differently named maps. A dotted
+    # prefix alone must leave the shorter map readable.
+    "lz_xlong": (
+        {
+            **{k: v.replace("_LAZY", "_LAZY_MORE") for k, v in PLUS.items()},
+            PATCH: ATTRIBUTE_WRITE.replace("_LAZY", "_LAZY_MORE"),
+        },
+        READ_THING,
+    ),
+    "lz_prefix": ({**PLUS, PATCH: ATTRIBUTE_WRITE.replace("_LAZY", "_LAZY_MORE")}, READ_THING),
     "lz_xstar": ({**public_facade(), PATCH: STAR_WRITE}, READ_THING),
     # A prefix the module binds twice.
     "lz_pre2": (
@@ -301,6 +311,7 @@ READ: dict[str, tuple[str, set[str]]] = {
     "lz_dsub": (API, {"products.lz_dsub.backend.logic", "products.lz_dsub.backend.other"}),
     "lz_dget": (API, {"products.lz_dget.backend.logic", "products.lz_dget.backend.other"}),
     "lz_relf": (PACKAGE, {"products.lz_relf.backend.facade.api"}),
+    "lz_prefix": (API, {"products.lz_prefix.backend.logic", "products.lz_prefix.backend.other"}),
     "lz_xpriv": (API, {"products.lz_xpriv.backend.logic", "products.lz_xpriv.backend.other"}),
     "lz_xall": (API, {"products.lz_xall.backend.logic", "products.lz_xall.backend.other"}),
     "lz_imp": (API, {"products.lz_imp.backend.logic", "products.lz_imp.backend.other"}),

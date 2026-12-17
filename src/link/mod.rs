@@ -477,6 +477,7 @@ impl Link {
             dataclass_bases: FxHashMap::default(),
             sequences: FxHashMap::default(),
             file_touches: FileTouches::default(),
+            map_chains: std::cell::OnceCell::new(),
             read_classes: FxHashSet::default(),
             declared: FxHashMap::default(),
             registrable: FxHashMap::default(),
