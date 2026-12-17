@@ -795,12 +795,14 @@ impl<'a> Env<'a> {
         if endpoint.external.is_some() {
             return Value::None;
         }
-        let symbol = match (spec.on_symbol, cx.symbol_text(endpoint.symbol)) {
-            (true, Some(symbol)) => Some(match endpoint.module {
-                Some(module) => label_symbol(cx.text(module), &symbol).into_owned(),
-                None => symbol.into_owned(),
-            }),
-            _ => None,
+        let symbol = if spec.on_symbol {
+            cx.symbol_text(endpoint.symbol)
+                .map(|symbol| match endpoint.module {
+                    Some(module) => label_symbol(cx.text(module), &symbol).into_owned(),
+                    None => symbol.into_owned(),
+                })
+        } else {
+            None
         };
         cx.field_value(field, endpoint.module, endpoint.at, symbol.as_deref())
     }
