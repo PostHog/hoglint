@@ -143,7 +143,7 @@ pub struct Kept {
 }
 
 /// The destinations of the edge `ends` reads that edge cover `cover` goes on with (`Kept`).
-pub fn kept_at<'a>(cover: &Cover, ends: &mut Ends<'a>, out: &mut Vec<Kept>) {
+pub fn kept_at<'a>(cover: &Cover, ends: &mut Ends<'a, '_>, out: &mut Vec<Kept>) {
     let Cover::Edges {
         by_edge,
         rest,

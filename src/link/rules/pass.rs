@@ -115,35 +115,46 @@ impl<'r> Covering<'r> {
     }
 }
 
-/// One edge as the pass reads it: its source, and per role its environments, made the first time
-/// a rule or cover of that role reads the edge.
-pub struct Ends<'a> {
+/// A chunk reuses the storage for destinations and environments across its edges.
+#[derive(Default)]
+struct Buffers<'a> {
+    destinations: Vec<Endpoint<'a>>,
+    envs: [Vec<Env<'a>>; 3],
+}
+
+/// One edge as the pass reads it. Only roles filled for this edge can read the buffers.
+pub struct Ends<'a, 'b> {
     pub cx: Cx<'a>,
     pub id: u32,
     pub src: Endpoint<'a>,
-    envs: [Option<Vec<Env<'a>>>; 3],
+    filled: [bool; 3],
+    buffers: &'b mut Buffers<'a>,
 }
 
-impl<'a> Ends<'a> {
-    fn new(cx: Cx<'a>, id: u32) -> Ends<'a> {
-        Ends {
+impl<'a, 'b> Ends<'a, 'b> {
+    fn new(cx: Cx<'a>, id: u32, buffers: &'b mut Buffers<'a>) -> Self {
+        Self {
             cx,
             id,
             src: cx.src_endpoint(id),
-            envs: [None, None, None],
+            filled: [false; 3],
+            buffers,
         }
     }
 
     /// The environment of each destination of the edge as `role` reads its destinations.
     pub fn envs(&mut self, role: Role) -> &[Env<'a>] {
-        let (cx, id, src) = (self.cx, self.id, self.src);
-        self.envs[role as usize].get_or_insert_with(|| {
-            let mut dsts = Vec::with_capacity(2);
-            cx.dst_endpoints(id, role, &mut dsts);
-            dsts.into_iter()
-                .map(|dst| Env::new(cx, Some(id), src, dst))
-                .collect()
-        })
+        let at = role as usize;
+        let envs = &mut self.buffers.envs[at];
+        if !self.filled[at] {
+            let (cx, id, src) = (self.cx, self.id, self.src);
+            let dsts = &mut self.buffers.destinations;
+            cx.dst_endpoints(id, role, dsts);
+            envs.clear();
+            envs.extend(dsts.iter().map(|&dst| Env::new(cx, Some(id), src, dst)));
+            self.filled[at] = true;
+        }
+        envs
     }
 }
 
@@ -367,8 +378,9 @@ impl Rules {
                     let mut cover_ids: Vec<&[u32]> =
                         covers.iter().map(|one| within(one.ids, chunk)).collect();
                     let mut found = Found::new(judging, covers);
+                    let mut buffers = Buffers::default();
                     for &id in chunk {
-                        let mut ends = Ends::new(cx, id);
+                        let mut ends = Ends::new(cx, id, &mut buffers);
                         for (at, one) in judging.iter().enumerate() {
                             if next_is(&mut rule_ids[at], id) {
                                 self.judge_edge(one.rule, offers, &mut ends, &mut found.rows[at]);
@@ -401,7 +413,7 @@ impl Rules {
         &self,
         rule: &'a Judged,
         offers: Option<&Offers>,
-        ends: &mut Ends<'a>,
+        ends: &mut Ends<'a, '_>,
         out: &mut Vec<Row>,
     ) {
         let (cx, id, src) = (ends.cx, ends.id, ends.src);
