@@ -360,8 +360,11 @@ impl FactDb {
 
     /// The binary facts of an entry, or None when it is gone.
     pub(crate) fn read_facts(&self, config: &str, oid: &str) -> Result<Option<Vec<u8>>> {
+        // Returning the join to the statement cache clears its bindings and makes
+        // SQLite replan it on reuse. Both keys are unique, so the scalar subquery
+        // reads the same row in one snapshot.
         let mut stmt = self.conn.prepare_cached(
-            "SELECT f.body FROM facts f JOIN keys k ON k.id = f.id WHERE k.config = ?1 AND k.oid = ?2",
+            "SELECT body FROM facts WHERE id = (SELECT id FROM keys WHERE config = ?1 AND oid = ?2)",
         )?;
         Ok(stmt
             .query_row(params![config, oid], |r| r.get::<_, Vec<u8>>(0))
