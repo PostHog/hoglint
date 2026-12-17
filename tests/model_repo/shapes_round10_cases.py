@@ -497,6 +497,7 @@ for name, use in {
     "slice": "_X = WORKFLOWS[0:1]\n",
     "fstring": '_X = f"{WORKFLOWS}"\n',
     "count": "_X = WORKFLOWS.count(1)\n",
+    "multiple_reads": "_X = WORKFLOWS.count(1)\n_Y = 1 in WORKFLOWS\n",
     "in": "_X = 1 in WORKFLOWS\n",
     "pop": "WORKFLOWS.append(AFlow)\nWORKFLOWS.pop()\n",
 }.items():

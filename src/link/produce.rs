@@ -2448,6 +2448,9 @@ impl<'p> Producers<'p> {
         out: &mut Touches,
     ) -> bool {
         let mut escaped = false;
+        // The assignment text belongs to this file. Only the touches change as we
+        // process escapes, so read the text once and judge each escape afresh.
+        let mut assignments = None;
         for (scope, line, text) in rows {
             let Some((name, relied)) = text.split_once('?') else {
                 continue;
@@ -2483,9 +2486,14 @@ impl<'p> Producers<'p> {
                 .collect();
             if !rebound && !items.is_empty() {
                 let file = self.scopes[owner].file as usize;
-                let mut text = AssignText::new(self.core.facts.clone(), file);
+                let text = assignments
+                    .get_or_insert_with(|| AssignText::new(self.core.facts.clone(), file));
                 rebound = !(items.into_iter())
-                    .all(|held| self.inert_items(owner, scope, held, out, &mut text, 0));
+                    .all(|held| self.inert_items(owner, scope, held, out, text, 0));
+                // A failed read can be transient. The next escape gets its own retry.
+                if matches!(text.rows, Some(None)) {
+                    assignments = None;
+                }
             }
             for operand in relied.split(',').filter_map(|dep| dep.strip_prefix('&')) {
                 let operand = V::Chain(self.core.it.intern(operand));
