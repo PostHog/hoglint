@@ -1490,6 +1490,84 @@ fn unread_cause(rows: &[Touching]) -> Option<&'static str> {
     rows.iter().any(|t| rebound(&t)).then_some("rebound")
 }
 
+/// A dotted use that can name a loader's dictionary. Keep the original root and
+/// scope: another file can reach the dictionary through a module alias.
+struct ChainUse {
+    scope: i32,
+    line: u32,
+    root: String,
+    chain: String,
+}
+
+impl ChainUse {
+    fn collect(record: &FileFacts, it: &Interner, matches: impl Fn(&str) -> bool) -> Vec<Self> {
+        let mut uses = Vec::new();
+        let mut add = |scope, line, root: &str, chain: &str| {
+            if matches(chain) {
+                uses.push(Self {
+                    scope,
+                    line,
+                    root: root.to_owned(),
+                    chain: chain.to_owned(),
+                });
+            }
+        };
+        for row in &record.refs {
+            add(row.scope, row.line, it.s(row.name), &row.chain);
+        }
+        for row in &record.uses {
+            add(row.scope, row.line, it.s(row.root), it.s(row.attrs));
+        }
+        let mut dotted = |scope, line, text: &str| {
+            if let Some(at) = text.find('.') {
+                add(scope, line, &text[..at], &text[at..]);
+            }
+        };
+        for escape in &record.escapes {
+            if let Some(text) = it.s(escape.name).strip_prefix(['!', '@']) {
+                dotted(escape.scope, escape.line, text);
+            }
+        }
+        for row in &record.assigns {
+            for target in &row.targets {
+                if let V::Chain(target) = target {
+                    dotted(row.s, row.l, it.s(*target));
+                }
+            }
+        }
+        uses
+    }
+}
+
+/// All loader lookups together need only one scan of other files' chains.
+/// This is a spelling filter. Resolution still happens in the original order.
+pub(super) struct MapChains(Vec<Vec<ChainUse>>);
+
+impl MapChains {
+    fn build(facts: &FactSet, scopes: &[Scope], it: &Interner) -> Option<Self> {
+        let mut names: Vec<_> = scopes
+            .iter()
+            .flat_map(|scope| &facts.files[scope.file as usize].calls)
+            .filter_map(|row| row.lookup.as_ref())
+            .map(|lookup| regex::escape(&format!(".{}", lookup.map)))
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        // Fall back to the single-name scan if the pattern exceeds the regex budget.
+        let pattern = regex::Regex::new(&names.join("|")).ok()?;
+        Some(Self(
+            scopes
+                .iter()
+                .map(|scope| {
+                    ChainUse::collect(&facts.files[scope.file as usize], it, |chain| {
+                        pattern.is_match(chain)
+                    })
+                })
+                .collect(),
+        ))
+    }
+}
+
 /// Builds the core edges of every analyzed file, producer by producer.
 pub struct Producers<'p> {
     pub core: &'p mut Core,
@@ -1523,6 +1601,7 @@ pub struct Producers<'p> {
     /// `sequences` step runs: a file's own pass and each name `binding_items` follows there read
     /// them (`file_touches`).
     pub file_touches: FileTouches<'p>,
+    pub(super) map_chains: std::cell::OnceCell<Option<MapChains>>,
     /// The classes, by (module, qualified name), whose attributes a reference edge reads as
     /// plain attributes (`Class.ATTR`, `Class().ATTR`, `Outer.Inner.ATTR`): `sequences` reads
     /// their class-body bindings too (`read_classes`).
@@ -1763,65 +1842,38 @@ impl<'p> Producers<'p> {
                     return true;
                 }
             }
-            // (scope, line, root name, the chain after it)
-            let mut chains: Vec<(i32, u32, String, String)> = Vec::new();
-            let it = &self.core.it;
-            for row in &record.refs {
-                chains.push((
-                    row.scope,
-                    row.line,
-                    it.s(row.name).to_string(),
-                    row.chain.to_string(),
-                ));
-            }
-            for row in &record.uses {
-                chains.push((
-                    row.scope,
-                    row.line,
-                    it.s(row.root).to_string(),
-                    it.s(row.attrs).to_string(),
-                ));
-            }
-            for escape in &record.escapes {
-                let text = it.s(escape.name);
-                let Some(text) = text.strip_prefix(['!', '@']) else {
-                    continue;
-                };
-                if let Some((root, rest)) = text.split_once('.') {
-                    chains.push((
-                        escape.scope,
-                        escape.line,
-                        root.to_string(),
-                        format!(".{rest}"),
-                    ));
-                }
-            }
-            for row in &record.assigns {
-                for target in &row.targets {
-                    if let V::Chain(target) = target
-                        && let Some((root, rest)) = it.s(*target).split_once('.')
-                    {
-                        chains.push((row.s, row.l, root.to_string(), format!(".{rest}")));
-                    }
-                }
-            }
-            for (scope, line, root, chain) in chains {
+            // The earlier iteration pass can ask about arbitrary names. Only
+            // loader lookups use the index, built on the first such question.
+            let local;
+            let uses = if let Some(Some(index)) = self.map_chains.get() {
+                &index.0[other]
+            } else {
+                local = ChainUse::collect(record, &self.core.it, |chain| chain.contains(&dotted));
+                &local
+            };
+            for ChainUse {
+                scope,
+                line,
+                root,
+                chain,
+            } in uses
+            {
                 if !chain.contains(&dotted) {
                     continue;
                 }
                 let core = &mut *self.core;
-                let tokens = chain_tokens(&chain);
+                let tokens = chain_tokens(chain);
                 let leading: Vec<Sid> = (tokens.iter())
                     .take_while(|t| t.starts_with('.'))
                     .map(|t| core.it.intern(&t[1..]))
                     .collect();
-                let root = core.it.intern(&root);
+                let root = core.it.intern(root);
                 let first = core.name_lookup(
                     &self.settings.names,
                     &mut self.scopes[other],
                     root,
-                    scope,
-                    line,
+                    *scope,
+                    *line,
                 );
                 let (found, rest) = core.names_descend(first, &leading);
                 let surface = core.it.join_all(found.surface, &leading[rest..]);
@@ -1861,6 +1913,7 @@ impl<'p> Producers<'p> {
         self.each(Self::declarations);
         self.each(Self::strings);
         self.each(Self::dynamic_imports);
+        self.map_chains.take();
         self.each(Self::registry_calls);
         self.each(Self::limit_sites);
         self.each(Self::unparsed);
@@ -8115,7 +8168,12 @@ impl<'p> Producers<'p> {
         let module = self.scopes[owner].module;
         let star = star_names(self.core, module).is_none_or(|names| names.contains(&map));
         let name = self.core.it.s(map).to_string();
-        self.module_touched(module) || self.name_used_elsewhere(owner, &name, star)
+        if self.module_touched(module) {
+            return true;
+        }
+        self.map_chains
+            .get_or_init(|| MapChains::build(self.facts, self.scopes, &self.core.it));
+        self.name_used_elsewhere(owner, &name, star)
     }
 
     /// The resolution of a loader's literal argument: a first-party module or a name in one,

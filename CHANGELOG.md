@@ -2,6 +2,11 @@
 
 ## 0.3.13
 
+**Checks spend less time linking dynamic imports.** Before it trusts a module-level dict
+that a loader reads, the check makes sure no other file can reach that dict. It now collects the
+other files' dotted names that could name any such dict once per check, instead of copying every
+name in every other file for each loader call. Reports are unchanged.
+
 **Facts survive version-only releases.** A release that changes no extractor source and no
 dependency keeps the fact cache, so the first check after such an upgrade extracts nothing
 again. The facts id hashes Cargo.lock without the version lines of Hoglint's own packages;
