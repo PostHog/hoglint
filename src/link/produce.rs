@@ -3785,27 +3785,39 @@ impl<'p> Producers<'p> {
             if row.scope != -1 && !itself {
                 continue;
             }
-            let names: Option<Vec<Sid>> = if itself {
+            // Only a self import can reach class keys or an as-yet unbound name.
+            let mark = |rows: &mut Vec<Touching<'r>>| {
+                if itself
+                    || rows
+                        .iter()
+                        .any(|t| t.touch == Touch::Bind && t.row.l < row.line)
+                {
+                    rows.push(Touching {
+                        at: usize::MAX,
+                        row: if itself { &ESCAPED } else { &REBOUND },
+                        touch: Touch::Other,
+                    });
+                }
+            };
+            if !itself && row.name != Some(star) {
+                if let Some((_, rows)) = out.get_mut(&bound)
+                    && !self.core.it.s(bound).contains('.')
+                {
+                    mark(rows);
+                }
+                continue;
+            }
+            let names = if itself {
                 None
-            } else if row.name == Some(star) {
-                source.and_then(|source| star_names(self.core, source))
             } else {
-                Some(vec![bound])
+                source.and_then(|source| star_names(self.core, source))
             };
             for (key, (_, rows)) in out.iter_mut() {
                 if !itself && self.core.it.s(*key).contains('.') {
                     continue;
                 }
-                let bound_before = (rows.iter())
-                    .any(|touching| touching.touch == Touch::Bind && touching.row.l < row.line);
-                let binds = names.as_ref().is_none_or(|names| names.contains(key));
-                if (itself || bound_before) && binds {
-                    let row = if itself { &ESCAPED } else { &REBOUND };
-                    rows.push(Touching {
-                        at: usize::MAX,
-                        row,
-                        touch: Touch::Other,
-                    });
+                if names.as_ref().is_none_or(|names| names.contains(key)) {
+                    mark(rows);
                 }
             }
         }

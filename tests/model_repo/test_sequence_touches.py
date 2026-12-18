@@ -40,3 +40,27 @@ def test_sequence_touches(tmp_path_factory: pytest.TempPathFactory, name: str, b
         assert f"products/{name}/backend/temporal/a.py" in group["watched"]
     else:
         assert any(shape["reason"] in reason for reason in group["reasons"])
+
+
+@pytest.mark.parametrize(
+    ("name", "body", "watched"),
+    [
+        ("direct_rebind", "from .replacement import WORKFLOWS\n", "b"),
+        ("alias_rebind", "from .replacement import OTHER as WORKFLOWS\n", "b"),
+        ("other_name", "from .replacement import WORKFLOWS as OTHER\n", "a"),
+        ("star_rebind", "from .replacement import *\n", None),
+        ("self_import", "import products.{p}.backend.facade.temporal as current\n", None),
+        ("self_from", "from products.{p}.backend.facade import temporal as current\n", None),
+    ],
+)
+def test_import_rebinds(tmp_path_factory: pytest.TempPathFactory, name: str, body: str, watched: str | None) -> None:
+    replacement = "from products.{p}.backend.temporal.b import BFlow\nWORKFLOWS = [BFlow]\nOTHER = [BFlow]\n"
+    shape = case(
+        name, body, "watched" if watched else "unread", name, files={"backend/facade/replacement.py": replacement}
+    )
+    group = answer_of(tmp_path_factory, {name: shape})["groups"][name]
+    assert group["passes"] is (watched is not None), group["reasons"]
+    if watched:
+        assert f"products/{name}/backend/temporal/{watched}.py" in group["watched"]
+    else:
+        assert any(shape["reason"] in reason for reason in group["reasons"])
