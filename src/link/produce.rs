@@ -2314,6 +2314,23 @@ impl<'p> Producers<'p> {
         class.is_some_and(|class| self.read_classes.contains(&(module, class)))
     }
 
+    /// Every class prefix of each bound key, in the same order as a scan of the keys.
+    /// Both Outer.* and Outer.Inner.* must reach Outer.Inner.NAME. Escapes append
+    /// touches to existing keys, so the index stays valid for this file.
+    fn class_keys(&self, out: &Touches) -> FxHashMap<String, Vec<Sid>> {
+        let mut classes = FxHashMap::default();
+        for &key in out.keys() {
+            let name = self.core.it.s(key);
+            for (dot, _) in name.match_indices('.') {
+                classes
+                    .entry(name[..dot].to_owned())
+                    .or_insert_with(Vec::new)
+                    .push(key);
+            }
+        }
+        classes
+    }
+
     /// What each escape of the file (`FileFacts::escapes`) touches, and the aliases it names
     /// (returned, as (holder, held, same object), for `aliases`):
     /// - `name` (a class attribute `Class.ATTR` too) is `Escaped`; `name.*` (a class handed on,
@@ -2337,6 +2354,7 @@ impl<'p> Producers<'p> {
     ) -> (Vec<Link>, Vec<(i32, u32, String)>) {
         let mut links = Vec::new();
         let mut relied_rows = Vec::new();
+        let mut class_keys = None;
         for escape in &record.escapes {
             let text = self.core.it.s(escape.name).to_string();
             let scope = escape.scope;
@@ -2367,10 +2385,13 @@ impl<'p> Producers<'p> {
                 }
                 continue;
             } else if let Some(class) = text.strip_suffix(".*") {
-                let prefix = format!("{class}.");
-                let keys = (out.keys().copied())
-                    .filter(|key| scope == -1 && self.core.it.s(*key).starts_with(&prefix))
-                    .collect();
+                if scope != -1 {
+                    continue;
+                }
+                let index = class_keys.get_or_insert_with(|| self.class_keys(out));
+                let Some(keys) = index.get(class).cloned() else {
+                    continue;
+                };
                 (keys, Touch::Escaped)
             } else if let Some((name, targets)) = text.split_once(['~', '^']) {
                 let same = text.as_bytes()[name.len()] == b'~';
@@ -2447,6 +2468,13 @@ impl<'p> Producers<'p> {
         rows: Vec<(i32, u32, String)>,
         out: &mut Touches,
     ) -> bool {
+        if rows.is_empty() {
+            return false;
+        }
+        // The values pass has finished collecting touched modules. Every read
+        // below asks about the same module, even as the file's touches change.
+        let module = self.scopes[owner].module;
+        let module_touched = self.module_touched(module);
         let mut escaped = false;
         // The assignment text belongs to this file. Only the touches change as we
         // process escapes, so read the text once and judge each escape afresh.
@@ -2455,9 +2483,8 @@ impl<'p> Producers<'p> {
             let Some((name, relied)) = text.split_once('?') else {
                 continue;
             };
-            let module = self.scopes[owner].module;
             let stored = self.foreign.get(&module);
-            let mut rebound = self.module_touched(module)
+            let mut rebound = module_touched
                 || relied.split(',').any(|dep| {
                     stored.is_some_and(|names| {
                         (names.iter())
@@ -3764,27 +3791,39 @@ impl<'p> Producers<'p> {
             if row.scope != -1 && !itself {
                 continue;
             }
-            let names: Option<Vec<Sid>> = if itself {
+            // Only a self import can reach class keys or an as-yet unbound name.
+            let mark = |rows: &mut Vec<Touching<'r>>| {
+                if itself
+                    || rows
+                        .iter()
+                        .any(|t| t.touch == Touch::Bind && t.row.l < row.line)
+                {
+                    rows.push(Touching {
+                        at: usize::MAX,
+                        row: if itself { &ESCAPED } else { &REBOUND },
+                        touch: Touch::Other,
+                    });
+                }
+            };
+            if !itself && row.name != Some(star) {
+                if let Some((_, rows)) = out.get_mut(&bound)
+                    && !self.core.it.s(bound).contains('.')
+                {
+                    mark(rows);
+                }
+                continue;
+            }
+            let names = if itself {
                 None
-            } else if row.name == Some(star) {
-                source.and_then(|source| star_names(self.core, source))
             } else {
-                Some(vec![bound])
+                source.and_then(|source| star_names(self.core, source))
             };
             for (key, (_, rows)) in out.iter_mut() {
                 if !itself && self.core.it.s(*key).contains('.') {
                     continue;
                 }
-                let bound_before = (rows.iter())
-                    .any(|touching| touching.touch == Touch::Bind && touching.row.l < row.line);
-                let binds = names.as_ref().is_none_or(|names| names.contains(key));
-                if (itself || bound_before) && binds {
-                    let row = if itself { &ESCAPED } else { &REBOUND };
-                    rows.push(Touching {
-                        at: usize::MAX,
-                        row,
-                        touch: Touch::Other,
-                    });
+                if names.as_ref().is_none_or(|names| names.contains(key)) {
+                    mark(rows);
                 }
             }
         }
