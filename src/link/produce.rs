@@ -2468,6 +2468,13 @@ impl<'p> Producers<'p> {
         rows: Vec<(i32, u32, String)>,
         out: &mut Touches,
     ) -> bool {
+        if rows.is_empty() {
+            return false;
+        }
+        // The values pass has finished collecting touched modules. Every read
+        // below asks about the same module, even as the file's touches change.
+        let module = self.scopes[owner].module;
+        let module_touched = self.module_touched(module);
         let mut escaped = false;
         // The assignment text belongs to this file. Only the touches change as we
         // process escapes, so read the text once and judge each escape afresh.
@@ -2476,9 +2483,8 @@ impl<'p> Producers<'p> {
             let Some((name, relied)) = text.split_once('?') else {
                 continue;
             };
-            let module = self.scopes[owner].module;
             let stored = self.foreign.get(&module);
-            let mut rebound = self.module_touched(module)
+            let mut rebound = module_touched
                 || relied.split(',').any(|dep| {
                     stored.is_some_and(|names| {
                         (names.iter())
