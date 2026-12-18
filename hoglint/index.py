@@ -35,6 +35,23 @@ def written_facts(symbols: Mapping[str, Mapping[str, str]]) -> Iterable[tuple[st
     return added.items() if isinstance(added, dict) else symbols.items()
 
 
+class ClassMaps:
+    """Inheritance and decoration in graph order, including repeated edges."""
+
+    def __init__(self) -> None:
+        self.base_map: dict[str, list[str]] = {}
+        self.decorator_map: dict[str, list[str]] = {}
+        self.frozen_by: dict[str, list[str]] = {}
+
+    def add_base(self, owner: str, names: list[str]) -> None:
+        self.base_map.setdefault(owner, []).extend(names)
+
+    def add_decorator(self, owner: str, surface: str, names: list[str], frozen: bool) -> None:
+        self.decorator_map.setdefault(owner, []).extend([surface, *names])
+        if frozen:
+            self.frozen_by.setdefault(owner, []).extend([surface, *names])
+
+
 class SymbolFacts:
     """Symbol facts from the graph: declarations, bases and decorators.
 
@@ -48,9 +65,6 @@ class SymbolFacts:
         self, graph: Graph, inherits: list[Edge], decorates: list[Edge], declares: list[Edge] | None = None
     ) -> None:
         self.symbols = graph.symbols
-        self.base_map: dict[str, list[str]] = {}
-        self.decorator_map: dict[str, list[str]] = {}
-        self.frozen_by: dict[str, list[str]] = {}
         self.classes = {
             str(target) for edge in declares or () if edge.attr("decl") == "class" for target in edge.targets
         }
@@ -58,25 +72,33 @@ class SymbolFacts:
         self.ancestors = Memo(self.walk_ancestors)
         self.any_decl = Memo(self.find_decl)
 
-    def add_base(self, owner: str, names: list[str]) -> None:
-        self.base_map.setdefault(owner, []).extend(names)
+    @cached_property
+    def class_maps(self) -> ClassMaps:
+        return ClassMaps()
 
-    def add_decorator(self, owner: str, surface: str, names: list[str], frozen: bool) -> None:
-        self.decorator_map.setdefault(owner, []).extend([surface, *names])
-        if frozen:
-            self.frozen_by.setdefault(owner, []).extend([surface, *names])
+    @property
+    def base_map(self) -> dict[str, list[str]]:
+        return self.class_maps.base_map
+
+    @property
+    def decorator_map(self) -> dict[str, list[str]]:
+        return self.class_maps.decorator_map
+
+    @property
+    def frozen_by(self) -> dict[str, list[str]]:
+        return self.class_maps.frozen_by
 
     def add_edges(self, inherits: list[Edge], decorates: list[Edge]) -> None:
         for edge in inherits:
             if edge.attr("class"):
                 called, resolved = edge.attr("called") == "1", edge.resolution is Resolution.RESOLVED
                 names = self.base_names(edge.surface, self.names(edge), called, resolved, edge.attr("classes"))
-                self.add_base(f"{edge.site.module}.{edge.attr('class')}", names)
+                self.class_maps.add_base(f"{edge.site.module}.{edge.attr('class')}", names)
         for edge in decorates:
             if not edge.attr("decorated"):
                 continue
             owner = f"{edge.site.module}.{edge.attr('decorated')}"
-            self.add_decorator(owner, edge.surface, self.names(edge), edge.attr("frozen") == "1")
+            self.class_maps.add_decorator(owner, edge.surface, self.names(edge), edge.attr("frozen") == "1")
 
     @staticmethod
     def names(edge: Edge) -> list[str]:

@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from hoglint.config.model import Config, CoverSpec, RuleSpec
-from hoglint.index import DECL_NAMES, MODULE_SCOPE, GraphIndex, Memo, SymbolFacts
+from hoglint.index import DECL_NAMES, MODULE_SCOPE, ClassMaps, GraphIndex, Memo, SymbolFacts
 from hoglint.model import Edge, Finding, FindingDetail, Graph, Owners, Shown, WitnessRow, owner_module
 from hoglint.native.bridge import engine_errors, import_module
 from hoglint.native.graph import SYMBOL_KINDS, NativeGraph, NativeSymbols
@@ -78,12 +78,20 @@ class NativeSymbolFacts(SymbolFacts):
         super().__init__(graph, [], [])
         symbols: Any = graph.symbols
         self.columns: NativeSymbols = symbols
-        for owner, surface, names, _, called, resolved, classes in graph.link.class_facts("inherit", "class"):
-            self.add_base(owner, self.base_names(surface, names, called, resolved, classes))
-        for name, found in graph.link.outside_bases():
-            self.base_map.setdefault(name, found)
-        for owner, surface, names, frozen, _, _, _ in graph.link.class_facts("decorate", "decorated"):
-            self.add_decorator(owner, surface, names, frozen)
+        self.link = graph.link
+
+    @cached_property
+    def class_maps(self) -> ClassMaps:
+        """Only Python class queries need these rows. The native evaluator reads
+        the link directly, and symbol membership uses the columns alone."""
+        maps = ClassMaps()
+        for owner, surface, names, _, called, resolved, classes in self.link.class_facts("inherit", "class"):
+            maps.add_base(owner, self.base_names(surface, names, called, resolved, classes))
+        for name, found in self.link.outside_bases():
+            maps.base_map.setdefault(name, found)
+        for owner, surface, names, frozen, _, _, _ in self.link.class_facts("decorate", "decorated"):
+            maps.add_decorator(owner, surface, names, frozen)
+        return maps
 
     def declared_class(self, symbol: str) -> bool:
         return self.columns.core_kind(symbol) == "class"
