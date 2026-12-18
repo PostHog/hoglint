@@ -2314,6 +2314,23 @@ impl<'p> Producers<'p> {
         class.is_some_and(|class| self.read_classes.contains(&(module, class)))
     }
 
+    /// Every class prefix of each bound key, in the same order as a scan of the keys.
+    /// Both Outer.* and Outer.Inner.* must reach Outer.Inner.NAME. Escapes append
+    /// touches to existing keys, so the index stays valid for this file.
+    fn class_keys(&self, out: &Touches) -> FxHashMap<String, Vec<Sid>> {
+        let mut classes = FxHashMap::default();
+        for &key in out.keys() {
+            let name = self.core.it.s(key);
+            for (dot, _) in name.match_indices('.') {
+                classes
+                    .entry(name[..dot].to_owned())
+                    .or_insert_with(Vec::new)
+                    .push(key);
+            }
+        }
+        classes
+    }
+
     /// What each escape of the file (`FileFacts::escapes`) touches, and the aliases it names
     /// (returned, as (holder, held, same object), for `aliases`):
     /// - `name` (a class attribute `Class.ATTR` too) is `Escaped`; `name.*` (a class handed on,
@@ -2337,6 +2354,7 @@ impl<'p> Producers<'p> {
     ) -> (Vec<Link>, Vec<(i32, u32, String)>) {
         let mut links = Vec::new();
         let mut relied_rows = Vec::new();
+        let mut class_keys = None;
         for escape in &record.escapes {
             let text = self.core.it.s(escape.name).to_string();
             let scope = escape.scope;
@@ -2367,10 +2385,13 @@ impl<'p> Producers<'p> {
                 }
                 continue;
             } else if let Some(class) = text.strip_suffix(".*") {
-                let prefix = format!("{class}.");
-                let keys = (out.keys().copied())
-                    .filter(|key| scope == -1 && self.core.it.s(*key).starts_with(&prefix))
-                    .collect();
+                if scope != -1 {
+                    continue;
+                }
+                let index = class_keys.get_or_insert_with(|| self.class_keys(out));
+                let Some(keys) = index.get(class).cloned() else {
+                    continue;
+                };
                 (keys, Touch::Escaped)
             } else if let Some((name, targets)) = text.split_once(['~', '^']) {
                 let same = text.as_bytes()[name.len()] == b'~';
