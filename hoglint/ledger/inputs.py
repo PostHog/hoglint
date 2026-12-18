@@ -18,12 +18,13 @@ import hashlib
 import tempfile
 from collections.abc import Callable, Iterable
 from functools import cached_property
+from os.path import commonprefix
 from pathlib import Path
 from typing import ClassVar
 
 from hoglint.config.model import Config
 from hoglint.config.schema import required_file
-from hoglint.globs import CAPTURE_RE, Braces, alternatives, literal_ends, translate
+from hoglint.globs import CAPTURE_RE, Braces, alternatives, literal_ends, tokens, translate
 from hoglint.ledger.cache import INPUTS, INPUTS_STORE, RunStores, write_atomic
 from hoglint.ledger.envelope import ConfigInputs, EngineError
 from hoglint.ledger.listing import SOURCE_SUFFIXES, Listing, TreeListing
@@ -38,6 +39,17 @@ DIGEST_LAYOUT = "l3"
 STORED_DIGEST = re.compile(f"[0-9a-f]{{{INPUTS_DIGEST_CHARS}}}")
 
 
+def longest_literal(pattern: str) -> str:
+    """A contiguous run every match contains. The slash of an optional **/ belongs to the token."""
+    best = ""
+    start = 0
+    for token in tokens(pattern, Braces.LITERAL):
+        if not token.literal:
+            best = max(best, pattern[start : token.start], key=len)
+            start = token.end
+    return max(best, pattern[start:], key=len)
+
+
 class InputPatterns:
     """Path patterns as one regex: `**` spans directories, `*` and `?` stay in one segment. A
     path may hold any character, a newline included, as discovery takes it."""
@@ -46,13 +58,24 @@ class InputPatterns:
         self.patterns = tuple(sorted(set(patterns)))
         regex = "|".join(f"(?:{translate(pattern, Braces.LITERAL)})" for pattern in self.patterns)
         self.regex = re.compile(regex, re.DOTALL)
-        # Every match ends with one of these texts, so a cheap test turns most paths away; a
-        # pattern with no literal end (`dir/**`) leaves every path to the regex.
-        ends = tuple(literal_ends(pattern, Braces.LITERAL)[1] for pattern in self.patterns)
-        self.ends = ends if all(ends) else ("",)
+        # Keep the suffix test even when some globs end in a wildcard. For those
+        # globs, a shared part of a required literal can also rule out a path.
+        # An empty shared part admits every path to the exact regex.
+        ends: list[str] = []
+        literals: list[str] = []
+        for pattern in self.patterns:
+            _, end = literal_ends(pattern, Braces.LITERAL)
+            if end:
+                ends.append(end)
+            else:
+                literals.append(longest_literal(pattern))
+        self.ends = tuple(ends)
+        self.required = commonprefix(literals) if literals else None
 
     def matches(self, path: str) -> bool:
-        return bool(self.patterns) and path.endswith(self.ends) and self.regex.fullmatch(path) is not None
+        if not path.endswith(self.ends) and (self.required is None or self.required not in path):
+            return False
+        return self.regex.fullmatch(path) is not None
 
     def digest(self) -> str:
         return hashlib.sha256("\0".join(self.patterns).encode()).hexdigest()[:PATTERN_DIGEST_CHARS]
