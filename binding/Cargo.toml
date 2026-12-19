@@ -24,5 +24,9 @@ sha2 = "=0.10.9"
 rustc-hash = "2"
 serde_json = { version = "1", features = ["raw_value"] }
 
+# On AArch64 sha2 gates runtime detection (and the software fallback) on asm.
+[target.'cfg(target_arch = "aarch64")'.dependencies]
+sha2 = { version = "=0.10.9", features = ["asm"] }
+
 [build-dependencies]
 pyo3-build-config = "=0.29.0"
