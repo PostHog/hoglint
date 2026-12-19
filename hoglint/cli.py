@@ -29,7 +29,6 @@ import threading
 import traceback
 import subprocess
 import dataclasses
-import importlib.metadata
 from collections import Counter
 from collections.abc import Callable, Hashable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -38,6 +37,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any
 
+from hoglint import version
 from hoglint.ci.cli import add_ci_parser, run_ci
 from hoglint.compare import Comparer, CompareReport, RawPolicy, Scans, new_limit_sites
 from hoglint.config import CONFIG_FILE, Config, ConfigError, load_config
@@ -122,9 +122,9 @@ from hoglint.rules.exceptions import ExceptionsFile
 from hoglint.rules.page import RulePage
 from hoglint.source import GraphSource
 from hoglint.stamp import Stamper
+from hoglint.version import DISTRIBUTION, PACKAGE_DIR
 from hoglint.watched import WatchedError, WatchedSets, claimed_level, pick_level, stopped_watching, watched_answer
 
-PACKAGE_DIR = Path(__file__).resolve().parent
 # The pages `hoglint help <topic>` prints; they ship in the package, so they match its version.
 PAGES = PACKAGE_DIR / "pages"
 # git options that turn off every hook, the ones a `core.hooksPath` names too.
@@ -730,8 +730,6 @@ class LocalEngine:
         return Envelope(self.inputs(repo, tree, config), self.id, policy, self.framework(config)), config
 
 
-# The installed distribution whose version a base commit's lock file pins.
-DISTRIBUTION = "hoglint"
 # Variables that point a process at an engine's sources, extractor or native module: passed on to
 # a pinned engine, they would run this engine's code under the pinned engine's name.
 ENGINE_LOCATORS = frozenset(
@@ -804,15 +802,7 @@ class LockPin:
             raise EngineError(f"{lock.name} pins {DISTRIBUTION} at {versions}, so the base engine is unknown")
         return versions[0], packages
 
-    @staticmethod
-    def running() -> str | None:
-        """The version of the installed hoglint this process runs; None when none is installed.
-        Read next to this package, never by name on `sys.path`: a provider may add the project's
-        environment there, and the hoglint installed in it is not the one running."""
-        for found in importlib.metadata.distributions(path=[str(PACKAGE_DIR.parent)]):
-            if found.metadata["Name"] == DISTRIBUTION:
-                return found.version
-        return None
+    running = staticmethod(version.running)
 
     @staticmethod
     def refuse_another(lock: Path) -> None:
@@ -832,19 +822,8 @@ class Version(argparse.Action):
     reads it there, an installed wheel from its metadata, as `LockPin.running` does. It is read
     only when asked, so no other command pays for the lookup."""
 
-    @staticmethod
-    def number() -> str:
-        crate = EngineId.crate_of(PACKAGE_DIR)
-        if crate is None:
-            return LockPin.running() or "unknown"
-        return str(tomllib.loads((crate / "pyproject.toml").read_text())["project"]["version"])
-
-    @staticmethod
-    def text() -> str:
-        crate = EngineId.crate_of(PACKAGE_DIR)
-        if crate is None:
-            return f"{DISTRIBUTION} {Version.number()}"
-        return f"{DISTRIBUTION} {Version.number()} (checkout {crate})"
+    number = staticmethod(version.number)
+    text = staticmethod(version.text)
 
     def __call__(
         self,
