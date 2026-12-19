@@ -42,12 +42,12 @@ from hoglint.ledger.cache import answer_key
 from hoglint.ledger.errors import EngineError
 from hoglint.plugins import REGISTRY
 from hoglint.project_python import ProjectPython
+from hoglint.version import ENGINE_SOURCES, crate_of
 
 # The version of the run summary format. A reader refuses any other; engine-sources.txt repeats it.
 PROTOCOL = 8
 # The engine's name: the prefix of every engine id, and what `--engine` accepts.
 ENGINE_NATIVE = "native"
-ENGINE_SOURCES = "engine-sources.txt"
 PROTOCOL_LINE = "protocol "
 # The sections of engine-sources.txt, each adding files to the one before it.
 FACTS, NATIVE, ENGINE = "facts", "native", "engine"
@@ -231,10 +231,7 @@ class EngineId:
     package. An installed engine has no crate, so its binary's engine id stands for the digest:
     build.rs makes that id from the same list."""
 
-    @staticmethod
-    def crate_of(package_dir: Path) -> Path | None:
-        crate = package_dir.parent
-        return crate if (crate / ENGINE_SOURCES).is_file() else None
+    crate_of = staticmethod(crate_of)
 
     @staticmethod
     def digest(crate: Path) -> str:
