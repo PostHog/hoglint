@@ -163,7 +163,7 @@ Also turned down:
   A daemon also needs the same invalidation logic as stored answers, holds about 1 GB while idle, and does nothing for CI.
   So it is a step after stored answers, not a way around them.
 - **Stay at whole-program recomputation:** 2.7-3.3 s estimated; the 0.55 s floor applies only to an unchanged input set.
-- **A background job on a baseline miss:** the target is Ruff-like speed (owner, Nov 10).
+- **A background job on a baseline miss:** the target is Ruff-like speed (owner, Nov 10). The push takes it up: `hook warm` stores the merge base's summary (D216) and HEAD's (D252, owner, Dec 21), so a push after a quick pre-commit reads both from the store.
 
 ## What would change the answer
 

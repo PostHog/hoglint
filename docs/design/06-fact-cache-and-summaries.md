@@ -1,7 +1,7 @@
 # 6. The fact cache and stored run summaries
 
 > Design record by topic, compiled Nov 11, 2026, from the decision log and the research.
-> Current as of Dec 7, 2026. D184 (`compare` stores base code under the head's engine and policy) is the latest change.
+> Current as of Dec 21, 2026. D252 (`hook warm` stores the head's summary too) is the latest change.
 
 ## As it stands
 
@@ -19,6 +19,7 @@
 - CI can publish run summaries with `hoglint summary export`; a pull request's `compare` reads the base's summary or scans the base on a miss.
 - Every stored summary lists its group edges, so a summary `check` stores serves `compare` as its head or its base: a push of a tree the pre-commit hook judged runs no scan (D176).
 - `compare` stores its scan of base code under the head's engine and policy, so a repeat push of a policy or pin change runs no scan and checks out nothing (D184).
+- `hook warm` stores the merge base's summary and then HEAD's, in the background after a commit, a checkout, a rewrite or a merge, so a push reads both and scans neither (D216, D252).
 - Open for the owner: the bodies stay uncompressed and the bound stays at 1 GB.
 
 The fact cache, the run summaries and the pack memo are per machine, shared by all worktrees, under one cache root: `hoglint` under `XDG_CACHE_HOME`, which defaults to `.cache` in the home directory (D3, D10, D19).
@@ -110,6 +111,7 @@ A PR's `compare` then restores the merge base's summary, and runs the full base 
 
 **A missing baseline is computed inline; there is no background job** (architect, D39).
 The target is Ruff-like speed from the tool itself, not a job that hides a second run (owner, Nov 10).
+The push departs from it: `hook warm` stores the merge base's summary (D216, Dec 9) and HEAD's (D252, owner, Dec 21) in the background, because the quick pre-commit hook stores no head and a push would run it.
 
 **A run with an extractor failure is never stored** (driver, D163).
 `SummaryStore.put` refuses a summary with any item of extractor cause, and `get` reads one, written by an older engine, as a miss, so `Baselines.prepare`, `head_scan` and every other reader skip it.
@@ -171,7 +173,7 @@ Restore one only from a writer you trust, such as a main-branch CI run that no p
 | Never store dirty files | Hides the race instead of detecting it | Architect, D28 | `docs/history/decision-log-2.md` |
 | Never store a working-tree run (a reviewer's smaller fix) | Leaves two meanings of "working tree" in two engines | Architect, D40 | `docs/history/decision-log-2.md` |
 | Fetch main-branch summaries over the network locally | Costs about the same as computing; needs auth | Architect, D14 | `docs/history/decision-log.md` |
-| A background warm from git hooks on a baseline miss | The target is Ruff-like speed, with no job (owner, Nov 10) | Architect, D39 | `docs/history/decision-log-2.md` |
+| A background warm from git hooks on a baseline miss | The target is Ruff-like speed, with no job (owner, Nov 10). Taken up for the push: D216 warms the merge base, D252 the head | Architect, D39; owner, D252 | `docs/history/decision-log-2.md`, `docs/history/decision-log-3.md` |
 | A stronger database (Redis-like) under Hoglint | Storage is about 0.1 s of a 3.75 s check | Brainstorm only, Nov 10 | `docs/history/decision-log-3.md` |
 
 ## What would change the answer

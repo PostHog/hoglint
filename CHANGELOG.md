@@ -2,6 +2,16 @@
 
 ## 0.3.13
 
+**The background warm also stores the pushed commit's summary.** After the merge base,
+`hoglint hook warm` stores the summary of HEAD that `hoglint compare --head` reads, so a push after
+a warm scans neither side, also when the pre-commit hook stores no summary of its own. At most two
+of these scans run at once on a machine, and a warm whose HEAD moved on to a newer commit scans
+nothing (`superseded`). `hoglint hook pre-push` waits for a running warm of the pushed commit only
+while that warm should end before a scan of its own, by the times this machine recorded; else it
+runs compare at once. The hook outcome objects move to format 2: the warm gains `head`,
+`head_outcome`, `head_reason` and `head_seconds`, and its exit code covers the head; the pre-push
+gains `head_waited_seconds`.
+
 **Checks spend less time linking dynamic imports.** Before it trusts a module-level dict
 that a loader reads, the check makes sure no other file can reach that dict. It now collects the
 other files' dotted names that could name any such dict once per check, instead of copying every
