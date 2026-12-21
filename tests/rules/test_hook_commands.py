@@ -95,7 +95,7 @@ class Repo:
         real_git = shutil.which("git")
         assert real_git is not None
         # Runs git, logs the call, and when its arguments hold GATE_MATCH, marks `reached` and
-        # waits for `open` before it returns.
+        # waits for `open` before it returns; the first GATE_SKIP such calls pass.
         (self.tools / "git").write_text(
             "#!/bin/sh\n"
             f'echo "$*" >> "{self.log}"\n'
@@ -103,8 +103,12 @@ class Repo:
             "status=$?\n"
             'if [ -n "$GATE_MATCH" ]; then\n'
             '  case "$*" in *"$GATE_MATCH"*)\n'
-            f'    : > "{self.gate_dir}/reached"\n'
-            f'    while [ ! -e "{self.gate_dir}/open" ]; do sleep 0.05; done;;\n'
+            f'    seen=$(( $(cat "{self.gate_dir}/seen" 2>/dev/null || echo 0) + 1 ))\n'
+            f'    echo "$seen" > "{self.gate_dir}/seen"\n'
+            '    if [ "$seen" -gt "${GATE_SKIP:-0}" ]; then\n'
+            f'      : > "{self.gate_dir}/reached"\n'
+            f'      while [ ! -e "{self.gate_dir}/open" ]; do sleep 0.05; done\n'
+            "    fi;;\n"
             "  esac\n"
             "fi\n"
             "exit $status\n"
@@ -118,7 +122,7 @@ class Repo:
         git_in(self.path, "commit", "-qm", path)
         return git_in(self.path, "rev-parse", "HEAD").strip()
 
-    def env(self, gate: str = "", extra: dict[str, str] | None = None) -> dict[str, str]:
+    def env(self, gate: str = "", extra: dict[str, str] | None = None, gate_skip: int = 0) -> dict[str, str]:
         env = {
             **os.environ,
             "PYTHONPATH": str(ROOT),
@@ -126,6 +130,7 @@ class Repo:
             "PATH": f"{self.tools}{os.pathsep}{os.environ['PATH']}",
             "TMPDIR": str(self.temp),
             "GATE_MATCH": gate,
+            "GATE_SKIP": str(gate_skip),
         }
         return {**env, **(extra or {})}
 
@@ -169,11 +174,13 @@ class Repo:
         )
         return done, json.loads((self.root / out).read_text())
 
-    def start(self, *args: str, gate: str = "", stderr: Path | None = None) -> subprocess.Popen[bytes]:
+    def start(
+        self, *args: str, gate: str = "", gate_skip: int = 0, stderr: Path | None = None
+    ) -> subprocess.Popen[bytes]:
         """A hook command in its own session, so a test can end it and all it started."""
         return subprocess.Popen(
             self.command(*args),
-            env=self.env(gate),
+            env=self.env(gate, gate_skip=gate_skip),
             cwd=self.root,
             stdout=subprocess.DEVNULL,
             stderr=stderr.open("wb") if stderr is not None else subprocess.DEVNULL,
@@ -346,8 +353,9 @@ def test_a_pre_push_that_starts_while_a_warm_runs_waits_then_reads_the_store(rep
 
 
 def head_gate(repo: Repo) -> tuple[str, str]:
-    """HEAD's commit, and the git call only `warm-head` of it makes: its first, before the lookup
-    and the scan, while its warm holds the head's lock and a slot."""
+    """HEAD's commit, and the git call only `warm-head` of it makes, first in each of its two
+    children: the lookup, which runs before a slot is taken, then the scan, while the warm holds
+    the head's lock and a slot. A gate that skips one such call holds the scan."""
     head = git_in(repo.path, "rev-parse", "HEAD").strip()
     return head, f"{head}^{{commit}}"
 
@@ -406,9 +414,27 @@ def test_a_head_warm_waits_for_a_free_slot_and_never_runs_a_third_scan(
     assert (code, outcome["outcome"], outcome["head"], outcome["head_outcome"]) == (3, "stored", head, "timeout")
     assert "no head scan slot came free within 5 seconds" in outcome["head_reason"]
     assert outcome["head_seconds"] >= 5
-    assert not [call for call in repo.git_calls() if scan in call]
+    # The lookup ran, the scan did not.
+    assert len([call for call in repo.git_calls() if scan in call]) == 1
     code, outcome = repo.warm("free.json")
     assert (code, outcome["head_outcome"]) == (0, "warmed")
+
+
+@needs_extractor
+def test_a_warm_of_a_stored_head_takes_no_scan_slot(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A head the store holds, as after a full pre-commit check, is looked up without a slot: with
+    both slots held by other warms' scans, the warm still ends at once and holds no push."""
+    assert repo.warm("w.json")[1]["head_outcome"] == "warmed"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(repo.cache))
+    slots = [hook.WarmLock.slot(number) for number in range(2)]
+    assert all(slot.take() for slot in slots)
+    try:
+        code, outcome = repo.warm("held.json", "--deadline", "5")
+    finally:
+        for slot in slots:
+            slot.release()
+    assert (code, outcome["head_outcome"]) == (0, "stored")
+    assert outcome["head_seconds"] < 5
 
 
 @needs_extractor
@@ -439,7 +465,7 @@ def test_a_pre_push_waits_for_the_warm_of_its_head_only_when_it_ends_before_a_sc
             hook.record_seconds(name, took)
     head, scan = head_gate(repo)
     errors = repo.root / "pre-push.err"
-    with ended(repo.start("hook", "warm", "--upstream", "main", gate=scan)) as warm:
+    with ended(repo.start("hook", "warm", "--upstream", "main", gate=scan, gate_skip=1)) as warm:
         repo.wait_for(repo.reached)
         time.sleep(scan_ran)
         args = ("hook", "pre-push", "--head", "work", "--upstream", "main", "--json-out", str(repo.root / "p.json"))

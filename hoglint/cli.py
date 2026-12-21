@@ -2522,9 +2522,11 @@ class Commands:
         self.summaries.put(summary.envelope, summary)
         return summary
 
-    def warm_head(self, head_rev: str, out: Path) -> int:
+    def warm_head(self, head_rev: str, out: Path, lookup_only: bool = False) -> int:
         """`hook warm`'s second child: stores the head summary that `compare --head <head_rev>`
-        reads before it runs the head, and writes {"outcome": "stored" or "warmed"} to `out`. The
+        reads before it runs the head, and writes {"outcome": "stored" or "warmed"} to `out`. With
+        `lookup_only` it runs nothing on a miss and writes {"outcome": "missing"}, so the warm takes
+        a scan slot only for a head it has to run. The
         key is compare's: the commit's tree under the policy the commit holds and this engine
         (`envelope_at`). It checks the store as `warm_base` does, reading the envelope section and
         the incompletes only, with the ledger compare would read (`RunMemo.read`). A miss runs the
@@ -2544,6 +2546,9 @@ class Commands:
             )
         outcome = "stored"
         if not self.head_stored(memo, key, config, policy_root):
+            if lookup_only:
+                out.write_text(json.dumps({"outcome": "missing"}), encoding="utf-8")
+                return 0
             self.compare_head(policy_root, head_tree, key, config, Renames({}))
             if not self.head_stored(memo, key, config, policy_root):
                 raise EngineError(f"the head run ran, but the store holds no summary {key.key()}")
@@ -2927,7 +2932,10 @@ def parser() -> argparse.ArgumentParser:
     )
     warm_head.add_argument("--head", required=True, metavar="SHA", help="the commit")
     warm_head.add_argument("--out", type=Path, required=True, help="the file the outcome goes to")
-    warm_head.set_defaults(handler=lambda commands, args: commands.warm_head(args.head, args.out))
+    warm_head.add_argument(
+        "--lookup-only", action="store_true", help='on a miss, run nothing and write {"outcome": "missing"}'
+    )
+    warm_head.set_defaults(handler=lambda commands, args: commands.warm_head(args.head, args.out, args.lookup_only))
     add_hook_parser(sub)
     summary = sub.add_parser("summary", help="the run summary cache for CI: print a commit's key, export or import")
     summary.add_argument("action", choices=("key", "export", "import"))

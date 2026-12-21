@@ -62,6 +62,8 @@ WARMED = "warmed"
 RUNNING_ELSEWHERE = "running-elsewhere"
 NO_MERGE_BASE = "no-merge-base"
 SUPERSEDED = "superseded"
+# What `warm-head --lookup-only` reports for a head the store lacks; never a warm's outcome.
+MISSING = "missing"
 TIMEOUT = "timeout"
 WARM_COULD_NOT_RUN = "could-not-run"
 WARM_EXITS = {
@@ -628,7 +630,16 @@ class Warm:
 
     def scan_head(self, outcome: WarmOutcome, lock: WarmLock, until: float) -> None:
         """`hoglint warm-head` in one of the machine's head scan slots, waited for until `until`.
-        The held head lock gets the time the child starts, which a pre-push reads."""
+        The lookup runs first and takes no slot, so a head the store holds (after a full pre-commit
+        check) never waits behind other warms' scans. The held head lock gets the time the scan
+        starts, which a pre-push reads."""
+        child, _ = self.run_warm_head(outcome, until - time.monotonic(), lookup_only=True)
+        if outcome.head_outcome == STORED:
+            return
+        if child.timed_out or outcome.head_outcome != MISSING:
+            self.head_failed(outcome, child)
+            return
+        outcome.head_outcome = ""
         slot = self.free_slot(until)
         if slot is None:
             outcome.head_outcome = TIMEOUT
@@ -641,15 +652,19 @@ class Warm:
             child, took = self.run_warm_head(outcome, until - time.monotonic())
         finally:
             slot.release()
+        if child.timed_out or outcome.head_outcome not in (STORED, WARMED):
+            self.head_failed(outcome, child)
+        elif outcome.head_outcome == WARMED:
+            record_seconds(WARM_HEAD_SCAN, took)
+
+    def head_failed(self, outcome: WarmOutcome, child: ChildRun) -> None:
         if child.timed_out:
             outcome.head_outcome = TIMEOUT
             outcome.head_reason = f"the head's warm took longer than {self.deadline:g} seconds"
-        elif outcome.head_outcome not in (STORED, WARMED):
-            said = f": {child.last_line}" if child.last_line else ""
-            outcome.head_outcome = WARM_COULD_NOT_RUN
-            outcome.head_reason = f"`hoglint warm-head` exited {child.status} and stored no summary of the head{said}"
-        elif outcome.head_outcome == WARMED:
-            record_seconds(WARM_HEAD_SCAN, took)
+            return
+        said = f": {child.last_line}" if child.last_line else ""
+        outcome.head_outcome = WARM_COULD_NOT_RUN
+        outcome.head_reason = f"`hoglint warm-head` exited {child.status} and stored no summary of the head{said}"
 
     @staticmethod
     def free_slot(until: float) -> WarmLock | None:
@@ -663,13 +678,15 @@ class Warm:
                 return None
             time.sleep(POLL_SECONDS)
 
-    def run_warm_head(self, outcome: WarmOutcome, deadline: float) -> tuple[ChildRun, float]:
+    def run_warm_head(self, outcome: WarmOutcome, deadline: float, lookup_only: bool = False) -> tuple[ChildRun, float]:
         """`hoglint warm-head` of the head, and its wall time: the lookup in the store, and on a
-        miss the run of the head as compare runs it. The time is what a pre-push's estimate reads
-        a warm's scan against (`WARM_HEAD_SCAN`)."""
+        miss the run of the head as compare runs it, or with `lookup_only` the outcome `missing`.
+        The time is what a pre-push's estimate reads a warm's scan against (`WARM_HEAD_SCAN`)."""
         with tempfile.TemporaryDirectory(prefix="hoglint-warm-") as work:
             out = Path(work) / "warm.json"
             command = hoglint_command(self.repo, "warm-head", "--head", outcome.head, "--out", str(out))
+            if lookup_only:
+                command = [*command, "--lookup-only"]
             started = time.monotonic()
             child = run_child(command, self.repo, deadline, quiet=True)
             took = time.monotonic() - started
