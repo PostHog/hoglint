@@ -1,7 +1,8 @@
-"""`compare --head` reuses the summaries `check` stores: a pre-commit of a tree, then a push
-of the commit that holds it, runs neither the head nor the base again and checks out no commit.
-The oracle: the same compare in a store that holds nothing prints the same text and JSON
-and exits the same, apart from the lines that say where each summary came from."""
+"""`compare --head` reuses the summaries `check` and `hook warm` store: a pre-commit of a tree, or
+a warm of the commit that holds it, then a push of that commit, runs neither the head nor the base
+again and checks out no commit. The oracle: the same compare in a store that holds nothing prints
+the same text and JSON and exits the same, apart from the lines that say where each summary came
+from."""
 
 from __future__ import annotations
 
@@ -75,8 +76,11 @@ CHANGES = {
 
 @needs_extractor
 @pytest.mark.parametrize("change", sorted(CHANGES))
-def test_a_push_after_a_pre_commit_reruns_nothing_and_prints_what_a_full_run_prints(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
+# What stores the head's summary before the push: the full pre-commit hook's check of the staged
+# tree, or the warm's `warm-head` child after the commit, when the hook stores none.
+@pytest.mark.parametrize("stored_by", ["pre-commit", "warm"])
+def test_a_push_after_a_pre_commit_or_a_warm_reruns_nothing_and_prints_what_a_full_run_prints(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str, stored_by: str
 ) -> None:
     repo = tmp_path / "repo"
     write_files(repo, FILES)
@@ -91,10 +95,18 @@ def test_a_push_after_a_pre_commit_reruns_nothing_and_prints_what_a_full_run_pri
     git_in(repo, "checkout", "-qb", "work")
     write_files(repo, CHANGES[change])
     git_in(repo, "add", "-A")
-    hoglint_in(repo, "check", "--index", "--lines")
+    if stored_by == "pre-commit":
+        hoglint_in(repo, "check", "--index", "--lines")
     git_in(repo, "commit", "-qm", change)
-    # An unstaged edit: `--head` reads none of it.
+    # An unstaged edit: `--head` reads none of it, and the warm stores the commit's tree.
     (repo / "core/api.py").write_text("import products.billing.util\n")
+    if stored_by == "warm":
+        warmed = tmp_path / "warm-head.json"
+        code, said = hoglint_in(
+            repo, "warm-head", "--head", git_in(repo, "rev-parse", "HEAD").strip(), "--out", str(warmed)
+        )
+        assert code == 0, said
+        assert json.loads(warmed.read_text()) == {"outcome": "warmed"}
 
     runs = counting_runs(monkeypatch)
     reused = hoglint_in(repo, *COMPARE)

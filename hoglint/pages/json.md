@@ -194,20 +194,25 @@ The sections:
 ## `hook warm --json-out`
 
 `hoglint hook warm --json-out <path>` writes one outcome object to the file, whatever the outcome. It prints none on stdout. With `--background`, the warm in the background writes it when it ends.
-The hook objects have a `format` of their own, now `1`, under the same rule as above: a key that changes meaning or goes away moves it.
+The hook objects have a `format` of their own, now `2`, under the same rule as above: a key that changes meaning or goes away moves it.
+Format 2 adds the head's keys to `hook warm`; its `exit_code` and `duration_seconds` now cover the head too. It adds `head_waited_seconds` to `hook pre-push`.
 
 | Key | What it holds |
 |---|---|
-| `format` | `1`. |
+| `format` | `2`. |
 | `command` | `hook warm`. |
 | `merge_base` | The merge base of HEAD and `--upstream`; `null` when there is none. |
-| `engine` | The id of the engine that runs `hook warm`, as `hoglint engine-id` prints it, which names its lock; `null` when the warm stopped before it asked. |
-| `base_engine` | The id of the engine the summary is stored under: the engine the merge base pins, which may be another version than `engine`; `null` unless the outcome is `stored` or `warmed`. |
-| `outcome` | `stored` (the summary was stored already, nothing was scanned), `warmed` (the merge base was scanned and its summary is stored now, whatever the merge base's own findings), `running-elsewhere` (another warm of this merge base and engine runs on this machine), `no-merge-base`, `timeout` (the deadline stopped the warm) or `could-not-run`. |
+| `engine` | The id of the engine that runs `hook warm`, as `hoglint engine-id` prints it, which names its locks; `null` when the warm stopped before it asked. |
+| `base_engine` | The id of the engine the merge base's summary is stored under: the engine the merge base pins, which may be another version than `engine`; `null` unless the outcome is `stored` or `warmed`. |
+| `outcome` | The merge base's: `stored` (the summary was stored already, nothing was scanned), `warmed` (the merge base was scanned and its summary is stored now, whatever the merge base's own findings), `running-elsewhere` (another warm of this merge base and engine runs on this machine), `no-merge-base`, `timeout` (the deadline stopped the warm) or `could-not-run`. |
 | `reason` | Why, in words, for every outcome but `stored` and `warmed`; else empty. |
-| `exit_code` | The exit code of `hook warm`: 0 for `stored`, `warmed`, `running-elsewhere` and `no-merge-base`; 3 for `timeout` and `could-not-run`. |
-| `warm_exit` | The exit status of the warm's child (`hoglint warm-base`), which looks the summary up and scans the merge base on a miss; a negative number is the signal that ended it (`-9` after the KILL); `null` when no child ran. |
-| `duration_seconds` | The wall time of the warm, in seconds. |
+| `exit_code` | The exit code of `hook warm`: 3 when `outcome` or `head_outcome` is `timeout` or `could-not-run`; else 0. |
+| `warm_exit` | The exit status of the merge base's child (`hoglint warm-base`), which looks the summary up and scans the merge base on a miss; a negative number is the signal that ended it (`-9` after the KILL); `null` when no child ran. |
+| `head` | The commit HEAD named when the warm started, whose summary the warm stores after the merge base's; `null` when HEAD names no commit or the warm stopped before it asked. |
+| `head_outcome` | The head's: `stored`, `warmed` (as for the merge base), `superseded` (HEAD named another commit before the head's scan started, so nothing was scanned: the warm of that commit stores it), `running-elsewhere` (another warm of this head and engine runs on this machine), `timeout` (the deadline stopped the head's warm, or no head scan slot came free before it) or `could-not-run`; `null` when there is no head. |
+| `head_reason` | Why, in words, for every head outcome but `stored` and `warmed`; else empty. |
+| `head_seconds` | The wall time of the head's part of the warm, the wait for a scan slot included; `null` when there is no head. |
+| `duration_seconds` | The wall time of the whole warm, in seconds. |
 
 ## `hook pre-push --json-out`
 
@@ -215,7 +220,7 @@ The hook objects have a `format` of their own, now `1`, under the same rule as a
 
 | Key | What it holds |
 |---|---|
-| `format` | `1`. |
+| `format` | `2`. |
 | `command` | `hook pre-push`. |
 | `head` | `--head`, as given. |
 | `upstream` | `--upstream`, as given. |
@@ -224,5 +229,6 @@ The hook objects have a `format` of their own, now `1`, under the same rule as a
 | `reason` | Why, in words; empty for `pass`. |
 | `exit_code` | The exit code of `hook pre-push`: compare's own 0, 1 or 2; 3 when hoglint did not judge the commit; 130 after Ctrl-C. |
 | `waited_seconds` | How long it waited for a warm of the same merge base; 0 when none ran. |
+| `head_waited_seconds` | How long it waited for a warm of the pushed commit; 0 when none ran, or when the push ran the head itself because the warm would end later than a scan of its own. |
 | `total_seconds` | The wall time of the whole command, the wait included. |
 | `compare` | The object `compare --json` prints (see above), as compare wrote it with `--json-out`; `null` when compare did not run or wrote none. |

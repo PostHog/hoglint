@@ -50,8 +50,10 @@ PACKS = "packs"
 ANSWERS = "answers"
 EXTRACTORS = "extractors"
 ENGINES = "engines"
-# The locks of `hoglint hook warm`, one empty file per merge base and engine. The prune never
-# walks it: a lock it unlinked while a warm holds it would let the next warm lock a new file.
+# The locks of `hoglint hook warm`, one file per merge base and engine, per head and engine and
+# per head scan slot, and this machine's records of head scan times (`hoglint/hook.py`). The
+# prune never walks it: a lock it unlinked while a warm holds it would let the next warm lock a
+# new file.
 WARM_LOCKS = "warm"
 OFF_SWITCH = "HOGLINT_NO_ANSWER_CACHE"
 # Set to 1, the link records what each file's edges read from other files (`Link.write_traces`).

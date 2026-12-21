@@ -2522,6 +2522,42 @@ class Commands:
         self.summaries.put(summary.envelope, summary)
         return summary
 
+    def warm_head(self, head_rev: str, out: Path) -> int:
+        """`hook warm`'s second child: stores the head summary that `compare --head <head_rev>`
+        reads before it runs the head, and writes {"outcome": "stored" or "warmed"} to `out`. The
+        key is compare's: the commit's tree under the policy the commit holds and this engine
+        (`envelope_at`). It checks the store as `warm_base` does, reading the envelope section and
+        the incompletes only, with the ledger compare would read (`RunMemo.read`). A miss runs the
+        head the way compare does (`compare_head`), which stores it. The rename scope is empty, as
+        for the base: a branch that renames modules runs its head at push. Raises EngineError when
+        compare never reads a stored head (a level a group claims), when the commit pins another
+        engine, which compare refuses, or when the store holds no summary after the run."""
+        head_commit = self.snapshots.commit_of(head_rev)
+        head_tree = self.snapshots.tree_of(head_commit)
+        policy_root, _ = self.snapshots.policy_of(head_tree)
+        key, config = self.engine.envelope_at(policy_root, self.repo, head_tree)
+        self.refuse_another_pin(config, policy_root, head_tree)
+        memo = self.memo
+        if memo is None or claimed_level(config) is not None:
+            raise EngineError(
+                f"compare runs the head of {head_rev} on every push: its config has a level a group claims"
+            )
+        outcome = "stored"
+        if not self.head_stored(memo, key, config, policy_root):
+            self.compare_head(policy_root, head_tree, key, config, Renames({}))
+            if not self.head_stored(memo, key, config, policy_root):
+                raise EngineError(f"the head run ran, but the store holds no summary {key.key()}")
+            outcome = "warmed"
+        out.write_text(json.dumps({"outcome": outcome}), encoding="utf-8")
+        return 0
+
+    @staticmethod
+    def head_stored(memo: RunMemo, key: Envelope, config: Config, policy_root: Path) -> bool:
+        """Whether the store holds the head summary `key` names, as `compare_head` reads it for the
+        empty rename scope: the same ledger, no extractor failure, the group edges compare lists."""
+        found = memo.read(key, config, policy_root, frozenset({"envelope"}))
+        return found is not None and found.covers(frozenset(), triples=True)
+
     def base_scans(
         self,
         base: CompareBase,
@@ -2879,6 +2915,19 @@ def parser() -> argparse.ArgumentParser:
     warm_base.add_argument("--base", required=True, metavar="SHA", help="the base commit")
     warm_base.add_argument("--out", type=Path, required=True, help="the file the outcome goes to")
     warm_base.set_defaults(handler=lambda commands, args: commands.warm_base(args.base, args.out))
+    warm_head = sub.add_parser(
+        "warm-head",
+        help="store the summary of a commit that `compare --head` reads; what `hook warm` runs after warm-base",
+        description=(
+            "Stores the summary of the commit that `compare --head <commit>` reads before it runs the "
+            "head: the commit's tree under the policy it holds and this engine. Runs the head only when "
+            'the store lacks it. Writes {"outcome": "stored" or "warmed"} to --out. Exit 0 when the '
+            "summary is stored, 3 when it could not run."
+        ),
+    )
+    warm_head.add_argument("--head", required=True, metavar="SHA", help="the commit")
+    warm_head.add_argument("--out", type=Path, required=True, help="the file the outcome goes to")
+    warm_head.set_defaults(handler=lambda commands, args: commands.warm_head(args.head, args.out))
     add_hook_parser(sub)
     summary = sub.add_parser("summary", help="the run summary cache for CI: print a commit's key, export or import")
     summary.add_argument("action", choices=("key", "export", "import"))
