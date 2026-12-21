@@ -45,6 +45,7 @@ WARM_KEYS = {
     "exit_code",
     "base_engine",
     "warm_exit",
+    "base_seconds",
     "head",
     "head_outcome",
     "head_reason",

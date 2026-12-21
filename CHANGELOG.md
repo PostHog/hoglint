@@ -9,7 +9,8 @@ of these scans run at once on a machine, and a warm whose HEAD moved on to a new
 nothing (`superseded`). `hoglint hook pre-push` waits for a running warm of the pushed commit only
 while that warm should end before a scan of its own, by the times this machine recorded; else it
 runs compare at once. The hook outcome objects move to format 2: the warm gains `head`,
-`head_outcome`, `head_reason` and `head_seconds`, and its exit code covers the head; the pre-push
+`head_outcome`, `head_reason`, `head_seconds` and `base_seconds` (the merge base's part, which
+`duration_seconds` measured alone before), and its exit code covers the head; the pre-push
 gains `head_waited_seconds`.
 
 **Checks spend less time linking dynamic imports.** Before it trusts a module-level dict

@@ -405,6 +405,7 @@ class WarmOutcome:
     reason: str = ""
     warm_exit: int | None = None
     base_engine: str = ""
+    base_seconds: float | None = None
     head: str = ""
     head_outcome: str = ""
     head_reason: str = ""
@@ -433,6 +434,7 @@ class WarmOutcome:
             "reason": self.reason,
             "exit_code": self.exit_code(),
             "warm_exit": self.warm_exit,
+            "base_seconds": round(self.base_seconds, 3) if self.base_seconds is not None else None,
             "head": self.head or None,
             "head_outcome": self.head_outcome or None,
             "head_reason": self.head_reason,
@@ -545,7 +547,11 @@ class Warm:
         # The lowest CPU priority, which both children inherit.
         os.nice(19)
         if outcome.merge_base:
-            self.warm_merge_base(outcome)
+            started = time.monotonic()
+            try:
+                self.warm_merge_base(outcome)
+            finally:
+                outcome.base_seconds = time.monotonic() - started
         if outcome.head:
             started = time.monotonic()
             try:

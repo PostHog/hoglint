@@ -195,7 +195,7 @@ The sections:
 
 `hoglint hook warm --json-out <path>` writes one outcome object to the file, whatever the outcome. It prints none on stdout. With `--background`, the warm in the background writes it when it ends.
 The hook objects have a `format` of their own, now `2`, under the same rule as above: a key that changes meaning or goes away moves it.
-Format 2 adds the head's keys to `hook warm`; its `exit_code` and `duration_seconds` now cover the head too. It adds `head_waited_seconds` to `hook pre-push`.
+Format 2 adds the head's keys and `base_seconds` to `hook warm`; its `exit_code` and `duration_seconds` now cover the head too. It adds `head_waited_seconds` to `hook pre-push`.
 
 | Key | What it holds |
 |---|---|
@@ -208,6 +208,7 @@ Format 2 adds the head's keys to `hook warm`; its `exit_code` and `duration_seco
 | `reason` | Why, in words, for every outcome but `stored` and `warmed`; else empty. |
 | `exit_code` | The exit code of `hook warm`: 3 when `outcome` or `head_outcome` is `timeout` or `could-not-run`; else 0. |
 | `warm_exit` | The exit status of the merge base's child (`hoglint warm-base`), which looks the summary up and scans the merge base on a miss; a negative number is the signal that ended it (`-9` after the KILL); `null` when no child ran. |
+| `base_seconds` | The wall time of the merge base's part of the warm, in seconds; `null` when there is no merge base. |
 | `head` | The commit HEAD named when the warm started, whose summary the warm stores after the merge base's; `null` when HEAD names no commit or the warm stopped before it asked. |
 | `head_outcome` | The head's: `stored`, `warmed` (as for the merge base), `superseded` (HEAD named another commit before the head's scan started, so nothing was scanned: the warm of that commit stores it), `running-elsewhere` (another warm of this head and engine runs on this machine), `timeout` (the deadline stopped the head's warm, or no head scan slot came free before it) or `could-not-run`; `null` when there is no head. |
 | `head_reason` | Why, in words, for every head outcome but `stored` and `warmed`; else empty. |
