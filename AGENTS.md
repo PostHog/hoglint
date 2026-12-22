@@ -119,6 +119,7 @@ bin/prove                                   # all of the above side by side, plu
 - The section has one entry per change a user notices: a bold lead line, then a short plain paragraph on what changed for them, why, and any config key, flag or format they must act on.
   Write it from the commits since the last tag; leave out internal ids, dates and refactors.
 - The owner pushes the tag `v<version>` on that commit.
+  Its publish job waits until the owner approves it in Slack, in `#approvals-devex`.
   `.github/workflows/wheels.yml` then publishes the wheels to PyPI and creates the GitHub release with that section as its notes (`bin/release-notes <version>` prints them).
   A tag whose version has no section stops before anything is published.
 
