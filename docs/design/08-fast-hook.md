@@ -1,7 +1,7 @@
 # 8. The fast hook: the reuse plan, its stages, and three roads turned down
 
 > Design record by topic, compiled Nov 11, 2026, from the decision log and the research.
-> Current as of Dec 23, 2026, through D320. The quick check (D267 to D274) and its six fix rounds after the replays (D275 to D281, D282 to D291, D292 to D296, D297 to D301, D302 to D312, D313 to D320) are the latest change.
+> Current as of Dec 23, 2026, through D324. The quick check (D267 to D274), its six fix rounds after the replays (D275 to D281, D282 to D291, D292 to D296, D297 to D301, D302 to D312, D313 to D320) and the review of the pull request (D321 to D324) are the latest change.
 
 ## As it stands
 
@@ -33,16 +33,19 @@
 - The index (`hoglint/focused/index.py`, `focused/v1.sqlite`): the source blob map of the last snapshot it saw (the rolled tree), each file's judged rows, ledger counts and obligations, the pack symbol facts with the reads and digests of what the pack read for them (D297) and the fact keys each pack wrote (D304), and the stored relations, paired by digest with its root in the change store. Its key is the repository, the engine, the framework, the analysis settings, the Python and the policy, never the commit. The policy is a digest of the expanded config without each rule's message-only keys (`TEXT_KEYS`: `doc`, `why`, `ways`, `example`), with the bytes of the data files it names but the ledger and the exceptions file, so each policy keeps its own index, rewording a rule keeps it, and a changed `classify` file starts a new one (D276, D290). The index's root in the change store has no count bound: it goes with its index, at the sidecar's 30-day prune, or under byte pressure (D282). The prune deletes only roots written before its cutoff, so a fresh root that another clone's first run just wrote for the key stays (D293). A first run that replaces the root queues the old root's pages for reclaim (D283).
 - A quick check (`hoglint/focused/check.py`): link the commit's files against the index's root; refresh the stale files they read, at most 50 in up to 3 rounds; relist a module the commit imports that the index lacks; judge only the edges whose source is a commit file, through `Engine` with a scope (D272); count each ledger line from the fresh rows plus the index's per-file counts; patch the index and its root with the files it judged; print the line report, whose `lines.focus.patch` says what became of the index (D284). The engine builds its own graph index, not the runner's cached one, and a hand-off or a payer refresh's second pass collects the judged link before it links again, because a native run keeps the cyclic collector off (D287) and the judged rule context sits in reference cycles with its graph. Memos hold their methods weakly, so they form no cycle of their own (D296).
 - Hand-offs to the full check:
-  - a staged policy file whose index exists (a commit that stages a new policy gets a first run under it, D276);
+  - a staged policy file whose index exists (a commit that stages a new policy gets a first run under it, D276). The exceptions file is one (D322): its problems block, and only the whole tree tells whether an exception is stale;
   - a renamed file beside a row that blocks;
   - an over-recorded ledger line or a stale payer the check cannot settle, and a block that a line of a rule that reads pack-only edges could pay for (D319);
   - a call that loads what a setting names, when the index holds the file's staged blob, as on a retry (D313);
   - a stale ledger line whose HEAD count the index does not know (D274). A line of a commit file that the index counts less often than the ledger records is one of them (D319);
   - a stale ledger line in a file outside the commit, while the index does not hold each commit file as HEAD has it and no file is stale (D317);
-  - a stale, dropped or lowered ledger line of a rule that reads edges only a pack makes (D318, D319);
-  - an unknown on a staged line of a file whose HEAD blob the index never judged (D319).
+  - a stale, dropped or lowered ledger line of a rule that reads edges only a pack makes (D318, D319), or one that a pack's edge of a core kind counted when a first run judged its file. Packs make some edges of kinds that core makes too, such as `import a.b` followed by `a.b.Model`; the index marks the lines they count, per file, so the other stale lines of those rules stay with the quick check (D322);
+  - an unknown on a staged line of a file whose HEAD blob the index never judged (D319);
+  - a config error that the code gives, such as a class that matches two kinds. Only a run of HEAD's tree tells whether the commit caused it (D166, D322);
+  - an index that another check patched while this one read it. All reads of the index share one snapshot, and the link takes only the root that this snapshot names: another tree's rows would else stand for files this check holds unchanged (D321).
 - First runs:
-  - no usable index (none for the policy, no root, a torn patch), or one older than 7 days;
+  - no usable index (none for the policy, no root, a torn patch), or one older than 7 days. A patch of another check that is half done is no torn one: the check waits for it (D321);
+  - a change store that SQLite calls malformed, or a section of it whose digest does not hold. This first run writes the store anew: a section it holds already would keep its damaged bytes, and each later check would meet them again. A malformed index store is deleted instead, at the read or the write that meets it (D322);
   - the refresh cap;
   - a call that loads what a setting names, in a staged or refreshed file whose staged blob the index lacks (D313);
   - a commit whose changed files change what a pack reads for its symbol facts, or a setting that names what other files load or relate to (D271, D297, D302, D314);
@@ -139,7 +142,7 @@ The owner picked the line scope. The hook-shape review (Codex and a blind review
 The hook reads the exit code (D155); CI still needs every row of `compare` and of the head's check to write annotations and a summary, and PostHog's CI step parsed the text by its headings and wording.
 - One JSON object on stdout instead of the text, with the same exit code; `check --index` and `check --index --lines` take it too.
 - Every row, none cut: the text view's limits do not apply. `--rule`, `--write-ledger` and `--changed` are refused with it.
-- A versioned contract, `"format": 1`, apart from `watched`'s format 2, described in `hoglint help json`. Keys are sorted and rows are in a fixed order, so the same run prints the same bytes.
+- A versioned contract, `"format": 1` (4 for the line report since the quick check, D323, whose counts off the staged lines are `null`), apart from `watched`'s format 2, described in `hoglint help json`. Keys are sorted and rows are in a fixed order, so the same run prints the same bytes.
 - Built from the report objects the text renders from: a problem holds its rows, ways and data once, and compare's sections are one list that the short view, the full view and the JSON read. A test holds every top-level line of each text view to its JSON counterpart, or to a stated reason it has none.
 - A config error prints an object with one problem per error. A run that could not start (exit 3 with one line on stderr) prints none.
 
@@ -267,13 +270,14 @@ The owner's calls:
 - Package-grain relation digests for whole-graph rules were not measured (the spike's package mapping was wrong).
 - A surprise to look at: the engine did not read `__all__` for star imports (N7).
   The N3b review later made a star import hand out its source's public names on contract surfaces.
-- After a quick check, format 1's `lines.outside` counts are `null`: a change of meaning that json.md's rule says moves the version. Only the compact file moved, to format 3 (D272).
 - The quick check and the change store have run on Linux only: a macOS CI job, or one run by hand on a Mac before the release.
 
-Verdict gaps left after the seventh fix round (D313 to D320), each with its cost. Reviews (not published) or the builders found them. Every wrong pass here is one that the push's `compare` blocks. The first two can block wrongly:
+Verdict gaps left after the seventh fix round and the review (D313 to D324), each with its cost. Reviews (not published) or the builders found them. Every wrong pass here is one that the push's `compare` blocks:
 
-- **An offer reader that holds a loader call** (D313). A changed export makes the check judge the files whose ledger lines it decides. Such a file is judged without the pack edge of its own loader call, so that call's line reads as gone: the quick check exits 1 where the full check exits 0, when the commit also shrinks its own stale lines (a probe on the model repository; older than the round). Cost: none on PostHog, which has no ledger line on a loaded setting. Way out: a second index build on the first quick check after a first run, or a stored list of the files with loader calls.
-- **A pack edge of a kind that core makes too** (D318). The Django pack makes `reference` edges for `import a.b` followed by `a.b.Model`. The test for pack-made lines reads the pack-only kinds, so a comment in a file whose ledger line only such an edge counts blocks on a stale line. Cost: a wrong block; no case is known on PostHog (an early count found no such edge there; not counted again). Counting `reference` as pack-only would send every stale line of most rules to the full check.
+- **An export that another worktree wrote into the index** (D321). A new import past that export is `facade-bypass` in the quick check, where the full check says `core-internals`: the export's file is stale here, but the row does not name it, so nothing refreshes it (seen on the model repository). Cost: the message names another rule; both checks exit 1. Way out: refresh the facade a bypass row judges against.
+- **A HEAD with a config error that the commit does not touch** (D322). The full check exits 3 and does not judge the commit. The quick check judges it, and can block it (by reading). Cost: a block that is right for the commit, on a branch CI refuses anyway.
+- **The index's plain rows have no digest** (D324). `counts`, `pairs`, `handouts` and `offers` rest on SQLite's own checks, so damage inside a value could give a wrong answer (by reading). Cost: not seen.
+- **A ledger line that a pack's edge of a core kind counts, after a refresh** (D318, D322). The patch of a refreshed file keeps such a line's mark and not its count, so a later commit that drops the line from the ledger alone passes (by reading, no probe). Cost: a wrong pass; how often is not counted. A commit to the file itself goes to the full check, because the index then counts the line below the ledger.
 - **A `facade-signature` line that another file makes stale** (D317). A facade hands out a function that another module defines, and the ledger line sits at the facade. A commit that types the function in its own module and does not shrink the ledger passes the first quick check: the facade is not in the commit and no hand-out changed (by reading, not run; older than the round). Cost: a wrong pass when the developer forgets the ledger. The shape occurs about once in five days on PostHog's master: 4 commits from Dec 3 to Dec 22 dropped such lines, each with its ledger shrunk. After such a pass the branch's ledger is stale at HEAD (below). Way out: a third stored relation, from a function to the facades whose rows read it, which is new state in the index.
 - **A package cycle that another file breaks** (D271, D317). A renamed name no longer resolves in a file the commit does not stage, the package pair loses its edge there, and the cycle's line goes stale. The quick check counts only the commit files' edges, so the first try passes (seen on the model repository). Cost: a wrong pass; the rule is deferred.
 - **Pack edges that move from another file** (D271). A migration's edge to an app's first migration moves when another file adds or replaces that migration, and an inherited relation moves when the abstract model's file changes. Both sit in files the commit does not change (by reading, no probe). A new pack edge in a staged file passes too, because the quick check makes none. Cost: a wrong pass; how often is not counted.
@@ -304,7 +308,7 @@ Not fixed in the earlier rounds, each with its cost:
 
 ## Sources
 
-`docs/history/decision-log-3.md` ("After the N7 spike", "The second opinion on the architecture", "N8 spike", "N9 spike", D59 in three parts, "The owner's calls of Nov 11", D60, D61, D69, D253 to D320); `docs/research/focused-design.md` (the quick check's prototype design, Dec 19); `docs/research/incremental-plan.md`; `docs/research/spike-n7.md`, `spike-n8.md`, `spike-n9.md`; `docs/research/second-opinion-reuse.md`.
+`docs/history/decision-log-3.md` ("After the N7 spike", "The second opinion on the architecture", "N8 spike", "N9 spike", D59 in three parts, "The owner's calls of Nov 11", D60, D61, D69, D253 to D324); `docs/research/focused-design.md` (the quick check's prototype design, Dec 19); `docs/research/incremental-plan.md`; `docs/research/spike-n7.md`, `spike-n8.md`, `spike-n9.md`; `docs/research/second-opinion-reuse.md`.
 
 ## Change prediction (D255, D256)
 

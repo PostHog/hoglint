@@ -14,6 +14,11 @@ turns the index off. See `hoglint help hook`, "The quick check".
 quick check the counts off the staged lines are `null`, because nothing judged them. A reader that
 accepts only format 2 must accept 3.
 
+**`check --index --lines --json` moves to format 4.** After a quick check, the counts off the staged
+lines are `null` there too: `lines.outside` and the `outside` of each `lines.by_rule` entry. A reader
+that accepts only format 1 must accept 4 (the compact file uses 2 and 3). `compare --json`, and
+`check --json` without `--lines`, stay on format 1.
+
 **The quick check keeps its data in two new cache folders,** `changes/` and `focused/`. `changes/`
 holds at most 2 GB.
 

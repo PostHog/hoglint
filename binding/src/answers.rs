@@ -6,6 +6,7 @@ pub(crate) mod discovery;
 use crate::invalid;
 use crate::link::{Link, module_names};
 use hoglint_facts::link::answer;
+use hoglint_facts::link::packed;
 use hoglint_facts::link::trace::Kind;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -341,9 +342,9 @@ impl Link {
         self.limits = Some(
             self.inner
                 .patch_limits(
-                    decode_limits(&prior).map_err(invalid)?,
+                    unpack_limits(&prior).map_err(invalid)?,
                     &dirty,
-                    encode_limits,
+                    packed::pack,
                 )
                 .map_err(invalid)?,
         );
@@ -370,23 +371,11 @@ impl Link {
     }
 }
 
-fn encode_limits(state: &answer::Limits) -> Result<Vec<u8>, String> {
-    let bytes = bincode::serde::encode_to_vec(state, bincode::config::standard())
-        .map_err(|e| e.to_string())?;
-    Ok(lz4_flex::compress_prepend_size(&bytes))
-}
+/// The most bytes the stored limits inflate to.
+const LIMITS_SIZE: usize = 128 << 20;
 
-fn decode_limits(previous: &[u8]) -> Result<answer::Limits, String> {
-    let data = lz4_flex::decompress_size_prepended(previous).map_err(|e| e.to_string())?;
-    let (state, n): (answer::Limits, usize) = bincode::serde::decode_from_slice(
-        &data,
-        bincode::config::standard().with_limit::<134_217_728>(),
-    )
-    .map_err(|e| e.to_string())?;
-    if n != data.len() {
-        return Err("invalid limit contributions".to_owned());
-    }
-    Ok(state)
+fn unpack_limits(data: &[u8]) -> Result<answer::Limits, String> {
+    packed::unpack(data, LIMITS_SIZE)
 }
 
 struct Producer {
@@ -579,7 +568,7 @@ fn parts(
     } else {
         values.extend(discovery::Directory::cold(link));
     }
-    values.push(("limits".into(), encode_limits(&link.all_limits()?)?));
+    values.push(("limits".into(), packed::pack(&link.all_limits()?)?));
     values.push(("headers".into(), crate::link::headers(link, keys)?));
     let mut inputs = answer::Inputs::new();
     inputs.entry("flags".into()).or_default();

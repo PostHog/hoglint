@@ -202,10 +202,12 @@ def file_results(
     modules: Mapping[str, str],
     blobs: Mapping[str, str],
     incomplete: Iterable[IncompleteRecord],
+    core_count: int,
     paths: Iterable[str] | None = None,
 ) -> dict[str, FileResults]:
     """Per file, what one judgment gave (the index's `files` rows): a row belongs to the file of
-    its source module, an unknown to its path, else to its subject's file."""
+    its source module, an unknown to its path, else to its subject's file. `core_count` is the
+    link's count of core edges: the edges after them are the packs'."""
     wanted = None if paths is None else set(paths)
     out: dict[str, FileResults] = {}
 
@@ -228,6 +230,8 @@ def file_results(
             if table.counts(row):
                 line = line_text((rule_id, table.identity(row)))
                 found.counts[line] = found.counts.get(line, 0) + 1
+                if line not in found.pack_lines and any(edge >= core_count for edge in table.row_witness_ids(row)):
+                    found.pack_lines.append(line)
     for item in incomplete:
         path = item.path or (modules.get(item.subjects[0], "") if item.subjects else "")
         found = at(path) if path else None
@@ -361,17 +365,16 @@ def focused_summary(
 def merged(new: FileResults, old: FileResults | None, deferred: set[str]) -> FileResults:
     """A judged file's new results, with the old ones of every deferred rule kept: a rule the
     focused check did not run must not lose the index's rows of the file (its counts still feed
-    other checks' sums)."""
-    if old is None or not deferred:
+    other checks' sums). The old `pack_lines` stay too: the focused link holds no pack edge, so
+    only a first run knows them."""
+    if old is None:
         return new
-    out = FileResults(
-        new.blob,
-        dict(new.rows),
-        dict(new.counts),
-        list(new.obligations),
-        list(new.conflicts),
-        list(new.handouts),
-        list(new.pairs),
+    out = dataclasses.replace(
+        new,
+        rows=dict(new.rows),
+        counts=dict(new.counts),
+        obligations=list(new.obligations),
+        pack_lines=list(old.pack_lines),
     )
     for rule, n in old.rows.items():
         if rule in deferred:

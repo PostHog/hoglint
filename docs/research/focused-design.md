@@ -4,7 +4,7 @@
 > Replaced in part: what ships is in `docs/design/08-fast-hook.md` and decisions D267 to D274 in `docs/history/decision-log-3.md`.
 > The environment switches it names (`HOGLINT_FOCUSED`, `HOGLINT_FOCUSED_TIMERS`, `HOGLINT_FOCUSED_LAZY`, `HOGLINT_FOCUSED_PATCH`) and the phase timers of section 8.2 are gone (D270); `lines.focus` names the mode instead.
 > The `bench/` harness of sections 10, 11 and 14 stayed on the scratch branch.
-> Three points changed after it shipped. An unknown on a staged line of a head-stale file goes to the full check and no longer warns (row 20, step 14; D319). A commit with a new loader call goes to a first run and not to the full check (section 15; D313). Of the four rules that row 1 says read every kind, only `foundation-direction` reads pack edges (D314).
+> Four points changed after it shipped. An unknown on a staged line of a head-stale file goes to the full check and no longer warns (row 20, step 14; D319). A commit with a new loader call goes to a first run and not to the full check (section 15; D313). Of the four rules that row 1 says read every kind, only `foundation-direction` reads pack edges (D314). A config error that the code gives goes to the full check, which compares it with HEAD (section 15, item 12).
 
 Scratch design, Dec 19, on a scratch branch from `61c00014`; line numbers are as of that commit.
 Row numbers (`row 4`) are the rows of section 1 of LOCALITY, a study of what each rule and finding kind reads (not published).

@@ -6,6 +6,8 @@ index: the whole path first, with the patch off, then the lazy one."""
 from __future__ import annotations
 
 import json
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -198,3 +200,26 @@ def test_a_base_class_whose_bases_change_under_a_child_takes_the_whole_link(
     stage(repo, (BASE_FILE, BASE))
     found = both(repo, monkeypatch)
     assert str(found["lazy"]).startswith(("lazy", "full: ")), found
+
+
+@pytest.mark.parametrize("column", ["page", "owners", "links"])
+@pytest.mark.parametrize("place", [0.05, 0.5, 0.95])
+def test_a_damaged_symbol_page_is_absent(
+    repo: Path,  # noqa: F811 - the fixture
+    monkeypatch: pytest.MonkeyPatch,
+    column: str,
+    place: float,
+) -> None:
+    indexed(repo, monkeypatch, (BASE_FILE, BASE))
+    with closing(sqlite3.connect(FocusedIndex().path)) as db, db:
+        (body,) = db.execute(f"SELECT {column} FROM lazy").fetchone()
+        at = int(len(body) * place)
+        db.execute(f"UPDATE lazy SET {column}=?", (body[:at] + bytes([body[at] ^ 1]) + body[at + 1 :],))
+    # A class whose bases change reads all three.
+    stage(repo, (BASE_FILE, "class LazyBase(dict):\n    pass\n"))
+    found = both(repo, monkeypatch)
+    assert str(found["lazy"]).endswith("not open"), found
+    # That check's patch wrote all three again.
+    stage(repo, (BASE_FILE, BASE))
+    found = both(repo, monkeypatch)
+    assert found["lazy"] == "lazy", found

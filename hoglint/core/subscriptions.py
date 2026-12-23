@@ -419,23 +419,24 @@ class Subscription:
                 if not subscribers:
                     del reverse[q]
 
+    def stored(self, key: str) -> list[Any] | None:
+        """The entry the memo keeps of an item that ran, or None: an item whose reads or output it
+        cannot store has none, and runs again on every build (`always`)."""
+        return self.memo.fresh.get(part_of(key), {}).get(key)
+
     def replace(self, dirty: set[str], keys: list[str]) -> None:
         indexed = set(self.meta.get("indexed", []))
         if dirty and self.pages.old:
             self.pages.load(name for key in dirty for name, _ in self.pages.read("owned/" + part_of(key)).get(key, ()))
-            self.pages.load(
-                self.index(kind, q)
-                for key in keys
-                if key in dirty
-                for kind, q, _ in self.memo.fresh[part_of(key)][key][0]
-            )
+            kept = [entry for key in keys if key in dirty and (entry := self.stored(key)) is not None]
+            self.pages.load(self.index(kind, q) for reads, _, _ in kept for kind, q, _ in reads)
         self.withdraw(dirty)
         always = []
         for key in keys if dirty else ():
             if key not in dirty:
                 continue
             page = part_of(key)
-            stored = self.memo.fresh.get(page, {}).get(key)
+            stored = self.stored(key)
             if stored is None:
                 always.append(key)
                 continue
@@ -496,7 +497,7 @@ class Subscription:
         for key in todo:
             rank = self.ranks[key]
             page = self.pages.edit("out/" + str(rank // 256))
-            stored = self.memo.fresh.get(part_of(key), {}).get(key)
+            stored = self.stored(key)
             if stored is None:
                 page.pop(key, None)
             else:

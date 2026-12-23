@@ -44,8 +44,8 @@ from hoglint.native.answer_store import Miss, connect, corrupt, discard, drop_ro
 # Part of every index key: an index of another version is never found, so the next check builds a
 # new one (v2: per-file hand-outs and group pairs; v3: the digests of the pack symbol facts' inputs;
 # v4: the settings loader calls read, in the symbol context and the settings digest; v5: the
-# settings that name a model, in both).
-VERSION = "focused-v5"
+# settings that name a model, in both; v6: per file, the ledger lines that a pack's edge counts).
+VERSION = "focused-v6"
 SIDECAR = Path(FOCUSED) / "v1.sqlite"
 NULL_OID = "0" * 40
 REGULAR_MODE = "100644"
@@ -191,7 +191,8 @@ class FileResults:
     line, obligations `(rule, key, reason, mark)` and config-conflict problems. `handouts` holds
     the hand-outs of the file's module, `[target module, target name]` per handed import
     (`Link.hand_out_records`); `pairs` the file's edges per cycle rule and group pair,
-    `[rule, src, dst, core edges, pack edges]` (hoglint/focused/relations.py)."""
+    `[rule, src, dst, core edges, pack edges]` (hoglint/focused/relations.py); `pack_lines` the
+    ledger lines of `counts` that an edge a pack made counts, as the last first run saw them."""
 
     blob: str
     rows: dict[str, int] = field(default_factory=dict)
@@ -200,14 +201,17 @@ class FileResults:
     conflicts: list[str] = field(default_factory=list)
     handouts: list[list[str]] = field(default_factory=list)
     pairs: list[list[Any]] = field(default_factory=list)
+    pack_lines: list[str] = field(default_factory=list)
 
     def body(self) -> bytes:
-        return encode([self.rows, self.counts, self.obligations, self.conflicts, self.handouts, self.pairs])
+        return encode(
+            [self.rows, self.counts, self.obligations, self.conflicts, self.handouts, self.pairs, self.pack_lines]
+        )
 
     @staticmethod
     def of(blob: str, body: bytes) -> FileResults:
-        rows, counts, obligations, conflicts, handouts, pairs = decode(body)
-        return FileResults(blob, rows, counts, obligations, conflicts, handouts, pairs)
+        rows, counts, obligations, conflicts, handouts, pairs, pack_lines = decode(body)
+        return FileResults(blob, rows, counts, obligations, conflicts, handouts, pairs, pack_lines)
 
 
 @dataclass(frozen=True)
@@ -249,45 +253,28 @@ class LazyPatch:
 class HandOutStore:
     """The index's hand-outs of the modules a check has not installed, as `Link.focus_files`
     asks for them: `handed(module)`, the names a module's handed imports target, and
-    `offering(origins)`, the modules that hand out from one of `origins`. One read connection
-    for the check, opened by `open` and closed by `close`."""
+    `offering(origins)`, the modules that hand out from one of `origins`."""
 
-    def __init__(self, path: Path, key: IndexKey) -> None:
-        self.path = path
+    def __init__(self, index: FocusedIndex, key: IndexKey) -> None:
+        self.index = index
         self.key = key
-        self.db: sqlite3.Connection | None = None
         self.asked = 0
 
-    def open(self) -> HandOutStore:
-        self.db = sqlite3.connect(self.path, timeout=5)
-        return self
-
-    def close(self) -> None:
-        if self.db is not None:
-            self.db.close()
-            self.db = None
-
     def handed(self, module: str) -> list[str]:
-        assert self.db is not None
         self.asked += 1
-        row = self.db.execute(
-            "SELECT body FROM handouts WHERE key=? AND module=?", (self.key.digest, module)
-        ).fetchone()
+        with self.index.reads() as db:
+            row = db.execute("SELECT body FROM handouts WHERE key=? AND module=?", (self.key.digest, module)).fetchone()
         if row is None:
             return []
         return [name for _, name in json.loads(row[0])]
 
     def offering(self, origins: list[str]) -> list[str]:
-        assert self.db is not None
         self.asked += 1
         out: set[str] = set()
-        for origin in origins:
-            out.update(
-                module
-                for (module,) in self.db.execute(
-                    "SELECT module FROM offers WHERE key=? AND origin=?", (self.key.digest, origin)
-                )
-            )
+        with self.index.reads() as db:
+            for origin in origins:
+                rows = db.execute("SELECT module FROM offers WHERE key=? AND origin=?", (self.key.digest, origin))
+                out.update(module for (module,) in rows)
         return sorted(out)
 
 
@@ -316,9 +303,21 @@ class FocusedIndex:
         self.held: sqlite3.Connection | None = None
 
     @contextmanager
+    def whole(self) -> Iterator[None]:
+        """Around the sidecar's own statements: a sidecar SQLite calls corrupt is deleted with its
+        WAL, as the change store discards its own. The index is a cache, so the next check builds a
+        new one, where a malformed one would fail every check, and every first run's build too."""
+        try:
+            yield
+        except sqlite3.DatabaseError as error:
+            if not corrupt(error):
+                raise
+            discard(self.path)
+            raise Miss("the index store was corrupt, so it was deleted") from error
+
+    @contextmanager
     def connect(self, timeout: float = 5) -> Iterator[sqlite3.Connection]:
-        """A connection to the sidecar. One SQLite calls corrupt is deleted with its WAL, as the
-        change store discards its own: the index is a cache, so the next check builds a new one."""
+        """A connection to the sidecar."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(self.path, timeout=timeout)) as db:
 
@@ -326,20 +325,17 @@ class FocusedIndex:
                 db.execute("PRAGMA journal_mode=WAL")
                 db.executescript(SCHEMA)
 
-            try:
+            with self.whole():
                 set_up(set_up_sidecar, timeout)
-            except sqlite3.DatabaseError as error:
-                if not corrupt(error):
-                    raise
-                discard(self.path)
-                raise Miss("the index store was corrupt, so it was deleted") from error
             yield db
 
     @contextmanager
     def reading(self) -> Iterator[None]:
         """The reads inside share one connection, opened at the first of them and closed on the
-        way out, where each read would open, set up and close one. A read sees the latest commit
-        either way: no transaction stays open between reads. Writes keep their own connections."""
+        way out, where each read would open, set up and close one. They share one transaction too,
+        so they all see the index as the first of them did: another check's patch between two reads
+        would else pair one tree's blob map with another tree's rows. Writes keep their own
+        connections."""
         self.holding = ExitStack()
         try:
             yield
@@ -351,12 +347,14 @@ class FocusedIndex:
     def reads(self) -> Iterator[sqlite3.Connection]:
         """A connection for one read: the shared one inside `reading`, else a fresh one."""
         if self.holding is None:
-            with self.connect() as db:
+            with self.connect() as db, self.whole():
                 yield db
             return
         if self.held is None:
             self.held = self.holding.enter_context(self.connect())
-        yield self.held
+            self.held.execute("BEGIN")
+        with self.whole():
+            yield self.held
 
     def meta(self, key: IndexKey) -> IndexMeta | None:
         with self.reads() as db:
@@ -440,7 +438,7 @@ class FocusedIndex:
         return LazyData(row[2], row[3], row[4])
 
     def hand_outs(self, key: IndexKey) -> HandOutStore:
-        return HandOutStore(self.path, key)
+        return HandOutStore(self, key)
 
     def build_lock(self, key: IndexKey) -> BuildLock:
         return BuildLock(self.path.parent, key)
@@ -459,7 +457,7 @@ class FocusedIndex:
         patched within `IDLE_SECONDS`, with their change-store roots, and the failures past their
         backoff."""
         now = int(time.time())
-        with self.connect() as db, db:
+        with self.connect() as db, self.whole(), db:
             idle = [row[0] for row in db.execute("SELECT key FROM meta WHERE patched<?", (now - IDLE_SECONDS,))]
             for table in KEYED_TABLES:
                 db.executemany(f"DELETE FROM {table} WHERE key=?", [(digest,) for digest in [key.digest, *idle]])
@@ -512,6 +510,13 @@ class FocusedIndex:
         """Whether the index of `key` still names the root `parent` a patch was computed from."""
         row = db.execute("SELECT root FROM meta WHERE key=?", (key.digest,)).fetchone()
         return row is not None and row[0] == parent
+
+    def torn(self, key: IndexKey, root: bytes) -> bool:
+        """Whether the index of `key` keeps `root`, which its change-store root is not. A patch moves
+        the change store before the index and holds the index's write lock through both, so with the
+        lock taken, no patch of another check is half done."""
+        with self.patching() as db:
+            return self.holds(db, key, root)
 
     def patch(
         self,

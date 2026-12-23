@@ -346,6 +346,31 @@ impl Pending {
             .as_deref()
             .map_err(Clone::clone)
     }
+
+    fn release_rows(&mut self) {
+        if let Some(rows) = self.seed.get_mut() {
+            rows.release();
+        }
+        if let Some(Ok(facts)) = self.result.get_mut() {
+            facts.release_rows();
+        }
+    }
+}
+
+impl FactRows {
+    fn release(&mut self) {
+        self.imports = Vec::new();
+        self.defs = Vec::new();
+        self.assigns = Vec::new();
+        self.refs = Vec::new();
+        self.strs = Vec::new();
+        self.calls = Vec::new();
+        self.uses = Vec::new();
+        self.callees = Vec::new();
+        self.names = Vec::new();
+        self.tags = Vec::new();
+        self.branches = Vec::new();
+    }
 }
 
 /// A lookup must see the record before it can cache a negative answer.
@@ -684,25 +709,17 @@ impl FactSet {
         }
     }
 
-    /// Drops every record's rows. Paths, status, key ranges and the JSON text stay, so `raw`
-    /// and `has_rows` still answer; whatever reads rows must check `released` first.
+    /// Drops every record's rows, also those a deferred record read. Paths, status, key ranges
+    /// and the JSON text stay, so `raw` and `has_rows` still answer; whatever reads rows must
+    /// check `released` first.
     pub fn release_rows(&mut self) {
         self.source.release_reader();
         for file in &mut self.files {
-            if file.pending() {
+            if let Some(deferred) = &mut file.missing {
+                deferred.release_rows();
                 continue;
             }
-            file.imports = Vec::new();
-            file.defs = Vec::new();
-            file.assigns = Vec::new();
-            file.refs = Vec::new();
-            file.strs = Vec::new();
-            file.calls = Vec::new();
-            file.uses = Vec::new();
-            file.callees = Vec::new();
-            file.names = Vec::new();
-            file.tags = Vec::new();
-            file.branches = Vec::new();
+            file.rows.release();
         }
         self.released = true;
     }
@@ -1463,4 +1480,42 @@ fn sparse_fetch_failure_stays_visible_and_does_not_read_neighbors() {
             .get()
             .is_none()
     );
+}
+
+#[test]
+fn a_deferred_record_lets_its_rows_go_and_keeps_its_text() {
+    const RECORD: &str =
+        r#"{"path":"late.py","status":"ok","imports":[[-1,1,0,0,"os",0,null,null]],"tags":[]}"#;
+    let mut it = Interner::new();
+    let mut facts = FactSet::new(Vec::new(), Vec::new())
+        .sparse(&["read.py", "seeded.py", "unread.py"])
+        .expect("sparse input");
+    facts.install(
+        &mut it,
+        Arc::new(|index, mut it| {
+            assert_eq!(index, 0);
+            decode_lines(&mut it, RECORD.into()).map_err(|e| e.0)
+        }),
+    );
+    let seeded = decode_record(&mut Interner::new(), RECORD.as_bytes(), 0, "seeded.py");
+    facts
+        .seed_late(1, seeded.expect("decoded"))
+        .expect("seeded");
+    assert_eq!(facts.files[0].imports.len(), 1);
+    assert_eq!(facts.files[1].imports.len(), 1);
+
+    facts.release_rows();
+
+    for file in &facts.files[..2] {
+        assert_eq!(file.imports.capacity(), 0, "{}", file.path);
+        assert!(file.ok());
+    }
+    assert!(facts.has_rows(0, "imports"));
+    assert!(!facts.has_rows(0, "tags"));
+    assert_eq!(facts.record(0), Ok(RECORD.into()));
+    assert_eq!(
+        facts.raw(0, "imports"),
+        Ok(Some(br#"[[-1,1,0,0,"os",0,null,null]]"#.to_vec()))
+    );
+    assert_eq!(facts.fetched(), Ok(vec!["read.py".to_owned()]));
 }

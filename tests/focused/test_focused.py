@@ -16,7 +16,10 @@ import pytest
 
 from hoglint.cli import RunMemo, Runner
 from hoglint.core.work import verifying
-from hoglint.focused import check
+from hoglint.focused import (
+    check,
+    link as quick_link,
+)
 from hoglint.focused.check import FocusedCheck
 from hoglint.focused.index import BuildLock, FocusedIndex, decode
 from hoglint.focused.link import FocusedCapture, Relist
@@ -30,6 +33,7 @@ from hoglint.packs.django.pack import DjangoPack, ModelStepItems, NoModels
 from hoglint.rule_inputs import RuleInputs
 from model_repo.test_hook_lines import (  # noqa: F401 - fixtures
     BAD_IMPORT,
+    BOTH_KINDS,
     CLEAN_BADGE,
     PRICE_BADGE,
     base,
@@ -37,7 +41,7 @@ from model_repo.test_hook_lines import (  # noqa: F401 - fixtures
     repo,
     touch_lines,
 )
-from model_repo.test_hook_output import ONE_FINDING, SHELF_COUNTS, git, run, write
+from model_repo.test_hook_output import EXCEPTION, ONE_FINDING, SHELF_COUNTS, git, run, write
 from model_repo.test_json_output import run_cli
 from prove.staged import blocking
 
@@ -2254,3 +2258,304 @@ def test_a_hand_off_links_from_the_first_runs_root(
     # A later full check or the push's compare would read a stored summary as a cold run's.
     assert envelopes[0] is not None
     assert envelopes[0] not in stored
+
+
+# A new core module names a constant of the catalog past its export. The export another worktree adds
+# makes that name an allowed one there, never here.
+ENTRY_TABLE = "posthog/api/entry_table.py"
+ENTRY_TABLE_USE = "from products.catalog.backend.sql import ENTRY_TABLE_SQL\n\nTABLE = ENTRY_TABLE_SQL\n"
+OVERTAKEN = "another check moved the index"
+
+
+def overtake(
+    owner: Any, step: str, other: Path, monkeypatch: pytest.MonkeyPatch
+) -> list[tuple[int, tuple[str, str], str]]:
+    """Runs the hook in the worktree `other` once, just before `owner`'s `step` runs for the first
+    time. The list gets its exit code, its mode and what became of its patch."""
+    ran: list[tuple[int, tuple[str, str], str]] = []
+    read = getattr(owner, step)
+
+    def overtaken(*args: Any) -> Any:
+        with monkeypatch.context() as patch:
+            patch.setattr(owner, step, read)
+            code, _, report = hook(other, True, monkeypatch)
+        monkeypatch.setattr(owner, step, read)
+        ran.append((code, mode(report), focus(report)["patch"]))
+        return read(*args)
+
+    monkeypatch.setattr(owner, step, overtaken)
+    return ran
+
+
+@pytest.mark.parametrize(
+    ("owner", "step", "runs"),
+    [
+        (FocusedCheck, "setup", ("full", OVERTAKEN)),
+        (FocusedCheck, "build", ("full", OVERTAKEN)),
+        (quick_link, "install_focused", ("quick", "")),
+    ],
+    ids=["after-the-blob-map", "before-the-link", "before-the-hand-outs"],
+)
+def test_a_check_that_another_worktree_overtakes_gets_the_full_hooks_verdict(
+    repo: Path,  # noqa: F811 - the fixture
+    monkeypatch: pytest.MonkeyPatch,
+    owner: Any,
+    step: str,
+    runs: tuple[str, str],
+) -> None:
+    """Another worktree's check patches the index between two reads of this one. The export it wrote
+    is not in this worktree, and the blob map this check read first does not say so."""
+    write(repo, PRICE_BADGE, CLEAN_BADGE)
+    commit(repo, "the setup")
+    assert mode(hook(repo, True, monkeypatch)[2])[0] == "first-run"
+    # The first quick check writes the lazy parts, which the next ones read.
+    append(repo, PRICE_BADGE, "# one more line\n")
+    git(repo, "add", "-A")
+    assert mode(hook(repo, True, monkeypatch)[2]) == ("quick", "")
+    commit(repo, "a note")
+    other = repo.parent / "other"
+    git(repo, "worktree", "add", "-q", "-b", "other", str(other))
+    export_entry_table(other)
+    shrink_the_ledger(other)
+    git(other, "add", "-A")
+    write(repo, ENTRY_TABLE, ENTRY_TABLE_USE)
+    git(repo, "add", "-A")
+    full_code, full_text, full = hook(repo, False, monkeypatch)
+    assert full_code == 1, full_text
+
+    ran = overtake(owner, step, other, monkeypatch)
+    focused_code, focused_text, focused = hook(repo, True, monkeypatch)
+    assert ran == [(0, ("quick", ""), "written")]
+    assert (focused_code, blocking(focused)) == (full_code, blocking(full)), (full_text, focused_text)
+    assert mode(focused) == runs, focused
+
+
+def test_a_patch_between_the_reads_of_the_two_stores_is_no_torn_index(
+    repo: Path,  # noqa: F811 - the fixture
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """This check reads the index before another worktree's patch and the change store after it.
+    The two stores pair, so the check needs no first run."""
+    write(repo, PRICE_BADGE, CLEAN_BADGE)
+    commit(repo, "the setup")
+    assert mode(hook(repo, True, monkeypatch)[2])[0] == "first-run"
+    other = repo.parent / "other"
+    git(repo, "worktree", "add", "-q", "-b", "other", str(other))
+    write(other, BADGE_NOTE, "NOTE = 'badge'\n")
+    git(other, "add", "-A")
+    write(repo, *ONE_FINDING)
+    git(repo, "add", "-A")
+    full_code, full_text, full = hook(repo, False, monkeypatch)
+    ran = overtake(check, "root_body", other, monkeypatch)
+    code, text, report = hook(repo, True, monkeypatch)
+    assert ran == [(0, ("quick", ""), "written")]
+    assert (code, blocking(report)) == (full_code, blocking(full)), (full_text, text)
+    assert mode(report) == ("quick", ""), report
+
+
+EXCEPTIONS = "hoglint.exceptions.toml"
+WITH_A_REASON = 'reason = "the badge needs the price"\n'
+
+
+# An exception for a finding the code does not have is stale. The staged code of the last case has it.
+@pytest.mark.parametrize(
+    ("reason", "source", "problem"),
+    [
+        ("", None, "exception-invalid"),
+        (WITH_A_REASON, None, "exception-stale"),
+        ("", (BADGE_NOTE, "NOTE = 'badge'\n"), "exception-invalid"),
+        (WITH_A_REASON, (BADGE_NOTE, "NOTE = 'badge'\n"), "exception-stale"),
+        (WITH_A_REASON, ONE_FINDING, ""),
+    ],
+    ids=["incomplete", "stale", "incomplete-beside-code", "stale-beside-code", "allows-a-finding"],
+)
+def test_a_staged_exceptions_file_gets_the_full_hooks_verdict(
+    repo: Path,  # noqa: F811 - the fixture
+    monkeypatch: pytest.MonkeyPatch,
+    reason: str,
+    source: tuple[str, str] | None,
+    problem: str,
+) -> None:
+    write(repo, PRICE_BADGE, CLEAN_BADGE)
+    commit(repo, "the setup")
+    assert mode(hook(repo, True, monkeypatch)[2])[0] == "first-run"
+    write(repo, EXCEPTIONS, EXCEPTION.format(reason=reason))
+    if source is not None:
+        write(repo, *source)
+    git(repo, "add", "-A")
+    full_code, full_text, full = hook(repo, False, monkeypatch)
+    assert (full_code, problem in [kind for kind, _ in blocking(full)[0]]) == (int(bool(problem)), bool(problem)), (
+        full_text
+    )
+    focused_code, focused_text, focused = hook(repo, True, monkeypatch)
+    assert (focused_code, blocking(focused)) == (full_code, blocking(full)), (full_text, focused_text)
+    assert mode(focused) == ("full", "a staged policy file"), focused
+
+
+# A class of two kinds is a config error. HEAD has it once a pull brought it, so an edit beside it
+# did not cause it; the staged code causes it when the commit adds the class.
+@pytest.mark.parametrize(("pulled", "code"), [(True, 3), (False, 2)], ids=["pulled", "staged"])
+def test_a_config_error_from_code_gets_the_full_hooks_answer(
+    repo: Path,  # noqa: F811 - the fixture
+    monkeypatch: pytest.MonkeyPatch,
+    pulled: bool,
+    code: int,
+) -> None:
+    write(repo, PRICE_BADGE, CLEAN_BADGE)
+    commit(repo, "the setup")
+    assert mode(hook(repo, True, monkeypatch)[2])[0] == "first-run"
+    write(repo, *BOTH_KINDS)
+    if pulled:
+        commit(repo, "a class of two kinds the index never saw")
+        append(repo, BOTH_KINDS[0], "# one more line\n")
+    git(repo, "add", "-A")
+    full_code, full_text, full = hook(repo, False, monkeypatch)
+    assert full_code == code, full_text
+    focused_code, focused_text, focused = hook(repo, True, monkeypatch)
+    assert (focused_code, focused_text, focused) == (full_code, full_text, full)
+
+
+def break_table(path: Path, table: str) -> None:
+    """Overwrites the root page of `table`, as a bad disk write leaves it: SQLite then calls the
+    store malformed at the first read of the table."""
+    db = sqlite3.connect(path)
+    db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+    (page,) = db.execute("SELECT rootpage FROM sqlite_master WHERE name=?", (table,)).fetchone()
+    (size,) = db.execute("PRAGMA page_size").fetchone()
+    db.close()
+    with path.open("r+b") as file:
+        file.seek((page - 1) * size)
+        file.write(b"\xff" * size)
+
+
+def blank_sections(frames: bool) -> Callable[[], None]:
+    """Blanks stored sections in place, so SQLite reads them and their digests do not hold: the
+    link's own frames, which only the native side reads, or every other section."""
+
+    def blank() -> None:
+        with connect(change_store()) as db, db:
+            compare = "=" if frames else "!="
+            db.execute(f"UPDATE objects SET body=zeroblob(length(body)) WHERE substr(body,1,4) {compare} ?", (b"HLZ4",))
+
+    return blank
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        lambda: break_table(change_store(), "roots"),
+        lambda: break_table(change_store(), "pages"),
+        lambda: break_table(change_store(), "objects"),
+        blank_sections(False),
+        blank_sections(True),
+        lambda: break_table(FocusedIndex().path, "meta"),
+        lambda: break_table(FocusedIndex().path, "files"),
+        lambda: break_table(FocusedIndex().path, "counts"),
+    ],
+    ids=["roots", "pages", "objects", "sections", "frames", "index-meta", "index-files", "index-counts"],
+)
+def test_a_damaged_store_is_replaced_and_the_checks_are_quick_again(
+    repo: Path,  # noqa: F811 - the fixture
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    damage: Callable[[], None],
+) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "own-cache"))
+    write(repo, PRICE_BADGE, CLEAN_BADGE)
+    commit(repo, "the setup")
+    assert mode(hook(repo, True, monkeypatch)[2])[0] == "first-run"
+    damage()
+    write(repo, *ONE_FINDING)
+    git(repo, "add", "-A")
+    full_code, full_text, full = hook(repo, False, monkeypatch)
+    modes = []
+    for _ in range(3):
+        code, text, report = hook(repo, True, monkeypatch)
+        assert (code, blocking(report)) == (full_code, blocking(full)), (full_text, text)
+        modes.append(mode(report))
+    assert "first-run" in [ran for ran, _ in modes[:2]], modes
+    assert modes[2] == ("quick", ""), modes
+
+
+# A rule that reads only a kind of edge core makes. The Django pack makes one of that kind too, for a
+# model named through its module (`import a.b`, then `a.b.Model`), and only that edge counts here.
+REFERENCE_RULE = (
+    "\n[rules.core-model-uses]\n"
+    'primitive     = "edge"\n'
+    'kinds         = ["reference"]\n'
+    "from          = \"src.tier == 'core'\"\n"
+    "deny          = \"dst.symbol == 'products.catalog.backend.models.CatalogEntry'\"\n"
+    'on_unresolved = "incomplete"\n'
+    'identity      = "module-pair"\n'
+    'growth_key    = ["src.module"]\n'
+)
+MODEL_USE = "posthog/api/entry_count.py"
+MODEL_USE_TEXT = (
+    "import products.catalog.backend.models\n\n\n"
+    "def count() -> int:\n    return products.catalog.backend.models.CatalogEntry.objects.count()\n"
+)
+
+
+def drop_the_model_use(root: Path) -> None:
+    write(root, MODEL_USE, "def count() -> int:\n    return 0\n")
+
+
+def drop_its_ledger_line_beside_an_edit(root: Path) -> None:
+    text = (root / "hoglint.ledger").read_text()
+    kept = [line for line in text.splitlines(keepends=True) if not line.startswith("core-model-uses\t")]
+    assert len(kept) < len(text.splitlines()), text
+    write(root, "hoglint.ledger", "".join(kept))
+    append(root, MODEL_USE, "# one more line\n")
+    append(root, MODEL_USE, "# one more line\n")
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        (lambda root: append(root, MODEL_USE, "# one more line\n"), 0),
+        (drop_the_model_use, 1),
+        (drop_its_ledger_line_beside_an_edit, 1),
+    ],
+    ids=["edit-beside-it", "use-dropped", "line-dropped"],
+)
+def test_a_ledger_line_that_a_pack_edge_of_a_core_kind_counts_gets_the_full_hooks_verdict(
+    repo: Path,  # noqa: F811 - the fixture
+    monkeypatch: pytest.MonkeyPatch,
+    change: Callable[[Path], None],
+    code: int,
+) -> None:
+    write(repo, PRICE_BADGE, CLEAN_BADGE)
+    append(repo, PRESET, REFERENCE_RULE)
+    write(repo, MODEL_USE, MODEL_USE_TEXT)
+    write_ledger(repo)
+    assert "core-model-uses" in (repo / "hoglint.ledger").read_text()
+    commit(repo, "the setup")
+    assert mode(hook(repo, True, monkeypatch)[2])[0] == "first-run"
+    change(repo)
+    git(repo, "add", "-A")
+    full_code, full_text, full = hook(repo, False, monkeypatch)
+    assert full_code == code, full_text
+    focused_code, focused_text, focused = hook(repo, True, monkeypatch)
+    assert (focused_code, blocking(focused)) == (full_code, blocking(full)), (full_text, focused_text)
+    assert mode(focused)[0] == "full", focused
+
+
+def test_an_offer_reader_that_loads_by_a_setting_gets_the_full_hooks_verdict(
+    repo: Path,  # noqa: F811 - the fixture
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A changed export makes the check judge a file outside the commit, which also loads a product
+    function by a setting's name. The pack makes the edge of the load, and the ledger records it."""
+    write(repo, PRICE_BADGE, CLEAN_BADGE)
+    text = (repo / SHELF_SETTINGS).read_text()
+    write(repo, SHELF_SETTINGS, ENTRY_TABLE_USE + "\n" + text)
+    write_ledger(repo)
+    commit(repo, "the setup")
+    assert mode(hook(repo, True, monkeypatch)[2])[0] == "first-run"
+    export_entry_table(repo)
+    shrink_the_ledger(repo)
+    git(repo, "add", "-A")
+    full_code, full_text, full = hook(repo, False, monkeypatch)
+    assert full_code == 0, full_text
+    focused_code, focused_text, focused = hook(repo, True, monkeypatch)
+    assert (focused_code, blocking(focused)) == (full_code, blocking(full)), (full_text, focused_text)

@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from hoglint.ci.github import workflow_command
-from hoglint.output import FORMAT
+from hoglint.output import FORMAT, LINE_SCOPE_FORMAT
 from hoglint.rules.page import SAFETY_LABELS
 
 HUNK = re.compile(r"^@@ -\d+(?:,(?P<old>\d+))? \+(?P<start>\d+)(?:,(?P<new>\d+))? @@")
@@ -296,7 +296,7 @@ def read_json(output: str) -> dict[str, Any] | None:
         data = json.loads(output)
     except ValueError:
         return None
-    return data if isinstance(data, dict) and data.get("format") == FORMAT else None
+    return data if isinstance(data, dict) and data.get("format") in (FORMAT, LINE_SCOPE_FORMAT) else None
 
 
 class CiReport:

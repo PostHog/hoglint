@@ -350,4 +350,6 @@ TRACE_KINDS: list[str]
 
 def blob_interfaces(
     repo: str, blobs: list[tuple[str, str, bool]], extract: str, db: str | None = None
-) -> list[tuple[str, list[Pair]]]: ...
+) -> list[tuple[str, list[Pair], list[str], set[str]]]: ...
+
+"""Per blob: (path, a digest per name other files can read, scan names, absolute import targets)."""

@@ -1049,7 +1049,7 @@ class CheckReport:
         }
 
     def to_json(self) -> dict[str, Any]:
-        """The report as format 1 of the JSON contract: every row, sorted, none cut."""
+        """The report in the JSON contract: every row, sorted, none cut."""
         findings = sorted(self.finding_rows(), key=row_order)
         unknowns = sorted((self.unknown_json(item, cause) for item, cause in self.unknowns()), key=row_order)
         advisory_unknowns = sorted(

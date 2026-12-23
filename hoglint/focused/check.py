@@ -63,7 +63,7 @@ from hoglint.focused.index import (
     rolled_listing,
     staged_sources,
 )
-from hoglint.focused.link import REFRESH_CAP, FocusedCapture, LazyViews, Relist
+from hoglint.focused.link import REFRESH_CAP, FocusedCapture, IndexMoved, LazyViews, Relist
 from hoglint.focused.loader_calls import LOADER_REASON, LoaderCalls
 from hoglint.focused.relations import (
     RELATIONS,
@@ -96,7 +96,7 @@ from hoglint.ledger.envelope import Envelope, PolicyFiles
 from hoglint.ledger.equality import check_equality
 from hoglint.ledger.file import LedgerFile, LineKey
 from hoglint.ledger.growth import SRC_MODULE
-from hoglint.ledger.listing import SOURCE_SUFFIXES, TreeListing
+from hoglint.ledger.listing import TreeListing
 from hoglint.ledger.obligations import attribute
 from hoglint.ledger.scan import GrowthColumns, ScanSummary, growth_columns
 from hoglint.lines import StagedPolicy
@@ -109,6 +109,7 @@ from hoglint.native.answer_store import (
     Miss,
     alias_root,
     connect,
+    corrupt,
     locked,
     publish,
     root_body,
@@ -298,7 +299,8 @@ class FocusedBuild:
             return None
         try:
             blobs = staged_sources(self.listing)
-            results = file_results(run.result, run.graph.modules, blobs, candidate.incomplete)
+            core_count = run.graph.link.core_count()
+            results = file_results(run.result, run.graph.modules, blobs, candidate.incomplete, core_count)
             facts = {name: dict(values) for name, values in symbols.added.items()}
             writers = {pack: sorted(keys) for pack, keys in sorted(symbols.writers.items())}
             lookups: dict[str, Any] = {SYMBOL_FACTS: facts, SYMBOL_WRITERS: writers}
@@ -397,13 +399,16 @@ class PayerRefresh:
 @dataclass(frozen=True)
 class HandOff:
     """A quick check that leaves the verdict to the full check, or to a first run (`rebuild`),
-    with why and the error that caused it. A pass returns it, and the full check runs once the
+    with why and the error that caused it. With `repair`, that first run writes the change store
+    anew: a section it holds already would keep its damaged bytes, and the next check would meet
+    them again. A pass returns it, and the full check runs once the
     pass's frames are gone: they hold the quick link, its views and its judgment, and a full
     check or a first run beside them would hold two links at once."""
 
     reason: str
     error: str = ""
     rebuild: bool = False
+    repair: bool = False
 
 
 # The hand-off of a commit whose index cannot tell whether the commit made a ledger line stale in a
@@ -430,30 +435,18 @@ def unknown_origin(report: FocusedLineReport) -> str:
     return ""
 
 
-def pack_made_stale(report: FocusedLineReport, plan: FocusPlan) -> str:
-    """Why the verdict needs the full check, or "": a ledger line of a rule that reads edges only a
-    pack makes, stale or dropped by the staged ledger. The quick link holds no such edge, so the
-    line's findings may still be there: a stale line may be none, and a dropped one may uncover
-    them."""
+def pack_made_stale(report: FocusedLineReport, plan: FocusPlan, pack_lines: set[LineKey]) -> str:
+    """Why the verdict needs the full check, or "": a ledger line that a pack's edge may count, stale
+    or dropped by the staged ledger. That is a line of a rule that reads edges only a pack makes, or
+    one that such an edge of a core kind counted in a first run (`pack_lines`). The quick link holds
+    no pack edge, so the line's findings may still be there: a stale line may be none, and a dropped
+    one may uncover them."""
     stale = report.stale_split.caused | report.stale_split.other
-    if any(rule in plan.pack_read for rule, _ in stale):
-        return "a stale ledger line of a rule that reads edges only a pack makes"
-    if any(rule in plan.pack_read for rule, _ in report.changes.dropped):
-        return "a dropped ledger line of a rule that reads edges only a pack makes"
+    if any(line[0] in plan.pack_read or line in pack_lines for line in stale):
+        return "a stale ledger line that a pack's edge may count"
+    if any(line[0] in plan.pack_read or line in pack_lines for line in report.changes.dropped):
+        return "a dropped ledger line that a pack's edge may count"
     return ""
-
-
-def names_of(paths: Iterable[str]) -> set[str]:
-    """The paths of the commit's source files and their dotted module names, as a config problem
-    could name them."""
-    out: set[str] = set()
-    for path in paths:
-        if not path.endswith(SOURCE_SUFFIXES):
-            continue
-        out.add(path)
-        dotted = path.rsplit(".", 1)[0].replace("/", ".")
-        out.add(dotted.removesuffix(".__init__"))
-    return out
 
 
 class FocusedCheck:
@@ -523,13 +516,16 @@ class FocusedCheck:
             meta = None if failed else self.index.meta(key)
             reason = "" if failed else self.missing(key, meta)
         except (sqlite3.Error, OSError, Miss) as error:
+            if isinstance(error, sqlite3.DatabaseError) and corrupt(error):
+                # The change store: the index deletes its own malformed store (`FocusedIndex.whole`).
+                return self.first_run(key, f"index unusable: {error}", repair=True)
             # A store that cannot be read costs a full check, never the check (principle 3).
             return self.full_check("the index cannot be read", f"{type(error).__name__}: {error}")
         if failed:
             return self.full_check(f"an earlier failure of this index: {failed}")
         if meta is None or reason:
             return self.first_run(key, reason)
-        outcome = self.quick(key, meta, inputs, files_root)
+        outcome = self.quick(key, inputs, files_root)
         if not isinstance(outcome, HandOff):
             return outcome
         # Once the pass judged, the quick link sits in the rule context's reference cycles (the
@@ -538,10 +534,10 @@ class FocusedCheck:
         # before the next link starts.
         gc.collect()
         if outcome.rebuild:
-            return self.first_run(key, outcome.reason)
+            return self.first_run(key, outcome.reason, outcome.repair)
         return self.full_check(outcome.reason, outcome.error)
 
-    def quick(self, key: IndexKey, meta: IndexMeta, inputs: Any, files_root: Any) -> int | HandOff:
+    def quick(self, key: IndexKey, inputs: Any, files_root: Any) -> int | HandOff:
         """The quick check's exit code, or the hand-off it asks for. An exception's traceback holds
         the frames of the pass that raised it until its `except` block ends, so a hand-off runs
         only after this returns (`HandOff`)."""
@@ -549,11 +545,18 @@ class FocusedCheck:
             # The index reads of the check share one sidecar connection; it closes before the
             # hand-off runs.
             with self.index.reading():
+                # Read again: `run` read the meta before the snapshot that all the reads here share.
+                meta = self.index.meta(key)
+                if meta is None:
+                    return HandOff("no index", rebuild=True)
                 return self.focused(key, meta, inputs, files_root)
+        except IndexMoved:
+            return HandOff("another check moved the index")
         except (Miss, Damage) as error:
-            return HandOff(f"index unusable: {error}", rebuild=True)
-        except ConfigError as error:
-            return self.config_error(error.problems)
+            return HandOff(f"index unusable: {error}", rebuild=True, repair=isinstance(error, Damage))
+        except ConfigError:
+            # Only a run of HEAD's tree tells whether the staged code caused it (`Commands.check`).
+            return HandOff("a config error that the code gives")
         except EXITS:
             raise
         except BaseException as error:  # noqa: BLE001 - a native panic too: the full check still decides
@@ -565,11 +568,14 @@ class FocusedCheck:
         check would then make each commit pay one. Not the backoff either: a crash comes from what
         one commit holds, and a backoff would send every check of the key to the full check for
         `BUILD_BACKOFF`, while the crash costs only the quick check's time on top of this one full
-        check. A check that printed its report already keeps that verdict: a second report would
-        contradict it."""
+        check. But a change store that SQLite calls malformed fails each check until a first run
+        replaces it. A check that printed its report already keeps that verdict: a second report
+        would contradict it."""
         problem = f"{type(error).__name__}: {error}"[:2000]
         if self.published is not None:
             return self.published
+        if isinstance(error, sqlite3.DatabaseError) and corrupt(error):
+            return HandOff(f"index unusable: {error}", rebuild=True, repair=True)
         return HandOff("the quick check failed", problem)
 
     def missing(self, key: IndexKey, meta: IndexMeta | None) -> str:
@@ -582,7 +588,7 @@ class FocusedCheck:
             body = root_body(db, key.identity)
         if body is None:
             return "no root"
-        if root_digest(body) != meta.root:
+        if root_digest(body) != meta.root and self.index.torn(key, meta.root):
             return "torn patch"
         if time.time() - meta.created > MAX_AGE_SECONDS:
             return "the index is older than 7 days"
@@ -590,9 +596,10 @@ class FocusedCheck:
 
     # ── the first run ──
 
-    def first_run(self, key: IndexKey, reason: str) -> int:
+    def first_run(self, key: IndexKey, reason: str, repair: bool = False) -> int:
         """The full check, recorded, then made the index (section 3). A policy with outputs
-        writes them from the full graph on every check, so it gets no index."""
+        writes them from the full graph on every check, so it gets no index. `repair`: a damaged
+        change store is written anew (`HandOff`)."""
         if self.config.outputs:
             return self.full_check("configured outputs")
         lock = self.index.build_lock(key)
@@ -605,11 +612,11 @@ class FocusedCheck:
             # next check after it ends finds this key's index, or builds it.
             return self.full_check("another check is building the index")
         try:
-            return self.locked_first_run(key, reason)
+            return self.locked_first_run(key, reason, repair)
         finally:
             lock.release()
 
-    def locked_first_run(self, key: IndexKey, reason: str) -> int:
+    def locked_first_run(self, key: IndexKey, reason: str, repair: bool) -> int:
         commands = self.commands
         listing = commands.policies.listings.tree(self.repo, self.tree)
         focus = {"mode": FIRST_RUN, "reason": reason, "index": key.short, "error": ""}
@@ -617,7 +624,7 @@ class FocusedCheck:
         served = [spec for spec in self.config.rules.values() if plan.served(spec)]
         symbols = self.config if reads_symbol_facts(self.config, served) else None
         with measure(collect=observations.get() is not None) as work:
-            capture = Capture(self.tree, work=work)
+            capture = Capture(self.tree, work=work, repair=repair)
             build = FocusedBuild(key, reason, self.index, listing, capture, focus, symbols)
             # A stored summary would stand in for the run, and only a run records a root to build
             # the index from.
@@ -752,6 +759,7 @@ class FocusedCheck:
             self.tree,
             work=zero_work(),
             identity=key.identity,
+            root=setup.meta.root,
             changes=changes,
             staged=setup.staged_blobs,
             stale_modules=dict(setup.stale_modules),
@@ -886,7 +894,16 @@ class FocusedCheck:
             )
             head_ledger = self.head_ledger(inputs.ledger)
             report = self.line_report(summary, files_root, attributed, inputs, info, head_ledger)
-            undecided = unknown_stale(report, info) or pack_made_stale(report, plan) or unknown_origin(report)
+            pack_lines = {
+                line_key(text)
+                for stored in (results, reader_results)
+                for versions in stored.values()
+                for version in versions
+                for text in version.pack_lines
+            }
+            undecided = (
+                unknown_stale(report, info) or pack_made_stale(report, plan, pack_lines) or unknown_origin(report)
+            )
             if undecided:
                 return HandOff(undecided)
             reason, doubted = self.moves_decide(report, head_ledger, counts, key, capture.stale_modules)
@@ -928,17 +945,17 @@ class FocusedCheck:
             capture.close_candidates()
 
     def stages_policy(self) -> bool:
-        """Whether the commit stages a policy file other than the ledger and the exceptions file:
-        the config, a file it extends, or a data file it names. Such a file can change a rule's
+        """Whether the commit stages a policy file other than the ledger: the config, a file it
+        extends, a data file it names or the exceptions file. The first three can change a rule's
         identity, growth key or ledger columns, and the index's counts and HEAD's ledger are keyed
-        by the old ones. Without the list of policy paths, every commit counts as one."""
+        by the old ones. A problem in a staged exceptions file blocks, and only a run of the whole
+        tree tells whether an exception matches a finding. Without the list of policy paths, every
+        commit counts as one."""
         staged = self.view.staged
         assert staged is not None
         if self.policy_paths is None:
             return True
-        ledger = self.config.ledger
-        policy = set(self.policy_paths) - {ledger.file, ledger.exceptions}
-        return not staged.paths.isdisjoint(policy)
+        return not staged.paths.isdisjoint(set(self.policy_paths) - {self.config.ledger.file})
 
     def unchanged(self, key: IndexKey, inputs: Any, files_root: Any, changes: Changes) -> int | HandOff:
         """A commit that stages no source file: nothing to link or judge. Only the ledger lines a
@@ -1488,7 +1505,10 @@ class FocusedCheck:
                 module_paths_of = graph.modules
                 written_paths = {module_paths_of[module] for module in judged if module in module_paths_of}
                 written_paths -= relations.unwritten
-                fresh = file_results(result, module_paths_of, blobs_after, summary.incomplete, written_paths)
+                core_count = graph.link.core_count()
+                fresh = file_results(
+                    result, module_paths_of, blobs_after, summary.incomplete, core_count, written_paths
+                )
                 stored = self.index.results(key, written_paths)
                 old = {path: versions[0] for path, versions in stored.items() if versions}
                 deferred = set(plan.deferred())
@@ -1510,9 +1530,19 @@ class FocusedCheck:
                         continue
                     if all(version.blob != blob for version in stored.get(path, [])):
                         replaced[path] = blob
-                self.index.patch(
-                    sidecar, key, parent, root, blobs_after, written, dropped, lazy, replaced, capture.symbol_lookups
-                )
+                with self.index.whole():
+                    self.index.patch(
+                        sidecar,
+                        key,
+                        parent,
+                        root,
+                        blobs_after,
+                        written,
+                        dropped,
+                        lazy,
+                        replaced,
+                        capture.symbol_lookups,
+                    )
         except EXITS:
             raise
         except BaseException as error:  # noqa: BLE001 - a native panic too: a failed patch never fails the check
@@ -1520,20 +1550,3 @@ class FocusedCheck:
             # `missing` reads as a torn patch and rebuilds.
             return patch_outcome(error)
         return "written"
-
-    # ── config errors ──
-
-    def config_error(self, problems: list[str]) -> int:
-        """`Commands.check`'s config-error answer, with no run of HEAD's tree: a problem that names
-        a commit file or module is caused by the staged code (row 27)."""
-        snapshots = self.commands.snapshots
-        staged = self.view.staged
-        assert staged is not None
-        _, _, config_paths = snapshots.config_of(self.tree)
-        head_config_paths: list[str] = []
-        if self.head:
-            _, _, head_config_paths = snapshots.config_of(self.head)
-        owned = staged.owns_config_error(config_paths, head_config_paths)
-        names = names_of(staged.paths)
-        caused = [] if owned else [problem for problem in problems if any(name in problem for name in names)]
-        return self.commands.config_error_answer(self.view, problems, owned, caused, focused=True)

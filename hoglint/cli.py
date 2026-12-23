@@ -115,7 +115,7 @@ from hoglint.native import bridge
 from hoglint.native.graph import NativeGraph, NativeSymbols
 from hoglint.native.labels import NativeLabeler
 from hoglint.native.source import NativeGraphSource, batch_mode
-from hoglint.output import FORMAT, unjudged_json
+from hoglint.output import FORMAT, LINE_SCOPE_FORMAT, unjudged_json
 from hoglint.outputs.tach_map import TachMap
 from hoglint.plugins import DirectoryFiles, RunFiles
 from hoglint.project_python import ProjectLookup, ProjectPython
@@ -1905,13 +1905,10 @@ class Commands:
             return self.config_error_answer(view, problems, owned, caused)
 
     @staticmethod
-    def config_error_answer(
-        view: View, problems: list[str], owned: bool, caused: list[str], focused: bool = False
-    ) -> int:
+    def config_error_answer(view: View, problems: list[str], owned: bool, caused: list[str]) -> int:
         """The line scope's answer to a config error. It is the commit's (exit 2) when the commit
         stages the config (`owned`), or when its code gives problems HEAD's tree does not
-        (`caused`, then the only problems listed); else the check could not judge. `focused`
-        marks the quick check's JSON."""
+        (`caused`, then the only problems listed); else the check could not judge."""
         if owned:
             message, code, headline = staged_config_error(problems), 2, STAGED_CONFIG
         elif caused:
@@ -1924,8 +1921,6 @@ class Commands:
         # On stderr, where every config error prints, so stdout holds only the JSON of `--json`.
         sys.stderr.write(message)
         answer = unjudged_json("check", "config", problems, code, headline)
-        if focused:
-            answer["focused"] = True
         view.publish(lambda: answer)
         return code
 
@@ -2917,8 +2912,8 @@ def add_view_arguments(command: argparse.ArgumentParser) -> None:
     command.add_argument(
         "--json",
         action="store_true",
-        help=f"print one JSON object (format {FORMAT}) instead of the text: the verdict, every row and problem, none "
-        "cut, with the same exit code. `hoglint help json` describes its keys",
+        help=f"print one JSON object (format {FORMAT}, or {LINE_SCOPE_FORMAT} for `check --lines`) instead of the text: "
+        "the verdict, every row and problem, none cut, with the same exit code. `hoglint help json` describes its keys",
     )
     command.add_argument(
         "--json-out",

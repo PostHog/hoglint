@@ -3,6 +3,8 @@
 //! Slot addresses and input keys select stable buckets independently.
 use super::{Cx, Part, reverse::Index};
 use crate::link::intern::Sid;
+use crate::link::packed;
+pub(in crate::link::rules) use crate::link::packed::pack;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use serde::Serialize;
@@ -59,19 +61,11 @@ fn page(key: u64) -> u32 {
     key as u32 % WIDTH
 }
 
-pub(in crate::link::rules) fn pack<T: Serialize>(v: &T) -> Result<Vec<u8>, String> {
-    let data =
-        bincode::serde::encode_to_vec(v, bincode::config::standard()).map_err(|e| e.to_string())?;
-    Ok(lz4_flex::compress_prepend_size(&data))
-}
+/// The most bytes one page inflates to.
+const PAGE_LIMIT: usize = 512 << 20;
+
 pub(in crate::link::rules) fn unpack<T: DeserializeOwned>(data: &[u8]) -> Option<T> {
-    let raw = lz4_flex::decompress_size_prepended(data).ok()?;
-    let (value, n) = bincode::serde::decode_from_slice(
-        &raw,
-        bincode::config::standard().with_limit::<536_870_912>(),
-    )
-    .ok()?;
-    (n == raw.len()).then_some(value)
+    packed::unpack(data, PAGE_LIMIT).ok()
 }
 
 #[derive(Default)]

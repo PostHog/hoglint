@@ -24,7 +24,11 @@ The object is built from the same rows and problems the text prints, so the two 
 
 ## The format
 
-`format` versions the JSON contract independently of `hoglint watched`. Removing a key or changing its meaning changes the version. Adding a key does not. Full `--json` reports use format 1, including `check --index --lines --json`.
+`format` versions the JSON contract independently of `hoglint watched`. Removing a key or changing its meaning changes the version. Adding a key does not. Full `--json` reports use format 1, but the line report of `check --index --lines --json` uses format 4.
+
+### Format 4 for `check --index --lines --json`
+
+It has the keys of format 1. After a quick check, `lines.outside`'s fields and each `lines.by_rule` entry's `outside` are `null`: the check did not judge off the staged lines (see `lines` below). In format 1 they were never `null`. A line report has format 4 whichever check ran. A config error, merge conflicts and other runs that judge nothing keep format 1.
 
 ### Format 3 for `check --index --lines --json-out`
 
@@ -34,21 +38,21 @@ The compact file contains only the keys below. Counts and attribution have the s
 |---|---|
 | `format` | `3`. |
 | `command` | `check`. |
-| `exit_code`, `verdict`, `attribution`, `counts` | As in format 1. Counts cover the full report. |
-| `lines` | The format 1 fields `outside`, `head_skipped`, `blocking`, `by_rule` and `staged`, and `focus` when the answer stores are on. After a quick check, which judges only the staged files, `focused` is `true`, `outside`'s `findings`, `problems`, `text` and `unattributed_unknowns` are `null`, and so is each `by_rule` entry's `outside`: the check did not judge off the staged lines. `focus` says which check ran and why (see `lines` below). |
+| `exit_code`, `verdict`, `attribution`, `counts` | As in the full report. Counts cover the full report. |
+| `lines` | The full report's fields `outside`, `head_skipped`, `blocking`, `by_rule` and `staged`, and `focus` when the answer stores are on. After a quick check, which judges only the staged files, `focused` is `true`, `outside`'s `findings`, `problems`, `text` and `unattributed_unknowns` are `null`, and so is each `by_rule` entry's `outside`: the check did not judge off the staged lines. `focus` says which check ran and why (see `lines` below). |
 | `findings` | Blocking findings and staged advisories. Each has `rule`, `identity`, `status`, `staged`, `blocking`, `owners`, `path` and `line`. |
 | `unknowns` | Blocking unknowns. Each has `rule`, `key`, `reason`, `staged`, `blocking`, `path` and `line`. |
 | `problems` | Blocking problems. Each has `kind` and `blocking`. |
 
 Use `--json` for the headline, rule guidance, advisory unknowns and complete rows.
 
-Format 2 had the same keys; its `outside` and `by_rule` counts were never `null`.
+Format 2 of this file had the same keys; its `outside` and `by_rule` counts were never `null`.
 
 ## `check --json`
 
 | Key | What it holds |
 |---|---|
-| `format` | `1`. |
+| `format` | `1`; `4` for a line report of `--lines`. |
 | `command` | `check`. |
 | `exit_code` | The exit code of the run. |
 | `verdict` | The exit code as a word: `pass` (0), `fail` (1), `undecided` (2) or `not-judged` (3: `check --index --lines`, or `compare` whose base engine could not run). |

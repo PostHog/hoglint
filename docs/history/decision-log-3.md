@@ -2197,3 +2197,41 @@ Left as they are: what the round before left as it was, and the review's finding
 - Measured (the whole suite, one Linux box, back to back): 1,482 s before the round and 1,173 s on the tree before D319 (−21%), every test passing. The fixture alone takes 373 s off, and the round's new tests add 42 s. A second run of that tree took 1,143 s, so a change under about 25 s does not show in one run per side.
 - Turned down: turning the collector on again after each test that left it off. A trial took 7.7 s off the mean of the two runs, inside their 30 s spread.
 - Found: the new tests make the later tests of their file 9 s slower in all. The tests share one cache, and a publish to the change store reads the page list of every stored root. The code is older than the round. Mine (builder): left as it is, over a cache per test, because a cold cache would slow each first run. In the product this cost grows with the roots in a developer's cache; not measured at PostHog's size.
+
+## The review of the pull request (Dec 23)
+
+A review bot read the whole pull request and left eleven findings. Each was tested before it was fixed, and all of them held. Continuous integration also refused a dependency.
+
+**D321 (driver, Dec 23). A quick check reads one generation of the index.**
+
+- What prompted it: all worktrees of a clone share the index. When another worktree's check patched it between two reads of this one, the blob map of one tree stood beside the rows of another. A new import was then judged by an export this tree does not have.
+- Decided: all index reads of a check share one SQLite read transaction. The link takes only the change-store root that this snapshot names. When another check moved the index, the commit goes to the full check.
+- Decided: a patch of another check that is half done is no torn index. A check that meets one waits for the index's write lock and asks again.
+- Mine (builder): no retry of the quick check, over one retry, because the race is rare (at most 0.2% of commits, an estimate from one clone's reflogs) and the code stays one path.
+- Tests: another worktree's patch is forced at each point between the reads, with no sleep. Each case gave wrong rows or a needless slow check before.
+- Limits: with no race at all, an export that another worktree wrote into the index can still change which rule a new import breaks here, `facade-bypass` in place of `core-internals`. The commit blocks either way (page 08, "Open").
+
+**D322 (driver, Dec 23). A staged exceptions file, a config error and a damaged store leave the quick check.**
+
+- What prompted it: a commit that staged an incomplete or a stale exception passed. A commit beside a class of two kinds that a pull had brought was blocked, where the full check says that HEAD has the same error. A damaged store made each later commit a full check or a first run, with no end. A comment beside a finding that only a pack's `reference` edge makes was blocked on a stale ledger line.
+- Decided:
+  - a commit that stages the exceptions file gets the full check, because only the whole tree tells whether an exception matches a finding;
+  - a config error that the code gives goes to the full check, which compares it with HEAD (D166);
+  - a malformed or damaged change store sends the commit to a first run that writes the store anew. A malformed index store is deleted where it is met;
+  - a first run marks, per file, the ledger lines that a pack's edge counts, whatever the edge's kind. Such a line that is stale or dropped goes to the full check. It closes the two wrong blocks that D313 and D318 left open.
+- Mine (builder): the marks come from edge ids, over a test by kind, because a kind cannot tell a pack's edge from core's.
+- Measured (PostHog, a Linux box): 11 of 17,095 commits in two months stage the exceptions file and went to the quick check before. No ledger line carries a mark in a rule that did not hand off already.
+
+**D323 (driver, Dec 23). The full line report is format 4.**
+
+- What prompted it: after a quick check the counts off the staged lines are `null`. Only the compact file had moved its format for that (D272).
+- Decided: every line report of `check --index --lines --json` has format 4, quick or not. `compare`, `check` without `--lines` and runs that judge nothing keep format 1.
+- Mine: 4 over 2, because the compact file had format 2 before it moved to 3. One number then names one set of keys.
+
+**D324 (driver, Dec 23). Stored pages use postcard, and the quick check's symbol page carries a digest.**
+
+- What prompted it: bincode is unmaintained (RUSTSEC-2025-0141), and `deny.toml` refuses such a crate. The symbol page, its class owners and its class links were read with no check of their bytes, and a damaged name still decodes.
+- Decided: postcard, pinned and without features, behind one module that also checks the size a page claims before it allocates. The three stored parts each carry a sha256. A damaged one counts as absent: the check builds the facts over the whole link and writes them again.
+- Mine: replace the crate, over an `ignore` entry, because the rule exists for decoders of stored bytes like this one.
+- Measured (PostHog, a Linux box): pages keep their size within 0.2%, and a quick check costs 5 to 7 ms more CPU, both changes together (5 pairs per case).
+- Limits: the index's plain rows (`counts`, `pairs`, `handouts`, `offers`) have no digest of their own, so only SQLite's checks guard them (page 08, "Open").

@@ -534,6 +534,26 @@ impl<'a> Walk<'a> {
         evaluate(start, &self.cx.module_env(module)) != Truth::False
     }
 
+    /// The names of `graph.symbols`, sorted once for every export rule, at the first walk that
+    /// asks: an offer reads imports alone. A restored link finds the names core declares by their
+    /// file, so there these are only the ones packs wrote.
+    fn sorted_symbols(&self) -> &'a [String] {
+        let link = self.cx.link;
+        self.cx.rules.export_symbols.get_or_init(|| {
+            let ids = if link.membership.is_some() {
+                link.symbols.added.keys().copied().collect()
+            } else {
+                SymbolFacts::all_symbols(link)
+            };
+            let mut names: Vec<_> = ids
+                .into_iter()
+                .map(|id| link.core.it.s(id).to_owned())
+                .collect();
+            names.sort_unstable();
+            names
+        })
+    }
+
     /// The module's public top-level symbols, sorted.
     fn top_level(&mut self, module: Sid) -> Vec<String> {
         if let Some(found) = self.top_level.get(&module) {
@@ -541,8 +561,8 @@ impl<'a> Walk<'a> {
         }
         let name = self.cx.text(module);
         let prefix = format!("{name}.");
-        // An offer reads imports alone. Only an export walk needs the symbol dictionary.
         let link = self.cx.link;
+        let sorted = self.sorted_symbols();
         let scoped;
         let symbols = if link.membership.is_some() {
             // A nested name in a parent module can have this exact
@@ -567,28 +587,19 @@ impl<'a> Walk<'a> {
                 }
                 owner = text.rsplit_once('.').map(|(m, _)| m);
             }
+            let start = sorted.partition_point(|symbol| symbol.as_str() < prefix.as_str());
             names.extend(
-                link.symbols
-                    .added
-                    .keys()
-                    .map(|&id| link.core.it.s(id))
-                    .filter(|n| n.starts_with(&prefix))
-                    .map(str::to_owned),
+                sorted[start..]
+                    .iter()
+                    .take_while(|symbol| symbol.starts_with(&prefix))
+                    .cloned(),
             );
             names.sort_unstable();
             names.dedup();
             scoped = names;
             &scoped
         } else {
-            self.cx.rules.export_symbols.get_or_init(|| {
-                let link = self.cx.link;
-                let mut names: Vec<_> = SymbolFacts::all_symbols(link)
-                    .into_iter()
-                    .map(|sid| link.core.it.s(sid).to_owned())
-                    .collect();
-                names.sort_unstable();
-                names
-            })
+            sorted
         };
         let start = symbols.partition_point(|symbol| symbol.as_str() < prefix.as_str());
         let mut found = Vec::new();

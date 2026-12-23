@@ -156,8 +156,22 @@ fn within(name: &str, modules: &FxHashSet<&str>) -> bool {
     longest_prefix(name, |head| modules.contains(head).then_some(())).is_some()
 }
 
+/// `body` behind its sha256. The index keeps no digest of the page and its companions, and a
+/// damaged name can still decode, so each carries its own.
+fn seal(body: &[u8]) -> Vec<u8> {
+    let mut sealed = Sha256::digest(body).to_vec();
+    sealed.extend_from_slice(body);
+    sealed
+}
+
+/// The body of a sealed value; None when a byte of it changed.
+fn unseal(sealed: &[u8]) -> Option<&[u8]> {
+    let (digest, body) = sealed.split_at_checked(32)?;
+    (Sha256::digest(body).as_slice() == digest).then_some(body)
+}
+
 /// What a focused check's patch writes of the page: the page (None keeps the stored one), its
-/// owners, and its links (None keeps the stored ones).
+/// owners, and its links (None keeps the stored ones), each sealed.
 pub struct Page {
     pub page: Option<Vec<u8>>,
     pub owners: Vec<u8>,
@@ -172,9 +186,9 @@ pub(in crate::link::rules) fn built(
     trace: &ClassTrace,
 ) -> Result<Page, String> {
     Ok(Page {
-        page: Some(facts.encode(kinds)?),
-        owners: pack(&Owners::of(link, trace))?,
-        links: Some(pack(&Links::of(facts))?),
+        page: Some(seal(&facts.encode(kinds)?)),
+        owners: seal(&pack(&Owners::of(link, trace))?),
+        links: Some(seal(&pack(&Links::of(facts))?)),
     })
 }
 
@@ -224,14 +238,18 @@ impl Patch {
                     .map(|(name, row)| (name.clone(), row.clone())),
             );
             rows.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-            Some(encode_rows(&rows)?)
+            Some(seal(&encode_rows(&rows)?))
         } else {
             None
         };
+        let links = match &self.links {
+            Some(links) => Some(seal(&pack(links)?)),
+            None => None,
+        };
         Ok(Page {
             page,
-            owners: pack(&self.owners)?,
-            links: self.links.as_ref().map(pack).transpose()?,
+            owners: seal(&pack(&self.owners)?),
+            links,
         })
     }
 }
@@ -275,6 +293,11 @@ fn kinds_of(
     (found, unknown)
 }
 
+fn open_page(page: &[u8]) -> Option<Arc<Shards>> {
+    let (facts, _) = SymbolFacts::open(unseal(page)?.to_vec())?;
+    facts.shards()
+}
+
 /// Opens the index's page over `link` for a check that linked the files of `modules` (its
 /// selection): the rows of their classes made again from the link, every other row the page's.
 /// The link must hold the selection's edges and symbols, and those of every module their inherit
@@ -285,7 +308,7 @@ fn kinds_of(
 )]
 pub fn open(
     link: &Link,
-    page: Vec<u8>,
+    page: &[u8],
     owners: &[u8],
     links: &[u8],
     modules: &[String],
@@ -297,9 +320,10 @@ pub fn open(
     }) {
         return Err(format!("kind {} takes core declarations", kind.name));
     }
-    let (opened, _) = SymbolFacts::open(page).ok_or("the symbol page does not open")?;
-    let saved = opened.shards().ok_or("the symbol page does not open")?;
-    let mut model: Owners = unpack(owners).ok_or("the class owners do not open")?;
+    let saved = open_page(page).ok_or("the symbol page does not open")?;
+    let mut model: Owners = unseal(owners)
+        .and_then(unpack)
+        .ok_or("the class owners do not open")?;
     if model.outside != outside_digest(link) {
         return Err("the third-party bases changed".into());
     }
@@ -345,7 +369,9 @@ pub fn open(
         .collect();
     let mut patched_links = None;
     if !moved.is_empty() {
-        let mut found: Links = unpack(links).ok_or("the class links do not open")?;
+        let mut found: Links = unseal(links)
+            .and_then(unpack)
+            .ok_or("the class links do not open")?;
         for owner in &owners {
             for base in old_bases(owner) {
                 found.forget(&base, owner);
@@ -454,8 +480,8 @@ pub fn open(
 #[cfg(test)]
 mod tests {
     use super::super::KindSets;
-    use super::{BTreeSet, FxHashMap, FxHashSet, Links, Owners, Patch, Row, SymbolFacts};
-    use super::{encode_rows, within};
+    use super::{BTreeSet, FxHashMap, FxHashSet, Links, Owners, Patch, Row};
+    use super::{encode_rows, open_page, seal, within};
     use std::sync::Arc;
 
     fn names(found: &[&str]) -> Vec<String> {
@@ -509,8 +535,7 @@ mod tests {
             ("m.B".to_string(), row(&[0, 1], false)),
             ("m.C".to_string(), row(&[], true)),
         ];
-        let (opened, _) = SymbolFacts::open(encode_rows(&page).expect("a page")).expect("opens");
-        let saved = opened.shards().expect("a saved page");
+        let saved = open_page(&seal(&encode_rows(&page).expect("a page"))).expect("opens");
         // B loses a kind, C goes, D comes.
         let made: FxHashMap<String, Row> = [
             ("m.B".to_string(), row(&[1], false)),
@@ -543,7 +568,26 @@ mod tests {
             ("m.D".to_string(), row(&[0], false)),
         ];
         let written = patch.page().expect("a page");
-        assert_eq!(written.page, Some(encode_rows(&merged).expect("a page")));
+        let merged = seal(&encode_rows(&merged).expect("a page"));
+        assert_eq!(written.page, Some(merged));
         assert_eq!(written.links, None);
+    }
+
+    #[test]
+    fn a_page_with_a_changed_byte_does_not_open() {
+        let rows: Vec<(String, Row)> = (0..40)
+            .map(|n| (format!("m.C{n:02}"), row(&[n % 3], n % 5 == 0)))
+            .collect();
+        let page = seal(&encode_rows(&rows).expect("a page"));
+        assert!(open_page(&page).is_some());
+        // Every byte: the digest, the row blocks, the directory and the footer.
+        for at in 0..page.len() {
+            let mut damaged = page.clone();
+            damaged[at] ^= 1;
+            assert!(open_page(&damaged).is_none(), "byte {at}");
+        }
+        for end in 0..page.len() {
+            assert!(open_page(&page[..end]).is_none(), "cut at {end}");
+        }
     }
 }

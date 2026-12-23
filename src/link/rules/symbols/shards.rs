@@ -175,7 +175,7 @@ impl Shards {
                 } else {
                     self.directory.ends[i - 1]
                 };
-                // The manifest verifies the entire encoded image before it reaches us.
+                // The caller of `open` checked the digest of the whole page.
                 unpack(&self.backing[start..self.directory.ends[i]]).expect("checked symbol block")
             });
             if let Ok(at) = block.binary_search_by(|row| row.0.as_str().cmp(name)) {

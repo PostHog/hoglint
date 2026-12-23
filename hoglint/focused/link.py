@@ -39,6 +39,12 @@ class Relist(Exception):
         self.paths = paths
 
 
+class IndexMoved(Exception):
+    """Another check patched the index after this one read it: the change store's root is not the
+    one this check's blob map and rows pair with (`FocusedCapture.root`), so the link would reuse
+    rows of another tree for files this check holds unchanged."""
+
+
 @dataclass
 class LazyViews:
     """What a focused check needs to install only the views its judgment reads (Cut A2), and
@@ -61,7 +67,8 @@ class LazyViews:
 
 @dataclass
 class FocusedCapture(Capture):
-    """The active target of a focused check. `identity` names the index root in the change store.
+    """The active target of a focused check. `identity` names the index root in the change store,
+    and `root` is the digest of the one the index's other parts pair with (`IndexMeta.root`).
     `staged` holds every source blob of the staged tree, `stale_modules` the module of every stale
     file; the counts that the harness reads are kept here. `payer_files` are stale files to refresh
     in the first round whatever the commit reads: the payers of a block the first pass doubted.
@@ -77,6 +84,7 @@ class FocusedCapture(Capture):
     holds that the rolled listing has at their staged blobs (`Relist`); they count as refreshed."""
 
     identity: str = ""
+    root: bytes = b""
     changes: Changes | None = None
     staged: dict[str, str] = field(default_factory=dict)
     stale_modules: dict[str, str] = field(default_factory=dict)
@@ -228,12 +236,8 @@ def install_focused(
         link.install_views(reader, selection, seeds)
         open_candidates(active, reader, link, work)
         link.build_unfrozen_index()
-    store = lazy.store.open()
-    try:
-        _, files = link.focus_files(sources, store)
-    finally:
-        store.close()
-    work["lazy_store_reads"] = store.asked
+    _, files = link.focus_files(sources, lazy.store)
+    work["lazy_store_reads"] = lazy.store.asked
     wanted = seeds | set(files)
     work["view_pages"], work["view_bytes"] = link.install_views(reader, selection, wanted)
     open_candidates(active, reader, link, work)
@@ -281,13 +285,16 @@ def focused_link(
     active: FocusedCapture, native: Any, arguments: tuple[Any, ...], recover: bool, analyzed: list[str]
 ) -> tuple[Any, tuple[int, int]]:
     """The link of the commit's files and the stale files they read, against the index root. A
-    `Miss` or `Damage` here means the index cannot serve: the caller runs a first run."""
+    `Miss` or `Damage` here means the index cannot serve: the caller runs a first run. An
+    `IndexMoved` sends the commit to the full check."""
     work = active.work
     if active.inputs is None or work is None or active.changes is None:
         raise Miss("missing focused inputs")
     with connect(change_store()) as db:
         db.execute("BEGIN")
         reader = Reader(db, active.identity)
+        if directory_digest(reader) != active.root.hex():
+            raise IndexMoved
         prediction = FocusPrediction(reader, native, active.inputs, native.Sections({}))
         prediction.namespace = sha256(active.identity.encode()).digest()
         prediction.defer_listing = True

@@ -247,10 +247,12 @@ class FindingTable:
     def witness_ids(self) -> array[int]:
         """The witnesses' edge ids, row by row."""
         out = array("I")
-        sources, source_of, source_at = self.sources, self.source_of, self.source_at
         for row in range(len(self.identity_at)):
-            out.extend(sources[source_of[row]].witness_ids(source_at[row]))
+            out.extend(self.row_witness_ids(row))
         return out
+
+    def row_witness_ids(self, row: int) -> tuple[int, ...]:
+        return self.sources[self.source_of[row]].witness_ids(self.source_at[row])
 
     def subjects(self, row: int) -> tuple[str, ...]:
         return self.sources[self.source_of[row]].subjects(self.source_at[row])

@@ -32,6 +32,7 @@ src/**/*.rs
 !src/link/index.rs
 !src/link/instance.rs
 !src/link/mod.rs
+!src/link/packed.rs
 !src/link/packs/**
 !src/link/paths.rs
 !src/link/produce.rs

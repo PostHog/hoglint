@@ -41,7 +41,7 @@ from hoglint.ledger.scan import ScanSummary
 from hoglint.lines import LineReport, StagedLines, StagedPolicy
 from hoglint.model import FindingStatus, IncompleteCause, IncompleteKind
 from hoglint.native.labels import ModuleOwners
-from hoglint.output import LINE_REPORT_FORMAT, dumps, unjudged_json
+from hoglint.output import LINE_REPORT_FORMAT, LINE_SCOPE_FORMAT, dumps, unjudged_json
 from hoglint.report import CheckReport, Policy, ReadTimeOwners, View
 from native.require import native_module
 
@@ -71,7 +71,7 @@ from model_repo.test_hook_output import (
 GOLDEN = Path(__file__).parent / "json"
 PAGE = Path(__file__).parents[2] / "hoglint" / "pages" / "json.md"
 
-# The contract, format 1. A key added, removed or renamed here is a change of the contract.
+# The contract, format 1, and format 4 for a line report. A key added, removed or renamed here is a change of the contract.
 FORMAT = 1
 CHECK_KEYS = {
     "format",
@@ -438,7 +438,7 @@ def check_ways(ways: list[dict[str, Any]]) -> None:
 
 def check_check(data: dict[str, Any]) -> None:
     assert set(data) == CHECK_KEYS, sorted(data)
-    assert data["format"] == FORMAT
+    assert data["format"] == (FORMAT if data["lines"] is None else LINE_SCOPE_FORMAT)
     assert data["command"] == "check"
     assert data["verdict"] == VERDICTS[data["exit_code"]]
     for row in data["findings"]:
@@ -764,7 +764,7 @@ def test_the_cli_prints_json_and_keeps_its_exit_code(base: Path, tmp_path: Path)
         patch.setenv("XDG_CACHE_HOME", str(base.parent / "cache"))
         code = main(["--repo", str(repo), "check", "--index", "--lines", "--json"])
     data = json.loads(out.getvalue())
-    assert (code, data["exit_code"], data["format"]) == (1, 1, FORMAT)
+    assert (code, data["exit_code"], data["format"]) == (1, 1, LINE_SCOPE_FORMAT)
 
 
 @pytest.mark.parametrize("flags", [["--rule", "core-internals"], ["--write-ledger"], ["--changed"]])
@@ -788,12 +788,12 @@ def run_cli(repo: Path, *args: str) -> tuple[int, str, str]:
 
 
 @pytest.mark.parametrize(
-    ("change", "code", "file_format"),
-    [(one_finding, 1, LINE_REPORT_FORMAT), (config_error, 2, 1)],
+    ("change", "code", "full_format", "file_format"),
+    [(one_finding, 1, LINE_SCOPE_FORMAT, LINE_REPORT_FORMAT), (config_error, 2, FORMAT, FORMAT)],
     ids=["one-finding", "staged-config-error"],
 )
 def test_hook_file_projects_full_json_and_preserves_text(
-    base: Path, tmp_path: Path, change: Callable[[Path], None], code: int, file_format: int
+    base: Path, tmp_path: Path, change: Callable[[Path], None], code: int, full_format: int, file_format: int
 ) -> None:
     repo = tmp_path / "repo"
     shutil.copytree(base, repo, symlinks=True)
@@ -807,7 +807,7 @@ def test_hook_file_projects_full_json_and_preserves_text(
         as_text = run_cli(repo, "check", "--index", "--lines")
     assert (printed[0], as_json[0], as_text[0]) == (code, code, code)
     full = json.loads(as_json[1])
-    assert full["format"] == 1
+    assert full["format"] == full_format
     assert set(full) == CHECK_KEYS
     assert json.loads(target.read_text())["format"] == file_format
     assert target.read_text() == dumps(projected(full))

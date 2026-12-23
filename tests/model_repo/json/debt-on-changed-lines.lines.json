@@ -798,7 +798,7 @@
       ]
     }
   ],
-  "format": 1,
+  "format": 4,
   "headline": "hoglint: no new problems on your staged lines.",
   "levels": {
     "isolated": {

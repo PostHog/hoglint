@@ -13,7 +13,7 @@ import pytest
 
 from hoglint.cli import RunMemo
 from hoglint.core.harness import ProducerPlan
-from hoglint.core.memo import MEMO_FILL, ItemRun, Tracer
+from hoglint.core.memo import MEMO_FILL, ItemRun, StepMemo, Tracer, part_of
 from hoglint.core.subscriptions import Subscription
 from hoglint.core.work import observations
 from hoglint.native.analysis import NativeAnalysis
@@ -497,6 +497,28 @@ def test_damage_in_subscriptions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         assert changed["django.signals@1"]["items"] > 100
         repaired = h.step({path: "x=3\n"})
         bound(repaired, "signals", 1, 2)
+
+
+def test_an_item_the_memo_cannot_store_runs_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Such an item runs again on every build, and only it: the step's other items keep their answers."""
+    with stub_site():
+        h = History(tmp_path, monkeypatch)
+        path = "posthog/subscription.py"
+        h.step({path: "x=1\n"})
+        keep = StepMemo.keep
+        refused: list[str] = []
+
+        def refuse(memo: StepMemo, key: str, *args: Any) -> Any:
+            result = keep(memo, key, *args)
+            if key == path:
+                memo.fresh[part_of(key)].pop(key)
+                refused.append(key)
+            return result
+
+        monkeypatch.setattr(StepMemo, "keep", refuse)
+        for text in ("x=2\n", "x=3\n"):
+            bound(h.step({path: text}), "signals", 1, 2)
+        assert refused
 
 
 def test_listing_delta(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

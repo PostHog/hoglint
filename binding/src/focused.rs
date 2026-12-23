@@ -176,7 +176,7 @@ impl Link {
     ) -> PyResult<Option<String>> {
         let kinds: Vec<KindPlan> = serde_json::from_str(kinds).map_err(crate::invalid)?;
         self.focus_symbols = None;
-        match page::open(&self.inner, page.to_vec(), owners, links, &modules, &kinds) {
+        match page::open(&self.inner, page, owners, links, &modules, &kinds) {
             Ok(found) => {
                 self.focus_symbols = Some(found);
                 Ok(None)

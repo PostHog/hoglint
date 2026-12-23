@@ -40,7 +40,7 @@ from hoglint.ledger.removals import RemovalHit, RemovalResult
 from hoglint.ledger.scan import ScanSummary
 from hoglint.model import FindingStatus, IncompleteCause, IncompleteKind
 from hoglint.native.labels import ModuleOwners
-from hoglint.output import LINE_REPORT_FORMAT
+from hoglint.output import LINE_REPORT_FORMAT, LINE_SCOPE_FORMAT
 from hoglint.report import (
     PAGE,
     Attributed,
@@ -1104,6 +1104,9 @@ class LineReport(CheckReport):
             ],
             "exception_notice": self.exception_notice(),
         }
+
+    def to_json(self) -> dict[str, Any]:
+        return {**super().to_json(), "format": LINE_SCOPE_FORMAT}
 
     def hook_json(self) -> dict[str, Any]:
         """Sort selected rows before projecting them. Discarded fields can break ties.
