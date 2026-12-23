@@ -111,6 +111,13 @@ def test_a_line_that_only_follows_another_is_not_named(
     assert (origin["path"], origin["line"], origin["others"]) == (path, 3, 0)
 
 
+def test_two_lines_of_one_file_are_both_counted(repo: Path, tmp_path: Path) -> None:
+    write(repo, FIRST, HANDOFF + "NAMES = [str(m) for m in list(sys.modules.values())]\n")
+    commit(repo, "head")
+    origin = compare_json(repo, tmp_path / "json")["check"]["unread_modules"]
+    assert (origin["path"], origin["line"], origin["others"]) == (FIRST, 3, 1)
+
+
 def test_two_lines_name_the_first_by_path(repo: Path, tmp_path: Path) -> None:
     write(repo, SECOND, HANDOFF)
     write(repo, FIRST, MOVED)

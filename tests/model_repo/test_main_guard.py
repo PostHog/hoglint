@@ -25,6 +25,8 @@ PASSES = {
         f"import sys\n\n{MAIN}    class Found:\n        any = {HANDOFF}\n\n"
         f"    def found(x={HANDOFF}):\n        return x\n"
     ),
+    # The script hands its own module on, as `pytest.main(plugins=[...])` takes it.
+    "mg_own_module": f"import sys\n\n{MAIN}    print([sys.modules[__name__]], {HANDOFF})\n",
     "mg_sys": f"import sys\n\n{MAIN}    print(dir(sys))\n",
     "mg_proved_module": f'import importlib\n\n{MAIN}    print(importlib.import_module("json"))\n',
 }
@@ -32,6 +34,14 @@ FAILS = {
     "mg_else": f"import sys\n\n{MAIN}    pass\nelse:\n    print({HANDOFF})\n",
     "mg_not_equal": f'import sys\n\nif __name__ != "__main__":\n    print({HANDOFF})\n',
     "mg_rebound": f'import sys\n\n__name__ = "__main__"\n{MAIN}    print({HANDOFF})\n',
+    "mg_rebound_in_globals": f'import sys\n\nglobals()["__name__"] = "__main__"\n{MAIN}    print({HANDOFF})\n',
+    "mg_rebound_on_its_module": (
+        f'import sys\n\nsys.modules[__name__].__name__ = "__main__"\n{MAIN}    print({HANDOFF})\n'
+    ),
+    "mg_parameter": (
+        f"import sys\n\n\ndef run(__name__):\n    class Found:\n        {MAIN}            print({HANDOFF})\n\n\n"
+        'run("__main__")\n'
+    ),
     "mg_change": f'import sys\n\n{MAIN}    _n = "a" + "b"\n    sys.modules[_n].WORKFLOWS = []\n',
     "mg_import_machinery": f"import importlib.machinery\n\n{MAIN}    print(importlib.machinery.SOURCE_SUFFIXES)\n",
 }
@@ -61,6 +71,7 @@ def test_each_handoff_in_the_main_block_is_a_limit_site(passing: dict[str, Any])
         "mg_class_and_default",
         "mg_elif_reversed",
         "mg_guarded",
+        "mg_own_module",
         "mg_sys",
     ]
     assert all('in an `if __name__ == "__main__":` block' in site["what"] for site in sites)

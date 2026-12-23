@@ -670,6 +670,8 @@ pub(crate) struct Walker<'a, 'w> {
     /// Whether the file has code that may bind a module-level name with no assignment statement
     /// (`namespace_writers`): no module-level name then resolves a key (`bound_once`).
     namespace_writers: bool,
+    /// Whether the file has code that may set its own `__name__` (`NamespaceWriters::sets_main_name`).
+    sets_main_name: bool,
     /// The names bound to a module value, by scope (`follow`).
     computed: HashMap<(i64, &'a str), Tracked>,
     /// The names a `sys.modules` key was resolved through (`literal_text`), for the row that
@@ -680,8 +682,8 @@ pub(crate) struct Walker<'a, 'w> {
     protected_names: HashMap<&'a str, Protected<'a>>,
     /// The `for` statement whose iterable is being walked (`iter_modules_read`).
     for_stmt: Option<&'a ast::StmtFor>,
-    /// The `!` rows written, by scope and text (`emit_value_row`).
-    values_seen: HashSet<(i64, String)>,
+    /// The `!` rows written, by scope, text and, for a change of a module, line (`emit_value_row`).
+    values_seen: HashSet<(i64, String, i64)>,
     /// The names each function declares `global`, by its scope (`emit_global`).
     globals: HashMap<i64, HashSet<String>>,
     /// What each scope binds of the names an import binds (`import_visible`).
@@ -735,6 +737,7 @@ impl<'a, 'w> Walker<'a, 'w> {
             star_first_party: false,
             suite: &[],
             namespace_writers: false,
+            sets_main_name: false,
             computed: HashMap::new(),
             protected_names: HashMap::new(),
             key_names: RefCell::new(Vec::new()),
@@ -752,7 +755,9 @@ impl<'a, 'w> Walker<'a, 'w> {
 
     pub(crate) fn run(mut self, suite: &'a [Stmt]) -> Walk {
         self.suite = suite;
-        self.namespace_writers = namespace_writers(suite);
+        let writers = NamespaceWriters::of(suite);
+        self.namespace_writers = writers.found();
+        self.sets_main_name = writers.sets_main_name();
         if self.wants_any(&[Kind::Escapes, Kind::Computed, Kind::Derived]) {
             self.bindings(suite);
         }
@@ -2052,10 +2057,13 @@ impl<'a, 'w> Walker<'a, 'w> {
         }
     }
 
-    /// Whether the file binds `__name__` itself, in any scope and by any form: a test of it then
-    /// says nothing about how the file runs.
+    /// Whether the file binds `__name__` itself, in any scope and by any form, or has code that may
+    /// (`NamespaceWriters::sets_main_name`): a test of it then says nothing about how the file runs.
     fn binds_main_name(&self) -> bool {
-        self.binds_name("__name__") || self.bound.contains_key("__name__")
+        self.binds_name("__name__")
+            || self.bound.contains_key("__name__")
+            || self.parameters.contains("__name__")
+            || self.sets_main_name
     }
 
     /// Decorators, bases, class keywords, annotations, defaults and type params belong to the
@@ -5577,9 +5585,11 @@ impl<'a, 'w> Walker<'a, 'w> {
                 .is_some_and(|f| std::ptr::eq(f, *child))
     }
 
-    /// One `!` row, once per text and scope in the file.
+    /// One `!` row, once per text and scope in the file. A change of a module (`+`) is written once
+    /// per line too, because the report counts the lines that leave every module unread.
     fn emit_value_row(&mut self, at: At, pos: (i64, i64), text: String) {
-        if !self.values_seen.insert((at.scope, text.clone())) {
+        let line = if text.starts_with('+') { pos.0 } else { 0 };
+        if !self.values_seen.insert((at.scope, text.clone(), line)) {
             return;
         }
         self.out.escapes.push(Tag {
@@ -7500,44 +7510,64 @@ impl<'a> Visitor<'a> for SpecUses<'_> {
     }
 }
 
-/// Whether a file has code that may bind a module-level name with no assignment statement
-/// (family 2): `globals`, `exec` or `eval` named anywhere, `vars()` or `locals()` with no
-/// argument, the own module by `__name__` (`sys.modules[__name__]`, `import_module(__name__)`),
-/// or a frame's namespace (`f_globals`, `f_locals`) or a function's (`__globals__`).
-fn namespace_writers(suite: &[Stmt]) -> bool {
-    let mut found = NamespaceWriters::default();
-    found.visit_body(suite);
-    found.found
-}
-
+/// The code of a file that may bind a module-level name with no assignment statement (family 2).
 #[derive(Default)]
 struct NamespaceWriters {
-    found: bool,
+    /// The namespace itself: `globals`, `exec` or `eval` named anywhere, `vars()` or `locals()`
+    /// with no argument, or a frame's namespace (`f_globals`, `f_locals`) or a function's
+    /// (`__globals__`).
+    namespace: bool,
+    /// The own module by `__name__` (`sys.modules[__name__]`, `import_module(__name__)`).
+    own_module: bool,
+    /// A way to set an attribute that a store of another name does not show: `.__name__` stored,
+    /// `setattr`, `delattr`, `vars` or `__dict__`.
+    setter: bool,
+}
+
+impl NamespaceWriters {
+    fn of(suite: &[Stmt]) -> Self {
+        let mut writers = Self::default();
+        writers.visit_body(suite);
+        writers
+    }
+
+    fn found(&self) -> bool {
+        self.namespace || self.own_module
+    }
+
+    /// Whether the file may set its own `__name__`. A script often names its own module only to
+    /// hand it on (`plugins=[sys.modules[__name__]]`), so that alone is not enough.
+    fn sets_main_name(&self) -> bool {
+        self.namespace || (self.own_module && self.setter)
+    }
 }
 
 impl<'a> Visitor<'a> for NamespaceWriters {
     fn visit_expr(&mut self, expr: &'a Expr) {
         let own = |key: &Expr| matches!(key, Expr::Name(n) if n.id.as_str() == "__name__");
-        let found = match expr {
-            Expr::Name(name) => matches!(name.id.as_str(), "globals" | "exec" | "eval"),
+        match expr {
+            Expr::Name(name) => match name.id.as_str() {
+                "globals" | "exec" | "eval" => self.namespace = true,
+                "setattr" | "delattr" | "vars" => self.setter = true,
+                _ => {}
+            },
             Expr::Call(call) => {
                 let callee = callee_text(call);
                 let last = callee.rsplit('.').next().unwrap_or_default();
                 let bare = call.arguments.args.is_empty() && call.arguments.keywords.is_empty();
-                (matches!(last, "vars" | "locals") && bare)
-                    || (matches!(last, "import_module" | "__import__")
-                        && call.arguments.args.first().is_some_and(own))
+                self.namespace |= matches!(last, "vars" | "locals") && bare;
+                self.own_module |= matches!(last, "import_module" | "__import__")
+                    && call.arguments.args.first().is_some_and(own);
             }
-            Expr::Subscript(subscript) => own(&subscript.slice),
-            Expr::Attribute(attribute) => {
-                matches!(
-                    attribute.attr.as_str(),
-                    "f_globals" | "f_locals" | "__globals__"
-                )
-            }
-            _ => false,
-        };
-        self.found = self.found || found;
+            Expr::Subscript(subscript) => self.own_module |= own(&subscript.slice),
+            Expr::Attribute(attribute) => match attribute.attr.as_str() {
+                "f_globals" | "f_locals" | "__globals__" => self.namespace = true,
+                "__dict__" | "__setattr__" | "__delattr__" => self.setter = true,
+                "__name__" => self.setter |= attribute.ctx != ExprContext::Load,
+                _ => {}
+            },
+            _ => {}
+        }
         visitor::walk_expr(self, expr);
     }
 }
