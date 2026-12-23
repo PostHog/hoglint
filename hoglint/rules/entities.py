@@ -6,12 +6,12 @@ import bisect
 from functools import cached_property
 from typing import Any
 
-from hoglint.config.loader import ConfigError, read_table
+from hoglint.config.loader import ConfigError, parse_table
 from hoglint.config.model import CoverSpec, RegistrySpec, RuleSpec
 from hoglint.config.schema import required_file
 from hoglint.globs import alternatives
 from hoglint.model import IncompleteKind
-from hoglint.plugins import PLUGIN_ROOTS, REGISTRY, open_coverage
+from hoglint.plugins import REGISTRY
 from hoglint.rules.base import EdgeRule, IncompleteItem, Judgment, RuleContext, RuleRun, RuleType, Seen
 from hoglint.rules.plan import identity_paths, selector_tree, tree
 from hoglint.selectors import Node, Truth, conjuncts, joined, refs
@@ -135,7 +135,7 @@ class LayoutPrimitive(EntityRule):
         tree's path list answers it, never the working tree. A required file may have `{a,b}`
         alternatives, and may name a declaration it must define, which the evaluator answers once
         for every root."""
-        repo = self.ctx.repo_root
+        files = self.ctx.inputs.files
         namespaces = {directory: name for name, directory in self.ctx.labeler.namespaces.items()}
         defining: list[tuple[str, str | None, str]] = []
         roots = [(root, self.root_module(root, namespaces)) for root in self.ctx.layout_roots(self.spec.within)]
@@ -144,18 +144,18 @@ class LayoutPrimitive(EntityRule):
             roots = [found for found, truth in zip(roots, truths, strict=True) if truth is Truth.TRUE]
         for root, module in roots:
             for required in self.spec.files:
-                if repo is None:
+                if files is None:
                     self.incomplete(root, module, "no repo root to check files against", IncompleteKind.PRODUCER_FAILED)
                     break
                 path, decl = required_file(required)
                 held = [f"{root}/{choice.strip('/')}" for choice in alternatives(path)]
-                held = [found for found in held if PLUGIN_ROOTS.holds(repo, found)]
+                held = [found for found in held if files.holds(found)]
                 if not held:
                     self.emit(f"{root}/{path}", module, f"{root} lacks {path}")
                 elif decl:
                     defining.append((held[0], module, decl))
             for forbidden in self.spec.absent:
-                if repo is not None and PLUGIN_ROOTS.holds(repo, f"{root}/{forbidden.strip('/')}"):
+                if files is not None and files.holds(f"{root}/{forbidden.strip('/')}"):
                     self.emit(f"{root}/{forbidden}", module, f"{root}/{forbidden} must be gone")
         if defining:
             self.check_defined(defining)
@@ -245,13 +245,13 @@ class EdgeInventory(EdgeRule):
     def classifications(self) -> set[tuple[str, ...]]:
         """The classified identities, read from the run's snapshot as every other input is. A file
         the snapshot lacks is a config error: read as empty, it would make every edge unclassified."""
-        repo = self.ctx.repo_root
-        if repo is None:
+        inputs = self.ctx.inputs
+        if inputs.files is None:
             return set()
-        path = PLUGIN_ROOTS.file(repo, self.spec.classify)
-        if path is None:
+        found = inputs.classifications.get(self.spec.classify)
+        if found is None:
             raise ConfigError([f"rules.{self.spec.id}: the classification file {self.spec.classify} does not exist"])
-        data = read_table(path)
+        data = parse_table(found.decode(), self.spec.classify)
         return {tuple(str(v) for v in entry.get("identity", ())) for entry in data.get("entry", [])}
 
     def verdict_plan(self) -> dict[str, Any]:
@@ -428,18 +428,19 @@ class CoveragePrimitive(EntityRule):
     def evaluate(self) -> RuleRun:
         if not self.spec.inputs:
             return self.record()
-        repo = self.ctx.repo_root
+        inputs = self.ctx.inputs
         name = str(self.spec.input("adapter"))
         adapter = REGISTRY.coverage_adapters[name]
-        if repo is None:
+        if inputs.files is None:
             self.everywhere("inputs", f"no repo root to read the {name} inputs from")
             return self.run
         options = {key: value for key, value in self.spec.inputs if key != "adapter"}
-        try:
-            handle = open_coverage(adapter, options, repo)
-        except Exception as error:  # noqa: BLE001 - unreadable inputs make the rule incomplete, never clean
-            self.everywhere("inputs", f"cannot read the {name} inputs: {error}")
+        opened = inputs.coverage_of(name, options)
+        if opened.error:
+            # Unreadable inputs make the rule incomplete, never clean.
+            self.everywhere("inputs", f"cannot read the {name} inputs: {opened.error}")
             return self.run
+        handle = opened.handle
         required = self.run.required = self.required()
         self.inherit_unknowns()
         for location, (cover, module) in sorted(required.items()):

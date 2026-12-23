@@ -1,12 +1,21 @@
 //! Candidate indexes over every edge, core and pack: by kind, by resolved origin, by source
-//! module and by spelling. Each one is built on its first query, and dropped when packs add
-//! edges (`EdgeIndex::forget`). Ids are edge positions, so every answer is in graph order.
+//! module and by spelling. In the pack phase a query builds the one index it reads, and a pack
+//! edge drops them all (`EdgeIndex::forget`). The freeze builds the two the rules read, by kind
+//! and by source module (`build_by_kind`, `build_sources`); after it nothing builds an index.
+//! The rules read them through `&self`. Every `&mut` route goes through a `Link` method:
+//! `pack_ids_of_kind`, `pack_ids_to` (the binding's `ids_to` and native pack queries),
+//! `pack_ids_spelled`, `pack_ids_from` and `pack_source_modules`; on a frozen link each only
+//! reads, or finds its index built. Ids are edge positions, so every answer is in graph order.
 
 use super::heap;
 use super::intern::{EMPTY, Interner, Sid};
 use super::produce::EdgeStore;
 use super::resolve::Ent;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
+
+/// What a read of an index rules read says when the link was not frozen first.
+const UNBUILT: &str =
+    "the rules read a link that was not frozen (Link::freeze builds their indexes)";
 
 #[derive(Default)]
 pub struct EdgeIndex {
@@ -30,6 +39,29 @@ fn lists_heap<K>(table: &FxHashMap<K, Vec<u32>>) -> usize {
 }
 
 impl EdgeIndex {
+    /// Use the frozen postings for rebinding. The selection step should
+    /// never read a clean edge merely to find its source.
+    pub(super) fn source_lists(&self) -> impl Iterator<Item = (Sid, &[u32])> {
+        self.by_source
+            .as_ref()
+            .expect(UNBUILT)
+            .iter()
+            .map(|(&(_, m), ids)| (m, ids.as_slice()))
+    }
+
+    pub(super) fn source_rows(&self, m: Sid) -> Vec<u32> {
+        let mut out: Vec<_> = self
+            .by_kind
+            .as_ref()
+            .expect(UNBUILT)
+            .keys()
+            .flat_map(|&kind| self.module_ids(kind, m))
+            .copied()
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
     /// Estimated heap bytes (`Link::heap`).
     pub fn heap(&self) -> usize {
         let mut out = self.by_kind.as_ref().map_or(0, lists_heap);
@@ -42,7 +74,7 @@ impl EdgeIndex {
     }
 
     /// Drops every index: the edges changed.
-    pub fn forget(&mut self) {
+    pub(super) fn forget(&mut self) {
         *self = EdgeIndex::default();
     }
 
@@ -77,7 +109,24 @@ impl EdgeIndex {
         merged(targets.iter().filter_map(|t| by_target.get(t)))
     }
 
-    fn build_sources(&mut self, edges: &EdgeStore, module_of: impl Fn(u32) -> Sid) {
+    /// `to_targets` on a frozen link, which builds no index: the edges of `kind` read one by
+    /// one.
+    pub fn to_targets_read(&self, edges: &EdgeStore, kind: Sid, targets: &[Ent]) -> Vec<u32> {
+        let targets: FxHashSet<Ent> = targets.iter().copied().collect();
+        self.kind_ids(kind)
+            .iter()
+            .copied()
+            .filter(|&id| {
+                edges
+                    .targets_of(id)
+                    .iter()
+                    .any(|target| targets.contains(target))
+            })
+            .collect()
+    }
+
+    /// Builds the index by source module (`module_ids`, `module_order`), if it is not built.
+    pub(super) fn build_sources(&mut self, edges: &EdgeStore, module_of: impl Fn(u32) -> Sid) {
         if self.by_source.is_some() {
             return;
         }
@@ -95,28 +144,27 @@ impl EdgeIndex {
         self.source_order = Some(order);
     }
 
-    /// Edges of `kind` from one source module.
-    pub fn from_module(
-        &mut self,
-        edges: &EdgeStore,
-        module_of: impl Fn(u32) -> Sid,
-        kind: Sid,
-        module: Sid,
-    ) -> &[u32] {
-        self.build_sources(edges, module_of);
-        let by_source = self.by_source.as_ref().expect("built");
+    /// Builds the index by kind (`kind_ids`), if it is not built.
+    pub(super) fn build_by_kind(&mut self, edges: &EdgeStore) {
+        self.of_kind(edges, EMPTY);
+    }
+
+    /// `of_kind`, read only: the index must be built (`build_by_kind`).
+    pub fn kind_ids(&self, kind: Sid) -> &[u32] {
+        let by_kind = self.by_kind.as_ref().expect(UNBUILT);
+        by_kind.get(&kind).map_or(&[], Vec::as_slice)
+    }
+
+    /// Edges of `kind` from one source module: the index must be built (`build_sources`).
+    pub fn module_ids(&self, kind: Sid, module: Sid) -> &[u32] {
+        let by_source = self.by_source.as_ref().expect(UNBUILT);
         by_source.get(&(kind, module)).map_or(&[], Vec::as_slice)
     }
 
-    /// Source modules of `kind`, in the order their first edge appears.
-    pub fn source_modules(
-        &mut self,
-        edges: &EdgeStore,
-        module_of: impl Fn(u32) -> Sid,
-        kind: Sid,
-    ) -> &[Sid] {
-        self.build_sources(edges, module_of);
-        let order = self.source_order.as_ref().expect("built");
+    /// Source modules of `kind`, in the order their first edge appears: the index must be built
+    /// (`build_sources`).
+    pub fn module_order(&self, kind: Sid) -> &[Sid] {
+        let order = self.source_order.as_ref().expect(UNBUILT);
         order.get(&kind).map_or(&[], Vec::as_slice)
     }
 
@@ -143,5 +191,25 @@ impl EdgeIndex {
         }
         let by_spelling = &self.by_spelling[&kind];
         merged(names.iter().filter_map(|name| by_spelling.get(name)))
+    }
+
+    /// `spelled` on a frozen link, which builds no index and interns nothing: the edges of
+    /// `kind` read one by one.
+    pub fn spelled_read(
+        &self,
+        it: &Interner,
+        edges: &EdgeStore,
+        kind: Sid,
+        names: &[&str],
+    ) -> Vec<u32> {
+        let names: FxHashSet<&str> = names.iter().copied().collect();
+        self.kind_ids(kind)
+            .iter()
+            .copied()
+            .filter(|&id| {
+                let surface = edges.surface_of(id);
+                surface != EMPTY && names.contains(super::rules::env::last_part(it.s(surface)))
+            })
+            .collect()
     }
 }

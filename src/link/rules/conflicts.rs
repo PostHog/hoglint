@@ -12,6 +12,7 @@ use super::plan::SetValue;
 use super::symbols::SymbolFacts;
 use crate::link::Link;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::sync::Mutex;
 
 /// A label set two ways, by the entity Python words it for.
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
@@ -40,10 +41,41 @@ pub fn conflict_key(value: &SetValue) -> (u8, &str) {
     }
 }
 
+/// The conflicts one call met while it read labels: a value of the call, never of the rules, so
+/// what a call meets does not depend on the calls before it. The caller gets it back with the
+/// call's answer and unions it with the others.
+#[derive(Default)]
+pub struct Met(Mutex<FxHashSet<Conflict>>);
+
+impl Met {
+    /// Records a conflict a read met.
+    pub fn meet(&self, conflict: Conflict) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(conflict);
+    }
+
+    /// The conflicts met, sorted.
+    #[must_use]
+    pub fn sorted(self) -> Vec<Conflict> {
+        let mut out: Vec<Conflict> = self
+            .0
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .into_iter()
+            .collect();
+        out.sort();
+        out
+    }
+}
+
 impl Rules {
     /// Every conflict found before any rule runs, whatever the rules read:
     /// module labels, kinds, and symbol assignments where two rivals reach a symbol's path.
-    pub fn conflicts(&self, link: &Link) -> Vec<Conflict> {
+    pub fn conflicts(&self, link: &Link) -> Result<Vec<Conflict>, String> {
+        let met = Met::default();
+        let cx = self.cx(link, &met)?;
         let mut out: Vec<Conflict> = self
             .labels
             .conflicts
@@ -53,44 +85,25 @@ impl Rules {
                 None => Conflict::Zones(module),
             })
             .collect();
-        let mut kinds: Vec<Conflict> = self
+        let mut kinds: Vec<_> = self
             .kind_sets
-            .kinds_of
-            .iter()
-            .filter(|(_, kinds)| kinds.len() > 1)
-            .map(|(name, _)| Conflict::Kind(name.clone()))
+            .conflicts()
+            .into_iter()
+            .map(Conflict::Kind)
             .collect();
         kinds.sort();
         out.extend(kinds);
-        out.extend(self.symbol_conflicts(link));
-        out
-    }
-
-    /// The conflicts rules met while they ran, sorted.
-    pub fn met(&self) -> Vec<Conflict> {
-        let met = self
-            .met
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut out: Vec<Conflict> = met.iter().cloned().collect();
-        out.sort();
-        out
-    }
-
-    /// Records a conflict a read met.
-    pub fn meet(&self, conflict: Conflict) {
-        let mut met = self
-            .met
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        met.insert(conflict);
+        out.extend(self.symbol_conflicts(cx));
+        out.extend(met.sorted());
+        out.extend(self.met_labelling.iter().cloned());
+        Ok(out)
     }
 
     /// A read of a module field's value on graph module `at`: the provider labels it reads may be
     /// set two ways.
-    pub fn read_module_field(&self, field: usize, at: u32) {
+    pub fn read_module_field(&self, met: &Met, field: usize, at: u32) {
         if !self.tainted.is_empty() && self.tainted.contains(&(field, at)) {
-            self.meet(Conflict::Provided(at));
+            met.meet(Conflict::Provided(at));
         }
     }
 
@@ -123,7 +136,8 @@ impl Rules {
 
     /// Symbol assignments set two ways: only symbols whose path two rival assignments
     /// reach are labelled.
-    fn symbol_conflicts(&self, link: &Link) -> Vec<Conflict> {
+    fn symbol_conflicts(&self, cx: Cx<'_>) -> Vec<Conflict> {
+        let link = cx.link;
         let contested = self.contested_fields();
         let assigns = &self.labels.assigns;
         let rivals: Vec<&Assign> = self
@@ -139,7 +153,6 @@ impl Rules {
         if rivals.len() < 2 {
             return Vec::new();
         }
-        let cx = Cx { link, rules: self };
         let mut reached: FxHashMap<Option<u32>, bool> = FxHashMap::default();
         let mut out = Vec::new();
         for name in SymbolFacts::all_symbols(link) {

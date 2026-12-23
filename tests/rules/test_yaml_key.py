@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from hoglint.adapters.yaml_key import YamlKeyAdapter, YamlKeyError
+from hoglint.plugins import DirectoryFiles
 
 OPTIONS = {"file": "product.yaml", "key": "isolated"}
 FILES = {
@@ -40,7 +41,7 @@ def make_repo(root: Path, files: dict[str, str]) -> None:
 def test_the_nearest_file_with_the_key_true_claims(tmp_path: Path, directory: str, claimed_by: str | None) -> None:
     make_repo(tmp_path, FILES)
     adapter = YamlKeyAdapter()
-    assert adapter.narrowed(adapter.open_run(OPTIONS, tmp_path), directory) == claimed_by
+    assert adapter.narrowed(adapter.open_run(OPTIONS, DirectoryFiles(tmp_path)), directory) == claimed_by
 
 
 @pytest.mark.parametrize(
@@ -55,4 +56,4 @@ def test_the_nearest_file_with_the_key_true_claims(tmp_path: Path, directory: st
 def test_a_value_that_is_no_boolean_is_a_claim_error(tmp_path: Path, text: str, error: str) -> None:
     make_repo(tmp_path, {"products/odd/product.yaml": text})
     with pytest.raises(YamlKeyError, match=error):
-        YamlKeyAdapter().open_run(OPTIONS, tmp_path)
+        YamlKeyAdapter().open_run(OPTIONS, DirectoryFiles(tmp_path))

@@ -17,7 +17,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use serde::de::IgnoredAny;
 use serde_json::Value;
 
-const CORE_REFERENCE_PRODUCER: &str = "core-reference@1";
 const FLOW_SHAPE: &str = "flow_shape";
 const INSTANCE_WRITE: &str = "instance_write";
 /// The failure text of an index past the end of a list: a call step without its callee, or a
@@ -351,30 +350,57 @@ impl<'l> Judge<'l> {
 }
 
 impl Link {
+    /// Recompute membership from current targets, including newly discovered models.
+    pub fn model_sites(&mut self, models: &[Ent]) -> FxHashMap<u32, Vec<u32>> {
+        let mut by_file: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
+        for model in models {
+            if let Some(table) = &self.edges.candidates {
+                for id in table.matching(*model) {
+                    by_file.entry(self.file_key(id)).or_default().push(id);
+                }
+            } else if let Some(ids) = self.edges.references.get(model) {
+                for &id in ids {
+                    by_file.entry(self.file_key(id)).or_default().push(id);
+                }
+            }
+        }
+        for ids in by_file.values_mut() {
+            ids.sort_unstable();
+            ids.dedup();
+        }
+        by_file
+    }
+
+    /// The file content covers derived rows and scope names. Digest the
+    /// remaining inputs of `Judge::file` in order, never their numeric handles.
+    pub fn site_digest(&self, rows: &[u32]) -> String {
+        let it = &self.core.it;
+        let mut bytes = Vec::new();
+        let chain = it.get("chain");
+        let up = it.get("up");
+        for &id in rows {
+            let attr = |key| {
+                self.edges
+                    .attrs_with(id)
+                    .find(|(k, _)| Some(*k) == key)
+                    .map_or("", |(_, v)| it.s(*v))
+            };
+            let (line, col) = self.line_col(id);
+            bytes.extend(line.to_le_bytes());
+            bytes.extend(col.to_le_bytes());
+            for value in [it.s(self.site_of(id).1), attr(chain), attr(up)] {
+                bytes.extend((value.len() as u64).to_le_bytes());
+                bytes.extend(value.as_bytes());
+            }
+        }
+        crate::sha256_hex(&bytes)
+    }
+
     /// The `django.uses@1` refinements of the analyzed files `files` (file ids, in the
     /// producer's order) onto `models`, and the files that failed, with the shape code's names
     /// from `vocabulary`. Nothing is applied.
     pub fn django_uses(&mut self, files: &[u32], models: &[Ent], vocabulary: &Vocabulary) -> Uses {
-        let Some(kind) = self.kind_sid("reference") else {
-            return Uses::default();
-        };
-        let ids = self.index.to_targets(&self.edges, kind, models);
-        let models: FxHashSet<Ent> = models.iter().copied().collect();
-        let core_reference = self.core.it.get(CORE_REFERENCE_PRODUCER);
-        let mut by_file: FxHashMap<u32, Vec<u32>> = FxHashMap::default();
-        for id in ids {
-            if Some(self.edges.producer_of(id)) != core_reference {
-                continue;
-            }
-            if !self
-                .edges
-                .target_of(id)
-                .is_some_and(|t| models.contains(&t))
-            {
-                continue;
-            }
-            by_file.entry(self.file_key(id)).or_default().push(id);
-        }
+        let by_file = self.model_sites(models);
         let mut judge = Judge::new(self, vocabulary);
         let mut judged: Vec<Judged> = Vec::new();
         let mut failed = Vec::new();

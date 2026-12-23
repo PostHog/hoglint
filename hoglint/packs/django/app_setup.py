@@ -12,6 +12,7 @@ repo's sources has no edges to mark.
 
 from __future__ import annotations
 
+from hoglint.core.postings import matching
 from hoglint.model import EntityId
 from hoglint.packs.django.apps import AppRegistry
 from hoglint.plugins import PackReader, Refinement
@@ -63,7 +64,7 @@ class AppSetupImports:
         """An import counts when its surface ends in the last name of a module that a file with a
         running `ready()` imports."""
         scopes = self.ready_scopes()
-        files = [scope for scope in self.reader.files if scope.path in scopes]
+        files = matching(self.reader.files, scopes, paths=True)
         names: set[str] = set()
         for scope in files:
             names.update(module.rpartition(".")[2] for module in self.reader.imported_modules(scope))

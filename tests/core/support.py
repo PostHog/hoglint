@@ -46,14 +46,14 @@ class Linked:
     """Records linked by the native engine as a run links a snapshot's facts: the core graph, and
     the build packs read. Paths under SITE are third-party files: they resolve, and make no edges."""
 
-    def __init__(self, records: dict[str, dict], config: CoreConfig) -> None:
+    def __init__(self, records: dict[str, dict], config: CoreConfig, trace: bool = False) -> None:
         native = native_module()
         external = {path: path.removeprefix(SITE) for path in records if path.startswith(SITE)}
         analyzed = tuple(path for path in records if path not in external)
         with tempfile.TemporaryDirectory(prefix="hoglint-facts-") as scratch:
             facts = Path(scratch) / "facts.jsonl"
             facts.write_text("".join(json.dumps(record) + "\n" for record in records.values()))
-            self.link = native.link_jsonl(str(facts), json.dumps(link_config(config, analyzed, external)), 1)
+            self.link = native.link_jsonl(str(facts), json.dumps(link_config(config, analyzed, external, trace)), 1)
         self.graph = NativeGraph(self.link, {})
         self.build = NativeBuild(config, self.link, external, self.graph.core.maker)
         self.graph.modules = self.build.index.repo_modules

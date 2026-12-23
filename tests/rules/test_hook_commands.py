@@ -45,6 +45,11 @@ WARM_KEYS = {
     "exit_code",
     "base_engine",
     "warm_exit",
+    "base_seconds",
+    "head",
+    "head_outcome",
+    "head_reason",
+    "head_seconds",
     "duration_seconds",
 }
 PRE_PUSH_KEYS = {
@@ -57,6 +62,7 @@ PRE_PUSH_KEYS = {
     "reason",
     "exit_code",
     "waited_seconds",
+    "head_waited_seconds",
     "total_seconds",
     "compare",
 }
@@ -89,7 +95,7 @@ class Repo:
         real_git = shutil.which("git")
         assert real_git is not None
         # Runs git, logs the call, and when its arguments hold GATE_MATCH, marks `reached` and
-        # waits for `open` before it returns.
+        # waits for `open` before it returns; the first GATE_SKIP such calls pass.
         (self.tools / "git").write_text(
             "#!/bin/sh\n"
             f'echo "$*" >> "{self.log}"\n'
@@ -97,8 +103,12 @@ class Repo:
             "status=$?\n"
             'if [ -n "$GATE_MATCH" ]; then\n'
             '  case "$*" in *"$GATE_MATCH"*)\n'
-            f'    : > "{self.gate_dir}/reached"\n'
-            f'    while [ ! -e "{self.gate_dir}/open" ]; do sleep 0.05; done;;\n'
+            f'    seen=$(( $(cat "{self.gate_dir}/seen" 2>/dev/null || echo 0) + 1 ))\n'
+            f'    echo "$seen" > "{self.gate_dir}/seen"\n'
+            '    if [ "$seen" -gt "${GATE_SKIP:-0}" ]; then\n'
+            f'      : > "{self.gate_dir}/reached"\n'
+            f'      while [ ! -e "{self.gate_dir}/open" ]; do sleep 0.05; done\n'
+            "    fi;;\n"
             "  esac\n"
             "fi\n"
             "exit $status\n"
@@ -112,7 +122,7 @@ class Repo:
         git_in(self.path, "commit", "-qm", path)
         return git_in(self.path, "rev-parse", "HEAD").strip()
 
-    def env(self, gate: str = "", extra: dict[str, str] | None = None) -> dict[str, str]:
+    def env(self, gate: str = "", extra: dict[str, str] | None = None, gate_skip: int = 0) -> dict[str, str]:
         env = {
             **os.environ,
             "PYTHONPATH": str(ROOT),
@@ -120,6 +130,7 @@ class Repo:
             "PATH": f"{self.tools}{os.pathsep}{os.environ['PATH']}",
             "TMPDIR": str(self.temp),
             "GATE_MATCH": gate,
+            "GATE_SKIP": str(gate_skip),
         }
         return {**env, **(extra or {})}
 
@@ -163,11 +174,13 @@ class Repo:
         )
         return done, json.loads((self.root / out).read_text())
 
-    def start(self, *args: str, gate: str = "", stderr: Path | None = None) -> subprocess.Popen[bytes]:
+    def start(
+        self, *args: str, gate: str = "", gate_skip: int = 0, stderr: Path | None = None
+    ) -> subprocess.Popen[bytes]:
         """A hook command in its own session, so a test can end it and all it started."""
         return subprocess.Popen(
             self.command(*args),
-            env=self.env(gate),
+            env=self.env(gate, gate_skip=gate_skip),
             cwd=self.root,
             stdout=subprocess.DEVNULL,
             stderr=stderr.open("wb") if stderr is not None else subprocess.DEVNULL,
@@ -246,8 +259,12 @@ def live_in_group(group: int) -> list[int]:
 
 
 @pytest.fixture
-def repo(tmp_path: Path) -> Repo:
-    return Repo(tmp_path)
+def repo(tmp_path: Path) -> Iterator[Repo]:
+    made = Repo(tmp_path)
+    yield made
+    # A warm's child runs in a session of its own, which `ended` does not reach: a test that fails
+    # while the gate holds one lets it go on and end.
+    made.open_gate()
 
 
 @contextmanager
@@ -297,13 +314,14 @@ def test_a_stored_merge_base_makes_the_next_warm_stored_with_no_scan(repo: Repo)
 
 
 @needs_extractor
-def test_after_a_warm_pre_push_reads_the_merge_base_from_the_store(repo: Repo) -> None:
-    assert repo.warm("w.json")[1]["outcome"] == "warmed"
+def test_after_a_warm_pre_push_reads_both_summaries_from_the_store(repo: Repo) -> None:
+    head = git_in(repo.path, "rev-parse", "HEAD").strip()
+    code, warmed = repo.warm("w.json")
+    assert (code, warmed["outcome"], warmed["head"], warmed["head_outcome"]) == (0, "warmed", head, "warmed")
     repo.log.unlink()
     done, outcome = repo.pre_push("p.json")
     assert done.returncode == 0, done.stdout + done.stderr
-    assert outcome["compare"]["base"]["from_store"] is True
-    assert outcome["compare"]["head"]["from_store"] is False
+    assert (outcome["compare"]["base"]["from_store"], outcome["compare"]["head"]["from_store"]) == (True, True)
     assert not [call for call in repo.git_calls() if BASE_CHECKOUT in call]
     # A pushed commit whose run inputs are the merge base's reads both summaries from the store.
     git_in(repo.path, "checkout", "-q", "main")
@@ -332,6 +350,173 @@ def test_a_pre_push_that_starts_while_a_warm_runs_waits_then_reads_the_store(rep
     assert outcome["waited_seconds"] > 0.5
     assert outcome["compare"]["base"]["from_store"] is True
     assert outcome["total_seconds"] >= outcome["waited_seconds"]
+
+
+def head_gate(repo: Repo) -> tuple[str, str]:
+    """HEAD's commit, and the git call only `warm-head` of it makes, first in each of its two
+    children: the lookup, which runs before a slot is taken, then the scan, while the warm holds
+    the head's lock and a slot. A gate that skips one such call holds the scan."""
+    head = git_in(repo.path, "rev-parse", "HEAD").strip()
+    return head, f"{head}^{{commit}}"
+
+
+@needs_extractor
+def test_a_warm_whose_head_moved_is_superseded_and_stores_no_head(repo: Repo) -> None:
+    """A commit lands while the warm stores the merge base. The warm's head is no longer HEAD, so
+    it scans nothing of it: the warm of the new commit stores the new head."""
+    first, first_scan = head_gate(repo)
+    out = repo.root / "w.json"
+    with ended(repo.start("hook", "warm", "--upstream", "main", "--json-out", str(out), gate=BASE_CHECKOUT)) as warm:
+        repo.wait_for(repo.reached)
+        second = repo.commit("products/billing/more.py", "def more():\n    return 2\n")
+        repo.open_gate()
+        assert warm.wait(120) == 0
+    outcome = json.loads(out.read_text())
+    assert (outcome["outcome"], outcome["head"], outcome["head_outcome"]) == ("warmed", first, "superseded")
+    assert second[:12] in outcome["head_reason"]
+    assert not [call for call in repo.git_calls() if first_scan in call]
+    done, pushed = repo.pre_push("p.json", first)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert pushed["compare"]["head"]["from_store"] is False
+
+
+@needs_extractor
+def test_a_second_warm_of_the_same_head_runs_elsewhere(repo: Repo) -> None:
+    _, scan = head_gate(repo)
+    out = repo.root / "a.json"
+    with ended(repo.start("hook", "warm", "--upstream", "main", "--json-out", str(out), gate=scan)) as first:
+        repo.wait_for(repo.reached)
+        code, second = repo.warm("b.json")
+        assert (code, second["outcome"], second["head_outcome"]) == (0, "stored", "running-elsewhere")
+        repo.open_gate()
+        assert first.wait(120) == 0
+    outcome = json.loads(out.read_text())
+    assert (outcome["outcome"], outcome["head_outcome"]) == ("warmed", "warmed")
+
+
+@needs_extractor
+def test_a_head_warm_waits_for_a_free_slot_and_never_runs_a_third_scan(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two warms that scan hold two slots: a third warm waits for one until its deadline, then
+    gives up without starting its scan. Two is the cap per machine."""
+    assert repo.warm("w.json")[1]["head_outcome"] == "warmed"
+    repo.commit("products/billing/more.py", "def more():\n    return 2\n")
+    head, scan = head_gate(repo)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(repo.cache))
+    slots = [hook.WarmLock.slot(number) for number in range(2)]
+    assert all(slot.take() for slot in slots)
+    try:
+        code, outcome = repo.warm("held.json", "--deadline", "5")
+    finally:
+        for slot in slots:
+            slot.release()
+    assert (code, outcome["outcome"], outcome["head"], outcome["head_outcome"]) == (3, "stored", head, "timeout")
+    assert "no head scan slot came free within 5 seconds" in outcome["head_reason"]
+    assert outcome["head_seconds"] >= 5
+    # The lookup ran, the scan did not.
+    assert len([call for call in repo.git_calls() if scan in call]) == 1
+    code, outcome = repo.warm("free.json")
+    assert (code, outcome["head_outcome"]) == (0, "warmed")
+
+
+@needs_extractor
+def test_a_warm_of_a_stored_head_takes_no_scan_slot(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A head the store holds, as after a full pre-commit check, is looked up without a slot: with
+    both slots held by other warms' scans, the warm still ends at once and holds no push. It also
+    unlinks the head locks of old commits that no other process holds."""
+    assert repo.warm("w.json")[1]["head_outcome"] == "warmed"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(repo.cache))
+    slots = [hook.WarmLock.slot(number) for number in range(2)]
+    assert all(slot.take() for slot in slots)
+    # Head locks of old commits: the warm unlinks the one it can take, and keeps the one another
+    # process holds and the slots.
+    old, held = hook.WarmLock.of_head("a" * 40, "engine"), hook.WarmLock.of_head("b" * 40, "engine")
+    assert held.take()
+    os.close(old.open())
+    two_days_ago = time.time() - 2 * 86400
+    for lock in (old, held, *slots):
+        os.utime(lock.path, (two_days_ago, two_days_ago))
+    try:
+        code, outcome = repo.warm("held.json", "--deadline", "5")
+    finally:
+        held.release()
+        for slot in slots:
+            slot.release()
+    assert (code, outcome["head_outcome"]) == (0, "stored")
+    assert outcome["head_seconds"] < 5
+    assert (old.path.exists(), held.path.exists(), all(slot.path.exists() for slot in slots)) == (False, True, True)
+
+
+@needs_extractor
+@pytest.mark.parametrize(
+    ("warm_scan", "own_scan", "scan_ran", "waits"),
+    [
+        # The warm's rest, 5 s less the time its scan has run, is shorter than a scan of its own.
+        (5.0, 100.0, 0.0, True),
+        # 3 s is longer than a scan of its own, but the warm's scan has run more than 1 s of it.
+        (3.0, 2.0, 1.5, True),
+        # The warm's rest is longer: the push runs the head itself, at once.
+        (200.0, 1.0, 0.0, False),
+        # No record to estimate from: the push runs the head at once.
+        (None, None, 0.0, False),
+    ],
+)
+def test_a_pre_push_waits_for_the_warm_of_its_head_only_when_it_ends_before_a_scan_of_its_own(
+    repo: Repo,
+    monkeypatch: pytest.MonkeyPatch,
+    warm_scan: float | None,
+    own_scan: float | None,
+    scan_ran: float,
+    waits: bool,
+) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(repo.cache))
+    for name, took in ((hook.WARM_HEAD_SCAN, warm_scan), (hook.PUSH_HEAD_SCAN, own_scan)):
+        if took is not None:
+            hook.record_seconds(name, took)
+    head, scan = head_gate(repo)
+    errors = repo.root / "pre-push.err"
+    with ended(repo.start("hook", "warm", "--upstream", "main", gate=scan, gate_skip=1)) as warm:
+        repo.wait_for(repo.reached)
+        time.sleep(scan_ran)
+        args = ("hook", "pre-push", "--head", "work", "--upstream", "main", "--json-out", str(repo.root / "p.json"))
+        with ended(repo.start(*args, stderr=errors)) as push:
+            if waits:
+                repo.wait_for(lambda: f"for the warm of {head[:12]}".encode() in errors.read_bytes())
+                time.sleep(0.5)
+                assert push.poll() is None
+                repo.open_gate()
+            assert push.wait(120) == 0, errors.read_text()
+            repo.open_gate()
+            assert warm.wait(120) == 0
+    outcome = json.loads((repo.root / "p.json").read_text())
+    assert outcome["compare"]["head"]["from_store"] is waits
+    if waits:
+        assert outcome["head_waited_seconds"] > 0.5
+    else:
+        assert outcome["head_waited_seconds"] == 0
+        assert b"for the warm of" not in errors.read_bytes()
+    # The side that ran the head records how long it took; the other side's record stays.
+    warm_record, own_record = hook.recorded_seconds(hook.WARM_HEAD_SCAN), hook.recorded_seconds(hook.PUSH_HEAD_SCAN)
+    if waits:
+        assert warm_record not in (None, warm_scan)
+        assert own_record == own_scan
+    else:
+        assert warm_record == warm_scan
+        assert own_record not in (None, own_scan)
+
+
+@pytest.mark.parametrize("text", ["", "soon", "nan", "inf", "-1", "301", "1e309"])
+def test_a_record_that_is_no_time_a_scan_can_take_is_no_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    """Records are read as untrusted: one that is no number, below 0 or above the warm's default
+    deadline would make every push wait, or none."""
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    hook.record_seconds(hook.WARM_HEAD_SCAN, 12.5)
+    assert hook.recorded_seconds(hook.WARM_HEAD_SCAN) == 12.5
+    (hook.warm_dir() / hook.WARM_HEAD_SCAN).write_text(text)
+    assert hook.recorded_seconds(hook.WARM_HEAD_SCAN) is None
 
 
 @needs_extractor
@@ -558,7 +743,7 @@ def test_the_outcome_objects_hold_the_documented_keys(repo: Repo) -> None:
     assert done.returncode == 0
     assert set(warm) == WARM_KEYS
     assert set(push) == PRE_PUSH_KEYS
-    assert (warm["format"], warm["command"], push["format"], push["command"]) == (1, "hook warm", 1, "hook pre-push")
+    assert (warm["format"], warm["command"], push["format"], push["command"]) == (2, "hook warm", 2, "hook pre-push")
     assert push["compare"]["command"] == "compare"
     page = JSON_PAGE.read_text()
     section = page[page.index("## `hook warm --json-out`") :]

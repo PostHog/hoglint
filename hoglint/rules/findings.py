@@ -20,6 +20,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from typing import Protocol
 
 from hoglint.model import Edge, Finding, FindingStatus, WitnessRow, owner_module
+from hoglint.rules.rule_store import RuleImage
 
 # The place of a table's own `ObjectRows` among its sources.
 OBJECTS = 0
@@ -54,6 +55,10 @@ class RowSource(Protocol):
 
 class RowColumns(RowSource, Protocol):
     """A source that gives its rows' identities and flags as columns, for a table to copy."""
+
+    def presentation(self, at: int) -> bytes: ...
+
+    def prepare_output(self, image: RuleImage) -> tuple[bytes, bytes]: ...
 
     identities: list[tuple[str, ...]]
     identity_at: array[int]
@@ -116,6 +121,7 @@ class FindingTable:
         "sources",
         "taken",
         "unknown",
+        "witness_stamp",
     )
 
     def __init__(self, ledger: bool) -> None:
@@ -125,6 +131,7 @@ class FindingTable:
         self.identity_at = array("I")
         self.ledgerable = bytearray()
         self.unknown = bytearray()
+        self.witness_stamp = b""
         self.allowed = bytearray()
         self.accepted: set[int] = set()
         self.objects = ObjectRows()

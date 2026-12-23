@@ -10,7 +10,7 @@ from hoglint.core import memo
 from hoglint.core.config import CoreConfig
 from hoglint.core.harness import PRODUCER_ERROR
 from hoglint.model import Graph, Resolution
-from hoglint.packs.posthog.drives import DISPATCH_CALLS, MAX_CALL_DEPTH, DrivesProducer
+from hoglint.packs.posthog.drives import DISPATCH_CALLS, MAX_CALL_DEPTH, DriveItems, DrivesProducer
 from hoglint.packs.posthog.pack import PosthogPack
 
 DISPATCH = sorted(DISPATCH_CALLS)[0]
@@ -95,3 +95,14 @@ def test_a_run_with_no_pack_memo_digests_no_answer_and_registers_none(
     assert [edge for edge in graph.edges if edge.attr("reason") == PRODUCER_ERROR] == []
     assert memo.NULL_TRACER.answers == {}
     assert memo.NULL_TRACER.verifiers == {}
+
+
+def test_discovery_uses_ordered_test_paths_without_opening_module_facts() -> None:
+    linked = repo().link(CoreConfig(first_party=("posthog", "products", "common")))
+    reader = linked.reader()
+    items = DriveItems(DrivesProducer(reader))
+    assert items.keys() == [s.path for s in reader.files if "/test/" in s.path]
+    assert len(items.keys()) == 2
+    assert items.deriver.facts.loaded == {}
+    items.run_item(items.ORIGINS)
+    assert "common/helpers.py" not in items.deriver.facts.loaded

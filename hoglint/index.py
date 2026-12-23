@@ -7,6 +7,7 @@ from __future__ import annotations
 from collections.abc import Callable, Hashable, Iterable, Mapping
 from functools import cached_property
 
+from hoglint.core.memo import held
 from hoglint.model import Edge, Graph, Resolution, set_handle
 from hoglint.selectors import split_list
 
@@ -15,10 +16,15 @@ DECL_NAMES = {"def": "function", "async": "function"}
 
 
 class Memo[K: Hashable, V]:
-    """A function with every answer kept. `None` is a cached answer like any other."""
+    """A function with every answer kept. `None` is a cached answer like any other.
+
+    A memo is an attribute of the object whose method it keeps and is called through it, so it
+    holds a bound method weakly (`held`). Held strongly, the owner and its memo would form a
+    reference cycle, which a native run does not collect (`batch_mode`): a graph index would keep
+    its graph until a caller collects."""
 
     def __init__(self, compute: Callable[[K], V]) -> None:
-        self.compute = compute
+        self.compute = held(compute)
         self.values: dict[K, V] = {}
 
     def __call__(self, key: K) -> V:

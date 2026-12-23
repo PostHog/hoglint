@@ -66,14 +66,18 @@ A principle marked `[review]`, or a part of one, is the one to reread before you
    Checked by: `[model repo]` and `[test: tests/native/test_evaluator.py]` (the stored runs) for rows and words; `[bin/prove: --real <snapshot> --base <rev>]` at real size; `[review]` for "written once, in Rust".
 6. **Every run is exact.**
    Any reuse of a stored answer must equal a full run, and an oracle must prove it.
-   Checked by: `[bin/prove: determinism (model repository), store modes (model repository)]`; `[review]` that a new reuse brings its own oracle.
+   The one exception is the commit hook's quick check (D267): it defers the rules it cannot judge from the commit's files to the push, and evidence from a stale index entry warns and never blocks.
+   It may miss a block, which the push catches; a block the full check would not give is a bug (D60).
+   The push (`compare`) and CI stay exact.
+   The owner accepted this on Dec 19: "'the agent learns about those findings only at push' this is totally fine, if we speed up things in turn", and of the stored index, "even with the danger it's outdated or imprecise".
+   Checked by: `[bin/prove: determinism (model repository), store modes (model repository)]`; `[test: tests/focused/test_focused.py]` that the quick check blocks as the full check does on the rules it serves; `[review]` that a new reuse brings its own oracle, and that nothing but the commit hook's quick check defers a rule or lets stale evidence warn.
 7. **The seam rule: a functional core in an imperative shell.**
    Python hands Rust the config and the snapshot once and gets back rows it prints.
    A call per row, or an object per row that nobody prints, is the defect to look for.
    A call per printed item on the few items a report shows, such as owners at report time (`PathLabels`, one module at a time), is the allowed form; a call per graph row is not.
    Judging is a pure function of the snapshot, the config and the facts: the link and the rules, ledger growth and moves (`compare.py`), hook line attribution (`lines.py`), the watched sets and closures, and entity selectors read no file, run no process, read no environment or clock and print nothing.
    The shell (`cli.py`, `hook.py`, the stores) reads git, files and the clock before, and writes and prints after; a date decides only at report time, from stored review dates.
-   The known exception is the providers: the labeler opens them while rules run, over a root written from the snapshot (`PluginRoots`, D40), and they run their own code against the installed environment, so purity does not hold for them (`docs/research/engine-prior-art.md` lists the environment and the owners files among the inputs that bypass the snapshot).
+   The known exception is the providers: the shell opens them through `RuleInputs.capture` (D40) before judgment, and they run their own code against the installed environment, so purity does not hold for them (`docs/research/engine-prior-art.md` lists the environment and the owners files among the inputs that bypass the snapshot).
    Checked by: `[test: tests/core/test_pure_core.py]` for the judging modules and the link (its trace file and stage timers excepted); `[review]` for a module that starts to judge and is not in the test's list, and for the per-row seam.
 
 ## Build, test, lint

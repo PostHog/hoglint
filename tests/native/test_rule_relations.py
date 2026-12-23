@@ -21,8 +21,9 @@ import pytest
 from hoglint.config import Config, ConfigError
 from hoglint.model import Context, Resolution
 from hoglint.native.rules import NativeRuleContext
-from hoglint.rules.engine import Engine, primitive_of
+from hoglint.rules.engine import primitive_of
 from hoglint.selectors import And, Bare, Compare, ListLiteral, Literal, Node, Not, Or, Parser, Ref, leaves
+from rules.engines import engine_of
 
 from native.require import native_module
 from native.test_evaluator import CONFIG, REFS, UNKNOWN_TYPES, Tables, Varied, World, render_toml, rule_table
@@ -154,14 +155,14 @@ class Judge:
 
     def __init__(self, world: World, rules: str, base: str) -> None:
         self.config: Config = world.config(rules, base)
-        labeler = Engine(self.config, world.graph, world.repo).labeler
-        self.ctx = NativeRuleContext(self.config, world.graph, labeler, world.repo)
+        engine = engine_of(self.config, world.graph, world.repo)
+        self.ctx = NativeRuleContext(self.config, world.graph, engine.labeler, engine.inputs)
         self.ctx.find_conflicts()
 
     def rows(self, name: str) -> Rows:
         """`Rules.judge`'s columns read as `judged_rows` reads them, without its check of the
         native module's sources on every call, which costs more than the judging here."""
-        columns = self.ctx.evaluator.judge(self.ctx.plan.index[name])
+        columns, _ = self.ctx.evaluator.judge(self.ctx.plan.index[name])
         names: list[str] = columns[2]
         identities: list[list[str]] = columns[4]
         edges, targets, judgment_at, identity_at = (array("I", columns[at]) for at in (0, 1, 3, 5))
@@ -677,7 +678,7 @@ class ExportOrder:
         self.telling = 0
 
     def rows(self, judge: Judge, name: str) -> list[ExportRow]:
-        found = judge.ctx.evaluator.export(judge.ctx.plan.index[name])
+        found, _ = judge.ctx.evaluator.export(judge.ctx.plan.index[name])
         return [tuple(tuple(item) if isinstance(item, list) else item for item in row) for row in found]
 
     @staticmethod

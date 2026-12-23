@@ -4,8 +4,8 @@ The modules that judge read no file, run no process, read no environment or cloc
 nothing; the shell (`hoglint/cli.py`, `hoglint/hook.py`, the stores) does that before and after,
 and hands them data. Two named exceptions: the link's trace file (`src/link/trace.rs`), written only
 when a trace is asked for, and its stage timers (`Instant`), which no row reads. Providers are the
-known exception on the Python side: the labeler opens them while rules run, over a root written
-from the snapshot (`PluginRoots`), and they are not in this list."""
+known exception on the Python side: the shell opens them in `RuleInputs.capture` before judgment,
+they run their own code during judgment, and they are not in this list."""
 
 from __future__ import annotations
 

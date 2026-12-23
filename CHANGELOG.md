@@ -1,6 +1,37 @@
 # Changelog
 
+## Unreleased
+
+**The pre-commit hook checks only the staged files.** `hoglint check --index --lines` judges the
+files a commit stages against an index of the repository, kept under Hoglint's cache and shared by
+all worktrees of a clone. On a large repository, a commit that took about 12 s takes about 2 s. The
+first check of each policy builds the index and is slower than a full check. Rules that need more
+than the staged files wait for `hoglint compare` at the push and in CI, and the output says how
+many. When the index cannot decide, Hoglint runs the full check itself. `HOGLINT_NO_ANSWER_CACHE=1`
+turns the index off. See `hoglint help hook`, "The quick check".
+
+**The compact hook file moves to format 3.** `lines.focus` says which check ran and why. After a
+quick check the counts off the staged lines are `null`, because nothing judged them. A reader that
+accepts only format 2 must accept 3.
+
+**The quick check keeps its data in two new cache folders,** `changes/` and `focused/`. `changes/`
+holds at most 2 GB.
+
+**The first check after upgrading extracts facts again.** Changes to the fact reader
+give the cache a new key. Later checks reuse those records across edits.
+
 ## 0.3.13
+
+**The background warm also stores the pushed commit's summary.** After the merge base,
+`hoglint hook warm` stores the summary of HEAD that `hoglint compare --head` reads, so a push after
+a warm scans neither side, also when the pre-commit hook stores no summary of its own. At most two
+of these scans run at once on a machine, and a warm whose HEAD moved on to a newer commit scans
+nothing (`superseded`). `hoglint hook pre-push` waits for a running warm of the pushed commit only
+while that warm should end before a scan of its own, by the times this machine recorded; else it
+runs compare at once. The hook outcome objects move to format 2: the warm gains `head`,
+`head_outcome`, `head_reason`, `head_seconds` and `base_seconds` (the merge base's part, which
+`duration_seconds` measured alone before), and its exit code covers the head; the pre-push
+gains `head_waited_seconds`.
 
 **Checks spend less time linking dynamic imports.** Before it trusts a module-level dict
 that a loader reads, the check makes sure no other file can reach that dict. It now collects the

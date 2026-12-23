@@ -8,7 +8,7 @@ is a ledger or exception match.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol
@@ -360,9 +360,9 @@ class HandOut:
 class Graph:
     """Everything producers made from one snapshot. Rules and views read only this.
 
-    Add edges with `add` or `extend`, which give each edge its handle (its position). Edges
-    appended to `edges` directly are indexed on the next `by_kind` call, because nothing
-    removes an edge.
+    Edges are appended to `edges`: the next `by_kind` call indexes each new one, and
+    `GraphIndex` gives each its handle (its position), because nothing removes an edge. A native
+    graph adds pack edges through `NativeGraph.extend`, which names their pack.
     """
 
     edges: list[Edge] = field(default_factory=list)
@@ -373,16 +373,6 @@ class Graph:
     kind_index: dict[str, list[Edge]] = field(default_factory=dict, repr=False, compare=False)
     indexed: int = field(default=0, repr=False, compare=False)
     indexed_list: list[Edge] | None = field(default=None, repr=False, compare=False)
-
-    def add(self, edge: Edge) -> None:
-        self.extend((edge,))
-
-    def extend(self, edges: Iterable[Edge]) -> None:
-        start = len(self.edges)
-        self.edges.extend(edges)
-        for at in range(start, len(self.edges)):
-            set_handle(self.edges[at], at)
-        self.catch_up()
 
     def catch_up(self) -> None:
         if self.indexed_list is not self.edges or self.indexed > len(self.edges):

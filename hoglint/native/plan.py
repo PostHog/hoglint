@@ -120,6 +120,20 @@ def zones_plan(config: Config) -> dict[str, Any]:
     }
 
 
+def kinds_plan(config: Config) -> list[dict[str, Any]]:
+    """`[kinds]` as the plan sends them (`KindPlan`), in config order."""
+    return [
+        {
+            "name": spec.name,
+            "subclass_of": list(spec.subclass_of),
+            "decorated_by": list(spec.decorated_by),
+            "abstract_": spec.abstract,
+            "decl": spec.decl,
+        }
+        for spec in config.kinds.values()
+    ]
+
+
 def label_plan(config: Config) -> str:
     """What the labels of paths read with no link (`PathLabels`), as JSON."""
     return json.dumps({"fields": fields_plan(config), "assigns": assigns_plan(config), "zones": zones_plan(config)})
@@ -135,7 +149,14 @@ def provided_values(config: Config, providers: ProviderRunner, path: str | None)
 class RulePlan:
     """The plan of one run over a native graph, and each rule's place in it."""
 
-    def __init__(self, config: Config, graph: NativeGraph, providers: ProviderRunner, rules: list[RuleType]) -> None:
+    def __init__(
+        self,
+        config: Config,
+        graph: NativeGraph,
+        providers: ProviderRunner,
+        rules: list[RuleType],
+        focus: list[str] | None = None,
+    ) -> None:
         self.config = config
         self.graph = graph
         self.providers = providers
@@ -143,9 +164,15 @@ class RulePlan:
         self.specs = [rule.spec for rule in rules]
         self.index = {spec.id: at for at, spec in enumerate(self.specs)}
         self.shape_at = {name: at for at, name in enumerate(config.shapes)}
+        # The modules a scoped evaluator labels, in graph order (`Rules.focus_modules`): the quick
+        # check judges only the commit's modules, so labelling the rest would cost a whole-graph
+        # pass. None labels every graph module, as the full check does.
+        self.focus = focus
 
     def modules(self) -> list[str]:
         """The graph's modules in the order of every per-module column of the plan."""
+        if self.focus is not None:
+            return list(self.focus)
         return list(self.graph.modules)
 
     def provided(self, names: list[str]) -> list[dict[str, Any]]:
@@ -158,7 +185,9 @@ class RulePlan:
         fields = self.config.fields
         provided = sorted(provider_fields(self.config), key=list(fields).index)
         columns: dict[str, list[Any]] = {name: [] for name in provided}
-        for path in self.graph.modules.values():
+        modules = self.graph.modules
+        paths = modules.values() if self.focus is None else [modules[module] for module in self.focus]
+        for path in paths:
             given = self.providers.values(path)
             for name in provided:
                 columns[name].append(provider_value(fields[name], given.get(name)))
@@ -213,16 +242,7 @@ class RulePlan:
                 for policy in config.shapes.values()
             ],
             "core_bases": core_shape_bases(),
-            "kinds": [
-                {
-                    "name": spec.name,
-                    "subclass_of": list(spec.subclass_of),
-                    "decorated_by": list(spec.decorated_by),
-                    "abstract_": spec.abstract,
-                    "decl": spec.decl,
-                }
-                for spec in config.kinds.values()
-            ],
+            "kinds": kinds_plan(config),
             "provided": [],
             "failed": sorted(self.providers.failed_fields),
             "rules": [rule.plan() for rule in self.rules],

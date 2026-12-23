@@ -100,7 +100,7 @@ def run(repo: Path, work: Path, action: Callable[[Commands], int]) -> tuple[int,
     commands = Commands(repo, work)
     out = io.StringIO()
     try:
-        with contextlib.redirect_stdout(out), commands.stores.as_current():
+        with contextlib.redirect_stdout(out):
             code = action(commands)
     finally:
         commands.snapshots.close()

@@ -3,12 +3,14 @@ from __future__ import annotations
 import json
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 import orjson
 from hoglint.core.config import CoreConfig
+from hoglint.core.postings import Scopes
 from hoglint.native.analysis import LITE_KINDS
 from hoglint.native.build import NativeStore
 from hoglint.native.config import link_config
@@ -36,7 +38,12 @@ def linked(root: Path) -> Any:
     snapshot = BlobSnapshot.index(repo)
     paths = sorted(snapshot.blobs)
     blobs = [(path, *snapshot.blobs[path]) for path in paths]
-    extract = {"first_party": ["app"], "kinds": [], "watch_callees": ["connect"], "lite_kinds": list(LITE_KINDS)}
+    extract = {
+        "first_party": ["app"],
+        "kinds": [],
+        "watch_callees": ["connect", "disconnect"],
+        "lite_kinds": list(LITE_KINDS),
+    }
     config = link_config(CoreConfig(), tuple(paths), {})
     link, _ = native.link_blobs(str(repo), blobs, [], json.dumps(extract), json.dumps(config), None, 1)
     return link
@@ -82,3 +89,57 @@ def test_pack_queries_answer_from_the_link(tmp_path: Path) -> None:
     assert link.raw(wiring, "calls") == calls
     with pytest.raises(ValueError, match="released its fact rows"):
         link.resolve_name("app.models", "Child")
+
+
+def test_ordered_postings_preserve_shadowing_and_row_positions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(
+        SOURCES, "app/probe.py", "class Gone: pass\nGone = 2\na.connect()\nb.disconnect()\na.connect()\n"
+    )
+    link = linked(tmp_path)
+    assert [link.paths()[i] for i in link.files_with_rows("calls")] == ["app/probe.py", "app/wiring.py"]
+    assert link.files_with_rows("no-such-kind") == []
+    assert link.subclasses("app.probe.Gone") == []
+    rows = link.rows_named("calls", ["disconnect", "connect", "connect"])
+    assert [orjson.loads(row)[5] for _, row in rows] == [
+        "a.connect",
+        "b.disconnect",
+        "a.connect",
+        "signals.saved.connect",
+        "signals.saved.disconnect",
+    ]
+    assert link.rows_named("calls", ["missing"]) == []
+    assert link.rows_named("calls", ["connect"]) == [rows[0], rows[2], rows[3]]
+
+
+def grouped(scopes: Scopes) -> dict[str, list[Any]]:
+    """Each module's scopes, as discovery selects them."""
+    return {module: scopes.group(module) for module in scopes.last}
+
+
+def test_root_selection_preserves_discovery_and_last_writer() -> None:
+    names = ["pkg.x", "pkg2", "pkg", "pkg.y", "pkg.x", "pkg-other", "pkg.deep.inner"]
+    rows: list[Any] = [
+        SimpleNamespace(path=str(i), module=name, base_contexts=set(), record=SimpleNamespace(file=i))
+        for i, name in enumerate(names)
+    ]
+    scopes = Scopes(rows)
+    for roots, ids in [
+        (("pkg", "pkg.deep"), [0, 2, 3, 4, 6]),
+        (("pkg.x",), [0, 4]),
+        (("pkg2", "pkg", "pkg-other"), list(range(7))),
+        ((), []),
+    ]:
+        found = scopes.subset(roots)
+        assert found.ids == ids
+        assert list(found.paths) == [str(i) for i in ids]
+        assert list(found.last.values()) == list({names[i]: rows[i] for i in ids}.values())
+        assert found.select(grouped(found)) == [rows[i] for i in ids]
+    for removed in ([0], [4], [0, 4], [2, 3, 6]):
+        reduced = scopes.without([rows[i] for i in removed])
+        rebuilt = Scopes(s for i, s in enumerate(rows) if i not in removed)
+        assert list(reduced.last.items()) == list(rebuilt.last.items())
+        assert grouped(reduced) == grouped(rebuilt)
+        assert reduced.ids == rebuilt.ids
+        assert reduced.names == rebuilt.names
+        assert sorted(reduced.order, key=reduced.order.__getitem__) == list(rebuilt.order)
+    assert scopes.ids == list(range(7))

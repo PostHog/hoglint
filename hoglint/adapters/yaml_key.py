@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from hoglint.ledger.listing import WorktreeListing
-from hoglint.plugins import PLUGIN_ROOTS, REGISTRY
+from hoglint.plugins import REGISTRY, DirectoryFiles, RunFiles, plugin_root
 
 
 class YamlKeyError(ValueError):
@@ -85,15 +85,15 @@ class YamlKeyAdapter:
         paths = sorted(str(path.relative_to(root)) for path in root.rglob(name) if path.is_file())
         return self.read(options, root, paths)
 
-    def open_run(self, options: Mapping[str, Any], run_root: Path) -> YamlClaims:
-        """`open` for a run whose root is `run_root`. A run of the working tree reads the files of
-        the name that git lists, rather than walking every directory of the repo."""
-        if PLUGIN_ROOTS.tree(run_root) is not None:
-            return self.open(options, PLUGIN_ROOTS.of(run_root, self, options))
+    def open_run(self, options: Mapping[str, Any], files: RunFiles) -> YamlClaims:
+        """`open` for a run of `files`. A directory read as it is lists the files of the name that
+        git lists, rather than walking every directory of the repo."""
+        if not isinstance(files, DirectoryFiles):
+            return self.open(options, plugin_root(files, self, options))
         name = self.file_name(options)
-        listed = WorktreeListing.of(run_root).paths
+        listed = WorktreeListing.of(files.root).paths
         paths = sorted(path for path in listed if posixpath.basename(path) == name)
-        return self.read(options, run_root, paths)
+        return self.read(options, files.root, paths)
 
     def read(self, options: Mapping[str, Any], root: Path, paths: list[str]) -> YamlClaims:
         key = str(options.get("key", ""))

@@ -122,6 +122,7 @@ pub fn normalize_root(root: &str) -> String {
 
 /// Dotted module name of a path; the longest matching source root wins. `external` maps a
 /// third-party file to its path inside its site-packages root.
+#[derive(Default)]
 pub struct ModuleNamer {
     roots: Vec<String>,
     pub external: FxHashMap<String, String>,
@@ -159,12 +160,10 @@ impl ModuleNamer {
             Some(stem) => stem,
             None => rel.strip_suffix(".py").unwrap_or(rel),
         };
-        let mut parts: Vec<&str> = stem.split('/').collect();
-        let is_package = parts.last() == Some(&"__init__");
-        if is_package {
-            parts.pop();
-        }
-        (parts.join("."), is_package)
+        let package = stem
+            .strip_suffix("/__init__")
+            .or_else(|| (stem == "__init__").then_some(""));
+        (package.unwrap_or(stem).replace('/', "."), package.is_some())
     }
 }
 
@@ -183,6 +182,7 @@ fn shadows(package: &str, module: &str) -> bool {
 /// Module name <-> file over repo and site-packages files. Repo files win over site-packages,
 /// `.py` over `.pyi`, a package over a module of the same name in its directory, as `CPython`
 /// imports it; a directory with modules but no `__init__` is a namespace package.
+#[derive(Default)]
 pub struct ModuleIndex {
     pub path_of: FxHashMap<Sid, u32>,
     /// Modules with a file, in the order they were indexed: repo before site-packages, `.py`
@@ -312,5 +312,34 @@ impl ModuleIndex {
             }
         }
         None
+    }
+
+    /// `longest_module` without interning, for a frozen link: the module and the dotted rest of
+    /// `dotted` after it ("" when the module is all of it). A prefix the interner lacks is no
+    /// module, since every module is interned.
+    pub(crate) fn longest_module_known<'t>(
+        &self,
+        it: &Interner,
+        dotted: &'t str,
+    ) -> Option<(Sid, &'t str)> {
+        let (head, module) = longest_prefix(dotted, |head| {
+            it.get(head).filter(|&module| self.exists(module))
+        })?;
+        Some((module, dotted[head.len()..].strip_prefix('.').unwrap_or("")))
+    }
+}
+
+/// The longest dotted prefix of `dotted` (itself included) that `find` answers, with the
+/// answer: `dotted`, then each prefix before a dot, from the longest.
+pub(crate) fn longest_prefix<T>(
+    dotted: &str,
+    mut find: impl FnMut(&str) -> Option<T>,
+) -> Option<(&str, T)> {
+    let mut head = dotted;
+    loop {
+        if let Some(found) = find(head) {
+            return Some((head, found));
+        }
+        head = head.rsplit_once('.')?.0;
     }
 }

@@ -157,6 +157,7 @@ class NativeSymbols(Mapping[str, Mapping[str, str]]):
         self.paths = paths
         self.added: dict[str, Mapping[str, str]] = {}
         self.new_names = 0
+        self.writers: dict[str, set[str]] = {}
 
     def __getitem__(self, name: str) -> Mapping[str, str]:
         found = self.added.get(name)
@@ -202,11 +203,15 @@ class NativeSymbols(Mapping[str, Mapping[str, str]]):
     def __len__(self) -> int:
         return len(self.names) + self.new_names
 
-    def update(self, facts: Mapping[str, Mapping[str, str]]) -> None:
+    def update(self, facts: Mapping[str, Mapping[str, str]], pack: str = "") -> None:
+        """Adds the facts; with the name of the pack that wrote them, notes the keys it wrote
+        (`writers`), which a quick check reads to tell whether a digest covers them."""
         for name, values in facts.items():
             if name not in self.at and name not in self.added:
                 self.new_names += 1
             self.added[name] = values
+        if pack:
+            self.writers.setdefault(pack, set()).update(key for values in facts.values() for key in values)
 
 
 class NativeSink:
@@ -218,8 +223,8 @@ class NativeSink:
     def __init__(self, graph: NativeGraph) -> None:
         self.graph = graph
 
-    def add_edges(self, producer: str, edges: Sequence[Edge]) -> None:
-        self.graph.extend(edges)
+    def add_edges(self, producer: str, edges: Sequence[Edge], pack: str, items: Sequence[tuple[str, int]] = ()) -> None:
+        self.graph.extend(edges, pack, items)
 
     def refine(self, producer: str, kinds: frozenset[str], refinements: Refinements) -> None:
         conflict = self.graph.link.refine(
@@ -233,6 +238,8 @@ class NativeSink:
 
     def refine_staged(self, producer: str, kinds: frozenset[str], staged: Any) -> None:
         """Applies refinements a link producer judged (a pack's producer in the link), as `refine` does."""
+        if not len(staged):
+            raise ValueError(f"the staged refinements of {producer} were applied before")
         self.fail_on(producer, kinds, self.graph.link.refine_staged(producer, staged))
 
     def fail_on(
@@ -246,10 +253,12 @@ class NativeSink:
         more = f" and {count - 1} more" if count > 1 else ""
         self.fail(producer, ProducerFailure(f"sets {conflict_text(name, handle, owner, value)}{more} apart", kinds))
 
-    def add_symbols(self, facts: Mapping[str, Mapping[str, str]]) -> None:
-        symbols: Any = self.graph.symbols
-        symbols.update(facts)
+    def add_symbols(self, facts: Mapping[str, Mapping[str, str]], pack: str = "") -> None:
+        """The link first: a frozen link refuses the facts, and the graph's symbols stay as the
+        link holds them."""
         self.graph.link.add_symbol_facts([(name, list(values.items())) for name, values in facts.items()])
+        symbols: Any = self.graph.symbols
+        symbols.update(facts, pack)
 
     def fail(self, producer: str, failure: ProducerFailure) -> None:
         self.graph.failed_producers[producer] = failure
@@ -272,8 +281,7 @@ class NativeGraph(Graph):
             )
             for module, handed, kept, unread, unknown, private, values in link.hand_outs()
         }
-        # The link holds the edges and symbols: a read-only view stands in for Graph's list and dict,
-        # and this class overrides each Graph method that writes them.
+        # The link holds the edges and symbols: a read-only view stands in for Graph's list and dict.
         super().__init__(edges=EdgeList(self.core), modules=modules, symbols=symbols, hand_outs=hand_outs)  # ty: ignore[invalid-argument-type]
         self.repeats: dict[int, int] = {}
 
@@ -286,11 +294,12 @@ class NativeGraph(Graph):
     def link(self) -> Any:
         return self.core.link
 
-    def extend(self, edges: Iterable[Edge]) -> None:
+    def extend(self, edges: Iterable[Edge], pack: str, items: Sequence[tuple[str, int]] = ()) -> None:
+        """Adds pack edges; `pack` and the (item, edges) runs `items` give their addresses (D254)."""
         batch = list(edges)
         if not batch:
             return
-        first = self.link.add_edges(*edge_columns(batch))
+        first = self.link.add_edges(*edge_columns(batch), pack, list(items))
         objects = [id(edge) for edge in batch]
         last = {object_id: first + at for at, object_id in enumerate(objects)}
         if len(last) == len(objects):

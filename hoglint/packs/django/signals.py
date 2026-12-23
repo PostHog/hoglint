@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 
 from hoglint.core.harness import FileItems, failure_edge
 from hoglint.core.memo import NOTHING, ItemOutput, PerFileRead, TracedMemo
+from hoglint.core.postings import indexed
 from hoglint.core.records import sequence_items, str_literal, value_text
 from hoglint.core.sites import FileScope
 from hoglint.core.symbols import Hit
@@ -356,7 +357,7 @@ class SignalProducer(SignalValues):
     def decorated(self, files: list[FileScope]) -> dict[str, set[tuple[int, int]]]:
         """The defs whose `decorate` edge targets a receiver, by file."""
         out: dict[str, set[tuple[int, int]]] = {}
-        paths = {scope.path for scope in files}
+        paths = indexed(files).keys()
         targets = [entity for name in sorted(self.receivers) for entity in entities_named(name)]
         for edge in self.reader.edges_to("decorate", targets):
             if edge.site.path in paths:
@@ -390,6 +391,8 @@ class SignalItems(FileItems):
     whole graph once, and each item reads its own file's part of it."""
 
     DECORATED = "django.signals.decorated"
+
+    sparse_claims = True
 
     def __init__(self, producer: SignalProducer, files: list[FileScope]) -> None:
         super().__init__(producer.reader, files, producer.failure)

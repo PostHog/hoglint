@@ -3,12 +3,13 @@
 //! Python names. Python words what comes back; nothing here judges a rule.
 
 use super::Rules;
-use super::conflicts::Conflict;
+use super::conflicts::{Conflict, Met};
 use super::env::{Cx, EntityEnv};
 use super::labels::{Candidate, Cell, Origin, Part, Settled, Sourced, Typed};
 use super::plan::{NodePlan, ProviderValuePlan, check_columns};
 use super::refs_of;
 use super::selector::{Compiler, Reading, Resolve, evaluate};
+use super::strings::RuleStrings;
 use super::value::{Truth, Value, render};
 use crate::link::Link;
 use crate::link::intern::Sid;
@@ -62,7 +63,19 @@ fn typed_value(value: &Value) -> Typed {
 impl Rules {
     /// The words of a conflict found or met (`Conflict`). A module's provider conflict gives one
     /// entry per provider-set field its sources set apart.
-    pub fn conflict_words(&self, link: &Link, conflict: &Conflict) -> Vec<ConflictWords> {
+    pub fn conflict_words(
+        &self,
+        link: &Link,
+        conflict: &Conflict,
+    ) -> Result<Vec<ConflictWords>, String> {
+        // Wording reads labels of a run that stops on this conflict: what it meets is not asked.
+        let met = Met::default();
+        let cx = self.cx(link, &met)?;
+        Ok(self.words_of(cx, conflict))
+    }
+
+    fn words_of(&self, cx: Cx<'_>, conflict: &Conflict) -> Vec<ConflictWords> {
+        let link = cx.link;
         let labels = &self.labels;
         let field_name = |field: usize| labels.fields[field].name.clone();
         match conflict {
@@ -91,11 +104,7 @@ impl Rules {
                 vec![("zones", path.to_string(), String::new(), parts)]
             }
             Conflict::Kind(symbol) => {
-                let kinds = self
-                    .kind_sets
-                    .kinds_of
-                    .get(symbol)
-                    .map_or(&[][..], Vec::as_slice);
+                let kinds = self.kind_sets.get(symbol).map_or(&[][..], Vec::as_slice);
                 let parts = kinds
                     .iter()
                     .map(|&at| name_part(&self.kind_names[at]))
@@ -103,7 +112,7 @@ impl Rules {
                 vec![("kind", symbol.clone(), String::new(), parts)]
             }
             Conflict::Symbol(symbol, field) => self
-                .apart(*field, &self.symbol_candidates(link, symbol, *field))
+                .apart(*field, &self.symbol_candidates(cx, symbol, *field))
                 .map(|parts| ("field", symbol.clone(), field_name(*field), parts))
                 .into_iter()
                 .collect(),
@@ -137,8 +146,8 @@ impl Rules {
 
     /// The candidates symbol assignments that reach a symbol give one of its fields, as they
     /// stand: a symbol assignment fills no template.
-    fn symbol_candidates(&self, link: &Link, symbol: &str, field: usize) -> Vec<Sourced> {
-        let cx = Cx { link, rules: self };
+    fn symbol_candidates(&self, cx: Cx<'_>, symbol: &str, field: usize) -> Vec<Sourced> {
+        let link = cx.link;
         let path = cx
             .module_of_symbol(symbol)
             .map(|(_, at)| self.module_path(link, at));
@@ -161,17 +170,23 @@ impl Rules {
     /// read.
     pub fn explain_labels(
         &self,
-        link: &mut Link,
+        link: &Link,
+        met: &Met,
         module: &str,
         provided: &[Option<ProviderValuePlan>],
     ) -> Result<Explained, String> {
+        let link = self.own(link)?;
         let labels = &self.labels;
         if provided.len() != labels.fields.len() {
             return Err("explain needs a provider value per field".to_string());
         }
-        let sid = link.core.it.intern(module);
-        let link = &*link;
-        let cx = Cx { link, rules: self };
+        // A name outside the graph reads as itself: a string of this call, over the rules' own.
+        let mut strings = self.strings.clone();
+        let sid = strings.intern(&link.core.it, module);
+        let cx = Cx {
+            strings: &strings,
+            ..self.cx(link, met)?
+        };
         let at = cx.module_at(sid);
         let namespace = if at.is_none() {
             labels.namespaces.get(module)
@@ -251,11 +266,20 @@ impl Rules {
         })
     }
 
-    /// The ids of each entity's module, interned, so a name outside the graph reads as itself.
-    fn entity_modules(link: &mut Link, entities: &[EntityName]) -> Vec<Option<Sid>> {
+    /// The ids of each entity's module, interned in `strings` (the call's own copy of the
+    /// rules' strings), so a name outside the graph reads as itself.
+    fn entity_modules(
+        link: &Link,
+        strings: &mut RuleStrings,
+        entities: &[EntityName],
+    ) -> Vec<Option<Sid>> {
         entities
             .iter()
-            .map(|(module, _, _)| module.as_deref().map(|name| link.core.it.intern(name)))
+            .map(|(module, _, _)| {
+                module
+                    .as_deref()
+                    .map(|name| strings.intern(&link.core.it, name))
+            })
             .collect()
     }
 
@@ -280,15 +304,17 @@ impl Rules {
     /// and declared fields with their domains.
     pub fn entity_truths(
         &self,
-        link: &mut Link,
+        link: &Link,
+        met: &Met,
         selector: &str,
         entities: &[EntityName],
     ) -> Result<Vec<Truth>, String> {
+        let link = self.own(link)?;
         let tree: NodePlan = serde_json::from_str(selector)
             .map_err(|error| format!("a selector that does not parse: {error}"))?;
         let node = Compiler {
             fields: &self.field_names,
-            it: &link.core.it,
+            it: self.strings.with(&link.core.it),
             reading: Reading::Entity,
         }
         .node(&tree)?;
@@ -297,10 +323,11 @@ impl Rules {
             "an entity selector given at run time",
             &refs_of(&node),
         )?;
-        let modules = Self::entity_modules(link, entities);
+        let mut strings = self.strings.clone();
+        let modules = Self::entity_modules(link, &mut strings, entities);
         let cx = Cx {
-            link: &*link,
-            rules: self,
+            strings: &strings,
+            ..self.cx(link, met)?
         };
         Ok(entities
             .iter()
@@ -316,21 +343,24 @@ impl Rules {
     /// (`rules.base.project`).
     pub fn entity_identities(
         &self,
-        link: &mut Link,
+        link: &Link,
+        met: &Met,
         paths: &[Vec<String>],
         entities: &[EntityName],
     ) -> Result<Vec<Vec<String>>, String> {
+        let link = self.own(link)?;
         let compiler = Compiler {
             fields: &self.field_names,
-            it: &link.core.it,
+            it: self.strings.with(&link.core.it),
             reading: Reading::Entity,
         };
         let fields: Vec<_> = paths.iter().map(|path| compiler.reference(path)).collect();
         check_columns(&self.labels, "an identity given at run time", &fields)?;
-        let modules = Self::entity_modules(link, entities);
+        let mut strings = self.strings.clone();
+        let modules = Self::entity_modules(link, &mut strings, entities);
         let cx = Cx {
-            link: &*link,
-            rules: self,
+            strings: &strings,
+            ..self.cx(link, met)?
         };
         Ok(entities
             .iter()
@@ -349,23 +379,26 @@ impl Rules {
     /// value column does not hold: a directory without `__init__.py`, or a name outside the graph.
     pub fn module_field_values(
         &self,
-        link: &mut Link,
+        link: &Link,
+        met: &Met,
         field: &str,
         modules: &[String],
     ) -> Result<Vec<Typed>, String> {
+        let link = self.own(link)?;
         let field = self
             .labels
             .fields
             .iter()
             .position(|spec| spec.name == field && !spec.on_symbol)
             .ok_or_else(|| format!("no module field {field}"))?;
+        let mut strings = self.strings.clone();
         let sids: Vec<Sid> = modules
             .iter()
-            .map(|name| link.core.it.intern(name))
+            .map(|name| strings.intern(&link.core.it, name))
             .collect();
         let cx = Cx {
-            link: &*link,
-            rules: self,
+            strings: &strings,
+            ..self.cx(link, met)?
         };
         Ok(sids
             .into_iter()

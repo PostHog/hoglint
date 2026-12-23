@@ -13,6 +13,7 @@ name = "hoglint_native"
 crate-type = ["cdylib"]
 
 [dependencies]
+bincode = { version = "=2.0.1", default-features = false, features = ["std", "serde"] }
 hoglint-facts = { path = ".." }
 lz4_flex = { version = "=0.11.6", default-features = false, features = ["std", "safe-encode", "safe-decode"] }
 pyo3 = { version = "=0.29.0", features = ["extension-module", "abi3-py312", "multiple-pymethods"] }

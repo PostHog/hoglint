@@ -2,8 +2,9 @@
 //! (`hoglint.selectors.evaluate`): Kleene logic over values an environment resolves.
 
 use super::plan::{LiteralPlan, NodePlan, OperandPlan};
+use super::strings::Strings;
 use super::value::{Truth, Value, all_of, any_of, contained, equals, starts, subset, truthy};
-use crate::link::intern::{Interner, Sid};
+use crate::link::intern::Sid;
 
 /// A field of the edge itself (`Env::edge_value`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -205,7 +206,7 @@ pub enum Reading {
 /// Compiles plan trees against the declared fields and the link's interned names.
 pub struct Compiler<'c> {
     pub fields: &'c [String],
-    pub it: &'c Interner,
+    pub it: Strings<'c>,
     pub reading: Reading,
 }
 

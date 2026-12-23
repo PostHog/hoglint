@@ -14,6 +14,7 @@ from hoglint.ledger import parsed
 from hoglint.ledger.cache import RunStores
 from hoglint.ledger.file import LedgerFile, text_digest
 
+from model_repo.recording import full_check_only
 from model_repo.test_hook_lines import (
     BAD_IMPORT,
     INVENTORY_API,
@@ -22,6 +23,12 @@ from model_repo.test_hook_lines import (
     repo as repo,  # noqa: PLC0414
 )
 from model_repo.test_hook_output import git, write
+
+
+@pytest.fixture(autouse=True)
+def full_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests judge the full check's reuse of stored answers, never the quick check."""
+    full_check_only(monkeypatch)
 
 
 def test_digest_boundary(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -56,7 +63,9 @@ def test_digest_boundary(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert run() == second
 
 
-def test_concurrent_warm(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("enabled", ["0", "1"])
+def test_concurrent_warm(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, enabled: str) -> None:
+    monkeypatch.setenv("HOGLINT_NO_ANSWER_CACHE", "" if enabled == "1" else "1")
 
     monkeypatch.setattr(RunMemo, "lookup", lambda *args: None)
     monkeypatch.setenv("HOGLINT_BASE_ENGINE", "current")
@@ -72,11 +81,17 @@ with stub_site():
 """
     with subprocess.Popen(
         [sys.executable, "-c", script, "--repo", str(repo), "warm-base", "--base", "HEAD", "--out", str(warm)],
-        env=dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path), HOGLINT_WORK=""),
+        env=dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path)),
     ) as child:
         assert hook(repo)[0] == 1
         assert child.wait(timeout=45) == 0
     assert json.loads(warm.read_text())["outcome"] in ("stored", "warmed")
+    path = tmp_path / "hoglint/changes/v1.sqlite"
+    if enabled == "1":
+        # Only a quick check's first run records a root: neither the full check nor a scan does.
+        assert not path.exists()
+    else:
+        assert not path.parent.exists()
     assert hook(repo)[0] == 1
 
 

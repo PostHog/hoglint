@@ -9,6 +9,9 @@ imports at module level runs with it: those import edges get the `autodiscovered
 
 from __future__ import annotations
 
+from typing import Any
+
+from hoglint.core.postings import Scopes, indexed, matching, party
 from hoglint.core.records import NO_CONST, const_of
 from hoglint.core.sites import MODULE_SCOPE, FileScope
 from hoglint.model import LANGUAGE_PYTHON, Context, Edge, EntityId, Resolution, Site
@@ -97,11 +100,7 @@ class TaskLoads:
         self.apps = apps
 
     def files(self) -> list[FileScope]:
-        return [
-            scope
-            for scope in self.reader.files
-            if scope.record.get("status") == "ok" and self.reader.first_party.contains(scope.module)
-        ]
+        return party(self.reader)
 
     @staticmethod
     def argument(args: list, kws: list, position: int, name: str) -> tuple[bool, object]:
@@ -161,6 +160,10 @@ class TaskLoads:
     def mentions(self, files: list[FileScope]) -> list[Edge]:
         """The unread edge of each place the method is named anywhere but as a call's callee."""
         out: list[Edge] = []
+        if isinstance(files, Scopes) and not self.reader.tracer.keeps():
+            query: Any = self.reader
+            ids = query.queries.link.files_with_rows(MENTIONS)
+            files = files.ordered(files.by_file[i] for i in ids if i in files.by_file)
         for scope in files:
             if not self.reader.has_rows(scope, MENTIONS):
                 continue
@@ -173,7 +176,7 @@ class TaskLoads:
     def imports(self, files: list[FileScope]) -> list[Edge]:
         """The unread edge of each import of a function named `autodiscover_tasks`: Celery's
         module function takes the package list, and an alias hides its calls."""
-        paths = {scope.path for scope in files}
+        paths = indexed(files).keys()
         out: list[Edge] = []
         for scope, row in self.reader.importing([AUTODISCOVER_TASKS]):
             if scope.path in paths:
@@ -182,8 +185,9 @@ class TaskLoads:
                 out.append(self.edge(site, scope.contexts(flags, at_scope), AUTODISCOVER_TASKS, None))
         return out
 
-    def produce(self) -> list[Edge]:
-        files = self.files()
+    def produce(self, files: list[FileScope] | None = None) -> list[Edge]:
+        if files is None:
+            files = self.files()
         out = [*self.mentions(files), *self.imports(files)]
         for scope, rows in self.reader.calls_named(files, "calls", (AUTODISCOVER_TASKS,)):
             for at_scope, _, line, column, flags, callee, args, kws, *_ in rows:
@@ -223,7 +227,7 @@ class AutodiscoveredImports:
         """An import counts when its surface ends in the last name of a module one of the loaded
         modules imports."""
         loaded = self.loaded_modules()
-        files = [scope for scope in self.reader.files if scope.module in loaded]
+        files = matching(self.reader.files, loaded)
         names: set[str] = set()
         for scope in files:
             names.update(module.rpartition(".")[2] for module in self.reader.imported_modules(scope))

@@ -7,12 +7,14 @@
 //! an inventory's first identity) reads only the rule's own rows. A cover's kept destinations go
 //! back to the cover's own order, where `required` reads them one by one.
 
+use super::conflicts::Met;
 use super::coverage::{Cover, Kept, cover_edges, kept_at};
+use super::delta::Delta;
 use super::env::{Cx, Endpoint, Env, Role};
 use super::offers::Offers;
 use super::{
-    CHUNK, Judged, Judgment, Row, RuleKind, Rules, Verdict, Words, decide, keeps, origins_of,
-    uses_at_import,
+    CHUNK, Judged, Judgment, Prepared, Row, RuleKind, Rules, Verdict, Words, decide, keeps,
+    origins_of, uses_at_import,
 };
 use crate::link::Link;
 use rayon::prelude::*;
@@ -82,7 +84,7 @@ struct Covering<'r> {
 
 impl<'r> Covering<'r> {
     /// The edges `cover` reads, added to `ids` in id order when no cover before it read them.
-    fn read<'c>(link: &mut Link, cover: &'c Cover, ids: &mut CoverIds<'c>) {
+    fn read<'c>(link: &Link, cover: &'c Cover, ids: &mut CoverIds<'c>) {
         ids.entry(cover_key(cover)).or_insert_with(|| {
             let mut edges = cover_edges(link, cover);
             edges.sort_unstable();
@@ -97,7 +99,7 @@ impl<'r> Covering<'r> {
 
     /// The kept destinations, found in id order, in the order of the cover's edges
     /// (`cover_edges`); an edge's destinations keep their order.
-    fn in_order(&self, link: &mut Link, kept: Vec<Kept>) -> Vec<Kept> {
+    fn in_order(&self, link: &Link, kept: Vec<Kept>) -> Vec<Kept> {
         if kept.is_empty() {
             return kept;
         }
@@ -123,8 +125,8 @@ struct Buffers<'a> {
 }
 
 /// One edge as the pass reads it. Only roles filled for this edge can read the buffers.
-pub struct Ends<'a, 'b> {
-    pub cx: Cx<'a>,
+pub(crate) struct Ends<'a, 'b> {
+    pub(crate) cx: Cx<'a>,
     pub id: u32,
     pub src: Endpoint<'a>,
     filled: [bool; 3],
@@ -143,7 +145,7 @@ impl<'a, 'b> Ends<'a, 'b> {
     }
 
     /// The environment of each destination of the edge as `role` reads its destinations.
-    pub fn envs(&mut self, role: Role) -> &[Env<'a>] {
+    pub(crate) fn envs(&mut self, role: Role) -> &[Env<'a>] {
         let at = role as usize;
         let envs = &mut self.buffers.envs[at];
         if !self.filled[at] {
@@ -177,18 +179,112 @@ impl Rules {
     /// The rows of rule `index` as `judge` gives them, before `offered` keeps some, and the
     /// rule's `offered`. With `near`, only the edges of that edge's module are judged: every input
     /// of a row's offer lies there (`uses_at_import` reads one module).
-    pub(super) fn judged(&self, link: &mut Link, index: usize, near: Option<u32>) -> JudgedRows {
+    pub(super) fn judged(
+        &self,
+        link: &Link,
+        met: &Met,
+        index: usize,
+        near: Option<u32>,
+    ) -> JudgedRows {
+        let cx = self.cx(link, met)?;
         let mut candidates = Candidates::default();
-        let picked = [self.pick(link, index, near, &mut candidates)?];
-        let (mut rows, _) = self.judged_with(link, &Judging::of(&picked, &candidates), &[]);
+        let picked = [self.pick(cx.link, met, index, near, &mut candidates)?];
+        let (mut rows, _) = self.judged_with(cx, &Judging::of(&picked, &candidates), &[]);
         rows.pop()
             .unwrap_or_else(|| Err(format!("no rule {index} in the plan")))
     }
 
-    /// Judges every rule of `indices` planned `judge`, and reads every edge cover of those planned
-    /// `coverage`, in one pass over their edges, and holds what each found until `judge` and
-    /// `coverage` ask for it: the rules a run is about to run.
-    pub fn prepare(&self, link: &mut Link, indices: &[usize]) {
+    fn select(
+        &self,
+        cx: Cx<'_>,
+        indices: &[usize],
+        previous: Option<&[u8]>,
+        read: &dyn Fn(u32) -> Option<Vec<u8>>,
+    ) -> Option<Delta> {
+        let link = cx.link;
+        // A contested field can produce a conflict on a short-circuited
+        // read. Use the complete shared pass for such plans.
+        previous.filter(|_| !self.touch).map(|data| {
+            let offers = indices
+                .iter()
+                .any(|&i| {
+                    self.rules.get(i).is_some_and(
+                        |r| matches!(&r.kind, RuleKind::Judge(j) if j.offered.is_some()),
+                    )
+                })
+                .then(|| {
+                    let inputs = self
+                        .export_inputs
+                        .get_or_init(|| super::ExportInputs::read(self, link));
+                    self.offers.get_or_init(|| Offers::read(self, link, inputs))
+                });
+            let ignored = Met::default();
+            Delta::select(
+                Cx {
+                    met: &ignored,
+                    ..cx
+                },
+                offers,
+                data,
+                read,
+            )
+        })
+    }
+    fn subscribe<'a>(
+        link: &Link,
+        delta: Option<&Delta>,
+        j: &'a Judged,
+        candidates: &mut Candidates<'a>,
+    ) {
+        if let Some(d) = delta {
+            let e = &j.edges;
+            candidates
+                .entry((e.kinds.as_slice(), e.include, e.exclude))
+                .or_insert_with(|| super::dirty_candidates(link, &d.dirty, e));
+        }
+    }
+    fn subscribe_cover<'a>(
+        link: &Link,
+        delta: Option<&Delta>,
+        cover: &'a Cover,
+        cover_ids: &mut CoverIds<'a>,
+    ) {
+        if let Some(d) = delta {
+            let key = cover_key(cover);
+            cover_ids.entry(key).or_insert_with(|| match key {
+                None => d.dirty.clone(),
+                Some(names) => {
+                    let kinds = super::known_kinds(link, names).unwrap_or_default();
+                    d.dirty
+                        .iter()
+                        .copied()
+                        .filter(|&id| kinds.contains(&link.edges.kind_of(id)))
+                        .collect()
+                }
+            });
+        } else {
+            Covering::read(link, cover, cover_ids);
+        }
+    }
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one pass over candidates and its preparation statistics"
+    )]
+    pub fn prepare_from(
+        &self,
+        link: &Link,
+        met: &Met,
+        indices: &[usize],
+        previous: Option<&[u8]>,
+        read: &dyn Fn(u32) -> Option<Vec<u8>>,
+    ) -> Result<Prepared, String> {
+        let pass_met = Met::default();
+        let cx = self.cx(link, &pass_met)?;
+        let link = cx.link;
+        let mut delta = self.select(cx, indices, previous, read);
+        // When every edge needs judgment, use the frozen indexes just
+        // as a full pass does. Keep the delta to record the results.
+        let partial = delta.as_ref().filter(|d| d.restored != 0);
         let mut candidates = Candidates::default();
         let mut picked = Vec::new();
         let mut judged = Vec::new();
@@ -199,8 +295,9 @@ impl Rules {
                 continue;
             };
             match &rule.kind {
-                RuleKind::Judge(_) => {
-                    if let Ok(found) = self.pick(link, index, None, &mut candidates) {
+                RuleKind::Judge(j) => {
+                    Self::subscribe(link, partial, j, &mut candidates);
+                    if let Ok(found) = self.pick(link, &pass_met, index, None, &mut candidates) {
                         picked.push(found);
                         judged.push(index);
                     }
@@ -208,7 +305,7 @@ impl Rules {
                 RuleKind::Coverage { covers: all, .. } => {
                     for (at, cover) in all.iter().enumerate() {
                         if matches!(cover, Cover::Edges { .. }) {
-                            Covering::read(link, cover, &mut cover_ids);
+                            Self::subscribe_cover(link, partial, cover, &mut cover_ids);
                             covered.push((index, at, cover));
                         }
                     }
@@ -221,49 +318,89 @@ impl Rules {
             .iter()
             .map(|&(_, _, cover)| Covering::of(cover, &cover_ids))
             .collect();
-        let (rows, kept) = self.judged_with(link, &judging, &covers);
-        let mut held = self
-            .prepared
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut relations = None;
+        let (rows, kept) = if let Some(d) = &mut delta {
+            let offers = self.offers_for(link, &judging);
+            for c in offers.iter().flat_map(|o| &o.met) {
+                cx.met.meet(c.clone());
+            }
+            let mut found = self.pass(cx, &judging, &covers, offers);
+            // Uses and the import that receives their offer always
+            // belong to the same source. Selection supplies every edge
+            // of a changed source in graph order, including pack edges.
+            // Fold before saving it so restoring positives needs no
+            // candidate surfaces. Inventory and rule order remain global.
+            for (one, rows) in judging.iter().zip(&mut found.rows) {
+                if one.rule.uses_at_import {
+                    *rows = uses_at_import(link, std::mem::take(rows));
+                }
+            }
+            relations = Some(d.stage(cx, indices));
+            d.merge(cx, &mut found.rows, &mut found.kept)?;
+            Self::ordered(link, &judging, &covers, found, true)
+        } else {
+            self.judged_with(cx, &judging, &covers)
+        };
+        let counts: Vec<_> = judging
+            .iter()
+            .map(|one| {
+                // Keep the full path's original candidate count without a
+                // second walk of the destination arrays.
+                if previous.is_none() {
+                    return (one.id.to_owned(), one.ids.len());
+                }
+                let count = one
+                    .ids
+                    .iter()
+                    .map(|&id| match one.rule.edges.role {
+                        Role::Origin => link.edges.targets_of(id).len().max(1),
+                        Role::Via => link.edges.via_of_id(id).len(),
+                        Role::Surface => 1,
+                    })
+                    .sum::<usize>();
+                (one.id.to_owned(), count)
+            })
+            .collect();
+        let mut held = Prepared {
+            label_hits: delta.as_ref().map_or(0, |d| d.label_hits),
+            address_stats: delta
+                .as_ref()
+                .map(|d| (d.rebound, d.row_scan, d.repaired))
+                .unwrap_or_default(),
+            full: delta.as_ref().is_none_or(|d| d.full),
+            chunks: delta
+                .as_mut()
+                .map_or_else(Vec::new, |d| std::mem::take(&mut d.chunks)),
+            visited: delta.as_ref().map_or(self.modules.len(), |d| d.visited),
+            edges_judged: counts.iter().map(|(_, n)| n).sum(),
+            counts,
+            previous: vec![],
+            next: vec![],
+            hits: 0,
+            rebuilt: 0,
+            relations,
+            restored: delta.as_ref().map_or(0, |d| d.restored),
+            rules: self.id,
+            rows: FxHashMap::default(),
+            kept: FxHashMap::default(),
+            met: pass_met.sorted(),
+        };
+        held.meet_in(met);
         for (index, rows) in judged.into_iter().zip(rows) {
             held.rows.insert(index, Self::kept_rows(rows));
         }
         for ((index, at, _), kept) in covered.into_iter().zip(kept) {
             held.kept.insert((index, at), kept);
         }
+        Ok(held)
     }
 
-    /// The rows `prepare` held for judged rule `index`, if it holds them.
-    pub(super) fn prepared_rows(&self, index: usize) -> Option<Result<Vec<Row>, String>> {
-        self.prepared
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .rows
-            .remove(&index)
-    }
-
-    /// The kept destinations of edge cover `at` of coverage rule `index`, in the cover's order:
-    /// those `prepare` held, else read now.
-    pub(super) fn cover_kept(
-        &self,
-        link: &mut Link,
-        index: usize,
-        at: usize,
-        cover: &Cover,
-    ) -> Vec<Kept> {
-        let held = self
-            .prepared
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .kept
-            .remove(&(index, at));
-        held.unwrap_or_else(|| {
-            let mut ids = CoverIds::default();
-            Covering::read(link, cover, &mut ids);
-            let (_, mut kept) = self.judged_with(link, &[], &[Covering::of(cover, &ids)]);
-            kept.pop().unwrap_or_default()
-        })
+    /// The kept destinations of edge cover `cover`, in the cover's order, read now.
+    pub(super) fn cover_kept(&self, cx: Cx<'_>, cover: &Cover) -> Vec<Kept> {
+        let mut ids = CoverIds::default();
+        Covering::read(cx.link, cover, &mut ids);
+        let (_, mut kept) = self.judged_with(cx, &[], &[Covering::of(cover, &ids)]);
+        kept.pop().unwrap_or_default()
     }
 
     /// The rows a rule with `offered` keeps by their offer; every row for one with none.
@@ -279,7 +416,8 @@ impl Rules {
     /// rules picked before it did not read them.
     fn pick<'r>(
         &'r self,
-        link: &mut Link,
+        link: &Link,
+        met: &Met,
         index: usize,
         near: Option<u32>,
         candidates: &mut Candidates<'r>,
@@ -289,11 +427,11 @@ impl Rules {
             _ => None,
         })?;
         let edges = &rule.edges;
-        self.read_sources(link, edges);
+        self.read_sources(self.cx(link, met)?, edges);
         let key = (edges.kinds.as_slice(), edges.include, edges.exclude);
         let all = candidates
             .entry(key)
-            .or_insert_with(|| Self::candidates(link, edges));
+            .or_insert_with(|| self.candidates(link, edges));
         let mut own = rule
             .signature
             .as_ref()
@@ -311,16 +449,32 @@ impl Rules {
     /// in the order of the rule and of the cover.
     fn judged_with(
         &self,
-        link: &mut Link,
+        cx: Cx<'_>,
         judging: &[Judging],
         covers: &[Covering],
     ) -> (Vec<JudgedRows>, Vec<Vec<Kept>>) {
+        let link = cx.link;
         let offers = self.offers_for(link, judging);
-        let found = self.pass(link, judging, covers, offers);
+        for conflict in offers.iter().flat_map(|offers| &offers.met) {
+            cx.met.meet(conflict.clone());
+        }
+        let found = self.pass(cx, judging, covers, offers);
+        Self::ordered(link, judging, covers, found, false)
+    }
+
+    fn ordered(
+        link: &Link,
+        judging: &[Judging],
+        covers: &[Covering],
+        found: Found,
+        folded: bool,
+    ) -> (Vec<JudgedRows>, Vec<Vec<Kept>>) {
         let rows = judging
             .iter()
             .zip(found.rows)
-            .map(|(one, rows)| Self::finish(link, one, rows).map(|rows| (rows, one.rule.offered)))
+            .map(|(one, rows)| {
+                Self::finish(link, one, rows, folded).map(|rows| (rows, one.rule.offered))
+            })
             .collect();
         let kept = covers
             .iter()
@@ -331,7 +485,7 @@ impl Rules {
     }
 
     /// Every export's offers, gathered once when a rule of the pass asks for offers.
-    fn offers_for(&self, link: &mut Link, judging: &[Judging]) -> Option<&Offers> {
+    fn offers_for(&self, link: &Link, judging: &[Judging]) -> Option<&Offers> {
         if judging.iter().all(|one| one.rule.offered.is_none()) {
             return None;
         }
@@ -348,7 +502,7 @@ impl Rules {
     /// order, chunk by chunk on the pool.
     fn pass(
         &self,
-        link: &Link,
+        cx: Cx<'_>,
         judging: &[Judging],
         covers: &[Covering],
         offers: Option<&Offers>,
@@ -368,7 +522,6 @@ impl Rules {
         union.sort_unstable();
         union.dedup();
         union.shrink_to_fit();
-        let cx = Cx { link, rules: self };
         let chunks: Vec<Found> = self.pool.install(|| {
             union
                 .par_chunks(CHUNK)
@@ -454,11 +607,16 @@ impl Rules {
 
     /// One rule's rows from the pass, with the uses judged at their import, in rule order, and an
     /// edge inventory's first destination with each identity.
-    fn finish(link: &mut Link, judging: &Judging, rows: Vec<Row>) -> Result<Vec<Row>, String> {
+    fn finish(
+        link: &Link,
+        judging: &Judging,
+        rows: Vec<Row>,
+        folded: bool,
+    ) -> Result<Vec<Row>, String> {
         let rule = judging.rule;
         // `offered` reads the rows after `uses_at_import`, so an import row carries the offer a
         // use judged at it handed on.
-        let rows = if rule.uses_at_import {
+        let rows = if rule.uses_at_import && !folded {
             uses_at_import(link, rows)
         } else {
             rows

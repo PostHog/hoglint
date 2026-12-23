@@ -7,8 +7,10 @@ use super::env::{Cx, EntityEnv, Env, Role, attr_sid};
 use super::plan::{ExportRulePlan, ShapePlan};
 use super::selector::{Compiler, EntityField, Node, Ref, evaluate};
 use super::signature::{callable_of, is_private};
+use super::symbols::SymbolFacts;
 use super::value::{Truth, Value, render};
 use crate::link::Link;
+use crate::link::answer::bindings::Binding;
 use crate::link::intern::{EMPTY, Sid};
 use crate::link::scope::Res;
 use crate::link::surface::HandOut;
@@ -180,6 +182,7 @@ impl ExportRule {
 
 /// What an export rule reports, in order, as data: the rule's Python class words every message
 /// and reason.
+#[derive(PartialEq, Eq)]
 pub enum ExportRow {
     Finding {
         symbol: String,
@@ -207,51 +210,99 @@ pub enum ExportRow {
 }
 
 /// The module-scope `kind` edges of a module: the imports that can bind a name it hands out.
-pub fn module_scope_imports(link: &mut Link, kind: Sid, module: Sid) -> Vec<u32> {
-    let module_scope = link.settings.module_scope;
-    link.ids_from(kind, module)
-        .into_iter()
-        .filter(|&id| {
-            let scope = link.site_of(id).1;
-            scope == module_scope || scope == EMPTY
-        })
-        .collect()
+pub(crate) fn module_scope_imports(link: &Link, kind: Sid, module: Sid) -> Vec<Binding> {
+    let binds = link.core.it.get("binds");
+    let edges = &link.edges;
+    let mut result = Vec::new();
+    if !link.hand_outs.contains_key(&module) {
+        return result;
+    }
+    let keyed = link.bindings.as_ref();
+    if let Some(bindings) = keyed
+        && let Some(entries) = bindings.get(&(module, kind))
+    {
+        result.clone_from(entries);
+        for b in &mut result {
+            if !link.pending_rows.is_empty() && edges.candidates.is_none() {
+                b.witness |= crate::link::answer::bindings::TAG;
+            }
+            if let Some(extra) = edges.refined.get(&b.witness) {
+                b.names.extend(
+                    extra
+                        .attrs
+                        .iter()
+                        .filter_map(|&(k, v)| (Some(k) == binds).then_some(v)),
+                );
+            }
+        }
+    }
+    for &id in link.ids_from(kind, module) {
+        if keyed.is_some() && edges.local_pack(id).is_none() {
+            continue;
+        }
+        let scope = link.site_of(id).1;
+        if scope != link.settings.module_scope && scope != EMPTY {
+            continue;
+        }
+        result.push(Binding {
+            witness: id,
+            site: (link.file_key(id), link.line_col(id).0, link.line_col(id).1),
+            pack: (id as usize >= edges.core_len()).then(|| {
+                edges
+                    .pack_index(&link.core.it)
+                    .address(id - edges.core_len() as u32)
+            }),
+            kind,
+            res: edges.res_of(id),
+            context: edges.seen_ctx(id),
+            surface: edges.surface_of(id),
+            targets: edges.targets_of(id).to_vec(),
+            names: edges
+                .attrs_with(id)
+                .filter_map(|&(k, v)| (Some(k) == binds).then_some(v))
+                .collect(),
+        });
+    }
+    result
 }
 
-/// Whether import edge `id` binds a name a hand-out holds (`Graph.hand_outs`).
-pub fn binds_handed(link: &Link, found: &HandOut, id: u32) -> bool {
-    let binds = link.core.it.get("binds");
-    link.edges
-        .attrs_with(id)
-        .any(|&(key, value)| Some(key) == binds && found.handed.contains(&value))
+pub(crate) fn binds_handed(found: &HandOut, binding: &Binding) -> bool {
+    binding.names.iter().any(|name| found.handed.contains(name))
 }
 
 /// The link's edges an export rule reads, gathered while the link can still build its indexes.
-pub struct ExportInputs {
+#[derive(serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub(crate) struct ExportInputs {
     /// (module, path) of every graph module an export covers, per export, in module name order.
     covered: Vec<Vec<(Sid, u32)>>,
     /// Module-scope import edges, then `rebind` edges, per covered module.
-    imports: FxHashMap<Sid, Vec<u32>>,
+    imports: FxHashMap<Sid, Vec<Binding>>,
     /// (callable, edge) of every `exposes` edge, per module.
     exposes: FxHashMap<Sid, Vec<(Sid, u32)>>,
-    /// Every symbol name, sorted, for `top_level`.
-    symbols: Vec<String>,
 }
 
 impl ExportInputs {
     /// (module, place) of every graph module an export covers, per export.
-    pub fn covered(&self) -> &[Vec<(Sid, u32)>] {
+    pub(crate) fn covered(&self) -> &[Vec<(Sid, u32)>] {
         &self.covered
     }
 
     /// A covered module's module-scope import edges, then its `rebind` edges.
-    pub fn imports_of(&self, module: Sid) -> &[u32] {
+    pub(crate) fn imports_of(&self, module: Sid) -> &[Binding] {
         self.imports.get(&module).map_or(&[][..], Vec::as_slice)
     }
 
-    pub fn read(rules: &Rules, link: &mut Link) -> ExportInputs {
+    pub(crate) fn read(rules: &Rules, link: &Link) -> ExportInputs {
         let it = &link.core.it;
-        let mut order: Vec<u32> = (0..rules.modules.len() as u32).collect();
+        // An uncovered module contributes to no export batch.
+        let mut order: Vec<u32> = rules
+            .labels
+            .exports_of
+            .iter()
+            .enumerate()
+            .filter(|(_, bits)| **bits != 0)
+            .map(|(at, _)| at as u32)
+            .collect();
         order.sort_by(|a, b| {
             it.s(rules.modules[*a as usize])
                 .cmp(it.s(rules.modules[*b as usize]))
@@ -265,7 +316,7 @@ impl ExportInputs {
                 }
             }
         }
-        let mut imports: FxHashMap<Sid, Vec<u32>> = FxHashMap::default();
+        let mut imports: FxHashMap<Sid, Vec<Binding>> = FxHashMap::default();
         let kinds: Vec<Sid> = ["import", "rebind"]
             .iter()
             .filter_map(|kind| link.kind_sid(kind))
@@ -283,33 +334,27 @@ impl ExportInputs {
         let mut exposes = FxHashMap::default();
         if let Some(kind) = link.kind_sid("exposes") {
             let callable = link.core.it.get("callable");
-            for module in link.source_modules(kind) {
+            for &module in link.source_modules(kind) {
                 let ids = link.ids_from(kind, module);
                 let named = ids
-                    .into_iter()
+                    .iter()
+                    .copied()
                     .map(|id| (callable_of(link, id, callable), id))
                     .collect();
                 exposes.insert(module, named);
             }
         }
-        let it = &link.core.it;
-        let mut symbols: Vec<String> = super::symbols::SymbolFacts::all_symbols(link)
-            .into_iter()
-            .map(|sid| it.s(sid).to_string())
-            .collect();
-        symbols.sort();
         ExportInputs {
             covered,
             imports,
             exposes,
-            symbols,
         }
     }
 }
 
 /// How a member's slot reached a symbol, left to a named rule or judged here. An
 /// exported symbol is reached by none.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Hash, Eq, PartialEq)]
 struct SlotRead {
     left: bool,
     /// A field of a class owned elsewhere (`owned_elsewhere`), read while that class is walked:
@@ -327,7 +372,6 @@ struct Keys {
     slot: Option<Sid>,
     alias: Option<Sid>,
     annotation: Option<Sid>,
-    binds: Option<Sid>,
 }
 
 /// Shape names of a symbol, and whether the facts were enough to be sure.
@@ -337,7 +381,7 @@ type Shapes = (FxHashSet<String>, bool);
 type Handing = FxHashMap<String, Vec<(Place, String)>>;
 
 /// One run of an export rule.
-pub struct Walk<'a> {
+pub(crate) struct Walk<'a> {
     cx: Cx<'a>,
     rule: &'a ExportRule,
     inputs: &'a ExportInputs,
@@ -365,7 +409,7 @@ pub struct Walk<'a> {
 }
 
 impl<'a> Walk<'a> {
-    pub fn new(cx: Cx<'a>, rule: &'a ExportRule, inputs: &'a ExportInputs) -> Walk<'a> {
+    pub(crate) fn new(cx: Cx<'a>, rule: &'a ExportRule, inputs: &'a ExportInputs) -> Walk<'a> {
         Walk {
             cx,
             rule,
@@ -381,11 +425,10 @@ impl<'a> Walk<'a> {
             top_level: FxHashMap::default(),
             holding: FxHashMap::default(),
             keys: Keys {
-                callable: cx.link.core.it.get("callable"),
-                slot: cx.link.core.it.get("slot"),
-                alias: cx.link.core.it.get("alias"),
-                annotation: cx.link.core.it.get("annotation"),
-                binds: cx.link.core.it.get("binds"),
+                callable: cx.it().get("callable"),
+                slot: cx.it().get("slot"),
+                alias: cx.it().get("alias"),
+                annotation: cx.it().get("annotation"),
             },
             handing: Rc::default(),
             slot_policy_answers: FxHashMap::default(),
@@ -393,7 +436,12 @@ impl<'a> Walk<'a> {
         }
     }
 
-    pub fn run(mut self) -> Vec<ExportRow> {
+    pub(crate) fn run(mut self) -> Vec<ExportRow> {
+        self.visit();
+        self.rows
+    }
+
+    fn visit(&mut self) {
         let rules = self.cx.rules;
         for &export in &self.rule.exports {
             let shape = rules.export_shapes[export];
@@ -405,51 +453,46 @@ impl<'a> Walk<'a> {
                 let root = self.covered_root(export, at);
                 self.handing = handed_by_root.get(&root).cloned().unwrap_or_default();
                 let module_name = self.cx.text(module).to_string();
-                let exported = self.exported_symbols(module);
-                for (symbol, edge) in exported {
-                    let member =
-                        rules.export_member(self.cx.link, &rules.exports[export], Some(&symbol));
-                    match member {
-                        Truth::False => {}
-                        Truth::Unknown => {
-                            let trail = vec![symbol.clone()];
-                            let name = &rules.export_names[export];
-                            let why = ("not-member", name.as_str());
-                            self.unknown(&symbol, &module_name, shape, &trail, edge, why);
-                        }
-                        Truth::True => {
-                            let trail = vec![symbol.clone()];
-                            if edge.is_some() && self.is_unknown_value(module, &symbol) {
-                                self.unknown(
-                                    &symbol,
-                                    &module_name,
-                                    shape,
-                                    &trail,
-                                    edge,
-                                    ("value", ""),
-                                );
-                                continue;
-                            }
-                            self.check(&symbol, &module_name, shape, edge, &trail, None);
-                        }
-                    }
-                }
-                for symbol in self.listed_unknown(module) {
-                    let member =
-                        rules.export_member(self.cx.link, &rules.exports[export], Some(&symbol));
-                    let code = match member {
-                        Truth::False => continue,
-                        Truth::Unknown => "not-member",
-                        Truth::True => "listed",
-                    };
-                    let trail = vec![symbol.clone()];
-                    let why = (code, rules.export_names[export].as_str());
-                    self.unknown(&symbol, &module_name, shape, &trail, None, why);
-                }
-                self.check_alias_rows(export, (module, at), &module_name, shape);
+                self.one(export, module, at, shape, &module_name);
             }
         }
-        self.rows
+    }
+
+    fn one(&mut self, export: usize, module: Sid, at: u32, shape: usize, module_name: &str) {
+        let rules = self.cx.rules;
+        let exported = self.exported_symbols(module);
+        for (symbol, edge) in exported {
+            let member = rules.export_member(self.cx.link, &rules.exports[export], Some(&symbol));
+            match member {
+                Truth::False => {}
+                Truth::Unknown => {
+                    let trail = vec![symbol.clone()];
+                    let name = &rules.export_names[export];
+                    let why = ("not-member", name.as_str());
+                    self.unknown(&symbol, module_name, shape, &trail, edge, why);
+                }
+                Truth::True => {
+                    let trail = vec![symbol.clone()];
+                    if edge.is_some() && self.is_unknown_value(module, &symbol) {
+                        self.unknown(&symbol, module_name, shape, &trail, edge, ("value", ""));
+                        continue;
+                    }
+                    self.check(&symbol, module_name, shape, edge, &trail, None);
+                }
+            }
+        }
+        for symbol in self.listed_unknown(module) {
+            let member = rules.export_member(self.cx.link, &rules.exports[export], Some(&symbol));
+            let code = match member {
+                Truth::False => continue,
+                Truth::Unknown => "not-member",
+                Truth::True => "listed",
+            };
+            let trail = vec![symbol.clone()];
+            let why = (code, rules.export_names[export].as_str());
+            self.unknown(&symbol, module_name, shape, &trail, None, why);
+        }
+        self.check_alias_rows(export, (module, at), module_name, shape);
     }
 
     /// Whether a handed-out name resolves to an assignment of no literal constant
@@ -498,7 +541,55 @@ impl<'a> Walk<'a> {
         }
         let name = self.cx.text(module);
         let prefix = format!("{name}.");
-        let symbols = &self.inputs.symbols;
+        // An offer reads imports alone. Only an export walk needs the symbol dictionary.
+        let link = self.cx.link;
+        let scoped;
+        let symbols = if link.membership.is_some() {
+            // A nested name in a parent module can have this exact
+            // prefix. Include those declarations and pack additions.
+            let mut names = Vec::new();
+            let mut owner = Some(name);
+            while let Some(text) = owner {
+                if let Some(files) = link
+                    .core
+                    .it
+                    .get(text)
+                    .and_then(|id| link.symbol_owners.get(&id))
+                {
+                    for file in files {
+                        for &at in link.symbols.by_file.get(file).into_iter().flatten() {
+                            let full = link.core.it.s(link.symbols.order[at].0);
+                            if full.starts_with(&prefix) {
+                                names.push(full.to_owned());
+                            }
+                        }
+                    }
+                }
+                owner = text.rsplit_once('.').map(|(m, _)| m);
+            }
+            names.extend(
+                link.symbols
+                    .added
+                    .keys()
+                    .map(|&id| link.core.it.s(id))
+                    .filter(|n| n.starts_with(&prefix))
+                    .map(str::to_owned),
+            );
+            names.sort_unstable();
+            names.dedup();
+            scoped = names;
+            &scoped
+        } else {
+            self.cx.rules.export_symbols.get_or_init(|| {
+                let link = self.cx.link;
+                let mut names: Vec<_> = SymbolFacts::all_symbols(link)
+                    .into_iter()
+                    .map(|sid| link.core.it.s(sid).to_owned())
+                    .collect();
+                names.sort_unstable();
+                names
+            })
+        };
         let start = symbols.partition_point(|symbol| symbol.as_str() < prefix.as_str());
         let mut found = Vec::new();
         for symbol in &symbols[start..] {
@@ -517,12 +608,12 @@ impl<'a> Walk<'a> {
     }
 
     /// Whether a module hands out what an import edge binds (`Graph.hand_outs`).
-    fn hands_out(&self, module: Sid, id: u32) -> bool {
+    fn hands_out(&self, module: Sid, binding: &Binding) -> bool {
         let link = self.cx.link;
         let Some(found) = link.hand_outs.get(&module) else {
             return false;
         };
-        found.unread || binds_handed(link, found, id)
+        found.unread || binds_handed(found, binding)
     }
 
     /// The directory an export's `within` names for the covered module at place `at`.
@@ -536,7 +627,6 @@ impl<'a> Walk<'a> {
     /// binds a handed-out import's symbol to, in module order. Every file counts, also one the rule
     /// does not judge.
     fn hand_out_index(&self, export: usize) -> FxHashMap<String, Rc<Handing>> {
-        let edges = &self.cx.link.edges;
         let mut out: FxHashMap<String, Handing> = FxHashMap::default();
         for &(module, at) in &self.inputs.covered[export] {
             let by_symbol = out.entry(self.covered_root(export, at)).or_default();
@@ -545,21 +635,21 @@ impl<'a> Walk<'a> {
                 .imports
                 .get(&module)
                 .map_or(&[][..], Vec::as_slice);
-            for &id in imports {
-                if !self.hands_out(module, id) {
+            for binding in imports {
+                if !self.hands_out(module, binding) {
                     continue;
                 }
-                let name = self.cx.attr(id, self.keys.binds);
+                let name = binding.names.first().map_or("", |&n| self.cx.text(n));
                 if name.is_empty()
                     || is_private(name)
-                    || !edges.context_ok(id, self.rule.include, self.rule.exclude)
+                    || !binding.allows(self.rule.include, self.rule.exclude)
                 {
                     continue;
                 }
-                if edges.res_of(id) == Res::Unresolved {
+                if binding.res == Res::Unresolved {
                     continue;
                 }
-                for target in edges.targets_of(id) {
+                for target in &binding.targets {
                     if target.s == EMPTY {
                         continue;
                     }
@@ -575,15 +665,6 @@ impl<'a> Walk<'a> {
         out.into_iter()
             .map(|(root, handing)| (root, Rc::new(handing)))
             .collect()
-    }
-
-    /// Whether import edge `id` is a star import's own edge: it binds `*`.
-    fn binds_star(&self, id: u32) -> bool {
-        let link = self.cx.link;
-        let star = link.core.star();
-        link.edges
-            .attrs_with(id)
-            .any(|&(key, value)| Some(key) == self.keys.binds && value == star)
     }
 
     /// Whether a module hands out `*`: a star import whose names cannot be read.
@@ -605,7 +686,7 @@ impl<'a> Walk<'a> {
             .collect();
         let module_name = self.cx.text(module).to_string();
         if let Some(found) = self.cx.link.hand_outs.get(&module) {
-            let it = &self.cx.link.core.it;
+            let it = &self.cx.it();
             let mut private: Vec<String> = found
                 .listed_private
                 .iter()
@@ -620,28 +701,22 @@ impl<'a> Walk<'a> {
             .get(&module)
             .cloned()
             .unwrap_or_default();
-        for id in imports {
-            if !self
-                .cx
-                .link
-                .edges
-                .context_ok(id, self.rule.include, self.rule.exclude)
+        for binding in imports {
+            if !binding.allows(self.rule.include, self.rule.exclude)
+                || !self.hands_out(module, &binding)
             {
                 continue;
             }
-            if !self.hands_out(module, id) {
-                continue;
-            }
-            if self.binds_star(id) && self.cx.link.edges.res_of(id) != Res::Unresolved {
+            let id = binding.witness;
+            if binding.names.contains(&self.cx.link.core.star()) && binding.res != Res::Unresolved {
                 if self.hands_out_star(module) {
-                    self.unresolved(id, &module_name);
+                    self.unresolved_import(&binding, &module_name);
                 }
                 continue;
             }
-            let edges = &self.cx.link.edges;
-            let targets = edges.targets_of(id);
-            if edges.res_of(id) == Res::Unresolved || targets.is_empty() {
-                self.unresolved(id, &module_name);
+            let targets = &binding.targets;
+            if binding.res == Res::Unresolved || targets.is_empty() {
+                self.unresolved_import(&binding, &module_name);
                 continue;
             }
             for target in targets {
@@ -673,7 +748,7 @@ impl<'a> Walk<'a> {
         let rules = cx.rules;
         let link = cx.link;
         let mut names: FxHashSet<String> = FxHashSet::default();
-        let has = rules.has_symbol(link, symbol);
+        let has = SymbolFacts::has(link, symbol);
         let kind = cx.kind(symbol, has);
         let kind_unknown = kind.is_unknown();
         if let Value::Text(text) = &kind {
@@ -687,7 +762,7 @@ impl<'a> Walk<'a> {
             bases.contains(symbol) || ancestors.iter().any(|name| bases.contains(*name))
         };
         let core = &rules.core_bases;
-        match rules.symbol_decl(link, symbol) {
+        match SymbolFacts::decl(link, symbol) {
             "function" => {
                 names.insert("function".into());
             }
@@ -710,7 +785,7 @@ impl<'a> Walk<'a> {
                 names.insert(name.clone());
             }
         }
-        let metaclass = rules.symbol_fact(link, symbol, "metaclass");
+        let metaclass = SymbolFacts::fact(link, symbol, "metaclass");
         if core.abc_metas.iter().any(|meta| meta == metaclass) {
             names.insert("abc".into());
         }
@@ -820,6 +895,18 @@ impl<'a> Walk<'a> {
         trail: &[String],
         slot: Option<SlotRead>,
     ) {
+        self.classify(symbol, module, shape, edge, trail, slot);
+    }
+
+    fn classify(
+        &mut self,
+        symbol: &str,
+        module: &str,
+        shape: usize,
+        edge: Option<u32>,
+        trail: &[String],
+        slot: Option<SlotRead>,
+    ) {
         let visit = (module.to_string(), shape, symbol.to_string());
         if self.visited.contains(&visit) {
             return;
@@ -869,7 +956,7 @@ impl<'a> Walk<'a> {
             return;
         }
         let unexpanded = self.unexpanded_assignment(symbol, &shapes, slot);
-        if !rules.has_symbol(self.cx.link, symbol) {
+        if !SymbolFacts::has(self.cx.link, symbol) {
             if !complete {
                 self.unknown(symbol, module, shape, trail, edge, ("no-facts", ""));
             } else if unexpanded {
@@ -920,7 +1007,7 @@ impl<'a> Walk<'a> {
     /// Whether a type a field of a class core defines names is judged in full there: a symbol the
     /// graph defines that the policy walks (`walk_holds`).
     fn judged_in_full(&mut self, symbol: &str, shape: usize) -> bool {
-        self.cx.rules.has_symbol(self.cx.link, symbol) && self.walk_holds(symbol, shape)
+        SymbolFacts::has(self.cx.link, symbol) && self.walk_holds(symbol, shape)
     }
 
     /// A type a field of a class core defines names that is no denied kind and is not judged in
@@ -933,7 +1020,7 @@ impl<'a> Walk<'a> {
             return;
         }
         let rules = self.cx.rules;
-        if !rules.has_symbol(self.cx.link, symbol) {
+        if !SymbolFacts::has(self.cx.link, symbol) {
             return;
         }
         let (shapes, _) = self.recognize(symbol);
@@ -965,7 +1052,7 @@ impl<'a> Walk<'a> {
         if read.left {
             return false;
         }
-        if self.cx.rules.has_symbol(self.cx.link, symbol) {
+        if SymbolFacts::has(self.cx.link, symbol) {
             return shapes.contains("constant");
         }
         self.place_of(symbol).is_some()
@@ -1010,7 +1097,7 @@ impl<'a> Walk<'a> {
     /// while such a class is walked; the marker row of an expanded alias is left out. Of a class
     /// owned elsewhere, the handed-out class or an ancestor, only the constructor fields are read.
     fn member_edges(&mut self, symbol: &str, shape: usize) -> Vec<(u32, Place, usize, bool)> {
-        let is_class = self.cx.rules.symbol_decl(self.cx.link, symbol) == "class";
+        let is_class = SymbolFacts::decl(self.cx.link, symbol) == "class";
         let walked = !is_class || self.walk_holds(symbol, shape);
         let symbol_walked = walked;
         let mut lineage = vec![(symbol.to_string(), walked)];
@@ -1384,10 +1471,32 @@ impl<'a> Walk<'a> {
         );
     }
 
-    /// An import that did not resolve: an incomplete item or a finding, as `on_unresolved` says.
+    fn unresolved_import(&mut self, binding: &Binding, module: &str) {
+        let link = self.cx.link;
+        let (id, kind, surface) = if let Some(addr) = binding.pack {
+            let (id, row) = link
+                .edges
+                .pack_row(&link.core.it, &addr)
+                .expect("current pack witness");
+            (id, row.kind, row.surface)
+        } else {
+            (binding.witness, binding.kind, binding.surface)
+        };
+        self.unresolved_value(id, module, self.cx.text(kind), self.cx.text(surface));
+    }
+
     fn unresolved(&mut self, id: u32, module: &str) {
         let edges = &self.cx.link.edges;
-        let surface = self.cx.text(edges.surface_of(id)).to_string();
+        self.unresolved_value(
+            id,
+            module,
+            self.cx.text(edges.kind_of(id)),
+            self.cx.text(edges.surface_of(id)),
+        );
+    }
+
+    fn unresolved_value(&mut self, id: u32, module: &str, kind: &str, surface: &str) {
+        let surface = surface.to_owned();
         if self.rule.on_unresolved == "incomplete" {
             self.rows.push(ExportRow::Unresolved {
                 surface,
@@ -1396,7 +1505,7 @@ impl<'a> Walk<'a> {
             return;
         }
         let ledgerable = self.rule.on_unresolved == "finding";
-        let label = format!("unresolved-{}", self.cx.text(edges.kind_of(id)));
+        let label = format!("unresolved-{kind}");
         let trail = vec![surface.clone()];
         self.finding(&surface, module, &label, &trail, Some(id), ledgerable, true);
     }

@@ -6,10 +6,11 @@ from collections.abc import Iterable
 from typing import Any
 
 from hoglint.core.harness import Output, each_item, failure_edge
-from hoglint.core.memo import ItemOutput, Items
+from hoglint.core.memo import ItemOutput, Items, TracedQuery
 from hoglint.model import LANGUAGE_PYTHON, Context, Edge, EntityId, Resolution, Site, flag
 from hoglint.packs.django.apps import AppRegistry
 from hoglint.packs.django.models import LabelRef, ModelEntry, ModelRegistry, Relation, RelationBuilder
+from hoglint.plugins import SymbolFacts
 
 RELATIONS_PRODUCER = "django.relations@1"
 PROD = frozenset({Context.PROD})
@@ -18,38 +19,62 @@ MODEL_KIND = "model"
 APP_KIND = "django-app"
 
 
-class ModelFacts:
-    """Symbol facts for models and installed apps."""
+class ModelFacts(Items):
+    """Emit models first and keep the first app at each remaining name.
 
-    def __init__(self, registry: ModelRegistry, apps: AppRegistry) -> None:
-        self.registry = registry
-        self.apps = apps
+    The registry has already folded duplicate model declarations. Positions
+    and Meta fields outside the public symbol do not affect this step.
+    """
 
-    def symbols(self, databases: dict[str, frozenset[str]]) -> dict[str, dict[str, str]]:
-        out: dict[str, dict[str, str]] = {}
-        for ref, entry in self.registry.models.items():
-            out[str(ref)] = {
-                "kind": MODEL_KIND,
-                "app_label": entry.app_label,
-                "label": entry.label,
-                "abstract": flag(entry.abstract),
-                "proxy": flag(entry.proxy),
-                "concrete": str(entry.concrete),
-                "path": entry.path,
-            }
-        for app in self.apps.apps:
+    def __init__(self, registry: ModelRegistry, apps: AppRegistry, databases: dict[str, frozenset[str]]) -> None:
+        self.models = {str(k): v for k, v in dict.items(registry.models)}
+        self.apps = apps.apps
+        self.databases = databases
+        self.out: dict[str, dict[str, str]] = {}
+        self.read = TracedQuery(registry.reader.tracer, "django.symbol-input", self.source, plain=True)
+        self.read.answer_reads()
+        registry.reader.tracer.publish(
+            ("django.symbol-input",), lambda: [(key, self.source(key)) for key in self.keys()]
+        )
+
+    def keys(self) -> list[str]:
+        return [*("m/" + key for key in self.models), *("a/" + str(i) for i in range(len(self.apps)))]
+
+    def source(self, key: str) -> Any:
+        if key.startswith("m/"):
+            entry = self.models[key[2:]]
+            return entry.app_label, entry.label, entry.abstract, entry.proxy, str(entry.concrete), entry.path
+        app = self.apps[int(key[2:])]
+        aliases = self.databases.get(app.label)
+        return app.name, app.label, app.entry, app.known, app.config, None if aliases is None else sorted(aliases)
+
+    def run_item(self, key: str) -> ItemOutput:
+        if key.startswith("m/"):
+            app_label, label, abstract, proxy, concrete, path = self.read(key)
+            name = key[2:]
             facts = {
-                "kind": APP_KIND,
-                "label": app.label,
-                "entry": app.entry,
-                "known": flag(app.known),
+                "kind": MODEL_KIND,
+                "app_label": app_label,
+                "label": label,
+                "abstract": flag(abstract),
+                "proxy": flag(proxy),
+                "concrete": concrete,
+                "path": path,
             }
-            if app.config is not None:
-                facts["config"] = app.config
-            if app.label in databases:
-                facts["databases"] = ",".join(sorted(databases[app.label]))
-            out.setdefault(app.name, facts)
-        return out
+        else:
+            name, label, entry, known, config, aliases = self.read(key)
+            facts = {"kind": APP_KIND, "label": label, "entry": entry, "known": flag(known)}
+            if config is not None:
+                facts["config"] = config
+            if aliases is not None:
+                facts["databases"] = ",".join(aliases)
+        return ItemOutput([], [name, facts])
+
+    def take(self, key: str, data: Any) -> None:
+        self.out.setdefault(*data)
+
+    def finish(self) -> Iterable[SymbolFacts]:
+        return (SymbolFacts(self.out),)
 
 
 class RelationEdges:

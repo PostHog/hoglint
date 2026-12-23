@@ -34,14 +34,21 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import lru_cache
 from types import MethodType
-from typing import Any, Protocol, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
+
+if TYPE_CHECKING:
+    from hoglint.core.subscriptions import Inputs
 
 import orjson
 
+from hoglint.core.work import begin_item, count, pack_work, reused_items
 from hoglint.model import LANGUAGE_PYTHON, Context, Edge, EntityId, Resolution, Site
-from hoglint.plugins import Refinement, Refinements
+from hoglint.plugins import Note, Refinement, Refinements
 
 Output = Edge | Refinement | Refinements
+# What a step makes: outputs, and the notes only a step's run or its items' `finish` record;
+# a stored item holds outputs only.
+Made = Output | Note
 Read = tuple[str, str]
 
 # The read of a file's facts, noted by file id; its answer is the file's content key.
@@ -135,6 +142,10 @@ class FileKeysMap:
     def __init__(self, paths: list[str], keys: dict[str, str | None]) -> None:
         self.paths = paths
         self.keys = keys
+        self.excluded: list[str] = []
+        self.modules: dict[str, str] = {}
+        self.heads: list[str] = []
+        self.import_spellings: Callable[[list[str]], set[str]] | None = None
 
     def path(self, file: int) -> str:
         return self.paths[file]
@@ -164,11 +175,21 @@ class Tracer:
     reader registers its kinds, a pack the kinds of the state it folds. A read of a kind no one
     answers does not hold."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, subscriptions: bool = False) -> None:
+        self.subscriptions = subscriptions
         self.frames: list[Frame] = []
         self.answers: dict[Read, str] = {}
         self.verifiers: dict[str, Callable[[str], str | None]] = {}
         self.files: FileKeys | None = None
+        self.inventory: set[str] = set()
+        self.public: dict[str, str] = {}
+        self.prefetch: Callable[[set[str]], None] | None = None
+        self.dependencies: Callable[[list[Read]], list[list[str]]] | None = None
+
+    def publish(self, kinds: Iterable[str], data: Callable[[], object]) -> None:
+        if self.subscriptions and self.files is not None:
+            value = digest(data())
+            self.public.update(dict.fromkeys(kinds, value))
 
     @property
     def step_name(self) -> str:
@@ -335,8 +356,8 @@ class Traced(Protocol):
 
 
 class OwnerMethod:
-    """A bound method held weakly, so a query that is an attribute of the method's owner makes no
-    reference cycle (a native run frees no cycle: `batch_mode`)."""
+    """A bound method held weakly, so a traced query or a memo that is an attribute of the method's
+    owner makes no reference cycle (a native run frees no cycle: `batch_mode`)."""
 
     __slots__ = ("method", "name")
 
@@ -347,7 +368,7 @@ class OwnerMethod:
     def __call__(self, *args: Any) -> Any:
         method = self.method()
         if method is None:
-            raise ReferenceError(f"a traced read asked {self.name} after its owner was freed")
+            raise ReferenceError(f"{self.name} was called after its owner was freed")
         return method(*args)
 
 
@@ -547,7 +568,7 @@ class StepItems(Protocol):
 
     def take(self, key: str, data: Any) -> None: ...
 
-    def finish(self) -> Iterable[Output]: ...
+    def finish(self) -> Iterable[Made]: ...
 
 
 class Items:
@@ -568,7 +589,7 @@ class Items:
     def take(self, key: str, data: Any) -> None:
         return None
 
-    def finish(self) -> Iterable[Output]:
+    def finish(self) -> Iterable[Made]:
         return ()
 
 
@@ -821,7 +842,13 @@ class StepMemo:
         self.loaded: dict[str, Part] | None = None
         self.reused: dict[str, Part] = {}  # item key -> the part its stored output came from
         self.fresh: dict[str, dict[str, list[Any]]] = {}  # part -> item key -> the entry of an item that ran
-        self.dirty: set[str] = set()  # parts that hold an item that ran
+        self.dirty: set[str] = set()
+        self.pending: list[Written] = []
+        self.threads = 1
+        self.hit = False
+        self.inputs: Inputs | None = None
+        # The items a subscription build took from its subscriptions without running them.
+        self.carried: set[str] = set()
 
     def parts(self) -> dict[str, Part]:
         if self.loaded is None:
@@ -856,6 +883,7 @@ class StepMemo:
             if self.stats is not None:
                 for at in failing:
                     self.stats.count_changed(*part.reads[at][:2])
+            pack_work("memo_entries", len(part.items))
             for key, entry in part.items.items():
                 if key not in wanted:
                     continue
@@ -887,6 +915,22 @@ class StepMemo:
         if stored is not None and outputs is not None:
             self.fresh.setdefault(part, {})[key] = [stored, outputs, data]
         return ItemOutput(result.outputs, data)
+
+    def carry(self) -> None:
+        """Keeps the stored frames of the items a subscription build did not run (`carried`), so
+        a later build that reuses items by their frames alone still finds them. An item with no
+        stored frame stays out: that build runs it. A stored frame checks its own reads when it is
+        reused, so one older than the subscription's state costs a run, never a wrong output."""
+        ran = {key for entries in self.fresh.values() for key in entries}
+        carried = self.carried - ran
+        self.carried = set()
+        if not carried:
+            return
+        parts = self.parts()
+        for key in carried:
+            part = parts.get(part_of(key))
+            if part is not None and key in part.items:
+                self.reused[key] = part
 
     def without_dropped(self, reads: Frame) -> Frame:
         """An item's reads less those `HOGLINT_PACK_MEMO_DROP` leaves out."""
@@ -962,8 +1006,19 @@ class PackMemo:
     JSON line per step. `dropped` is the test-only list of `HOGLINT_PACK_MEMO_DROP`: read kinds
     left out of every kept item."""
 
-    def __init__(self, store: MemoStore | None, policy: str, stats: str = "", dropped: str = "") -> None:
-        self.tracer = Tracer()
+    def __init__(
+        self,
+        store: MemoStore | None,
+        policy: str,
+        stats: str = "",
+        dropped: str = "",
+        *,
+        staged: bool = False,
+        threads: int = 1,
+    ) -> None:
+        self.staged = staged
+        self.threads = threads
+        self.tracer = Tracer(subscriptions=staged and store is not None and not dropped)
         self.dropped = frozenset(filter(None, dropped.split(",")))
         self.store = store
         self.policy = policy
@@ -971,6 +1026,7 @@ class PackMemo:
         self.stats: list[StepStats] = []
         self.written: list[Written] = []
         self.found_state = False
+        self.inputs: Inputs | None = None
 
     def step(self, name: str, stored: bool = True) -> StepMemo | None:
         """A step's memo. A step that is not `stored` keeps nothing, so with no stats it gets none:
@@ -981,19 +1037,40 @@ class PackMemo:
         if self.stats_path:
             stats = StepStats(name)
             self.stats.append(stats)
-        return StepMemo(
+        step = StepMemo(
             name, digest([self.policy, name]), self.store if stored else None, stats, self.tracer, self.dropped
         )
 
+        files = self.tracer.files
+        # Only staged builds consume the reverse index. Full scans reuse item frames
+        # directly, including across both sides of a comparison.
+        if self.staged and step.store and isinstance(files, FileKeysMap) and not self.dropped:
+            from hoglint.core.subscriptions import Inputs  # noqa: PLC0415 - mutual types
+
+            step.threads = self.threads
+            if self.inputs is None:
+                self.inputs = Inputs(step, files, self.policy)
+                self.written.append(self.inputs.pages.written())
+            step.inputs = self.inputs
+        return step
+
     def end_step(self, step: StepMemo | None) -> None:
         """Makes a step's new state once its items ran, so the parts it read are let go before
-        the next step runs."""
-        if step is not None and step.store is not None:
+        the next step runs. A subscription step stores its item frames too: a later build with
+        no capture reuses the pack outputs by frames alone."""
+        if step is None or step.store is None:
+            return
+        if step.inputs is not None:
+            self.found_state |= step.hit
+            self.written.extend(step.pending)
+        else:
             self.found_state = self.found_state or step.manifest is not None
-            try:
-                self.written.append(step.written())
-            except Exception as error:  # noqa: BLE001 - the memo is a cache: it never fails a run
-                sys.stderr.write(f"hoglint: the pack memo of a step could not be made, so it is not stored: {error}\n")
+        try:
+            if step.inputs is not None:
+                step.carry()
+            self.written.append(step.written())
+        except Exception as error:  # noqa: BLE001 - the memo is a cache: it never fails a run
+            sys.stderr.write(f"hoglint: the pack memo of a step could not be made, so it is not stored: {error}\n")
 
     def end_trace(self) -> None:
         """Lets go of what the tracer answers by: its verifiers refer to their owners, which refer
@@ -1001,6 +1078,8 @@ class PackMemo:
         self.tracer.verifiers.clear()
         self.tracer.answers.clear()
         self.tracer.files = None
+        self.tracer.dependencies = None
+        self.tracer.prefetch = None
 
     def flush(self) -> None:
         """Writes the steps' new states, after every pack ran. A run that found no state of any
@@ -1042,6 +1121,8 @@ class ItemRun:
         return memo.keep(key, reads, result)
 
     def run(self, key: str) -> ItemOutput:
+        count("pack_items_run")
+        begin_item()
         memo = self.memo
         if memo is None:
             return self.items.run_item(key)
@@ -1054,7 +1135,9 @@ class ItemRun:
         if memo is None:
             return None
         if memo.stats is None:
-            return memo.stored(key)
+            result = memo.stored(key)
+            reused_items(int(result is not None))
+            return result
         found = memo.stats.timed(True, lambda: memo.stored(key))
         memo.stats.reused += found is not None
         return found
@@ -1069,20 +1152,32 @@ class ItemRun:
         memo.stats.reused += len(found)
         return found
 
-    def outputs(self) -> list[Output]:
-        out: list[Output] = []
+    def keyed_outputs(self) -> list[tuple[str, list[Made]]]:
+        """The step's output by the item that made it, in order: the folds', the keys', then
+        `finish`'s under no item (""). An edge's item is part of its address (D254)."""
+        if self.memo is not None and self.memo.inputs is not None and self.order is None:
+            from hoglint.core.subscriptions import keyed  # noqa: PLC0415 - mutual types
+
+            return keyed(self, self.memo, self.memo.inputs)
+        out: list[tuple[str, list[Made]]] = []
         for key in self.items.folds():
             result = self.reused(key) or self.run(key)
             self.items.take(key, result.data)
-            out.extend(result.outputs)
+            out.append((key, list(result.outputs)))
         keys = list(self.items.keys())
         found = self.reused_all(keys)
+        if self.memo is not None:
+            reused_items(len(found))
         self.items.prepare([key for key in keys if key not in found])
         order = keys if self.order is None else self.order(keys)
         made = {key: found.get(key) or self.run(key) for key in order}
         for key in keys:
             result = made[key]
-            self.items.take(key, result.data)
-            out.extend(result.outputs)
-        out.extend(self.items.finish())
+            if result.data is not None or not getattr(self.items, "sparse_claims", False):
+                self.items.take(key, result.data)
+            out.append((key, list(result.outputs)))
+        out.append(("", list(self.items.finish())))
         return out
+
+    def outputs(self) -> list[Made]:
+        return [item for _, made in self.keyed_outputs() for item in made]

@@ -4,16 +4,21 @@ copies it makes itself and never changes a snapshot or a sample in place."""
 from __future__ import annotations
 
 import re
+import ast
 import json
 import shutil
 import subprocess
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 
 from hoglint.native.parity import compare_dumps, row_key, row_texts
+from model_repo.test_hook_output import git
 
 from prove.base import Check, Context, Native, Outcome, clone
+from prove.hook_run import HAND_OFF, HOOK
 from prove.local import build
+from prove.staged import STORES_OFF, STORES_ON, HookRunner
 
 # The tables whose rows are grouped (by rule, or by edge kind) in the row diff against the base.
 GROUPED_TABLES = ("findings", "incomplete", "edges")
@@ -58,8 +63,8 @@ class Snapshot:
         self.name = name
         self.lays = lays
 
-    def laid_copy(self, context: Context, engine: Engine) -> Path:
-        copy = context.scratch / "snapshots" / f"{self.name}-{engine.label.split()[0]}"
+    def laid_copy(self, context: Context, label: str) -> Path:
+        copy = context.scratch / "snapshots" / f"{self.name}-{label}"
         clone(self.source, copy)
         for path, local in self.lays.items():
             shutil.copyfile(local, copy / path)
@@ -184,11 +189,11 @@ class RealSize(Check):
     def run(self, context: Context) -> list[Outcome]:
         log = context.log(f"real-{self.snapshot.name}")
         dumps = RealDumps(context, self.python, log)
-        head_tree = self.snapshot.laid_copy(context, self.head)
+        head_tree = self.snapshot.laid_copy(context, self.head.label.split()[0])
         head = dumps.dump(self.head, head_tree, f"{self.snapshot.name}-head")
         outcomes = []
         if self.base is not None:
-            base_tree = self.snapshot.laid_copy(context, self.base)
+            base_tree = self.snapshot.laid_copy(context, self.base.label.split()[0])
             base = dumps.dump(self.base, base_tree, f"{self.snapshot.name}-base")
             shutil.rmtree(base_tree)
             out = context.logs / f"real-{self.snapshot.name}"
@@ -198,6 +203,148 @@ class RealSize(Check):
         shutil.rmtree(head)
         shutil.rmtree(head_tree)
         return outcomes
+
+
+def recent_sources(repo: Path) -> list[str]:
+    """Up to 50 Python sources the snapshot's recent commits added or changed, newest first,
+    outside test code: files a developer edits, which the check reads. A file outside the analyzed
+    scope would leave nothing for a partial link to do."""
+    done = subprocess.run(
+        ["git", "-C", str(repo), "log", "-n", "200", "--format=", "--name-only", "--diff-filter=AM", "--", "*.py"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    found: list[str] = []
+    for path in done.stdout.splitlines():
+        if len(found) == 50:
+            break
+        if not path or path in found or path.endswith("__init__.py") or "test" in path:
+            continue
+        if (repo / path).is_file():
+            found.append(path)
+    return found
+
+
+def module_of(path: str) -> str:
+    return path.removesuffix(".py").replace("/", ".")
+
+
+def comment(repo: Path, paths: list[str]) -> None:
+    with open(repo / paths[0], "a") as handle:
+        handle.write("\n# a comment that bin/prove adds\n")
+
+
+def public_name(repo: Path, paths: list[str]) -> None:
+    """A new public name: its module's interface changes, so the readers of the module link again."""
+    with open(repo / paths[1], "a") as handle:
+        handle.write("\n\ndef hoglint_prove_probe() -> int:\n    return 1\n")
+
+
+def new_module(repo: Path, paths: list[str]) -> None:
+    """A new file that uses the new name: the listing changes."""
+    module = module_of(paths[1])
+    probe = repo / Path(paths[2]).parent / "hoglint_prove_probe.py"
+    probe.write_text(f"import {module}\n\n\nPROBE = {module}.hoglint_prove_probe()\n")
+
+
+def imported_function(repo: Path, paths: list[str]) -> tuple[str, str]:
+    """A public top-level function of one of `paths` that 1 to 20 other files import by name."""
+    for path in paths:
+        module = module_of(path)
+        tree = ast.parse((repo / path).read_text())
+        names = [node.name for node in tree.body if isinstance(node, ast.FunctionDef) and not node.name.startswith("_")]
+        done = subprocess.run(
+            ["git", "-C", str(repo), "grep", "-l", "-F", f"from {module} import", "--", "*.py"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        importers = [(repo / file).read_text() for file in done.stdout.splitlines()]
+        for name in names:
+            readers = [text for text in importers if re.search(rf"\b{name}\b", text)]
+            if 1 <= len(readers) <= 20:
+                return path, name
+    raise RuntimeError(f"no public function of {len(paths)} recent sources is imported by 1 to 20 files")
+
+
+def renamed_export(repo: Path, paths: list[str]) -> None:
+    """A function that other files import goes away: their bindings change, so the partial link
+    must link them again although the commit does not stage them."""
+    path, name = imported_function(repo, paths[3:])
+    file = repo / path
+    file.write_text(file.read_text().replace(f"def {name}(", f"def {name}_renamed_by_prove(", 1))
+
+
+# Small edits, staged one after another on top of the first run's tree.
+PARTIAL_EDITS: dict[str, Callable[[Path, list[str]], None]] = {
+    "a comment": comment,
+    "a new public name": public_name,
+    "a new module": new_module,
+    "a renamed export": renamed_export,
+}
+
+
+class RealPartial(Check):
+    """Partial equals cold on one snapshot, the head only. A first run of the commit hook builds
+    the index and stores its root. Then each edit of `PARTIAL_EDITS` is staged on top of the one
+    before and checked twice: by a quick check's hand-off with the oracle on, which links from the
+    first run's root, and by the hook with the answer stores off, on a copy of the first run's
+    stores. The hand-off must link from the root, the oracle must find no graph difference, and
+    the exit, the output and the JSON must equal the cold run's."""
+
+    def __init__(self, snapshot: Snapshot, python: Path, head: Engine) -> None:
+        self.snapshot = snapshot
+        self.python = python
+        self.head = head
+        self.name = f"partial equals cold {snapshot.name}"
+
+    def run(self, context: Context) -> list[Outcome]:
+        log = context.log(f"partial-{self.snapshot.name}")
+        root = self.head.root
+        runner = HookRunner(context, self.python, root, "real", log, {"PYTHONPATH": f"{root}:{root / 'tests'}"})
+        repo = self.snapshot.laid_copy(context, "partial")
+        work = context.scratch / f"partial-{self.snapshot.name}"
+        try:
+            return [self.check(repo, work, runner, log)]
+        finally:
+            shutil.rmtree(repo, ignore_errors=True)
+            shutil.rmtree(work, ignore_errors=True)
+
+    def check(self, repo: Path, work: Path, runner: HookRunner, log: Path) -> Outcome:
+        # The hook reads the git index, so laid files count only once committed.
+        git(repo, "add", "-A")
+        if subprocess.run(["git", "-C", str(repo), "diff", "--cached", "--quiet"], check=False).returncode:
+            git(repo, "commit", "-qm", "the laid files")
+        paths = recent_sources(repo)
+        if len(paths) < 4:
+            raise RuntimeError(f"the last 200 commits of the snapshot change {len(paths)} Python sources outside tests")
+        stores = work / "first-run" / "cache"
+        stores.mkdir(parents=True)
+        first = runner.run(repo, "first-run", HOOK, stores, STORES_ON)
+        if not first.mode().startswith("first-run"):
+            raise RuntimeError(f"the first check took {first.mode()}, not a first run, see {log}")
+        cold_stores = work / "cold" / "cache"
+        clone(stores, cold_stores)
+        wrong = []
+        linked = []
+        for name, edit in PARTIAL_EDITS.items():
+            edit(repo, paths)
+            git(repo, "add", "-A")
+            label = name.replace(" ", "-")
+            cold = runner.run(repo, f"{label}-cold", HOOK, cold_stores, STORES_OFF)
+            hand_off = runner.run(repo, f"{label}-hand-off", HAND_OFF, stores, STORES_ON)
+            problem = hand_off.root_link()
+            if problem:
+                wrong.append(f"{name}: {problem}")
+            elif hand_off.verdict() != cold.verdict():
+                wrong.append(f"{name}: exit, output or JSON differ from the cold run")
+            else:
+                reader = hand_off.readers[0]
+                linked.append(f"{name} {reader['changed_sources']} changed, {reader['dirty']} linked")
+        if wrong:
+            return Outcome(self.name, False, "; ".join(wrong) + f" (see {log})")
+        return Outcome(self.name, True, f"{len(PARTIAL_EDITS)} hand-offs from the root equal cold: {'; '.join(linked)}")
 
 
 # The verdict words each replay mode gives a pair that passes.

@@ -23,6 +23,7 @@ import json
 import time
 import hashlib
 import argparse
+import datetime
 import resource
 import tempfile
 import itertools
@@ -42,6 +43,7 @@ from hoglint.model import Finding, Graph
 from hoglint.native.normal import FIELDS, Row, edge_row
 from hoglint.native.source import NativeGraphSource, batch_mode
 from hoglint.project_python import ProjectLookup
+from hoglint.rule_inputs import RuleInputs
 from hoglint.rules.base import IncompleteItem
 from hoglint.rules.engine import Engine, RunResult
 from hoglint.rules.exceptions import ExceptionsFile
@@ -270,10 +272,11 @@ class Dump:
         exceptions = read_exceptions(self.repo / config.ledger.exceptions, config)
         # The root `check` gives rules and providers: plugin directories of declared inputs, and
         # existence questions answered from the snapshot's listing.
-        files_root = Runner(source).files_root(self.repo, "", config)
-        result = Engine(config, graph, files_root).evaluate(ledger, exceptions)
+        today = datetime.date.today()
+        files = Runner(source, today).files_root(self.repo, "", config)
+        result = Engine(config, graph, RuleInputs.capture(config, files)).evaluate(ledger, exceptions)
         self.lap("rules", started)
-        return graph, result, exceptions, files_root
+        return graph, result, exceptions, files.root
 
     def run(self) -> None:
         self.out.mkdir(parents=True, exist_ok=True)

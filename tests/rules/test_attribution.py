@@ -38,7 +38,7 @@ from hoglint.ledger.envelope import (
     policy_digest,
 )
 from hoglint.ledger.file import ABSENT, LedgerFile
-from hoglint.ledger.inputs import SOURCE_INPUTS, InputDigests, InputPatterns, RunInputs, TreeFiles
+from hoglint.ledger.inputs import SOURCE_INPUTS, InputDigests, InputPatterns, RunPatterns, TreeFiles
 from hoglint.ledger.listing import BlobReader, TreeListing, WorktreeListing, WorktreeStatus, read_blobs
 from hoglint.ledger.obligations import Attribution, attribute, expose, rows
 from hoglint.ledger.records import IncompleteRecord, ShownRecord, StoredFindings
@@ -47,15 +47,15 @@ from hoglint.ledger.store import LAST_USED, CacheRoot, SummaryStore, Unit
 from hoglint.model import FindingStatus, IncompleteCause, IncompleteKind
 from hoglint.native.source import NativeGraphSource
 from hoglint.packs.posthog.owners import OWNERS_YAML
-from hoglint.plugins import ProducerFailure
+from hoglint.plugins import DirectoryFiles, ProducerFailure
 from hoglint.project_python import ProjectLookup
 from hoglint.report import View
-from hoglint.rules.engine import Engine
 from hoglint.rules.exceptions import ExceptionsFile
 from hoglint.source import GraphSource
 from native.require import native_required
 from stub_site import stub_site_lookup
 
+from rules.engines import engine_of
 from rules.support import GraphBuilder, config_from, native_graph, write_config
 from rules.test_compare import CONFIG, FILES, git_in, has_extractor, hoglint, needs_extractor, write_files
 
@@ -382,7 +382,7 @@ def test_a_summary_holds_no_absolute_path_and_no_day(tmp_path: Path) -> None:
     graph = GraphBuilder().module("app.a", "app.b").edge("import", "app.a", "app.b").graph
     entry = {"rule": "flags", "match": {"src.module": "gone"}, "reason": "r", "owners": ["t"], "scope": "prod"}
     exceptions = ExceptionsFile.parse({"schema": 1, "exception": [{**entry, "review_by": "2026-01-01"}]}, config)
-    result = Engine(anchored, native_graph(graph), code_root).evaluate(None, exceptions)
+    result = engine_of(anchored, native_graph(graph), code_root).evaluate(None, exceptions)
     summary = ScanSummary.from_run(result, graph, Envelope(), roots=(policy_root, code_root), exceptions=exceptions)
     assert str(tmp_path) not in json.dumps(summary.to_json())
     shown = [f.shown for f in summary.findings]
@@ -430,7 +430,7 @@ def test_a_stored_summary_keeps_what_check_prints_and_names_other_findings_by_ke
     )
     accepted = ("cross", ("core.a", "products.billing.logic"))
     ledger = LedgerFile(schema=1, lines={accepted: 1}, exists=True)
-    result = Engine(config, native_graph(graph), tmp_path).evaluate(ledger)
+    result = engine_of(config, native_graph(graph), tmp_path).evaluate(ledger)
     envelope = Envelope("t" * 40, "engine", "policy", "framework")
     store = SummaryStore(tmp_path / "cache")
     store.put(envelope, ScanSummary.from_run(result, graph, envelope, roots=(tmp_path,)))
@@ -942,7 +942,7 @@ def test_couplings_carry_the_shape_the_rule_judges(tmp_path: Path) -> None:
         .graph
     )
     graph = native_graph(graph)
-    result = Engine(config_from(tmp_path, USE_SHAPE), graph, tmp_path).evaluate()
+    result = engine_of(config_from(tmp_path, USE_SHAPE), graph, tmp_path).evaluate()
     couplings = CouplingScan(result, graph, frozenset({"products.beta.old_name"}))
     assert couplings.counts() == {
         ("model-crossings", "products.beta.old_name", widget, "reference", ("annotation",)): 1,
@@ -1112,8 +1112,8 @@ def test_a_staged_check_reads_only_the_tree_it_captured_from_the_index(
     finally:
         commands.snapshots.close()
     assert "computed and stored): 1 introduced, 0 ambiguous, 1 inherited" in capfd.readouterr().out
-    patterns = RunInputs(config_from(tmp_path / "policy", DYNAMIC_CONFIG)).patterns
-    staged = InputDigests.compute(TreeListing.of(repo, captured[0]), patterns)
+    patterns = RunPatterns(config_from(tmp_path / "policy", DYNAMIC_CONFIG)).patterns
+    staged = InputDigests.compute(TreeListing.ls_tree(repo, captured[0]), patterns)
     counts = stored_incomplete_counts(tmp_path / "cache" / "hoglint")
     assert sorted(counts.values()) == [1, 2]
     assert counts[staged] == 2
@@ -1312,7 +1312,7 @@ def test_a_run_asks_whether_a_path_exists_only_for_a_path_its_key_covers(
     git_in(repo, "add", "-A")
     tree = git_in(repo, "write-tree").strip()
     files = TreeFiles(
-        TreeListing.of(repo, tree), tmp_path, RunInputs(config_from(tmp_path / "policy", COVERED)).patterns
+        TreeListing.ls_tree(repo, tree), tmp_path, RunPatterns(config_from(tmp_path / "policy", COVERED)).patterns
     )
     if held is None:
         with pytest.raises(EngineError, match="no source or declared input pattern covers it"):
@@ -1504,7 +1504,7 @@ def test_a_provider_declares_the_distributions_it_imports_and_fails_without_them
     config = load_config(tmp_path, write_config(tmp_path, PROVIDER_CONFIG))
     assert Framework.packages_of(config) == ("django", "owners_yaml")
     monkeypatch.setattr(ProjectLookup, "running", stub_site_lookup(tmp_path))
-    failures = ProviderRunner(config.providers.values(), tmp_path).failures
+    failures = ProviderRunner(config.providers.values(), DirectoryFiles(tmp_path)).failures
     assert failures == {"owners": "ModuleNotFoundError: no installed distribution ships owners_yaml"}
 
 

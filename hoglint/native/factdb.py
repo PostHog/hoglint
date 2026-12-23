@@ -38,6 +38,7 @@ import time
 import shutil
 import sqlite3
 import datetime
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar
@@ -247,7 +248,7 @@ class FactDatabase:
         """Removes the entries read longest ago until `excess` bytes are free, but none read on
         `in_use_day` or later, and gives the pages back to the file system.
         `incremental_vacuum` frees one page per result row, so it is stepped to the end."""
-        with self.connect() as conn:
+        with closing(self.connect()) as conn, conn:
             doomed = []
             rows = conn.execute("SELECT id, bytes FROM keys WHERE used < ? ORDER BY used, id", (in_use_day,))
             for entry_id, size in rows:
@@ -256,7 +257,7 @@ class FactDatabase:
                 doomed.append(entry_id)
                 excess -= size
             self.delete(conn, doomed)
-        with self.connect() as conn:
+        with closing(self.connect()) as conn, conn:
             conn.execute("PRAGMA incremental_vacuum").fetchall()
             conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
 
@@ -280,7 +281,7 @@ class FactDatabase:
         now = now or time.time()
         cutoff_day = (day - EPOCH).days - MAX_AGE_DAYS
         if self.path.exists():
-            with self.connect() as conn:
+            with closing(self.connect()) as conn, conn:
                 old = [entry_id for (entry_id,) in conn.execute("SELECT id FROM keys WHERE used < ?", (cutoff_day,))]
                 self.delete(conn, old)
         old_age = now - MAX_AGE_DAYS * 86_400
@@ -333,8 +334,8 @@ class FactDatabase:
     def open_for_run(self, today: datetime.date | None = None, stores: RunStores | None = None) -> bool:
         """Marks the database opened and prunes once a day. False when the cache is not usable:
         the error is logged once, a damaged database is moved aside, and the run goes on
-        without the cache. `stores` are the run's (`RunStores.current` by default)."""
-        stores = stores or RunStores.current()
+        without the cache. `stores` are the run's (the environment's by default)."""
+        stores = stores or RunStores.of_environment()
         try:
             self.directory.mkdir(parents=True, exist_ok=True)
             self.opened_mark.touch()

@@ -19,10 +19,14 @@ from typing import Any
 import orjson
 
 from hoglint.constants import callee_fields
+from hoglint.core.memo import PackMemo
+from hoglint.core.postings import Scopes
 from hoglint.core.records import last_name
 from hoglint.core.sites import FileScope
+from hoglint.core.work import pack_work, visit_scopes
 from hoglint.model import LANGUAGE_PYTHON, Edge, EntityId, Graph
 from hoglint.native.build import NativeBuild
+from hoglint.native.discovery import Discovery
 from hoglint.plugins import AttributeUse, EdgeBatch
 
 # Up to this many files, a native rows query decodes each file's rows instead of scanning all.
@@ -57,6 +61,9 @@ class NativePackQueries:
     """The native engine's answers, from the link's rows and edge indexes."""
 
     def __init__(self, build: NativeBuild, graph: Graph, link: Any) -> None:
+        self.memo: PackMemo | None = None
+        self.base: tuple[str, str, list[str], list[str]] | None = None
+        self.images: Any = None
         self.build = build
         self.graph = graph
         self.link = link
@@ -84,7 +91,10 @@ class NativePackQueries:
     ) -> Iterator[tuple[FileScope, list[list]]]:
         """Rows of a call kind (`calls`, `callees`) whose callee's last dotted name is one of
         `names`, resolved or not, by file in order. Files with no such row are left out."""
+        if isinstance(scopes, Scopes):
+            return self.calls_named_in_all(scopes, kind, names)
         scopes = list(scopes)
+        visit_scopes(len(scopes))
         if len(scopes) <= FEW_FILES:
             return self.calls_named_in_few(scopes, kind, names)
         return self.calls_named_in_all(scopes, kind, names)
@@ -106,6 +116,8 @@ class NativePackQueries:
         by_file: dict[int, list[list]] = defaultdict(list)
         for file, row in self.link.rows_named(kind, sorted(names)):
             by_file[file].append(orjson.loads(row))
+        if isinstance(scopes, Scopes):
+            scopes = scopes.ordered(scopes.by_file[i] for i in by_file if i in scopes.by_file)
         for scope in scopes:
             record: Any = scope.record
             rows = by_file.get(record.file)
@@ -118,15 +130,29 @@ class NativePackQueries:
         context: Any = self.build.context
         files = self.build.files
         by_scope: dict[str, list[AttributeUse]] = defaultdict(list)
-        for at, at_scope, line, column, count, found in self.link.uses_to([(t.module, t.symbol) for t in targets]):
+        target_pairs = [(t.module, t.symbol) for t in targets]
+        posted = self.discover(None, target_pairs)
+        if posted is None:
+            pack_work("whole_discovery")
+            rows = self.link.uses_to(target_pairs)
+        else:
+            rows = [(i, *row) for i, group in posted for row in group]
+        for at, at_scope, line, column, count, found in rows:
             by_scope[files[at].path].append(AttributeUse(at_scope, line, column, count, context.lookup(found)))
+        if isinstance(scopes, Scopes):
+            scopes = scopes.select(by_scope, paths=True)
         for scope in scopes:
             uses = by_scope.get(scope.path)
             if uses:
                 yield scope, uses
 
     def importing(self, names: Collection[str]) -> list[tuple[FileScope, Sequence[Any]]]:
-        return [(self.scope_at(file), row) for file, row in self.link.import_rows_named(sorted(set(names)))]
+        wanted = sorted(set(names))
+        rows = [(self.scope_at(file), row) for file, row in self.link.import_rows_named(wanted)]
+        # The spelling posting is immutable inside a build. Registration
+        # only needs its owners, including the empty result of a miss.
+        self.build.import_owners[tuple(wanted)] = sorted({scope.path for scope, _ in rows})
+        return rows
 
     def imported_modules(self, scope: FileScope) -> list[str]:
         record: Any = scope.record
@@ -139,10 +165,26 @@ class NativePackQueries:
         text = self.link.raw(record.file, kind)
         return orjson.loads(text) if text is not None else []
 
+    def discover(self, qualified: str | None, targets: list[tuple[str, str]]) -> list[tuple[int, list[Any]]] | None:
+        memo = self.memo
+        if memo is None or memo.inputs is None or memo.inputs.unknown:
+            return None
+        name = "classes" if qualified is not None else "attributes"
+        try:
+            index = Discovery(memo, memo.inputs, name, qualified, targets, self.build.files)
+            return index.apply(lambda owners: self.link.discover(qualified, targets, owners))
+        except (ValueError, TypeError, KeyError, IndexError, AttributeError):
+            pack_work("discovery_miss")
+            return None
+
     def subclasses(self, qualified: str) -> list[EntityId]:
+        posted = self.discover(qualified, [])
         graph: Any = self.graph
         maker = graph.core.maker
-        return [maker.entity(module, symbol) for module, symbol in self.link.subclasses(qualified)]
+        if posted is None:
+            pack_work("whole_discovery")
+            return [maker.entity(module, symbol) for module, symbol in self.link.subclasses(qualified)]
+        return [maker.entity(m, s) for _, group in posted for m, s in group]
 
     def fact_digest(self, record: Any, kinds: Iterable[str]) -> str | None:
         """A record's facts are what the extractor made of the file's bytes, so for a file with

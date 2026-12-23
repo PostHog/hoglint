@@ -3,6 +3,7 @@
 //! edges the rule sees, and per destination the truth of each selector or the values of some
 //! columns.
 
+use super::conflicts::Met;
 use super::env::{Cx, Endpoint, Env};
 use super::plan::check_columns;
 use super::selector::{Compiler, Reading, Ref, evaluate};
@@ -46,8 +47,9 @@ impl Rules {
     }
 
     /// Whether the rule sees each edge of `ids`, with what a signature or entrypoint rule adds.
-    fn sees(&self, link: &mut Link, seeing: &Seeing, ids: &[u32]) -> Vec<bool> {
-        let candidates = Self::candidates(link, seeing.edges);
+    fn sees(cx: Cx<'_>, seeing: &Seeing, ids: &[u32]) -> Vec<bool> {
+        let link = cx.link;
+        let candidates = cx.rules.candidates(link, seeing.edges);
         let mut seen: Vec<bool> = ids
             .iter()
             .map(|id| candidates.binary_search(id).is_ok())
@@ -67,7 +69,7 @@ impl Rules {
         if !rule.uses_at_import || !ids.iter().any(|&id| asks(id)) {
             return seen;
         }
-        let reported = self.reported_imports(link, rule, &candidates);
+        let reported = Self::reported_imports(cx, rule, &candidates);
         for (at, &id) in ids.iter().enumerate() {
             if asks(id) && super::judged_at_import(link, &reported, id) {
                 seen[at] = false;
@@ -78,17 +80,12 @@ impl Rules {
 
     /// The (module, surface) of each import edge the rule judges other than clean for some
     /// destination.
-    fn reported_imports(
-        &self,
-        link: &Link,
-        rule: &Judged,
-        candidates: &[u32],
-    ) -> FxHashSet<(Sid, Sid)> {
+    fn reported_imports(cx: Cx<'_>, rule: &Judged, candidates: &[u32]) -> FxHashSet<(Sid, Sid)> {
+        let link = cx.link;
         let mut out = FxHashSet::default();
         let Some(import) = link.kind_sid("import") else {
             return out;
         };
-        let cx = Cx { link, rules: self };
         let mut dsts = Vec::with_capacity(2);
         for &id in candidates {
             if link.edges.kind_of(id) != import {
@@ -128,15 +125,18 @@ impl Rules {
     /// does not see.
     fn seen_envs<T>(
         &self,
-        link: &mut Link,
+        link: &Link,
+        met: &Met,
         index: usize,
         ids: &[u32],
         read: impl Fn(&Env) -> T,
     ) -> Result<Vec<Option<Vec<T>>>, String> {
         let seeing = self.seeing(index)?;
-        let seen = self.sees(link, &seeing, ids);
-        let link: &Link = link;
-        let cx = Cx { link, rules: self };
+        let cx = self.cx(link, met)?;
+        for &id in ids {
+            super::known_edge(link, id)?;
+        }
+        let seen = Self::sees(cx, &seeing, ids);
         let role = seeing.edges.role;
         let mut dsts = Vec::with_capacity(2);
         let mut out = Vec::with_capacity(ids.len());
@@ -160,12 +160,18 @@ impl Rules {
     /// the truth of each selector; None when the rule does not see the edge.
     pub fn explain_edge(
         &self,
-        link: &mut Link,
+        link: &Link,
+        met: &Met,
         index: usize,
         id: u32,
     ) -> Result<Option<Vec<Explained>>, String> {
-        let selectors = &self.rules[index].selectors;
-        let mut found = self.seen_envs(link, index, &[id], |env| {
+        let link = self.own(link)?;
+        let selectors = &self
+            .rules
+            .get(index)
+            .ok_or_else(|| format!("no rule {index} in the plan"))?
+            .selectors;
+        let mut found = self.seen_envs(link, met, index, &[id], |env| {
             let cx = env.cx;
             (
                 cx.symbol_text(env.dst.symbol)
@@ -184,15 +190,17 @@ impl Rules {
     /// `ids` rule `index` sees, None for one it does not see (`CouplingScan.counts`).
     pub fn edge_values(
         &self,
-        link: &mut Link,
+        link: &Link,
+        met: &Met,
         index: usize,
         ids: &[u32],
         columns: &[Vec<String>],
     ) -> Result<Vec<Option<Vec<Vec<String>>>>, String> {
+        let link = self.own(link)?;
         let refs: Vec<Ref> = {
             let compiler = Compiler {
                 fields: &self.field_names,
-                it: &link.core.it,
+                it: self.strings.with(&link.core.it),
                 reading: Reading::Edge,
             };
             columns
@@ -201,7 +209,7 @@ impl Rules {
                 .collect()
         };
         check_columns(&self.labels, "a column given at run time", &refs)?;
-        self.seen_envs(link, index, ids, |env| {
+        self.seen_envs(link, met, index, ids, |env| {
             refs.iter()
                 .map(|field| render(&evaluate_ref(*field, env)))
                 .collect()
@@ -209,8 +217,13 @@ impl Rules {
     }
 
     /// The zones module `module` hands out names from, for `explain`.
-    pub fn handout_zones<'a>(&'a self, link: &'a Link, module: &str) -> Value<'a> {
-        let cx = Cx { link, rules: self };
-        cx.handout_zones(link.core.it.get(module))
+    pub fn handout_zones<'a>(
+        &'a self,
+        link: &'a Link,
+        met: &'a Met,
+        module: &str,
+    ) -> Result<Value<'a>, String> {
+        let cx = self.cx(link, met)?;
+        Ok(cx.handout_zones(link.core.it.get(module)))
     }
 }

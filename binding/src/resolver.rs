@@ -3,8 +3,10 @@
 
 use crate::link::Link;
 use crate::{HitTuple, Pair};
+use hoglint_facts::link::Link as LinkCore;
 use hoglint_facts::link::facts::{CONSTRUCTORS, COPY_CALLEES, V};
-use hoglint_facts::link::intern::Interner;
+use hoglint_facts::link::intern::{Interner, Sid};
+use hoglint_facts::link::trace::Kind;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyFloat, PyInt, PyString};
 
@@ -150,8 +152,152 @@ fn py_value(it: &mut Interner, obj: &Bound<'_, PyAny>) -> PyResult<V> {
     Ok(V::Other)
 }
 
+/// Asks the resolver one question of `resolution_sources`: its kind, the module it starts from,
+/// and its arguments. Returns the file of a site lookup, whose own path the answer reads.
+fn ask(
+    link: &mut LinkCore,
+    kind: &str,
+    module: Sid,
+    args: &Bound<'_, PyAny>,
+) -> PyResult<Option<u32>> {
+    let mut site = None;
+    match kind {
+        "table" => {
+            link.core.table(module);
+        }
+        "resolve-dotted" => {
+            link.core.resolve_dotted(module);
+        }
+        "resolve-class" | "resolve-value" => {
+            let value = py_value(&mut link.core.it, args)?;
+            link.core.resolve_value(module, &value);
+        }
+        "class-bases" => {
+            // Every class the module's file and its stub define, nested ones too: a nested class
+            // may name another class's nested class as a base, and the class index reads a name
+            // only the stub binds from the stub.
+            let index = &link.core.index;
+            let files: Vec<u32> = [index.path_of.get(&module), index.stub_of.get(&module)]
+                .into_iter()
+                .flatten()
+                .copied()
+                .collect();
+            let facts = link.core.facts.clone();
+            for file in files {
+                let record = &facts.files[file as usize];
+                if !record.ok() {
+                    continue;
+                }
+                for node in record.defs.iter().filter(|node| node.is_class()) {
+                    link.core.resolved_bases(module, node);
+                }
+            }
+        }
+        "chain-lookup" | "value-lookup" => {
+            let (owner, value, at, line): (usize, Bound<'_, PyAny>, i32, u32) = args.extract()?;
+            let scope = link
+                .scopes
+                .get(owner)
+                .ok_or_else(|| pyo3::exceptions::PyValueError::new_err("missing scope"))?;
+            site = Some(scope.file);
+            let mut local = link.core.lookup_scope(scope.file, scope.base_ctx);
+            if kind == "chain-lookup" {
+                let text: String = value.extract()?;
+                let chain = link.core.it.intern(&text);
+                link.core
+                    .chain_lookup(&link.settings.names, &mut local, chain, at, line);
+            } else {
+                let v = py_value(&mut link.core.it, &value)?;
+                link.core
+                    .value_lookup(&link.settings.names, &mut local, &v, at, line);
+            }
+        }
+        _ => {
+            let name: String = args.extract()?;
+            let class = hoglint_facts::link::resolve::Ent {
+                m: module,
+                s: link.core.it.intern(&name),
+            };
+            match kind {
+                "located" => {
+                    link.core.located(class);
+                }
+                "resolve-name" => {
+                    link.core.resolve_name(module, class.s);
+                }
+                "bases" => {
+                    link.core.bases(class);
+                }
+                "mro" | "is-subclass" => {
+                    link.core.mro(class);
+                }
+                _ => {
+                    return Err(pyo3::exceptions::PyValueError::new_err("unknown query"));
+                }
+            }
+        }
+    }
+    Ok(site)
+}
+
+/// One read of a resolver trace: its kind's name (`trace::Kind`), the module and the name.
+type TraceRead = (&'static str, String, String);
+
 #[pymethods]
 impl Link {
+    /// Reopen only the resolver questions that a changed file can affect.
+    /// Include missing module names for inventory changes.
+    fn resolution_sources(
+        &mut self,
+        requests: Vec<(String, String, Bound<'_, PyAny>)>,
+    ) -> PyResult<Vec<Vec<String>>> {
+        self.rows()?;
+        self.inner.discovery(|link| {
+            let mut out = Vec::new();
+            for (i, (kind, root, args)) in requests.iter().enumerate() {
+                link.core.rec.enter(i, requests.len());
+                let module = link.core.it.intern(root);
+                let site = ask(link, kind, module, args)?;
+                link.core.rec.leave();
+                out.push(link.resolution_reads(i, module, site));
+            }
+            Ok(out)
+        })
+    }
+
+    /// What the resolver reads to answer each question (`resolution_sources`'s kinds, and
+    /// "class-bases": the bases of every class the module's file defines): each (kind, module,
+    /// name) its trace holds, found or not, sorted, repeats dropped. A first run's pack reads it
+    /// to learn which bindings of other modules its answers rest on, outside its steps.
+    fn resolution_trace(
+        &mut self,
+        requests: Vec<(String, String, Bound<'_, PyAny>)>,
+    ) -> PyResult<Vec<Vec<TraceRead>>> {
+        self.rows()?;
+        self.inner.discovery(|link| {
+            let mut out = Vec::with_capacity(requests.len());
+            for (i, (kind, root, args)) in requests.iter().enumerate() {
+                link.core.rec.enter(i, requests.len());
+                let module = link.core.it.intern(root);
+                ask(link, kind, module, args)?;
+                link.core.rec.leave();
+                let mut reads: Vec<(u8, Sid, Sid)> = link.core.rec.trace(i).collect();
+                reads.sort_unstable();
+                reads.dedup();
+                let it = &link.core.it;
+                out.push(
+                    reads
+                        .into_iter()
+                        .map(|(kind, module, name)| {
+                            let kind = Kind::ALL[kind as usize].name();
+                            (kind, it.s(module).to_string(), it.s(name).to_string())
+                        })
+                        .collect(),
+                );
+            }
+            Ok(out)
+        })
+    }
     fn resolve_name(&mut self, module: &str, name: &str) -> PyResult<Option<HitTuple>> {
         self.rows()?;
         let (module, name) = (self.sid(module), self.sid(name));
@@ -233,6 +379,7 @@ impl Link {
     ) -> PyResult<Option<(String, Option<HitTuple>, bool)>> {
         self.rows()?;
         let index = self.site_scope(scope, at)?;
+        self.inner.ensure_scope(index);
         let value = py_value(&mut self.inner.core.it, value)?;
         let link = &mut self.inner;
         let found = link.core.value_lookup(
@@ -259,6 +406,7 @@ impl Link {
     ) -> PyResult<((String, Option<HitTuple>, bool), Vec<String>)> {
         self.rows()?;
         let index = self.site_scope(scope, at)?;
+        self.inner.ensure_scope(index);
         let chain = self.sid(chain);
         let link = &mut self.inner;
         let (found, rest) = link.core.chain_lookup(

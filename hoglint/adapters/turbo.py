@@ -29,14 +29,13 @@ import posixpath
 import subprocess
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from functools import cache
 from pathlib import Path
 from typing import Any
 
 from hoglint.globs import Braces, compile_glob
 from hoglint.ledger.cache import TURBO_ANSWERS, AnswerStore
 from hoglint.ledger.listing import git_env
-from hoglint.plugins import PLUGIN_ROOTS, REGISTRY
+from hoglint.plugins import REGISTRY, DirectoryFiles, RunFiles, plugin_key, plugin_root
 
 DEFAULT_MARKER = "$TURBO_DEFAULT$"
 EXTENDS_MARKER = "$TURBO_EXTENDS$"
@@ -133,12 +132,14 @@ class TaskTable:
 
 
 class TurboReader:
-    """Reads one task's `TaskTable` from the turbo.json and package.json files under a root."""
+    """Reads one task's `TaskTable` from the turbo.json and package.json files under a root.
+    `written`: the root holds exactly the declared files, written from a snapshot, so no git
+    lists them."""
 
-    def __init__(self, repo_root: Path, task: str) -> None:
+    def __init__(self, repo_root: Path, task: str, written: bool = False) -> None:
         self.repo_root = repo_root
         self.task = task
-        self.tree = PLUGIN_ROOTS.tree(repo_root)
+        self.written = written
         self.root_config = self.read_config(repo_root / "turbo.json")
 
     def read(self) -> TaskTable:
@@ -151,7 +152,7 @@ class TurboReader:
     def git(self, *args: str) -> list[str] | None:
         """git output lines, or None when the root is not a git work tree: a root written from a
         git tree, which holds only the declared files."""
-        if self.tree is not None:
+        if self.written:
             return None
         completed = subprocess.run(
             ["git", "-C", str(self.repo_root), *args],
@@ -253,12 +254,17 @@ def any_glob(globs: Iterable[str]) -> re.Pattern[str] | None:
 
 class TurboInputs:
     """Answers whether the task's inputs watch a path. `table` is the task's table when it is known
-    already; else it is read from the files under `repo_root`."""
+    already; else it is read from the files under `repo_root`. `files` answers whether the run's
+    snapshot holds a path; without it, git's list of `repo_root`'s working tree does."""
 
-    def __init__(self, repo_root: Path, task: str, table: TaskTable | None = None) -> None:
+    def __init__(
+        self, repo_root: Path, task: str, table: TaskTable | None = None, files: RunFiles | None = None
+    ) -> None:
         self.repo_root = repo_root
         self.task = task
-        self.table = TurboReader(repo_root, task).read() if table is None else table
+        self.files = files or DirectoryFiles(repo_root)
+        written = not isinstance(self.files, DirectoryFiles)
+        self.table = TurboReader(repo_root, task, written).read() if table is None else table
         self.directory_set = frozenset(self.table.directories)
         self.task_by_directory = {task.directory: task for task in self.table.tasks}
         self.globs = {task.directory: (any_glob(task.excludes), any_glob(task.includes)) for task in self.table.tasks}
@@ -267,7 +273,7 @@ class TurboInputs:
     def tracked(self, path: str) -> bool:
         """Whether git tracks the path: whether the run's snapshot holds it. A working tree run
         holds the files git status reports as untracked too, as the commit would (D40)."""
-        return PLUGIN_ROOTS.holds(self.repo_root, path)
+        return self.files.holds(path)
 
     def watches(self, task: PackageTask, path: str) -> bool:
         excludes, includes = self.globs[task.directory]
@@ -317,11 +323,6 @@ class TurboInputs:
         return False, task.decided_by
 
 
-@cache
-def turbo_inputs(repo_root: Path, task: str) -> TurboInputs:
-    return TurboInputs(repo_root, task)
-
-
 class TurboAdapter:
     """`inputs = { adapter = "turbo", task = "..." }`: the task's inputs, read from turbo.json."""
 
@@ -335,21 +336,23 @@ class TurboAdapter:
         return ("**/turbo.json", "**/package.json")
 
     def open(self, options: Mapping[str, Any], root: Path) -> TurboInputs:
-        return turbo_inputs(root.resolve(), str(options.get("task", "")))
+        return TurboInputs(root.resolve(), str(options.get("task", "")))
 
-    def open_run(self, options: Mapping[str, Any], run_root: Path) -> TurboInputs:
-        """`open` for a run whose root is `run_root`. The task table depends only on the files
-        this adapter declares and on this module, so it is stored under their blob ids and read
-        back with no file written or parsed."""
-        inputs = PLUGIN_ROOTS.key(run_root, self, options)
-        if not inputs:
-            return self.open(options, PLUGIN_ROOTS.of(run_root, self, options))
+    def open_run(self, options: Mapping[str, Any], files: RunFiles) -> TurboInputs:
+        """`open` for a run of `files`. The task table depends only on the files this adapter
+        declares and on this module, so it is stored under their blob ids and read back with no
+        file written or parsed."""
         task = str(options.get("task", ""))
+        if isinstance(files, DirectoryFiles):
+            return self.open(options, files.root)
+        inputs = plugin_key(files, self, options)
+        if not inputs:
+            return TurboInputs(plugin_root(files, self, options).resolve(), task, files=files)
         key = self.STORE.key(task, inputs)
         table = TaskTable.from_json(self.STORE.get(key))
         if table is not None:
-            return TurboInputs(run_root.resolve(), task, table)
-        handle = self.open(options, PLUGIN_ROOTS.of(run_root, self, options))
+            return TurboInputs(files.root.resolve(), task, table, files)
+        handle = TurboInputs(plugin_root(files, self, options).resolve(), task, files=files)
         self.STORE.put(key, handle.table.to_json())
         return handle
 

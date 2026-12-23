@@ -111,6 +111,7 @@ from hoglint.native.parity import (
 )
 from hoglint.native.predict import PairPrediction, Prediction, write_trace_dump
 from hoglint.native.source import batch_mode
+from hoglint.plugins import RunFiles
 from hoglint.project_python import ProjectLookup
 from hoglint.report import HOOK_VIEW
 from hoglint.rules.base import IncompleteItem
@@ -228,17 +229,24 @@ class FixedSnapshots(Snapshots):
 
 class CountingSummaryStore(SummaryStore):
     """A summary store that counts the stored summaries it handed out, so a cold check can show
-    that it read none."""
+    that it read none. A summary this process stored itself counts as no read: a cold check of a
+    tree whose HEAD is another tree computes HEAD's summary, stores it, and reads it back, which
+    reuses nothing an earlier check stored."""
 
     def __init__(self, stores: RunStores) -> None:
         super().__init__(stores=stores)
         self.reads = 0
+        self.own: set[Envelope] = set()
 
     def get(self, key: Envelope, sections: frozenset[str] = ALL_SECTIONS) -> ScanSummary | None:
         found = super().get(key, sections)
-        if found is not None:
+        if found is not None and key not in self.own:
             self.reads += 1
         return found
+
+    def put(self, key: Envelope, summary: ScanSummary) -> Path | None:
+        self.own.add(key)
+        return super().put(key, summary)
 
 
 class RecordingCommands(Commands):
@@ -270,7 +278,7 @@ class RecordingCommands(Commands):
         summary: ScanSummary,
         config: Any,
         policy_root: Path,
-        files_root: Path,
+        files_root: RunFiles,
         touched: set[str] | None,
         attributed: Any,
         grown: Any = None,
@@ -402,7 +410,7 @@ class TreeCheck:
         run = commands.live
         if run is None:
             return
-        roots = (run.policy_root or run.root, run.root, run.files_root or run.root)
+        roots = (run.policy_root or run.root, run.root, run.files_root.root if run.files_root else run.root)
         graph: Graph = run.graph
         summary = stored_summary(run.result, graph, roots, run.exceptions)
         tables.write(graph, run.result, summary)

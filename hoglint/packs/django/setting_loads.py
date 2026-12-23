@@ -22,8 +22,15 @@ in, which counts as no binding of the importing module.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING, Any
 
+from hoglint.core.memo import ItemOutput, Items, Made, PerFileRead, TracedQuery, decode_outputs, encode_outputs
+from hoglint.core.postings import party
+from hoglint.core.reader import CallSites
+
+if TYPE_CHECKING:
+    from hoglint.packs.django.pack import DjangoRun
 from hoglint.core.records import str_literal
 from hoglint.core.sites import FileScope
 from hoglint.model import Edge, Resolution
@@ -57,20 +64,32 @@ class SettingValues:
         bindings: Counter[str] = Counter()
         literals: dict[str, str] = {}
         for module in modules:
-            record = reader.tables.record(module) or {}
-            for _, _, name, count, _, _ in record.get("binds", ()):
+            for name, (count, found) in SettingValues.module_inputs(reader.tables.record(module) or {}).items():
                 bindings[name] += count
-            for row in record.get("assigns", ()):
-                if row["s"] != -1 or row.get("op") not in ("=", ":"):
-                    continue
-                literal = str_literal(row.get("v"))
-                if literal is None:
-                    continue
-                for target in row["t"]:
-                    if isinstance(target, str) and "." not in target:
-                        literals[target] = literal
+                if found:
+                    literals[name] = found[-1]
         names = bindings.keys() | literals.keys()
         return {name: literals.get(name) if bindings[name] == 1 else None for name in names}
+
+    @staticmethod
+    def module_inputs(record: Mapping[str, Any]) -> dict[str, tuple[int, list[str]]]:
+        """What `read` takes of one module, by name: the count of its bindings there, and the
+        string literals of its plain or annotated assignments at module level, in source order.
+        The symbol digest reads a settings module through here too, so the two cannot differ."""
+        bindings: Counter[str] = Counter()
+        literals: dict[str, list[str]] = {}
+        for _, _, name, count, _, _ in record.get("binds", ()):
+            bindings[name] += count
+        for row in record.get("assigns", ()):
+            if row["s"] != -1 or row.get("op") not in ("=", ":"):
+                continue
+            literal = str_literal(row.get("v"))
+            if literal is None:
+                continue
+            for target in row["t"]:
+                if isinstance(target, str) and "." not in target:
+                    literals.setdefault(target, []).append(literal)
+        return {name: (bindings[name], literals.get(name, [])) for name in bindings.keys() | literals.keys()}
 
     def value(self, name: str) -> str | None:
         return self.values.get(name, self.defaults.get(name))
@@ -81,14 +100,19 @@ class SettingLoads:
 
     def __init__(self, reader: PackReader, settings_modules: Sequence[str]) -> None:
         self.reader = reader
-        self.settings = SettingValues(reader, settings_modules)
+        self.modules = settings_modules
+        self.setting = TracedQuery(reader.tracer, "django.loader-setting", self.value, plain=True)
+        self.setting.answer_reads()
+        self.literals: dict[str, str | None] | None = None
+
+    def value(self, name: str) -> str | None:
+        if self.literals is None:
+            settings = SettingValues(self.reader, self.modules)
+            self.literals = {**settings.defaults, **settings.values}
+        return self.literals.get(name)
 
     def files(self) -> list[FileScope]:
-        return [
-            scope
-            for scope in self.reader.files
-            if scope.record.get("status") == "ok" and self.reader.first_party.contains(scope.module)
-        ]
+        return party(self.reader)
 
     def name_of(self, scope: FileScope, text: str, at_scope: int, line: int) -> str:
         """The full name a dotted name in the code stands for: its origin, else its surface."""
@@ -110,7 +134,7 @@ class SettingLoads:
 
     def edge(self, scope: FileScope, row: list, setting: str, loader: str) -> Edge:
         at_scope, _, line, column, flags, _, args, *_ = row
-        value = self.settings.value(setting)
+        value = self.setting(setting)
         targets: tuple = ()
         via: tuple = ()
         resolution = Resolution.UNRESOLVED
@@ -148,14 +172,71 @@ class SettingLoads:
         is left out."""
         out: list[Edge] = []
         for scope, rows in self.reader.calls_named(self.files(), "calls", self.callee_names()):
-            for row in rows:
-                at_scope, _, line, _, _, callee, args, *_ = row
-                if not args:
-                    continue
-                setting = self.setting_of(scope, args[0], at_scope, line)
-                if setting is None:
-                    continue
-                loader = self.name_of(scope, callee, at_scope, line)
-                if loader in LOADERS:
-                    out.append(self.edge(scope, row, setting, loader))
+            out.extend(self.for_file(scope, rows))
         return out
+
+    def settings_loaded(self) -> set[str]:
+        """The names of the settings the loader calls read: what the edges of `produce` rest on in
+        the settings modules (hoglint/packs/django/symbol_inputs.py)."""
+        out: set[str] = set()
+        for scope, rows in self.reader.calls_named(self.files(), "calls", self.callee_names()):
+            out.update(setting for _, setting, _ in self.loads(scope, rows))
+        return out
+
+    def for_file(self, scope: FileScope, rows: list[list]) -> list[Edge]:
+        return [self.edge(scope, row, setting, loader) for row, setting, loader in self.loads(scope, rows)]
+
+    def loads(self, scope: FileScope, rows: list[list]) -> list[tuple[list, str, str]]:
+        """Each row of `rows` that loads a setting by name, with the setting and the loader."""
+        out: list[tuple[list, str, str]] = []
+        for row in rows:
+            at_scope, _, line, _, _, callee, args, *_ = row
+            if not args:
+                continue
+            setting = self.setting_of(scope, args[0], at_scope, line)
+            if setting is None:
+                continue
+            loader = self.name_of(scope, callee, at_scope, line)
+            if loader in LOADERS:
+                out.append((row, setting, loader))
+        return out
+
+
+class SettingItems(Items):
+    """Fold defaults before calls. Candidate membership follows aliases,
+    including an alias added in another file. Keep step-level addresses."""
+
+    def __init__(self, run: DjangoRun) -> None:
+        self.run = run
+        assert run.apps is not None
+        self.loader = SettingLoads(run.reader, run.apps.settings_modules)
+        files = self.loader.files()
+        self.sites = CallSites(run.reader, files, self.loader.callee_names())
+        self.files = {s.path: s for s in self.sites.files}
+        self.calls = PerFileRead(run.reader.tracer, "django.loader-calls", self.sites.positions, list, [])
+        self.edges: list[Made] = []
+
+    def folds(self) -> list[str]:
+        return ["values"]
+
+    def keys(self) -> list[str]:
+        return list(self.files)
+
+    def run_item(self, key: str) -> ItemOutput:
+        if key == "values":
+            assert self.run.apps is not None
+            settings = SettingValues(self.run.reader, self.run.apps.settings_modules)
+            return ItemOutput([], {**settings.defaults, **settings.values})
+        scope = self.files[key]
+        self.run.reader.note_file(scope)
+        self.calls.read(key)
+        return ItemOutput([], encode_outputs([*self.loader.for_file(scope, self.sites.at(scope))]))
+
+    def take(self, key: str, data: Any) -> None:
+        if key == "values":
+            self.loader.literals = data
+        else:
+            self.edges.extend(decode_outputs(data))
+
+    def finish(self) -> list[Made]:
+        return self.edges

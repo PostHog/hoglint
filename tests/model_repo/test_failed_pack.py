@@ -16,7 +16,7 @@ from hoglint.model import IncompleteCause
 from hoglint.packs.django.config import DjangoPackConfig
 from hoglint.packs.django.pack import DJANGO_PACK, DjangoPack, DjangoRun
 from hoglint.packs.posthog.pack import POSTHOG_PACK
-from hoglint.plugins import PackReader, PackSink
+from hoglint.plugins import PackReader, PackServices, PackSink
 from native.require import native_module
 
 from model_repo.harness import copy_tree, stub_site
@@ -33,7 +33,7 @@ def model_run(tmp_path: Path) -> Run:
     (tmp_path / "work").mkdir()
     commands = Commands(repo, tmp_path / "work")
     try:
-        with stub_site(), commands.stores.as_current():
+        with stub_site():
             return commands.runner.run(repo)
     finally:
         commands.snapshots.close()
@@ -42,7 +42,9 @@ def model_run(tmp_path: Path) -> Run:
 def test_a_rule_that_reads_a_kind_a_failed_pack_refines_is_incomplete(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def fail(self: DjangoPack, section: Mapping[str, Any], reader: PackReader, sink: PackSink, root: Path) -> None:
+    def fail(
+        self: DjangoPack, section: Mapping[str, Any], reader: PackReader, sink: PackSink, services: PackServices
+    ) -> None:
         raise RuntimeError("planted: the pack failed before its steps")
 
     monkeypatch.setattr(DjangoPack, "produce", fail)
@@ -62,8 +64,8 @@ def test_a_healthy_run_judges_the_request_path(tmp_path: Path) -> None:
 
 def test_a_pack_declares_every_kind_its_steps_make_or_refine() -> None:
     # A failure of the whole pack marks the declared kinds; a step's own failure marks its own.
-    unused: Any = None  # building the plan reads neither the reader nor the sink
-    django_steps = DjangoRun(unused, DjangoPackConfig.from_section({}), Path("."), unused).plan().steps
+    unused: Any = None  # building the plan reads no reader
+    django_steps = DjangoRun(unused, DjangoPackConfig.from_section({}), PackServices({})).plan().steps
     for step in django_steps:
         assert step.kinds <= DJANGO_PACK.edge_kinds | DJANGO_PACK.refined_kinds, step.name
     assert not POSTHOG_PACK.refined_kinds

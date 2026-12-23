@@ -5,7 +5,7 @@ use crate::link::Link;
 use crate::{HitTuple, Pair, ids_bytes, ids_from};
 use hoglint_facts::link::facts::{FileFacts, V};
 use hoglint_facts::link::intern::{EMPTY, Sid};
-use hoglint_facts::link::resolve::{Binding, Ent};
+use hoglint_facts::link::resolve::Ent;
 use pyo3::exceptions::{PyKeyError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyList, PyString};
@@ -23,6 +23,15 @@ type WitnessRow<'py> = (
     Bound<'py, PyString>,
     Vec<String>,
 );
+
+type DiscoveryRow = (
+    usize,
+    Vec<String>,
+    Vec<Pair>,
+    Vec<(i32, u32, u32, u32, (String, Option<HitTuple>, bool))>,
+);
+
+pub(crate) type CallRows = FxHashMap<String, Vec<(u32, usize)>>;
 
 /// Where each call kind's JSON rows hold the callee; Python reads it as `CALLEE_FIELDS`.
 pub(crate) const CALLEE_FIELDS: [(&str, usize); 2] = [("calls", 5), ("callees", 2)];
@@ -42,8 +51,7 @@ impl Link {
         let Some(kind) = self.inner.kind_sid(kind) else {
             return ids_bytes(py, &[]);
         };
-        let link = &mut self.inner;
-        ids_bytes(py, link.index.of_kind(&link.edges, kind))
+        ids_bytes(py, self.inner.pack_ids_of_kind(kind))
     }
 
     /// Edges of `kind` whose resolved origin is one of `targets` ((module, symbol) pairs).
@@ -56,9 +64,14 @@ impl Link {
         let Some(kind) = self.inner.kind_sid(kind) else {
             return ids_bytes(py, &[]);
         };
-        let targets: Vec<Ent> = targets.iter().map(|(m, s)| self.ent(m, s)).collect();
-        let link = &mut self.inner;
-        ids_bytes(py, &link.index.to_targets(&link.edges, kind, &targets))
+        let targets: Vec<Ent> = targets
+            .iter()
+            .filter_map(|(m, s)| self.known_ent(m, s))
+            .collect();
+        if targets.is_empty() {
+            return ids_bytes(py, &[]);
+        }
+        ids_bytes(py, &self.inner.pack_ids_to(kind, &targets))
     }
 
     /// Edges of `kind` from one source module.
@@ -66,8 +79,11 @@ impl Link {
         let Some(kind) = self.inner.kind_sid(kind) else {
             return ids_bytes(py, &[]);
         };
-        let module = self.sid(module);
-        ids_bytes(py, &self.inner.ids_from(kind, module))
+        let Some(module) = self.inner.core.it.get(module) else {
+            return ids_bytes(py, &[]);
+        };
+        // On a frozen link the index by source module is built: this builds nothing.
+        ids_bytes(py, self.inner.pack_ids_from(kind, module))
     }
 
     /// Source modules of `kind`, in the order their first edge appears.
@@ -75,7 +91,8 @@ impl Link {
         let Some(kind) = self.inner.kind_sid(kind) else {
             return Vec::new();
         };
-        let modules = self.inner.source_modules(kind);
+        // On a frozen link the index by source module is built: this builds nothing.
+        let modules = self.inner.pack_source_modules(kind).to_vec();
         let it = &self.inner.core.it;
         modules.iter().map(|&m| it.s(m).to_string()).collect()
     }
@@ -90,14 +107,7 @@ impl Link {
         let Some(kind) = self.inner.kind_sid(kind) else {
             return ids_bytes(py, &[]);
         };
-        let names: Vec<Sid> = names.iter().map(|name| self.sid(name)).collect();
-        let link = &mut self.inner;
-        ids_bytes(
-            py,
-            &link
-                .index
-                .spelled(&mut link.core.it, &link.edges, kind, &names),
-        )
+        ids_bytes(py, &self.inner.pack_ids_spelled(kind, &names))
     }
 }
 
@@ -241,6 +251,33 @@ impl Link {
         Ok(false)
     }
 
+    /// One posting per terminal spelling. Keep positions so a union
+    /// restores file and source order even for repeated rows.
+    fn call_rows(&self, kind: &str) -> CallRows {
+        let mut rows = CallRows::default();
+        for file in self.analyzed_files() {
+            let facts = &self.inner.core.facts.files[file];
+            let mut add = |pos, callee: &str| {
+                let name = callee.rsplit('.').next().unwrap_or("");
+                if let Some(list) = rows.get_mut(name) {
+                    list.push((file as u32, pos));
+                } else {
+                    rows.insert(name.to_owned(), vec![(file as u32, pos)]);
+                }
+            };
+            if kind == "calls" {
+                for (i, row) in facts.calls.iter().enumerate() {
+                    add(i, &row.callee);
+                }
+            } else {
+                for (i, row) in facts.callees.iter().enumerate() {
+                    add(i, self.inner.core.it.s(row.text));
+                }
+            }
+        }
+        rows
+    }
+
     /// The analyzed files' ids, in fact order.
     fn analyzed_files(&self) -> Vec<usize> {
         (0..self.inner.core.facts.files.len())
@@ -275,49 +312,107 @@ impl Link {
 
 #[pymethods]
 impl Link {
+    /// Nonempty rename scopes use the complete link. Make one ordered
+    /// posting before expanding edge objects for the coupling rules.
+    fn scoped_edges(&self, scope: Vec<String>) -> Vec<u32> {
+        let link = &self.inner;
+        let modules = scope
+            .iter()
+            .filter_map(|m| link.core.it.get(m))
+            .collect::<FxHashSet<_>>();
+        (0..link.edges.len() as u32)
+            .filter(|&id| {
+                modules.contains(&link.module_of_edge(id))
+                    || link
+                        .edges
+                        .targets_of(id)
+                        .iter()
+                        .any(|target| modules.contains(&target.m))
+            })
+            .collect()
+    }
+    fn files_with_rows(&self, kind: &str) -> PyResult<Vec<u32>> {
+        self.rows_of(kind)?;
+        Ok(self
+            .inner
+            .scopes
+            .iter()
+            .filter(|s| {
+                if self.sparse() && kind == "mentions" {
+                    self.queries.mentions(s.file as usize)
+                } else {
+                    self.inner.core.facts.has_rows(s.file as usize, kind)
+                }
+            })
+            .map(|s| s.file)
+            .collect())
+    }
+
+    /// Discover callers without materializing arguments. An added alias
+    /// can select a different row in an already selected file.
+    fn call_positions(&mut self, kind: &str, names: Vec<String>) -> PyResult<Vec<(u32, usize)>> {
+        self.rows()?;
+        callee_position(kind)?;
+        self.rows_of(kind)?;
+        if self.sparse() {
+            return Ok(self.queries.hits(usize::from(kind == "callees"), &names));
+        }
+        if !self.calls.contains_key(kind) {
+            self.calls.insert(kind.into(), self.call_rows(kind));
+        }
+        let index = &self.calls[kind];
+        let mut hits = Vec::new();
+        for name in names.into_iter().collect::<FxHashSet<_>>() {
+            if let Some(rows) = index.get(&name) {
+                hits.extend_from_slice(rows);
+            }
+        }
+        hits.sort_unstable();
+        Ok(hits)
+    }
+
     /// Rows of a call kind (`calls`, `callees`) in the analyzed files whose callee's last dotted
     /// name is one of `names`, resolved or not: (file id, the row's JSON text) in fact order. The
     /// callees are matched on the link's own rows; only the files with a match read JSON text.
     fn rows_named<'py>(
-        &self,
+        &mut self,
         py: Python<'py>,
         kind: &str,
         names: Vec<String>,
     ) -> PyResult<Vec<(u32, Bound<'py, PyBytes>)>> {
-        self.rows()?;
-        callee_position(kind)?;
-        self.rows_of(kind)?;
-        let wanted: FxHashSet<&str> = names.iter().map(String::as_str).collect();
-        let last = |callee: &str| wanted.contains(callee.rsplit('.').next().unwrap_or(""));
-        let it = &self.inner.core.it;
-        let mut out = Vec::new();
-        for file in self.analyzed_files() {
-            let facts = &self.inner.core.facts.files[file];
-            let positions: Vec<usize> = if kind == "calls" {
-                facts
-                    .calls
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, r)| last(&r.callee))
-                    .map(|(at, _)| at)
-                    .collect()
-            } else {
-                facts
-                    .callees
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, r)| last(it.s(r.text)))
-                    .map(|(at, _)| at)
-                    .collect()
-            };
-            if positions.is_empty() {
-                continue;
-            }
-            for row in self.json_rows(py, file, kind, &positions)? {
-                out.push((file as u32, row));
+        let hits = self.call_positions(kind, names)?;
+        let mut out = Vec::with_capacity(hits.len());
+        for rows in hits.chunk_by(|a, b| a.0 == b.0) {
+            let file = rows[0].0;
+            let positions: Vec<_> = rows.iter().map(|&(_, i)| i).collect();
+            for row in self.json_rows(py, file as usize, kind, &positions)? {
+                out.push((file, row));
             }
         }
         Ok(out)
+    }
+
+    fn import_probes(&self) -> usize {
+        self.queries.probes
+    }
+
+    /// A named import added in a previously empty file can change a
+    /// saved negative answer. Check only the current changed paths.
+    fn import_spellings(&self, paths: Vec<String>) -> PyResult<FxHashSet<String>> {
+        self.rows()?;
+        let mut names = FxHashSet::default();
+        for path in paths {
+            if let Some(&i) = self.file_of.get(&path)
+                && self.inner.scope_of_file.contains_key(&i)
+            {
+                for row in &self.inner.core.facts.files[i as usize].imports {
+                    if let Some(name) = row.name {
+                        names.insert(self.inner.core.it.s(name).to_string());
+                    }
+                }
+            }
+        }
+        Ok(names)
     }
 
     /// `imports` rows in the analyzed files that import one of `names` by name (`from x import
@@ -347,20 +442,36 @@ impl Link {
         )>,
     > {
         self.rows()?;
-        if self.import_names.is_none() {
-            self.import_names = Some(self.inner.imports_by_name());
-        }
-        let index = self.import_names.as_ref().expect("built");
+        let found = if self.sparse() {
+            let rows = self.queries.importing(&names)?;
+            let files = &self.inner.core.facts.files;
+            let paths = rows
+                .iter()
+                .filter(|(i, _)| files[*i as usize].pending())
+                .map(|(i, _)| files[*i as usize].path.to_string())
+                .collect::<std::collections::BTreeSet<_>>();
+            if paths.len() > 1 {
+                self.prefetch_queries(paths)?;
+            }
+            rows
+        } else {
+            if self.import_names.is_none() {
+                self.import_names = Some(self.inner.imports_by_name());
+            }
+            let index = self.import_names.as_ref().expect("built");
+            let it = &self.inner.core.it;
+            let mut found: Vec<(u32, u32)> = names
+                .iter()
+                .filter_map(|name| it.get(name))
+                .filter_map(|name| index.get(&name))
+                .flatten()
+                .copied()
+                .collect();
+            found.sort_unstable();
+            found.dedup();
+            found
+        };
         let it = &self.inner.core.it;
-        let mut found: Vec<(u32, u32)> = names
-            .iter()
-            .filter_map(|name| it.get(name))
-            .filter_map(|name| index.get(&name))
-            .flatten()
-            .copied()
-            .collect();
-        found.sort_unstable();
-        found.dedup();
         let text = |sid: Option<Sid>| sid.map(|s| it.s(s).to_string());
         let files = &self.inner.core.facts.files;
         Ok(found
@@ -391,6 +502,9 @@ impl Link {
         if file >= self.inner.core.facts.files.len() {
             return Err(PyKeyError::new_err(file));
         }
+        if self.sparse() {
+            return self.queries.imported(&mut self.inner, file);
+        }
         let found = self.inner.imported_modules(file);
         let it = &self.inner.core.it;
         Ok(found.into_iter().map(|s| it.s(s).to_string()).collect())
@@ -408,7 +522,10 @@ impl Link {
         targets: Vec<Pair>,
     ) -> PyResult<Vec<(u32, i32, u32, u32, u32, (String, Option<HitTuple>, bool))>> {
         self.rows_of("uses")?;
-        let wanted = targets.iter().map(|(m, s)| self.ent(m, s)).collect();
+        let wanted = targets
+            .iter()
+            .filter_map(|(m, s)| self.known_ent(m, s))
+            .collect();
         let found = self.inner.uses_to(&wanted);
         Ok(found
             .into_iter()
@@ -516,6 +633,49 @@ impl Link {
         Ok(out)
     }
 
+    /// A witness is reusable only when every stored field, including the
+    /// resolved target order and the physical site, is unchanged. The last
+    /// byte separately identifies the exception scope; handles are run-local.
+    fn witness_keys<'py>(&self, py: Python<'py>, ids: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
+        use hoglint_facts::link::scope::ctx;
+        use sha2::{Digest, Sha256};
+        fn text(h: &mut Sha256, value: &str) {
+            h.update(value.len().to_le_bytes());
+            h.update(value.as_bytes());
+        }
+        let link = &self.inner;
+        let it = &link.core.it;
+        let edges = &link.edges;
+        let ids = ids_from(ids)?;
+        let mut out = Vec::with_capacity(ids.len() * 33);
+        for id in ids {
+            if id as usize >= edges.len() {
+                return Err(PyKeyError::new_err(id));
+            }
+            let mut h = Sha256::new();
+            text(&mut h, it.s(edges.kind_of(id)));
+            text(&mut h, link.path_of_edge(id));
+            let (line, col) = link.line_col(id);
+            h.update(line.to_le_bytes());
+            h.update(col.to_le_bytes());
+            text(&mut h, it.s(edges.surface_of(id)));
+            // The same key guards wording. Templates can interpolate
+            // attributes that are absent from the raw witness row.
+            h.update(edges.targets_of(id).len().to_le_bytes());
+            for &(k, v) in edges.attrs_with(id) {
+                text(&mut h, it.s(k));
+                text(&mut h, it.s(v));
+            }
+            for target in edges.targets_of(id) {
+                text(&mut h, it.s(target.m));
+                text(&mut h, it.s(target.s));
+            }
+            out.extend_from_slice(&h.finalize());
+            out.push(u8::from(edges.seen_ctx(id) & ctx::TEST != 0));
+        }
+        Ok(PyBytes::new(py, &out))
+    }
+
     /// What a stored summary keeps of each edge `ids` names as a finding's witness
     /// (`ledger.records.WitnessRecord`): (kind, path, line, column, surface, targets written as
     /// `EntityId` writes them), with no Edge made.
@@ -523,9 +683,6 @@ impl Link {
         let ids = ids_from(ids)?;
         let link = &self.inner;
         let it = &link.core.it;
-        if let Some(&bad) = ids.iter().find(|&&id| id as usize >= link.edges.len()) {
-            return Err(PyKeyError::new_err(bad));
-        }
         let mut strings: FxHashMap<Sid, Bound<'py, PyString>> = FxHashMap::default();
         let mut text = |sid: Sid| {
             strings
@@ -536,7 +693,21 @@ impl Link {
         let mut paths: FxHashMap<u32, Bound<'py, PyString>> = FxHashMap::default();
         let mut out = Vec::with_capacity(ids.len());
         for id in ids {
+            if let Some((kind, file, line, col, surface, targets)) = link.binding_site(id) {
+                let path = paths
+                    .entry(file)
+                    .or_insert_with(|| {
+                        PyString::new(py, &link.core.facts.files[file as usize].path)
+                    })
+                    .clone();
+                let names = targets.iter().map(|&t| link.core.ent_text(t)).collect();
+                out.push((text(kind), path, line, col, text(surface), names));
+                continue;
+            }
             let edges = &link.edges;
+            if id as usize >= edges.len() {
+                return Err(PyKeyError::new_err(id));
+            }
             let path = paths
                 .entry(link.file_key(id))
                 .or_insert_with(|| PyString::new(py, link.path_of_edge(id)))
@@ -576,33 +747,93 @@ impl Link {
         self.rows()?;
         let qualified = self.sid(qualified);
         let mut seen: FxHashSet<Sid> = FxHashSet::default();
-        let modules: Vec<Sid> = self
-            .inner
-            .scopes
-            .iter()
-            .map(|scope| scope.module)
-            .filter(|&module| seen.insert(module))
-            .collect();
         let mut out = Vec::new();
-        for module in modules {
-            let core = &mut self.inner.core;
-            let Some(id) = core.table(module) else {
-                continue;
-            };
-            let classes: Vec<Sid> = core
-                .table_at(id)
-                .names
-                .iter()
-                .filter(|(_, binding)| matches!(binding, Binding::Class(_, false)))
-                .map(|(name, _)| name)
-                .collect();
-            for name in classes {
-                let class = Ent { m: module, s: name };
-                if self.inner.core.is_subclass(class, qualified) {
-                    out.push(self.pair(class));
-                }
+        for owner in 0..self.inner.scopes.len() {
+            let module = self.inner.scopes[owner].module;
+            if seen.insert(module) {
+                let classes = self.inner.local_subclasses(module, qualified);
+                out.extend(classes.into_iter().map(|class| self.pair(class)));
             }
         }
         Ok(out)
+    }
+
+    /// One row per subscribed owner, including owners with empty answers.
+    #[pyo3(signature=(qualified,models,owners))]
+    fn discover(
+        &mut self,
+        qualified: Option<&str>,
+        models: Vec<Pair>,
+        owners: Option<Vec<usize>>,
+    ) -> PyResult<Vec<DiscoveryRow>> {
+        self.rows()?;
+        let limit = self.inner.scopes.len();
+        let selected = owners.unwrap_or_else(|| {
+            let mut seen = FxHashSet::default();
+            (0..limit)
+                .filter(|&i| qualified.is_none() || seen.insert(self.inner.scopes[i].module))
+                .collect()
+        });
+        if selected.iter().any(|&i| i >= limit) {
+            return Err(PyValueError::new_err("bad discovery owner"));
+        }
+        let sparse = self.sparse();
+        if sparse && selected.len() > 1 {
+            self.seed_discovery(&selected, qualified.is_some())?;
+        }
+        let targets = models.iter().map(|(m, s)| self.ent(m, s)).collect();
+        let base = qualified.map(|s| self.sid(s));
+        let queries = &self.queries;
+        Ok(self.inner.discovery(|link| {
+            let mut out = Vec::new();
+            for i in selected {
+                link.core.rec.enter(i, limit);
+                let mut classes = Vec::new();
+                let mut uses = Vec::new();
+                let mut origins = FxHashSet::default();
+                if sparse && queries.candidate(link, i, base.is_some()).is_none() {
+                    // Keep the owner subscription even for an empty answer.
+                } else if let Some(q) = base {
+                    let local = link.local_subclasses(link.scopes[i].module, q);
+                    let it = &link.core.it;
+                    classes.extend(
+                        local
+                            .iter()
+                            .map(|e| (it.s(e.m).to_owned(), it.s(e.s).to_owned())),
+                    );
+                } else {
+                    let found = link.aggregate_in(i, &targets, &mut origins);
+                    let core = &link.core;
+                    let it = &core.it;
+                    for row in found {
+                        let hit = row.found.hit.map(|id| {
+                            let chain = core
+                                .chain(id)
+                                .iter()
+                                .map(|e| (it.s(e.m).to_owned(), it.s(e.s).to_owned()))
+                                .collect();
+                            (core.kind(id).name(), chain)
+                        });
+                        uses.push((
+                            row.at,
+                            row.line,
+                            row.col,
+                            row.count,
+                            (it.s(row.found.surface).to_owned(), hit, row.found.local),
+                        ));
+                    }
+                }
+                link.core.rec.leave();
+                let mut reads = link.discovery_reads(i);
+                let it = &link.core.it;
+                reads.extend(
+                    origins
+                        .into_iter()
+                        .map(|e| format!("\0target/{}\0{}", it.s(e.m), it.s(e.s))),
+                );
+                out.push((i, reads, classes, uses));
+            }
+            out
+        }))
     }
 }

@@ -30,7 +30,7 @@ hoglint reads the staged diff against HEAD (no context lines, with renames found
 - Ledger lines that the commit adds block. So does a problem in `hoglint.exceptions.toml` when the commit stages that file.
 - Removal records and clean packages are not checked here. `hoglint compare` checks them. A repo can run it before a push and in CI. When it says that the ledger must keep removal records, run the command it names, then commit `hoglint.ledger`.
 - A config error blocks (exit 2) when the commit stages the config or a file that it extends. It also blocks when the staged code causes it and HEAD does not have it, such as a class that matches two kinds. Any other config error exits 3: hoglint did not judge the commit, the commit continues, and CI runs the full check.
-- Everything else does not block. One line counts it, because CI will fail on it. `hoglint check --index` shows it.
+- Everything else does not block. One line counts it, because CI will fail on it. `hoglint check --index` shows it. After a quick check the line counts nothing (see "The quick check").
   When all of it is findings that moved with a renamed file, the line says so and names the fix: run `hoglint check --write-ledger`, then stage `hoglint.ledger`.
   When some of it is new against HEAD, the line says that the commit may have caused it: a change on a staged line can break code on a line that the commit does not change, such as a caller of a name that an export stops handing out.
 - An advisory row on a staged line gets one line. It never blocks.
@@ -41,6 +41,26 @@ hoglint reads the staged diff against HEAD (no context lines, with renames found
 - When `hoglint` is not on PATH, the hints name the command that ran, so that you can run them.
 
 The exit codes are the same as below. CI runs the full check without the line scope.
+
+## The quick check
+
+`hoglint check --index --lines` checks only the files that your commit stages, against an index of the repository that hoglint keeps under its cache. Every worktree of the repository shares the index, and each check adds the files it checked.
+
+- A rule that needs more of the repository than the staged files to decide is not checked at the commit. The push (`hoglint compare`) and CI check it. `lines.focus.deferred` in the JSON names these rules.
+- The output does not count the findings off your staged lines. It prints one line instead:
+
+      hoglint checked only your staged files, against a stored index (N rules deferred). Pre-push and CI run the full check.
+
+- The index can be older than your checkout. hoglint checks again the files that your staged files read and that changed since the index saw them, up to 50. A row that still reads an older index entry does not block, and the line above says how many did. The push and CI judge them.
+- Some commits need the full check, and hoglint runs it itself: a commit that stages `hoglint.toml` or another policy file, a commit that renames a file and has a row that blocks, and a few cases that the index cannot decide, such as a stale ledger line when the index does not know HEAD's count of it. The output is then the full check's.
+- A blocked commit that you try again with no change blocks again, by the same check or by the full check. One exception: a problem of a deferred rule, which a full check found. The quick check does not look for it, so the retry can pass. The push and CI block it.
+- When HEAD's ledger already has a stale line that your commit did not cause, the line does not block you. But hoglint cannot tell that from the index alone, so more commits need the full check. Run `hoglint ledger shrink` and commit `hoglint.ledger` to end this.
+- When there is no index for your policy yet, or when it is older than 7 days, the check runs the full check and builds the index from it. That check is the slowest. Each policy keeps its own index, so worktrees on different policies do not rebuild each other's, and a change to a rule's `doc`, `why`, `ways` or `example` alone keeps it. A change to a data file that the policy names, such as a rule's `classify` file, is a new policy. In one clone, one worktree builds an index at a time, whatever its policy; the others run the full check meanwhile.
+- When a rule reads what a pack knows about your classes, such as which ones are models, a commit that may change it also runs the full check and builds the index again: for example a new model, a model with another base, or a setting whose value names what the code loads or which model it uses. A commit that adds or edits code that loads what a setting names does this too. `lines.focus.reason` says why. When hoglint cannot tell which files such a fact rests on, every commit that changes a file does this, and the reason names the pack.
+- When the quick check fails, hoglint runs the full check for that commit instead. The next commit tries the quick check again.
+- When a store under hoglint's cache has no room for the index, the checks of that policy run the full check for an hour. Any other failure to build the index costs only that commit: the next commit builds it again.
+- `HOGLINT_NO_ANSWER_CACHE=1` turns the index off: every check is the full check. CI sets it.
+- The JSON says what ran: `lines.focus.mode` is `quick`, `first-run` or `full`, and `lines.focus.reason` says why (`hoglint help json`).
 
 ## Exit codes
 
@@ -105,23 +125,32 @@ It is slower than the next checks, and it says so in one line:
 
     hoglint: the pack memo is empty, so this check fills it. This check is slower than the next ones.
 
+The first `hoglint check --index --lines` of a repository builds the index of the quick check.
+It runs the full check and records what the index needs in `changes/` and `focused/` under the cache root, so it is slower than the full check.
+Later checks in every worktree of the repository use the index.
+`changes/` holds up to eight snapshots per worktree and one per index of the quick check, at most 2 GB in all.
+Set `HOGLINT_NO_ANSWER_CACHE=1` to turn off these stores and the other answer caches.
+
 ## The hook commands
 
 The pre-commit hook stays `hoglint check --index --lines` (or `hoglint check --index`). Two more commands serve a repository's other git hooks. Each writes one outcome object with `--json-out` (`hoglint help json`). The hook decides when to run them, with which engine, and against which upstream.
 
 ### `hoglint hook warm --upstream <rev>`
 
-It stores the summary of the merge base of HEAD and the upstream, so a later `hoglint compare --base <merge base> --head <commit>` reads it from the store and does not scan the merge base. A hook runs it after a checkout, a merge, a rebase or a commit.
+It stores the summary of the merge base of HEAD and the upstream, then the summary of HEAD, so a later `hoglint compare --base <merge base> --head <commit>` reads both from the store and scans neither. A hook runs it after a checkout, a merge, a rebase or a commit.
 
 - One warm per merge base and engine runs on a machine at a time. It holds a lock under hoglint's cache. The lock goes when the warm ends, however it ends, so a warm that was killed never blocks the next.
 - It runs `hoglint warm-base --base <merge base>` at the lowest CPU priority, with no input. That looks up the summary that `compare` reads for the merge base: the merge base's code under the engine that the merge base pins, which may be another hoglint version than the branch's, and under its policy. When the store holds it, nothing is scanned: outcome `stored`. Else it scans the merge base as `compare` does, through the pinned engine: outcome `warmed`.
-- At the deadline (`--deadline`, 300 seconds by default) it sends TERM to `warm-base` and every process it started, such as an install of the pinned engine, and KILL to what is left 5 seconds later. The deadline covers the lookup too. `warm-base` then removes its base checkout.
+- Then it runs `hoglint warm-head --head <HEAD>`, also at the lowest CPU priority. That looks up the summary that `compare --head` reads for the commit: the commit's code under its own policy and this engine. When the store holds it, nothing is scanned: outcome `stored`. Else it runs the head as `compare` does: outcome `warmed`. A branch that renames Python modules still runs its head at the push.
+- The head is warmed whatever became of the merge base. One warm per head and engine runs on a machine at a time (`running-elsewhere`), and at most two head scans run on a machine at once. A warm that finds no free scan slot waits for one until its deadline. Each warm removes the lock files of heads that nothing used for a day.
+- Before the head's scan starts, and again once it has a slot, the warm checks that HEAD still names its head. When a newer commit moved HEAD, the head's outcome is `superseded` and nothing is scanned: the warm of that commit stores it.
+- At the deadline (`--deadline`, 300 seconds by default, for the merge base and for the head each) it sends TERM to the child and every process it started, such as an install of the pinned engine, and KILL to what is left 5 seconds later. The deadline covers the lookup too, and the head's covers the wait for a slot. `warm-base` then removes its base checkout.
 - `--background` starts the warm in its own session, with no output, and returns at once. git waits for its hooks; this does not make it wait. It is not supported on Windows (exit 3).
 
-| Exit | Outcome |
+| Exit | Outcome, of the merge base and of the head |
 |---|---|
-| 0 | `stored`, `warmed` (the summary is stored now, whatever the findings of the merge base), `running-elsewhere` (another warm of this merge base runs), `no-merge-base`. |
-| 3 | `timeout`, `could-not-run`. One line says why. |
+| 0 | `stored`, `warmed` (the summary is stored now, whatever the findings of the commit), `running-elsewhere` (another warm of this merge base, or this head, runs), `no-merge-base`, `superseded` (the head only). |
+| 3 | `timeout`, `could-not-run`, of either. One line says why. |
 
 A warm never exits 1 or 2: it judges nothing.
 
@@ -130,6 +159,7 @@ A warm never exits 1 or 2: it judges nothing.
 It judges one pushed commit: `hoglint compare --base <merge base> --head <sha>`, with the output of compare. A hook runs it once per pushed commit.
 
 - When a warm of the same merge base runs, it waits for it to end (`--wait`, at most 60 seconds by default), and says so in one line. The wait does not shorten the deadline.
+- When a warm of the pushed commit runs, it waits for it only while that warm should end before a scan of its own would, and says so in one line. The estimate comes from this machine's records: the last head scan of a warm, less the time the running warm's scan has taken (none while it waits for a slot), against the last push that ran the head itself. Without both records, or when the warm would take longer, it runs compare at once. Both waits together take at most `--wait`.
 - At the deadline (`--deadline`, 120 seconds by default) it sends TERM to the compare and every process the compare started, such as the base's pinned engine, and KILL to what is left 5 seconds later. A TERM to `hook pre-push` itself does the same.
 - Ctrl-C stops the compare and everything it started, and exits 130.
 
@@ -153,6 +183,7 @@ It does what the hook does, and also:
 - It labels each change to `hoglint.toml`, the preset or the exceptions as tighten or relax. A relaxation needs the review of the owners.
 - It blocks when the engine of the base commit cannot run.
 - It checks removal records and clean packages, which the line scope leaves out.
+- It checks the rules that the quick check defers, and the findings off your staged lines.
 
 ## More output
 

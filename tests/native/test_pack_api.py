@@ -12,7 +12,7 @@ import pytest
 from hoglint.core.harness import Output, ProducerPlan, ProducerStep
 from hoglint.model import Context, Edge
 from hoglint.native.parity import read_lines
-from hoglint.plugins import REGISTRY, PackReader, PackSink, Refinement
+from hoglint.plugins import REGISTRY, PackReader, PackServices, PackSink, Refinement
 
 from native.test_contract_slots import findings_of
 from native.test_parity import dump_repo
@@ -31,9 +31,9 @@ class Refiner:
     edge_kinds = frozenset({"reference"})
     refined_kinds: frozenset[str] = frozenset()
 
-    def produce(self, section: Mapping[str, Any], reader: PackReader, sink: PackSink, root: Path) -> None:
+    def produce(self, section: Mapping[str, Any], reader: PackReader, sink: PackSink, services: PackServices) -> None:
         steps = [self.step(reader, entry) for entry in section.get("steps", [])]
-        ProducerPlan(steps).run(sink)
+        ProducerPlan(steps, "test").run(sink)
 
     @staticmethod
     def step(reader: PackReader, entry: Mapping[str, Any]) -> ProducerStep:
@@ -42,6 +42,8 @@ class Refiner:
                 raise RuntimeError("this producer fails")
             out: list[Output] = []
             for edge in reader.edges_spelled("reference", ["Invoice"]):
+                if entry.get("only") and edge.site.module != entry["only"]:
+                    continue
                 if entry.get("twin"):
                     twin = Edge(
                         edge.kind,
@@ -213,3 +215,23 @@ def test_a_decision_on_the_label_keeps_two_labels_of_one_kind_apart(
         ["core.a", "products.billing.models.Invoice"],
         ["core.b", "products.billing.models.Invoice"],
     ]
+
+
+def test_refused_batch_tracks_shifted_handle_and_withdrawal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for shifted, withdraw in [(False, False), (True, False), (True, True)]:
+        first = "" if withdraw else '{ name = "first", only = "core.b", shape = "one" }, '
+        steps = "steps = [" + first + '{ name = "next", shape = "two", attrs = { note = "ok" } }]'
+        sources = repo(steps, SHAPE_IDENTITY)
+        if shifted:
+            sources["core/aaa.py"] = "import json\n"
+        out = dump_repo(tmp_path / f"{shifted}-{withdraw}", sources, monkeypatch)
+        rows = list(read_lines(out / "edges.jsonl"))
+        if withdraw:
+            assert not failed(out)
+            assert [r[13] for r in rows if r[13]] == ["two", "two"]
+        else:
+            assert [r[13] for r in rows if r[13]] == ["one"]
+            assert not any(["note", "ok"] in r[15] for r in rows)
+            assert {row[0] for row in read_lines(out / "incomplete.jsonl")} == {"uses"}
+            handle = 3 + int(shifted)
+            assert failed(out) == {"refiner.next@1": f"sets shape of edge {handle} (refiner.first@1 set 'one') apart"}

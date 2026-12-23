@@ -66,8 +66,15 @@ def import_module() -> ModuleType:
     return module
 
 
+# The modules whose `[native]` id this process checked: the crate does not change while it runs,
+# and a check loads the module several times.
+checked: set[int] = set()
+
+
 def check_sources(module: ModuleType) -> None:
     """In a checkout, the module's `[native]` id must be the one its sources make."""
+    if id(module) in checked:
+        return
     sources = EngineSources.read(CRATE)
     if sources is None:
         return
@@ -77,6 +84,7 @@ def check_sources(module: ModuleType) -> None:
             f"{MODULE} was built from other Rust sources (native id {module.NATIVE_ID}, the checkout "
             f"has {expected}): rebuild it with bin/build"
         )
+    checked.add(id(module))
 
 
 def load() -> ModuleType:

@@ -8,6 +8,11 @@ from collections.abc import Callable, Iterable
 from hoglint.model import Resolution
 
 
+def ancestors(module: str) -> list[str]:
+    """`a.b.c` -> `a`, `a.b`: the packages `module` sits in, outermost first."""
+    return [module[:i] for i, c in enumerate(module) if c == "."]
+
+
 def longest_prefix(dotted: str, exists: Callable[[str], bool]) -> str | None:
     """The longest dotted prefix of `dotted` (itself included) that `exists` accepts."""
     parts = dotted.split(".")

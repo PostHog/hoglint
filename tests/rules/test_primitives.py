@@ -12,10 +12,11 @@ from hoglint.config import Config
 from hoglint.ledger.file import LedgerFile
 from hoglint.model import Context, FindingStatus, Graph, IncompleteCause, Resolution
 from hoglint.plugins import ProducerFailure
-from hoglint.rules.engine import Engine, RunResult
+from hoglint.rules.engine import RunResult
 from hoglint.rules.exceptions import ExceptionsFile
 from hoglint.rules.graphs import WayBack
 
+from rules.engines import engine_of
 from rules.support import GraphBuilder, config_from, native_graph
 
 FIELDS = """
@@ -57,7 +58,7 @@ def run(
     parsed = None
     if exceptions is not None:
         parsed = ExceptionsFile.parse(tomllib.loads(exceptions), config)
-    return Engine(config, native_graph(graph), tmp_path).evaluate(ledger, parsed)
+    return engine_of(config, native_graph(graph), tmp_path).evaluate(ledger, parsed)
 
 
 def messages(result: RunResult, rule: str) -> list[str]:
@@ -181,7 +182,7 @@ def test_a_kind_marked_expected_that_matches_nothing_makes_its_rules_incomplete(
         'subclass_of = "django.db.models.Model" }', 'subclass_of = "django.db.models.Model", expected = true }'
     )
     config = config_from(tmp_path, expected + USE_SHAPE + EDGE_RULE)
-    result = Engine(config, native_graph(graph), tmp_path).evaluate()
+    result = engine_of(config, native_graph(graph), tmp_path).evaluate()
     assert [item.cause for item in result.runs["model-crossings"].incomplete] == [IncompleteCause.EXTRACTOR]
     assert result.runs["no-product-from-core"].incomplete == []
     assert result.exit_code() == 2

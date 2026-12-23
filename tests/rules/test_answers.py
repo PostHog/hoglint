@@ -9,10 +9,10 @@ import pytest
 from hoglint import facts
 from hoglint.adapters.turbo import TurboAdapter, TurboInputs
 from hoglint.facts import SitePackagesFiles, site_packages_files
-from hoglint.ledger.cache import OFF_SWITCH
+from hoglint.ledger.cache import OFF_SWITCH, RunStores
 from hoglint.ledger.inputs import InputPatterns, TreeFiles
 from hoglint.ledger.listing import TreeListing
-from hoglint.plugins import PLUGIN_ROOTS
+from hoglint.plugins import plugin_root
 from hoglint.project_python import ProjectLookup
 from stub_site import stub_site_lookup
 
@@ -114,30 +114,34 @@ class TurboCase:
         self.repo = tmp_path / "repo"
         write_files(self.repo, TURBO)
         git_in(self.repo, "init", "-q")
-        self.run_root = self.write_run_root()
+        self.files = self.write_files()
 
-    def write_run_root(self) -> Path:
+    def write_files(self) -> TreeFiles:
         git_in(self.repo, "add", "-A")
         tree = git_in(self.repo, "write-tree").strip()
         work = self.tmp_path / "work"
         work.mkdir(exist_ok=True)
         declared = InputPatterns(TurboAdapter().inputs(OPTIONS))
-        return TreeFiles(TreeListing.of(self.repo, tree), work, InputPatterns(["**"]), declared).run_root()
+        return TreeFiles(TreeListing.ls_tree(self.repo, tree), work, InputPatterns(["**"]), declared)
 
     @staticmethod
     def answer(handle: TurboInputs) -> object:
         return handle.table, [handle.covered(path) for path in ASKED]
 
     def lookup(self) -> object:
-        return self.answer(TurboAdapter().open_run(OPTIONS, self.run_root))
+        """One run's lookup of the listed tree: its files read the stores' switches when it starts."""
+        files = self.files
+        run = TreeFiles(files.listing, files.work_dir, files.asked, files.declared, RunStores.of_environment())
+        return self.answer(TurboAdapter().open_run(OPTIONS, run))
 
     def fresh(self) -> object:
-        return self.answer(TurboInputs(PLUGIN_ROOTS.of(self.run_root, TurboAdapter(), OPTIONS), "check"))
+        root = plugin_root(self.files, TurboAdapter(), OPTIONS)
+        return self.answer(TurboInputs(root, "check", files=self.files))
 
     def change(self, change: str) -> None:
         path, content = TURBO_CHANGES[change]
         write_files(self.repo, {path: content})
-        self.run_root = self.write_run_root()
+        self.files = self.write_files()
 
 
 StoreCase = SiteCase | TurboCase
@@ -206,3 +210,10 @@ def test_a_fresh_site_packages_directory_stores_nothing(
     monkeypatch.setattr(facts, "SETTLED_NS", 60 * 10**9)
     assert store.lookup() == store.fresh()
     assert entries(tmp_path / "cache", store.kind) == []
+
+
+def test_a_message_names_the_snapshots_paths_not_the_runs_scratch_directories(tmp_path: Path) -> None:
+    case = TurboCase(tmp_path)
+    root = plugin_root(case.files, TurboAdapter(), OPTIONS)
+    message = f"cannot read {root / 'products/a/turbo.json'} under {root}"
+    assert case.files.logical(message) == "cannot read products/a/turbo.json under ."

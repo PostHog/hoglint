@@ -15,7 +15,6 @@ from hoglint.ledger.envelope import EngineError
 from hoglint.ledger.listing import WorktreeStatus
 from hoglint.model import SCHEMA_VERSION, Graph, Resolution
 from hoglint.native import bridge
-from hoglint.plugins import PLUGIN_ROOTS
 from hoglint.report import View
 from hoglint.source import GraphSource
 from native.require import native_module
@@ -65,7 +64,15 @@ def graph() -> Graph:
 def commands(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Commands:
     built = graph()
 
-    def build(self: GraphSource, code_root: Path, config: Config, staged: bool = False, tree: str = "") -> Graph:
+    def build(
+        self: GraphSource,
+        code_root: Path,
+        config: Config,
+        staged: bool = False,
+        tree: str = "",
+        policies: object = None,
+        capture: object = None,
+    ) -> Graph:
         return native_graph(built)
 
     monkeypatch.setattr(GraphSource, "build", build)
@@ -277,7 +284,15 @@ def test_a_policy_root_apart_from_the_code_asks_about_the_code_roots_declared_pa
 ) -> None:
     packages = GraphBuilder().package("products.billing", "products.alerts").graph
 
-    def build(self: GraphSource, code_root: Path, config: Config, staged: bool = False, tree: str = "") -> Graph:
+    def build(
+        self: GraphSource,
+        code_root: Path,
+        config: Config,
+        staged: bool = False,
+        tree: str = "",
+        policies: object = None,
+        capture: object = None,
+    ) -> Graph:
         return native_graph(packages)
 
     monkeypatch.setattr(GraphSource, "build", build)
@@ -287,16 +302,16 @@ def test_a_policy_root_apart_from_the_code_asks_about_the_code_roots_declared_pa
     git_in(code, "init", "-q")
     git_in(code, "add", "-A")
     (tmp_path / "work").mkdir()
-    runner = Runner(GraphSource(tmp_path / "work"))
+    runner = Runner(GraphSource(tmp_path / "work"), datetime.date.today())
     run = runner.run(policy, code_root=code)
     _, evaluated = runner.evaluate(run.config, code, policy)
     for result in (run.result, evaluated):
         assert [finding.message for finding in result.runs["readme"].findings] == ["products/alerts lacks README.md"]
     # The policy root declares the README; the code root's own config does not.
     assert run.files_root is not None
-    assert PLUGIN_ROOTS.holds(run.files_root, "products/billing/README.md")
+    assert run.files_root.holds("products/billing/README.md")
     with pytest.raises(EngineError, match="no source or declared input pattern covers it"):
-        PLUGIN_ROOTS.holds(run.files_root, "products/billing/notes.txt")
+        run.files_root.holds("products/billing/notes.txt")
 
 
 def test_explain_edge_lists_rules_that_read_every_edge_kind(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -376,7 +391,15 @@ def test_a_group_that_claims_a_level_it_fails_fails_check_whatever_the_ledger_li
 ) -> None:
     built = graph()
 
-    def build(self: GraphSource, code_root: Path, config: Config, staged: bool = False, tree: str = "") -> Graph:
+    def build(
+        self: GraphSource,
+        code_root: Path,
+        config: Config,
+        staged: bool = False,
+        tree: str = "",
+        policies: object = None,
+        capture: object = None,
+    ) -> Graph:
         return native_graph(built)
 
     monkeypatch.setattr(GraphSource, "build", build)
@@ -562,7 +585,15 @@ def test_a_stored_summary_stands_in_for_a_check_of_its_tree_only_when_the_output
     ran_live: bool,
     shows: str | None,
 ) -> None:
-    def build(self: GraphSource, code_root: Path, config: Config, staged: bool = False, tree: str = "") -> Graph:
+    def build(
+        self: GraphSource,
+        code_root: Path,
+        config: Config,
+        staged: bool = False,
+        tree: str = "",
+        policies: object = None,
+        capture: object = None,
+    ) -> Graph:
         return native_graph(memo_graph(staged))
 
     monkeypatch.setattr(GraphSource, "build", build)
@@ -604,7 +635,15 @@ def test_a_source_the_run_could_not_read_blocks_and_its_summary_is_never_stored(
 ) -> None:
     reads_fail = [True]
 
-    def build(self: GraphSource, code_root: Path, config: Config, staged: bool = False, tree: str = "") -> Graph:
+    def build(
+        self: GraphSource,
+        code_root: Path,
+        config: Config,
+        staged: bool = False,
+        tree: str = "",
+        policies: object = None,
+        capture: object = None,
+    ) -> Graph:
         return native_graph(memo_graph(staged, read_error=bool(reads_fail)))
 
     monkeypatch.setattr(GraphSource, "build", build)
@@ -630,7 +669,15 @@ def test_an_advisory_rules_unknowns_stay_in_the_report(
     """An advisory rule never blocks, but its unknowns are shown: a new computed import under an
     advisory rule does not go dark."""
 
-    def build(self: GraphSource, code_root: Path, config: Config, staged: bool = False, tree: str = "") -> Graph:
+    def build(
+        self: GraphSource,
+        code_root: Path,
+        config: Config,
+        staged: bool = False,
+        tree: str = "",
+        policies: object = None,
+        capture: object = None,
+    ) -> Graph:
         return native_graph(memo_graph(False))
 
     monkeypatch.setattr(GraphSource, "build", build)
@@ -664,7 +711,15 @@ def lost_level(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Commands:
     before, after = shrink_graphs()
     current = [before]
 
-    def build(self: GraphSource, code_root: Path, config: Config, staged: bool = False, tree: str = "") -> Graph:
+    def build(
+        self: GraphSource,
+        code_root: Path,
+        config: Config,
+        staged: bool = False,
+        tree: str = "",
+        policies: object = None,
+        capture: object = None,
+    ) -> Graph:
         return native_graph(current[0])
 
     monkeypatch.setattr(GraphSource, "build", build)

@@ -12,7 +12,6 @@ use super::labels::Field;
 use super::selector::{EndField, Node, Ref, Resolve, evaluate};
 use super::value::Truth;
 use super::{Edges, Rules};
-use crate::link::Link;
 use crate::link::intern::Sid;
 
 /// The endpoint a conjunct of a selection reads alone (`selectors.endpoint_only`), in the order
@@ -106,7 +105,7 @@ where
 }
 
 /// `class_truth` over an edge's environment.
-pub fn parts_truth<'n, 'a>(parts: impl IntoIterator<Item = &'n Node>, env: &Env<'a>) -> Truth
+pub(crate) fn parts_truth<'n, 'a>(parts: impl IntoIterator<Item = &'n Node>, env: &Env<'a>) -> Truth
 where
     'n: 'a,
 {
@@ -115,7 +114,7 @@ where
 
 /// A predicate (`deny`, `allow`, `require`, `unless`, a reach rule's `from`), judged by its `and`
 /// parts.
-pub fn truth<'a>(node: &'a Node, env: &Env<'a>) -> Truth {
+pub(crate) fn truth<'a>(node: &'a Node, env: &Env<'a>) -> Truth {
     parts_truth(parts(node), env)
 }
 
@@ -163,7 +162,7 @@ impl Staged {
     }
 
     /// The selection's truth.
-    pub fn truth<'a>(&'a self, env: &Env<'a>) -> Truth {
+    pub(crate) fn truth<'a>(&'a self, env: &Env<'a>) -> Truth {
         parts_truth(&self.parts, env)
     }
 
@@ -177,7 +176,8 @@ impl Rules {
     /// In a config with labels that conflict only where read: the `src` parts of a rule that
     /// reads only module fields there, judged once per source module of its kinds, edges seen or
     /// not, before any edge.
-    pub(super) fn read_sources(&self, link: &mut Link, rule: &Edges) {
+    pub(super) fn read_sources(&self, cx: Cx<'_>, rule: &Edges) {
+        let link = cx.link;
         if !self.touch || !rule.staged.src_module_level {
             return;
         }
@@ -185,7 +185,9 @@ impl Rules {
         for kind in Self::kind_sids(link, rule) {
             modules.extend(link.source_modules(kind));
         }
-        let cx = Cx { link, rules: self };
+        if let Some(sources) = self.focus_sources() {
+            modules.retain(|module| sources.contains(module));
+        }
         for module in modules {
             Self::read_source(&cx, rule, module);
         }

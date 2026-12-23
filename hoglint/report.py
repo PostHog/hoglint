@@ -30,7 +30,7 @@ from hoglint.ledger.scan import ScanSummary
 from hoglint.model import FindingStatus, IncompleteCause, IncompleteKind
 from hoglint.native.labels import ModuleOwners
 from hoglint.output import FORMAT, VERDICTS, dumps, ways_json
-from hoglint.plugins import REGISTRY
+from hoglint.plugins import REGISTRY, RunFiles
 from hoglint.rules.page import SAFETY_LABELS, way_lines
 
 if TYPE_CHECKING:
@@ -250,6 +250,8 @@ class View:
     json: bool = False
     json_out: Path | None = None
     hook_file: bool = False
+    # What the hook's check chose (hoglint/focused/check.py): `lines.focus` in a line report's JSON.
+    focus: Mapping[str, Any] | None = None
 
     def publish(self, data: Callable[[], dict[str, Any]], text: Callable[[], str] | None = None) -> None:
         """Prints a report: its JSON object with `--json`, else its text, and with `--json-out` also
@@ -303,8 +305,8 @@ class ReadTimeOwners(ModuleOwners):
     """A finding's owners, looked up when it is rendered, from the owners files under `root`.
     Summaries never store owners (D12), so an owners file edit needs no new summary."""
 
-    def __init__(self, config: Config, modules: Mapping[str, str], root: Path) -> None:
-        super().__init__(config, modules, lambda: ProviderRunner(config.providers.values(), root))
+    def __init__(self, config: Config, modules: Mapping[str, str], files: RunFiles) -> None:
+        super().__init__(config, modules, lambda: ProviderRunner(config.providers.values(), files))
 
 
 class CheckReport:
@@ -774,6 +776,9 @@ class CheckReport:
     def advisory_count(self) -> int:
         return len(self.advisory())
 
+    def new_count(self) -> int:
+        return len(self.violations())
+
     def counts(self) -> tuple[int, int, int]:
         """(advisory rows, old unknowns, old findings in the ledger)."""
         old_unknowns = len(self.summary.incomplete) - len(self.blocking_unknowns())
@@ -1034,7 +1039,7 @@ class CheckReport:
                 else None
             ),
             "counts": {
-                "new": len(self.violations()),
+                "new": self.new_count(),
                 "advisory": advisory,
                 "moved": len(self.moved_findings()),
                 "accepted": accepted,

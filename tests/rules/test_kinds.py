@@ -8,8 +8,8 @@ from hoglint.config import Config
 from hoglint.index import GraphIndex
 from hoglint.model import Graph, Resolution
 from hoglint.native.labels import NativeLabeler
-from hoglint.rules.engine import Engine
 
+from rules.engines import engine_of
 from rules.support import GraphBuilder, config_from, native_graph
 
 CONFIG = """
@@ -71,7 +71,7 @@ def graph_builder() -> GraphBuilder:
 
 
 def labels_of(config: Config, graph: Graph, root: Path) -> NativeLabeler:
-    engine = Engine(config, native_graph(graph), root)
+    engine = engine_of(config, native_graph(graph), root)
     engine.rule_context().find_conflicts()
     return engine.labeler
 
@@ -158,7 +158,7 @@ def test_a_layout_rule_that_pins_kind_reads_only_candidates_but_finds_the_same(
     for conflicting in ("app.models.Both", "app.models.Cell"):
         del graph.symbols[conflicting]
     config = config_from(tmp_path, CONFIG + LAYOUT.format(pinned=pinned, unpinned=unpinned))
-    runs = Engine(config, native_graph(graph), tmp_path).run_rules()
+    runs = engine_of(config, native_graph(graph), tmp_path).run_rules()
 
     def outcome(rule: str) -> tuple[list[tuple[str, ...]], list[tuple[str, str]]]:
         run = runs[rule]

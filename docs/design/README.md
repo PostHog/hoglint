@@ -1,7 +1,7 @@
 # Hoglint design record, by topic
 
 > The design record of Hoglint, sorted by topic, compiled Nov 11, 2026.
-> Current as of Dec 14, 2026. The chronological history is in `docs/history/`; the studies behind it are in `docs/research/`.
+> Current as of Dec 21, 2026. The chronological history is in `docs/history/`; the studies behind it are in `docs/research/`.
 
 ## As it stands
 
@@ -10,7 +10,7 @@
 - Existing findings sit in a generated ledger, so a rule blocks new debt from its first day while the old debt waits.
 - What Hoglint cannot read is never clean: it is a stored obligation, and an incomplete run exits 2.
 - Levels say whether a product's test skip is sound; `hoglint watched` gives a test selector each product's watched files.
-- `check --index --lines` serves a pre-commit hook, `compare` judges a pull request against its base, and `--json` gives CI every row.
+- `check --index --lines` serves a pre-commit hook as a quick check against a stored index of the repository, `compare` judges a push or a pull request against its base, and `--json` gives CI every row.
 
 Hoglint is a boundary linter for large Python and Django monorepos, built at PostHog.
 Its design was worked out from Nov 3, 2026 on, by its owner and an architect (an AI agent), with many reviews, spikes and second opinions.
@@ -53,7 +53,7 @@ The page's sections then follow: what is decided now, why, what was considered a
 | `05-engine.md` | A Python shell over PyO3; Rust per-row work; one engine that builds the graph and judges every rule, Python wording its rows; labels and entity selectors written once, in Rust; port order; the pack API |
 | `06-fact-cache-and-summaries.md` | The fact database keyed by blob; run summaries keyed by input set; the pack memo; the cache rules; cache size and bound; what may be copied to another machine |
 | `07-speed-and-memory.md` | Every measured state with date and conditions; what worked and what did not; the lessons about estimates |
-| `08-fast-hook.md` | The hook on every commit in 2-3 s; exact reuse in stages; salsa, prewarm and a fast subset mode turned down |
+| `08-fast-hook.md` | The hook on every commit in 2-3 s; exact reuse in stages; the quick check against a kept index, with the rules it defers to the push; salsa, prewarm and a fast subset mode turned down |
 | `09-contract-surfaces.md` | Exports with shapes; what a facade hands out; signature slots, aliases, dataclass fields; one contract policy with two reporters; a facade changes no state |
 | `10-findings-triage-method.md` | How findings are triaged before the first ledger write; kinds of noise and tool defects |
 | `11-repo-and-packaging.md` | The own repo, the wheel, releases, compare's base engine, the toolchain |

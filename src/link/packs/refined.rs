@@ -106,7 +106,17 @@ impl RefinedFields {
                     continue;
                 };
                 // The edge's attrs as a dict reads them: refinements included, the last one wins.
-                let has = edges.attrs_with(id).filter(|(name, _)| *name == key).last();
+                let has = edges
+                    .refined
+                    .get(&id)
+                    .and_then(|r| r.attrs.iter().rev().find(|(k, _)| *k == key))
+                    .or_else(|| {
+                        if edges.may_have_attr(id, key) {
+                            edges.own_attrs(id).iter().rev().find(|(k, _)| *k == key)
+                        } else {
+                            None
+                        }
+                    });
                 if let Some(&(_, has)) = has
                     && has != value
                 {

@@ -179,6 +179,8 @@ NAMED_IDENTITIES: dict[str, tuple[str, ...]] = {
 }
 
 # The keys that hold a rule's words: what it is for, why a finding matters, the ways out, an example.
+# They move no row, so the quick check's index key hashes every key of a rule but these
+# (`index_policy`): a key missing here costs a first run, one wrongly listed a stale row.
 TEXT_KEYS = frozenset({"doc", "why", "ways", "example"})
 COMMON_RULE_KEYS = frozenset(
     {"primitive", "report", "ledger", "identity", "counted", "growth_key", "requires", "on_unresolved"} | TEXT_KEYS

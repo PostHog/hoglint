@@ -23,9 +23,11 @@ from functools import cached_property
 from typing import Any
 
 from hoglint.core.memo import ItemOutput, ItemRun, Items, TracedMap, TracedMemo, TracedQuery, key_of
+from hoglint.core.postings import Scopes, party
 from hoglint.core.records import RecordBodies, chain_tokens, is_const, last_name, str_literal
 from hoglint.core.sites import FileScope
 from hoglint.core.symbols import absolute_import
+from hoglint.core.work import pack_work, visit_scopes
 from hoglint.model import LANGUAGE_PYTHON, Context, Edge, EntityId, Resolution, Site
 from hoglint.native.queries import Words
 from hoglint.packs.posthog.layout import location_module, product_of_path
@@ -574,15 +576,68 @@ def is_client_call(callee: str) -> bool:
     return method in TEST_CLIENT_METHODS and receiver.endswith("client")
 
 
+class DriveFiles:
+    """Trace module membership by path. Decoding the file itself can wait
+    until an origin, importer or executed test actually needs it."""
+
+    def __init__(self, snapshot: PackReader, kind: str) -> None:
+        self.snapshot = snapshot
+        files = party(snapshot)
+        if isinstance(files, Scopes):
+            last, self.order, self.tests = files.last, files.order, files.tests
+            self.paths = files.paths
+        else:
+            last = {s.module: s for s in files}
+            self.paths = {s.path: s for s in last.values()}
+            self.order = {s.path: i for i, s in enumerate(last.values())}
+            self.tests = {s.path: s for s in last.values() if Context.TEST in s.base_contexts}
+        snapshot.tracer.inventory.update((kind, "posthog.drives.seed-paths"))
+        self.modules = TracedMap(snapshot.tracer, kind, last, form=lambda s: s.path)
+        self.modules.answer_reads()
+        self.seeds = TracedQuery(snapshot.tracer, "posthog.drives.seed-paths", self.seed_paths, plain=True)
+        self.seeds.answer_reads()
+        self.loaded: dict[str, FileFacts] = {}
+
+    def seed_paths(self, _: str) -> list[tuple[str, str, bool]]:
+        """Only these ordered winners participate in registry and seed discovery.
+        Import queries and module lookups subscribe to expansion separately."""
+        pack_work("whole_discovery")
+        prefix = QUERY_WIRING_LOCATION.rstrip("/")
+        return [
+            (p, self.paths[p].module, p in self.tests)
+            for p in self.order
+            if p in (NODE_KIND_ENUM, QUERY_DISPATCHER)
+            or (p.startswith("products/") and p[9:].partition("/")[2].startswith((prefix, "backend/facade/")))
+        ]
+
+    def at(self, path: str) -> FileFacts:
+        if path not in self.order:
+            raise KeyError(path)
+        if path not in self.loaded:
+            visit_scopes(1)
+            self.loaded[path] = FileFacts(FactReader(self.paths[path], self.snapshot))
+        return self.loaded[path]
+
+    def get(self, module: str) -> FileFacts | None:
+        scope = self.modules.get(module)
+        return self.at(scope.path) if scope is not None else None
+
+    def __contains__(self, module: object) -> bool:
+        return module in self.modules
+
+    def __getitem__(self, module: str) -> FileFacts:
+        return self.at(self.modules[module].path)
+
+
 class ImportIndex:
     """The `from` imports of every file by imported name, each file's rows in reverse source order
     (the spike's walk). A name's rows come from the reader's import query the first time the
     re-export closure asks for it, and a row's absolute module is worked out then."""
 
-    def __init__(self, facts: dict[str, FileFacts], snapshot: PackReader) -> None:
+    def __init__(self, facts: DriveFiles, snapshot: PackReader) -> None:
         self.snapshot = snapshot
-        self.by_path = {ff.reader.scope.path: ff for ff in facts.values()}
-        self.order = {path: at for at, path in enumerate(self.by_path)}
+        self.facts = facts
+        self.order = facts.order
         self.by_name: dict[str, list[tuple[FileFacts, Sequence[Any]]]] = {}
         self.found: dict[tuple[str, str], list[tuple[FileFacts, str]]] = {}
 
@@ -593,10 +648,11 @@ class ImportIndex:
             return found
         by_path: dict[str, list[Sequence[Any]]] = defaultdict(list)
         for scope, row in self.snapshot.importing([name]):
-            if scope.path in self.order:
+            winner = self.facts.modules.get(scope.module)
+            if winner is not None and winner.path == scope.path:
                 by_path[scope.path].append(row)
         paths = sorted(by_path, key=self.order.__getitem__)
-        found = self.by_name[name] = [(self.by_path[path], row) for path in paths for row in reversed(by_path[path])]
+        found = self.by_name[name] = [(self.facts.at(path), row) for path in paths for row in reversed(by_path[path])]
         return found
 
     def importers(self, module: str, name: str) -> list[tuple[FileFacts, str]]:
@@ -641,10 +697,6 @@ class TestFilter:
         )
 
 
-def file_rel(ff: FileFacts) -> str:
-    return ff.rel
-
-
 def pair_key(pair: tuple[str, str]) -> str:
     return key_of(*pair)
 
@@ -675,11 +727,11 @@ class CallView:
     reaches it, so a query's answer (and its memo) depends only on the call graph and the limit,
     never on which queries ran before it."""
 
-    def __init__(self, facts: TracedMap[str, FileFacts]) -> None:
+    def __init__(self, facts: DriveFiles) -> None:
         self.facts = facts
-        self.memo: TracedMemo[tuple[str, str, frozenset[str]], Reach] = TracedMemo(facts.tracer)
-        self.found_targets: TracedMemo[Node, list[tuple[str, Body]]] = TracedMemo(facts.tracer)
-        self.imports_by_bound: TracedMemo[str, dict[str, list[ImportEdge]]] = TracedMemo(facts.tracer)
+        self.memo: TracedMemo[tuple[str, str, frozenset[str]], Reach] = TracedMemo(facts.modules.tracer)
+        self.found_targets: TracedMemo[Node, list[tuple[str, Body]]] = TracedMemo(facts.modules.tracer)
+        self.imports_by_bound: TracedMemo[str, dict[str, list[ImportEdge]]] = TracedMemo(facts.modules.tracer)
 
     @staticmethod
     def imports_by_name(ff: FileFacts) -> dict[str, list[ImportEdge]]:
@@ -777,18 +829,16 @@ class Deriver:
     ORIGIN_PRODUCTS = "posthog.drives.origin-products"
     IMPORTER_PRODUCTS = "posthog.drives.importer-products"
 
-    def __init__(self, facts: dict[str, FileFacts], snapshot: PackReader) -> None:
+    def __init__(self, snapshot: PackReader) -> None:
         self.tracer = snapshot.tracer
-        self.facts: TracedMap[str, FileFacts] = TracedMap(self.tracer, self.MODULE, facts, form=file_rel)
-        self.facts.answer_reads()
+        self.facts = DriveFiles(snapshot, self.MODULE)
         self.snapshot = snapshot
-        self.by_rel = {f.rel: f for f in facts.values()}
         self.view = CallView(self.facts)
-        self.imports = ImportIndex(facts, snapshot)
+        self.imports = ImportIndex(self.facts, snapshot)
 
     def read_registry(self) -> None:
-        enum_ff = self.by_rel[NODE_KIND_ENUM]
-        disp_ff = self.by_rel[QUERY_DISPATCHER]
+        enum_ff = self.facts.at(NODE_KIND_ENUM)
+        disp_ff = self.facts.at(QUERY_DISPATCHER)
         node_kinds: dict[str, str] = {}
         for members in enum_ff.enum_members.values():
             node_kinds |= members
@@ -804,7 +854,7 @@ class Deriver:
         self.query_products = sorted(
             {
                 rel.split("/")[1]
-                for rel in self.by_rel
+                for rel in self.facts.order
                 if rel.startswith("products/") and rel.count("/") >= 2 and rel.split("/", 2)[2].startswith(location)
             }
         )
@@ -838,6 +888,10 @@ class Deriver:
 
     def restore(self, state: dict[str, Any]) -> None:
         """The registry and origins from the fold's data, each origin map behind a traced view."""
+        self.tracer.publish(
+            (self.REGISTRY, self.ORIGIN, self.ORIGIN_MODULE, self.ORIGIN_PRODUCTS, self.IMPORTER_PRODUCTS),
+            lambda: state,
+        )
         self.kinds = {kind: frozenset(products) for kind, products in state["kinds"]}
         self.members = dict(state["members"])
         self.enums = frozenset(state["enums"])
@@ -867,11 +921,20 @@ class Deriver:
     def seeds(self) -> dict[tuple[str, str], str]:
         """Top-level names of each product's wiring location, and facade lazy names that load them."""
         seeds: dict[tuple[str, str], str] = {}
+        # Partition once, retaining the original first-module order
+        # inside each product. The stack in grow_origins is LIFO.
+        groups: dict[str, list[str]] = defaultdict(list)
+        for path in self.facts.order:
+            if path.startswith("products/"):
+                product, _, rest = path[9:].partition("/")
+                if rest.startswith((QUERY_WIRING_LOCATION, "backend/facade/")):
+                    groups[product].append(path)
         for product, label in self.labels.items():
             prefix = f"products/{product}/{QUERY_WIRING_LOCATION}"
             root = f"products/{product}/{QUERY_WIRING_LOCATION.rstrip('/')}"
             facade = f"products/{product}/backend/facade/"
-            for ff in self.facts.values():
+            for path in groups[product]:
+                ff = self.facts.at(path)
                 if ff.rel.startswith(prefix):
                     for name in ff.top_names:
                         seeds[(ff.dotted, name)] = label
@@ -1090,14 +1153,6 @@ class DrivesProducer:
         self.snapshot = snapshot
         self.shuffle_seed = shuffle_seed
 
-    def facts(self) -> dict[str, FileFacts]:
-        facts: dict[str, FileFacts] = {}
-        for scope in self.snapshot.files:
-            if scope.record.get("status") != "ok" or not self.snapshot.first_party.contains(scope.module):
-                continue
-            facts[scope.module] = FileFacts(FactReader(scope, self.snapshot))
-        return facts
-
     @staticmethod
     def resolution(drive: DriveEdge) -> Resolution:
         """A kind the test may pass is a candidate; a test the call view could not follow to its
@@ -1148,26 +1203,26 @@ class DriveItems(Items):
 
     ORIGINS = "origins"
 
+    sparse_claims = True
+
     def __init__(self, producer: DrivesProducer) -> None:
         self.producer = producer
-        self.deriver = Deriver(producer.facts(), producer.snapshot)
-        self.tests: dict[str, FileFacts] = {}
+        self.deriver = Deriver(producer.snapshot)
 
     def folds(self) -> list[str]:
         return [self.ORIGINS]
 
     def keys(self) -> list[str]:
-        self.tests = {ff.rel: ff for ff in dict.values(self.deriver.facts) if ff.is_test}
-        return list(self.tests)
+        return list(self.deriver.facts.tests)
 
     def run_item(self, key: str) -> ItemOutput:
         deriver = self.deriver
         if key == self.ORIGINS:
-            deriver.facts.note_all()
+            deriver.facts.seeds.note("*")
             deriver.read_registry()
             deriver.grow_origins()
             return ItemOutput([], deriver.state())
-        ff = self.tests[key]
+        ff = deriver.facts.at(key)
         deriver.note_registry()
         if not deriver.may_drive(ff):
             return ItemOutput([])

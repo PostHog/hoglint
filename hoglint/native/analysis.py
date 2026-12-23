@@ -10,12 +10,16 @@ import os
 import json
 import time
 from dataclasses import dataclass, field
+from hashlib import sha256
+from typing import ClassVar
 
 from hoglint.core.analysis import AnalysisOptions, registered_needs
 from hoglint.core.catalog import core_edge_kinds, core_fact_kinds
 from hoglint.core.discovery import Discovery, Inventory
+from hoglint.core.work import count
 from hoglint.facts import FactNeeds, SitePackagesFiles
 from hoglint.native import bridge
+from hoglint.native.answer_store import EXITS
 from hoglint.native.build import NativeBuild, NativeStore
 from hoglint.native.config import link_config
 from hoglint.native.factdb import FactDatabase
@@ -46,6 +50,10 @@ class NativeAnalysisResult:
 
 
 class NativeAnalysis:
+    # A seam for the change core's tests: on, a recorded run links only the files that changed
+    # since the nearest root it recorded before (`partial`). No product path turns it on yet.
+    PARTIAL: ClassVar[bool] = False
+
     def __init__(self, options: AnalysisOptions) -> None:
         self.options = options
 
@@ -81,11 +89,11 @@ class NativeAnalysis:
         if self.options.cache_dir is None:
             return None
         database = FactDatabase(self.options.cache_dir, facts_id, layout)
-        return database if database.open_for_run() else None
+        return database if database.open_for_run(stores=self.options.stores) else None
 
     def blob_snapshot(self) -> BlobSnapshot:
         if self.options.tree:
-            return BlobSnapshot.tree(self.options.repo, self.options.tree)
+            return BlobSnapshot.tree(self.options.repo, self.options.tree, self.options.listing)
         if self.options.staged:
             return BlobSnapshot.index(self.options.repo)
         return BlobSnapshot.worktree(self.options.repo)
@@ -129,19 +137,86 @@ class NativeAnalysis:
         blobs = [(path, *snapshot.blobs[path]) for path in inventory.files]
         database = self.fact_database(native.FACTS_ID, native.FACT_LAYOUT)
         options = self.extract_options(inventory)
-        link, (hits, extracted) = native.link_blobs(
+        linking = link_config(config, inventory.analyzed, external, self.options.stores.trace_on())
+        active = self.options.capture
+        recording = active is not None and active.records(self.options.tree, self.options.stores)
+        linking["record"] = recording
+        arguments = (
             str(self.options.repo),
             blobs,
             [(record, str(site / inside)) for record, inside in external.items()],
             options,
-            json.dumps(link_config(config, inventory.analyzed, external)),
+            json.dumps(linking),
             str(database.path) if database is not None else None,
             self.threads(),
         )
+        recover = self.options.facts.recover
+        if recording and active is not None:
+            from hoglint.native.changes import LinkInputs, NoRoot  # noqa: PLC0415 - recording only
+
+            active.inputs = LinkInputs(
+                self.options.repo,
+                self.options.tree,
+                {p: oid for p, oid, _ in blobs},
+                snapshot.links,
+                list(config.source_roots),
+                options,
+                str(database.path) if database else None,
+                sha256(
+                    json.dumps(
+                        {key: value for key, value in linking.items() if key != "analyzed"},
+                        sort_keys=True,
+                    ).encode()
+                ).hexdigest(),
+            )
+
+            # Why the link from a root failed. The cold link runs after the `except` block, because
+            # until that block ends the traceback holds the failed link's frames: after a miss
+            # that comes late (past a link round), they hold that round's whole link.
+            fallback: str | None = None
+            no_root = False
+            try:
+                link, (hits, extracted) = active.link_stored(
+                    native, arguments, recover, list(inventory.analyzed), self.PARTIAL
+                )
+            except EXITS:
+                raise
+            except BaseException as error:  # a native panic must also fall back
+                active.repair = active.repair or active.damage() is not None
+                # The failed link must not stay alive beside the cold one.
+                active.damage_link = None
+                active.close_candidates()
+                if not active.cold_fallback:
+                    raise
+                fallback = str(error)
+                no_root = isinstance(error, NoRoot)
+            if fallback is not None:
+                if active.work is not None:
+                    active.work["fallback"] = fallback
+                    active.work.setdefault("full_path", "cold" if no_root else "repair")
+                if not active.publish:
+                    # Nothing publishes this link, so the cold one records nothing.
+                    linking["record"] = False
+                    arguments = (*arguments[:4], json.dumps(linking), *arguments[5:])
+                link, (hits, extracted) = native.link_blobs(*arguments, recover=recover)
+        else:
+            link, (hits, extracted) = native.link_blobs(*arguments, recover=recover)
         timings["link"] = time.perf_counter() - started
         timings.update({f"link.{name}": seconds for name, seconds in link.timings()})
+        columns = link.consumer_reads()[0]
+        count(
+            "facts_loaded", link.link_counts()[1] if columns or link.sparse_consumers() else len(blobs) + len(external)
+        )
         timings["facts.cached"] = hits
         timings["facts.extracted"] = extracted
+        if (
+            recording
+            and not link.sparse_consumers()
+            and active is not None
+            and active.publish
+            and (active.work is None or "executed" not in active.work or "fallback" in active.work)
+        ):
+            link.prepare_queries()
         if self.options.needs is not None:
             link.release_kinds(sorted(self.options.needs.kinds))
         started = time.perf_counter()

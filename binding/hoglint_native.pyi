@@ -4,6 +4,10 @@ Bulk results are `bytes` of little-endian u32 edge ids (`array("I", ...)` or
 `memoryview(...).cast("I")` reads them); Python builds Edge objects only for ids it asks for.
 """
 
+from typing import TypeVar
+
+T = TypeVar("T")
+
 FACTS_ID: str
 """The id of the `[facts]` sources in engine-sources.txt (the extractor): the fact cache key."""
 NATIVE_ID: str
@@ -72,6 +76,12 @@ class Link:
     def release_facts(self) -> bool:
         """Drops the records' fact rows once the pack phase ends. Resolutions and row queries
         raise after it. False when the rows are shared and stay."""
+    def freeze(self) -> None:
+        """Ends the writes once the last pack output is applied: builds the indexes the rules
+        read, and an edge, a refinement, a staged refinement, a symbol fact or a release of
+        kinds raises after it (D253). `Rules` reads a frozen link only."""
+    @property
+    def frozen(self) -> bool: ...
     def edge_count(self) -> int:
         """Every edge, core and pack: ids 0..edge_count()."""
     def limit_sites(self) -> list[tuple[str, int, str, str, str, str]]:
@@ -95,9 +105,17 @@ class Link:
         uses: list[str],
         shapes: list[tuple[str, str]],
         attrs: list[list[tuple[str, str]]],
+        pack: str,
+        items: list[tuple[str, int]],
     ) -> int:
         """Adds pack edges after every edge (one value per edge in each list; a site is (path,
-        module, scope, line, column), a shape (shape, shape detail)). Returns the first new id."""
+        module, scope, line, column), a shape (shape, shape detail)). `pack` names the pack of
+        the step, `items` the (item, edges) runs of its items in order. Returns the first new id."""
+    def addressed_edges(self) -> list[tuple[tuple[str, str, str, int], str]]:
+        """Each edge's provenance address, ("core", pass, path, ordinal) or (pack, step, item,
+        ordinal), with the hex digest of its unrefined row, by id."""
+    def address_summary(self) -> tuple[int, int, str]:
+        """(edges, duplicate addresses, digest of every address with its row's digest)."""
     def paths(self) -> list[str]: ...
     def scope_files(self) -> list[int]: ...
     def scopes(self) -> list[tuple[int, str, bool, int]]: ...
@@ -227,6 +245,12 @@ of each candidate, kind text, bool or repr), "zones" or "kind" (parts: ("name", 
 EntityName = tuple[str | None, str | None, str | None]
 """An entity Python reads: (module, symbol, subject)."""
 
+Answer = tuple[T, list[ConflictWords]]
+"""An answer, and the labels set two ways that its call met: the caller unions them (D253)."""
+
+class Prepared:
+    """What `Rules.prepare` judged in one pass, until `judge` and `coverage` take each rule's part."""
+
 class PathLabels:
     """Labels of paths with no link, for owners at report time."""
 
@@ -243,30 +267,34 @@ class Rules:
     def reads(link: Link, plan: str) -> list[str]:
         """The module fields a Python provider sets that the plan's compiled rules, audiences,
         shapes, domains and levels read: the columns the plan given to `Rules` must hold."""
-    def judge(self, rule: int) -> JudgedColumns:
+    def prepare(self, rules: list[int]) -> Answer[Prepared]:
+        """Judges every rule of `rules` over edges, and reads their edge covers, in one pass."""
+    def judge(self, rule: int, prepared: Prepared | None = None) -> Answer[JudgedColumns]:
         """Every destination an edge, entrypoint or signature rule does not judge clean, in rule
-        order, as columns."""
-    def pairs(self, rule: int) -> list[PairRow]:
+        order, as columns; taken from `prepared` when it holds the rule's."""
+    def pairs(self, rule: int) -> Answer[list[PairRow]]:
         """What a cycle rule makes of each destination it cannot leave alone, in rule order."""
-    def reach(self, rule: int) -> list[Found]:
+    def reach(self, rule: int) -> Answer[list[Found]]:
         """The search of a reach rule from every start its `from` selects, in the order the search
         finds things."""
-    def export(self, rule: int) -> list[tuple[str, str, str, str, list[str], int | None, bool, bool, list[str], str]]:
+    def export(
+        self, rule: int
+    ) -> Answer[list[tuple[str, str, str, str, list[str], int | None, bool, bool, list[str], str]]]:
         """What an export rule reports, in order, as data the rule words: findings ("finding",
         symbol, module, label, trail, witness edge, ledgerable, unknown, identity, subject),
         symbols it cannot tell about ("unknown", symbol, module, why code, trail, ..., detail) and
         imports that did not resolve ("unresolved", surface, module, ...)."""
     def coverage(
-        self, rule: int, witnesses: list[bytes | None]
-    ) -> tuple[list[tuple[str, int, str | None]], list[tuple[str, int, str | None, str]]]:
+        self, rule: int, witnesses: list[bytes | None], prepared: Prepared | None = None
+    ) -> Answer[tuple[list[tuple[str, int, str | None]], list[tuple[str, int, str | None, str]]]]:
         """The paths a coverage rule needs covered, (path, cover, module) sorted by path, and what
         it cannot tell, (what, cover, source module, surface) in order, what "not-run" or
         "unplaced"; `witnesses` per cover as edge ids."""
-    def entities(self, rule: int) -> list[tuple[str, str, str | None, int, list[str]]]:
+    def entities(self, rule: int) -> Answer[list[tuple[str, str, str | None, int, list[str]]]]:
         """What a layout rule or an entity inventory reports on its entities, in order, as data the
         rule words: (what, subject, module, count, identity), what "finding", "unknown-selection"
         or "unknown-value"."""
-    def level_groups(self, level: int) -> list[Typed]:
+    def level_groups(self, level: int) -> Answer[list[Typed]]:
         """The groups a level of the plan judges: the distinct known values of its group field on
         the graph modules whose `select` is true, in the order first read."""
     def unmatched_globs(self) -> list[tuple[str, int, int]]:
@@ -281,28 +309,26 @@ class Rules:
         sorted; None for a path that no graph module has."""
     def registry_modules(self, pattern: str) -> list[tuple[str, str]]:
         """The graph's (module, path) whose path a registry's `module` glob matches, by module."""
-    def passing(self, kinds: list[str], selector: str) -> bytes:
+    def passing(self, kinds: list[str], selector: str) -> Answer[bytes]:
         """The edges of `kinds`, kind by kind in graph order, that a selector (its plan tree as
         JSON) does not make false, each read with its source as both ends."""
     def conflicts(self) -> list[ConflictWords]:
         """Every label set two ways on this graph that is a conflict whatever the rules read."""
-    def met(self) -> list[ConflictWords]:
-        """The labels set two ways that the rules met while they ran, as `conflicts` gives them."""
     def values(self, field: str) -> tuple[list[Typed], bytes]:
         """A module field's value on every graph module: its distinct values, and each module's
         place among them as u32s, 0xFFFFFFFF where reading it meets a provider conflict
         (`module_values` reads it then)."""
-    def module_values(self, field: str, modules: list[str]) -> list[Typed]:
+    def module_values(self, field: str, modules: list[str]) -> Answer[list[Typed]]:
         """A module field's value at each named module, as any read reads it."""
     def explain_labels(
         self, module: str, provided: str
-    ) -> tuple[list[tuple[str, Typed, str, str]], Typed | None, tuple[str, Typed] | None]:
+    ) -> Answer[tuple[list[tuple[str, Typed, str, str]], Typed | None, tuple[str, Typed] | None]]:
         """`explain` of a module's labels: per module field (name, value, why, source), why one
         of label, apart, failed, domain, outside; the zones it hands out names from, or None;
         (registry, lifecycle) or None. `provided` is JSON: per field, a provider's value or null."""
-    def entity_truths(self, selector: str, entities: list[EntityName]) -> list[str]:
+    def entity_truths(self, selector: str, entities: list[EntityName]) -> Answer[list[str]]:
         """The truth name of an entity selector (its plan tree as JSON) at each entity."""
-    def entity_identities(self, paths: list[list[str]], entities: list[EntityName]) -> list[list[str]]:
+    def entity_identities(self, paths: list[list[str]], entities: list[EntityName]) -> Answer[list[list[str]]]:
         """Each entity's values at `paths`, rendered as identity columns."""
     def namespace_directories(self) -> list[tuple[str, str]]:
         """The directories without `__init__.py` that hold graph modules: (dotted name, directory)."""
@@ -319,3 +345,9 @@ def link_blobs(
     db: str | None = None,
     threads: int = 0,
 ) -> tuple[Link, tuple[int, int]]: ...
+
+TRACE_KINDS: list[str]
+
+def blob_interfaces(
+    repo: str, blobs: list[tuple[str, str, bool]], extract: str, db: str | None = None
+) -> list[tuple[str, list[Pair]]]: ...

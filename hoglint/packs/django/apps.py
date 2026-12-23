@@ -7,10 +7,12 @@ Django would derive from its entry and reads as not `known`.
 from __future__ import annotations
 
 import fnmatch
+from collections.abc import Mapping
 from dataclasses import astuple, dataclass, field
 from typing import Any
 
 from hoglint.core.memo import TracedQuery, Tracer
+from hoglint.core.reader import BuildReader
 from hoglint.core.records import NO_CONST, RecordBodies, bound_names, const_of, sequence_items, str_literal
 from hoglint.core.symbols import entity
 from hoglint.model import EntityId
@@ -88,10 +90,14 @@ class SettingsReader:
         self.reader = reader
 
     def modules(self, patterns: tuple[str, ...]) -> list[str]:
-        known = sorted(self.reader.index.path_of)
         out: list[str] = []
         for pattern in patterns:
-            matches = [m for m in known if fnmatch.fnmatchcase(m, pattern)] if "*" in pattern else [pattern]
+            if "*" not in pattern:
+                matches = [pattern]
+            elif isinstance(self.reader, BuildReader):
+                matches = self.reader.matching_modules(pattern)
+            else:
+                matches = sorted(m for m in self.reader.index.path_of if fnmatch.fnmatchcase(m, pattern))
             out.extend(m for m in matches if self.reader.index.is_file_module(m) and m not in out)
         return out
 
@@ -102,7 +108,9 @@ class SettingsReader:
         return values
 
     @staticmethod
-    def read_record(record: dict, values: SettingsValues) -> None:
+    def events(record: Mapping[str, Any]) -> list[tuple[str, str, object]]:
+        """What a replay of one settings module does, in source order: (kind, name, value) of
+        each assign, `+=` and `X.append(<str>)` at module level, without positions."""
         events: list[tuple[int, int, str, str, object]] = []
         for row in record.get("assigns", ()):
             if row["s"] != -1 or "v" not in row:
@@ -119,7 +127,11 @@ class SettingsReader:
             found = str_literal(args[0])
             if found is not None:
                 events.append((line, column, "append", receiver, found))
-        for _, _, kind, name, value in sorted(events, key=lambda e: (e[0], e[1])):
+        return [(kind, name, value) for _, _, kind, name, value in sorted(events, key=lambda e: (e[0], e[1]))]
+
+    @staticmethod
+    def read_record(record: dict, values: SettingsValues) -> None:
+        for kind, name, value in SettingsReader.events(record):
             if kind == "assign":
                 values.assign(name, value)
             elif kind == "extend":
@@ -165,6 +177,7 @@ class AppRegistry:
 
     def answer_reads(self) -> None:
         """Answers the registry's reads again in this run (`Tracer.answer_with`)."""
+        self.listed.tracer.publish((self.APPS, self.APP_LABEL, self.SETTING), self.data)
         for read in (self.listed, self.settings_read, self.labels):
             read.answer_reads()
 

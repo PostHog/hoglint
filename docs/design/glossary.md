@@ -262,6 +262,54 @@ Some words have two meanings; the entry names both.
 
 ## Engine and checks
 
+- **Writer address** (`link/rules/delta/addresses.rs`). The producer, item or source and ordinal used to locate a candidate. Check its digest before reusing a witness.
+- **Change root** (`native/answer_store.py`). The verified directory of answer pages for one snapshot and compatible engine and policy. A worktree keeps its eight newest; an index's root has no count bound and goes with its index (D282). A root that leaves queues its pages for reclaim; a page no root names and no queue holds is an orphan, which made a later root's insert fail until D283.
+- **Line index** (`ledger/records.py`). Optional postings from staged evidence to positions in the complete finding list. Written only with rule images, under the test seam (D278).
+- **Quick check** (`hoglint/focused/check.py`; D267).
+  The commit hook's check, `check --index --lines`: it links and judges the commit's Python files against the index and patches the index after its verdict.
+  It defers what it cannot judge from those files to the push, and stale evidence makes a row warn, never block.
+  Called the focused check in the code (`FocusedCheck`, `lines.focused`).
+- **Index** (`hoglint/focused/index.py`, `focused/v1.sqlite`; D268, D276, D290).
+  The quick check's stored result of one repository: the rolled tree, each file's judged rows, ledger counts and obligations, the pack symbol facts with their symbol inputs and the fact keys each pack wrote, and the stored relations, paired with a change root.
+  Keyed by repository, engine, framework, analysis settings, Python and policy, never by commit. The policy is a digest of the expanded config without each rule's words, with the bytes of the policy's data files but the ledger and the exceptions file (`index_policy`), so each policy keeps its own index.
+- **First run** (`lines.focus.mode` `first-run`; D270, D285, D286).
+  The full check that also records a change root and builds the index from it: the first check with no usable index, and the check that rebuilds one.
+  One per clone at a time (`BuildLock`). Only a first run that found no room in a store (`CAPACITY_ERRORS`) sends its key's checks to the full check for an hour (`BUILD_BACKOFF`).
+- **Bootstrap** (the lazy views' mode, `hoglint/focused/link.py`).
+  A quick check on an index with no lazy parts for its root, as right after a first run: it installs every view, and its patch writes the lazy parts, so the next quick checks install only the views their judgment reads.
+- **Patch outcome** (`lines.focus.patch`; D284).
+  What became of the index after a quick check: `written`, `gave up: <why>` (another check moved the index or held a write lock, or the change store turned the root down), or `error: <type>`.
+- **Rolled tree** (`rolled_listing`).
+  The index's snapshot: a blob map, not a git tree. Each patch replaces the files the check judged; files no check touched keep the blob they had.
+- **Stale file, refresh** (`REFRESH_CAP`).
+  A stale file is a source file outside the commit whose blob differs between the rolled tree and the staged tree.
+  A quick check refreshes the stale files the commit's files read (links and judges them at their staged blobs), at most 50; past that, a row that reads one warns.
+- **Head-stale file** (`lines.focus.head_stale_files`).
+  A commit file whose HEAD blob the index never judged, so HEAD's counts and obligations for it are unknown (D274). A stale line or an unknown that the commit owns in one goes to the full check (D319).
+- **Hand-off** (`lines.focus.mode` `full`).
+  A quick check that sends the commit to the full check because the index cannot decide it; `lines.focus.reason` says why. When the index itself is what is wrong or lacks something, the check asks for a first run instead.
+- **Pack-made line** (`FocusPlan.pack_read`, `pack_made_stale`; D318, D319).
+  A ledger line that an edge only a pack makes may count. A quick link holds no such edge, so the line can look stale while its finding is there. A stale, dropped or lowered line of a rule that reads such edges goes to the full check, and a patch keeps the count of a refreshed file's lines.
+- **Short line** (`FocusedSetup.short`; D319).
+  A ledger line of a commit file that the index counts less often at HEAD's blob than the ledger records. HEAD's count of it is then unknown.
+- **Relist** (`Relist`, `hoglint/focused/link.py`).
+  A quick check that starts its link again with the modules the commit imports and the index lacks, at their staged blobs.
+- **Payer refresh** (`PayerRefresh`).
+  The second pass of a quick check, when the ledger lines that may pay for a blocking row count rows in stale files: it refreshes those files and judges again.
+- **Deferred rule** (`lines.focus.deferred`, `FocusPlan`; D271).
+  A rule the quick check does not judge, because its answer needs pack outputs or a whole-graph walk the index does not store; the push and CI judge it.
+- **Symbol inputs** (the pack hooks `symbol_context`, `symbol_reads` and `symbol_inputs`, and the pack's `symbol_fields`; `hoglint/focused/symbols.py`; D297, D302, D304, D314 to D316).
+  Per file, what a pack's symbol facts read in it: the reads that resolve each class base, from the resolver's own trace with failed lookups, and a digest of each part, such as the Django pack's `classes`, `bindings`, `settings` and `module`. The Django pack's `settings` part also covers the settings that loader calls read by name (`SettingLoads`), and what their values resolve to, and the settings that name a model for a relation or a migration (D314).
+  A first run stores them, and which fact keys each pack wrote; a quick check whose changed files have other digests sends the commit to a first run, naming the part; a patch takes its files' reads again.
+  `symbol_fields` names the fact keys a pack's digests cover. A fact that a served rule reads from a pack with no hooks, or outside those keys, sends every commit after a changed file to a first run, before any link (D316). A config with two or more kinds always reads the facts that decide them (D315).
+- **Root reader, reach** (`Commands.root_reader`, `ROOT_REACH`, `ROOT_SELECTION`; D273, D277, D280, D288, D289).
+  A capture that links a full check from the nearest change root and publishes nothing, while the changed Python sources and the selection that `follow` and `propagate` grow stay within 400 each; past either it links cold. The changed sources are first counted from blobs, before any stored read; a late miss links cold after the failed round is freed.
+  Only the full checks the quick check sends use it, and one that linked from a root stores no summary. `compare`'s head links cold.
+- **Test seam** (`NativeAnalysis.PARTIAL`; D278).
+  The change core's switch for tests: only under it does a run take rule images (`RuleImages`) and reuse stored judgments. A product run judges with main's code.
+- **Item frames, pack subscriptions** (`hoglint/core/memo.py`; D279, D291, D292).
+  The pack memo's two ways to reuse a pack item's output: item frames, which every build reads as on main, and reverse subscriptions, which only a build whose capture publishes (a first run, the quick check) or linked from a stored root uses. A hand-off the bound sent cold reads frames. A subscription step stores item frames too.
+
 - **Base engine: pinned, current** (`compare --base-engine`; `HOGLINT_BASE_ENGINE`).
   Pinned, the default: `compare` scans the base with the engine the base commit pins.
   Current: it scans the base with this engine, so both sides run one engine; for a replay over commits that pin an older one.

@@ -75,7 +75,9 @@ pub fn module_assigns(it: &Interner, record: &FileFacts) -> FxHashMap<Sid, u32> 
 }
 
 /// A language-qualified entity: a module (symbol EMPTY) or a symbol inside one.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct Ent {
     pub m: Sid,
     pub s: Sid,
@@ -209,6 +211,7 @@ type BindingEvent = (
 
 /// What the core shares between producers and pack queries for one snapshot.
 pub struct Core {
+    pub(super) late_modules: Option<FxHashSet<Sid>>,
     pub it: Interner,
     pub facts: Arc<FactSet>,
     pub namer: ModuleNamer,
@@ -230,6 +233,7 @@ pub struct Core {
     ancestor_cache: FxHashMap<Ent, FxHashSet<Sid>>,
     /// What each analyzed file's edges read, when the link records it (`LinkConfig::trace`).
     pub rec: Recorder,
+    pub names_resolved: usize,
 }
 
 /// The absolute module named by `from <level dots><target> import ...` inside `module`.
@@ -465,6 +469,7 @@ impl Core {
             namer,
             index,
             tables: Vec::new(),
+            late_modules: None,
             table_of: FxHashMap::default(),
             hits: Vec::new(),
             chains: Vec::new(),
@@ -480,6 +485,7 @@ impl Core {
             bases_cache: FxHashMap::default(),
             ancestor_cache: FxHashMap::default(),
             rec: Recorder::default(),
+            names_resolved: 0,
         }
     }
 
@@ -882,6 +888,9 @@ impl Core {
     }
 
     pub fn table(&mut self, module: Sid) -> Option<u32> {
+        if let Some(touched) = &mut self.late_modules {
+            touched.insert(module);
+        }
         if let Some(&found) = self.table_of.get(&module) {
             self.rec.replay(Memo::Table(module));
             return found;
@@ -1008,6 +1017,7 @@ impl Core {
         self.met_cycle = false;
         self.in_progress.insert(key);
         let start = self.rec.mark();
+        self.names_resolved += 1;
         let hit = self.lookup(module, name);
         self.in_progress.remove(&key);
         // A result that met a cycle is never cached, so each top-level answer is a pure function
@@ -1210,6 +1220,7 @@ impl Core {
         if step.s == EMPTY {
             return Vec::new();
         }
+        self.rec.read(Kind::Found, step.m, step.s);
         let Some(table) = self.table(step.m) else {
             return Vec::new();
         };
@@ -1281,6 +1292,7 @@ impl Core {
     /// The file a module table reads a name's binding from: the `.pyi` for a name only the stub
     /// binds, else the module's own file.
     pub fn binding_file(&mut self, module: Sid, name: Sid) -> Option<u32> {
+        self.rec.read(Kind::Def, module, name);
         let table = self.table(module)?;
         let table = &self.tables[table as usize];
         if table.stub_names.contains(&name) {

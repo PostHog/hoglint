@@ -18,7 +18,7 @@ import copy
 import json
 import tomllib
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from hoglint.ledger import parsed
@@ -50,8 +50,12 @@ ONE_HOME = (
 
 def read_table(path: Path) -> dict[str, Any]:
     """A TOML file, or JSON when the name ends in `.json`."""
-    text = path.read_text()
-    return json.loads(text) if path.suffix == ".json" else tomllib.loads(text)
+    return parse_table(path.read_text(), path.name)
+
+
+def parse_table(text: str, name: str) -> dict[str, Any]:
+    """The text of a TOML file, or of JSON when `name` ends in `.json`."""
+    return json.loads(text) if PurePosixPath(name).suffix == ".json" else tomllib.loads(text)
 
 
 def is_patch_op(value: Any) -> bool:

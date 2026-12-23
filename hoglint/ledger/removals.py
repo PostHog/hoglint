@@ -38,6 +38,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from hoglint.index import Memo
+from hoglint.ledger.contributions import claims, packages
 from hoglint.ledger.file import REMOVED_PREFIX, LineKey
 from hoglint.ledger.records import StoredFindings
 from hoglint.model import FindingStatus, Graph
@@ -213,9 +214,8 @@ def removal_scan(result: RunResult, graph: Graph, findings: StoredFindings) -> R
         origins = table.origins() if name in offered or name in names else []
         if name in offered:
             source_at = config.rules[name].identity.index("src.module")
-            for at, joined in enumerate(origins):
-                source = package(table.identity(at)[source_at])
-                present.update((source, origin) for origin in joined.split(",") if origin)
+            values = [(package(table.identity(at)[source_at]), joined) for at, joined in enumerate(origins)]
+            present.update(claims(name, values, result.images))
         if name in names:
             spec = config.rules[name]
             source_at = spec.identity.index("src.module")
@@ -249,12 +249,8 @@ def removal_scan(result: RunResult, graph: Graph, findings: StoredFindings) -> R
                     )
                 )
         position += count
-    packages: dict[str, list[str]] = {}
-    for module in sorted(graph.modules):
-        found = package(module)
-        if found:
-            packages.setdefault(found, []).append(module)
-    return RemovalScan(names, rows, packages, frozenset(present))
+    members = packages(graph.modules, package, result.images)
+    return RemovalScan(names, rows, members, frozenset(present))
 
 
 def common_prefixes(old: str, new: str) -> tuple[str, str]:

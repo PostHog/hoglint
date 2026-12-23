@@ -10,16 +10,21 @@ words that failure (D169).
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
-from hoglint.core.harness import failure_text_edge
+from hoglint.core.harness import FileItems, failure_text_edge
+from hoglint.core.memo import ItemOutput, PerFileRead
+from hoglint.core.postings import Scopes
+from hoglint.core.reader import BuildReader
 from hoglint.core.sites import FileScope
+from hoglint.core.work import count
 from hoglint.model import Edge, Resolution
-from hoglint.native.graph import NativeSink
 from hoglint.packs.django.models import ModelRegistry
 from hoglint.packs.django.shapes import VOCABULARY
 from hoglint.packs.django.uses import USES_PRODUCER
-from hoglint.plugins import AttributeUse, PackReader
+from hoglint.plugins import AttributeUse, PackReader, StagedRefinements
+from hoglint.rules.rule_store import RuleImage
 
 
 def file_id(scope: FileScope) -> int:
@@ -27,16 +32,54 @@ def file_id(scope: FileScope) -> int:
     return record.file
 
 
-class NativeUses:
-    """Runs `django.uses` in the link, into a native sink."""
+class NativeUses(FileItems):
+    """Runs `django.uses` in the link of a native reader."""
 
-    def __init__(self, reader: PackReader, registry: ModelRegistry, sink: NativeSink) -> None:
-        self.reader = reader
-        self.registry = registry
-        self.sink = sink
+    def __init__(self, reader: PackReader, registry: ModelRegistry, files: list[FileScope]) -> None:
+        assert isinstance(reader, BuildReader)
+        self.link = reader.queries.link
+        self.models = [(m.module, m.symbol) for m in registry.models]
+        self.all_files = files
+        self.aggregates = {s.path: found for s, found in reader.uses_to(files, registry.models)}
+        ids = files.ids if isinstance(files, Scopes) else [file_id(s) for s in files]
+        image = RuleImage(b"django.use-sites", [-32], reader.queries.images)
+        self.sites = self.link.use_sites(ids, self.models, reader.queries.base, image.read())
+        count("use_site_hits", self.sites.reused)
+        if image.verify and self.sites.inputs() != self.link.use_sites(ids, self.models).inputs():
+            raise AssertionError("incorrect model site reuse")
+        if image.images is not None:
+            image.publish(self.sites.cached())
+        by_file = files.by_file if isinstance(files, Scopes) else {file_id(s): s for s in files}
+        inputs = self.sites.inputs()
+        selected = {by_file[i].path: digest for i, digest in inputs}
+        super().__init__(reader, [by_file[i] for i, _ in inputs])
+        self.questions = PerFileRead(reader.tracer, "django.use-sites", selected, str, "")
+        self.values: list[tuple[int, str]] = []
+        self.failed: dict[int, str] = {}
+        self.shapes: dict[int, str] = {}
+        self.errors: dict[int, str] = {}
+
+    def prepare(self, keys: Sequence[str]) -> None:
+        if keys:
+            fresh = self.link.django_uses([file_id(self.files[k]) for k in keys], self.models, VOCABULARY)
+            self.shapes = self.link.use_values(fresh)
+            self.errors = dict(fresh.failed())
+
+    def file_item(self, scope: FileScope) -> ItemOutput:
+        self.questions.read(scope.path)
+        i = file_id(scope)
+        return ItemOutput([], [self.errors.get(i), self.shapes.get(i)])
+
+    def take(self, key: str, data: Any) -> None:
+        i = file_id(self.files[key])
+        error, shape = data
+        if error is not None:
+            self.failed[i] = error
+        else:
+            self.values.append((i, shape))
 
     @staticmethod
-    def failure(scope: FileScope, text: str) -> Edge:
+    def failure_edge(scope: FileScope, text: str) -> Edge:
         """A file the link could not read: `text` is the failure text the link gave it."""
         return failure_text_edge("reference", USES_PRODUCER, scope.site(-1, 0, 0), scope.base_contexts, text)
 
@@ -64,23 +107,21 @@ class NativeUses:
             )
         return out
 
-    def produce(self, files: list[FileScope], kinds: frozenset[str]) -> list[Edge]:
-        """The producer's edges by file: a failure edge for a file the link could not read, else
-        its aggregate edges. Its refinements go into the sink last, once nothing else can fail."""
-        models = self.registry.models
-        aggregates = {scope.path: found for scope, found in self.reader.uses_to(files, models)}
-        link = self.sink.graph.link
-        staged = link.django_uses(
-            [file_id(scope) for scope in files], [(m.module, m.symbol) for m in models], VOCABULARY
-        )
-        failed = dict(staged.failed())
-        out: list[Edge] = []
+    def finish(self) -> list[Edge | StagedRefinements]:
+        files = self.all_files
+        aggregates = self.aggregates
+        failed = self.failed
+        staged = self.link.stage_uses(self.sites, self.values)
+        out: list[Edge | StagedRefinements] = []
+        if isinstance(files, Scopes):
+            paths = set(aggregates) | {files.by_file[i].path for i in failed if i in files.by_file}
+            files = files.select(paths, paths=True)
         for scope in files:
             text = failed.get(file_id(scope))
             if text is not None:
-                out.append(self.failure(scope, text))
+                out.append(self.failure_edge(scope, text))
                 continue
             out.extend(self.aggregate_edges(scope, aggregates.get(scope.path, [])))
         if len(staged):
-            self.sink.refine_staged(USES_PRODUCER, kinds, staged)
+            out.append(StagedRefinements(staged))
         return out

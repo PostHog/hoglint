@@ -33,12 +33,13 @@ from hoglint.model import Context, Edge, EntityId, Graph, Resolution, Site
 from hoglint.native.plan import RulePlan
 from hoglint.native.rules import NativeRuleContext
 from hoglint.native.source import NativeGraphSource
-from hoglint.plugins import REGISTRY, PackReader, PackSink, Refinement
+from hoglint.plugins import REGISTRY, PackReader, PackServices, PackSink, Refinement
 from hoglint.project_python import ProjectLookup
 from hoglint.rules.base import subjects_of
-from hoglint.rules.engine import RULE_TYPES, Engine, primitive_of
+from hoglint.rules.engine import RULE_TYPES, primitive_of
 from hoglint.rules.exports import ExportPrimitive, SlotRule
 from hoglint.selectors import Selector
+from rules.engines import engine_of
 from stub_site import stub_site_lookup
 
 from native.require import native_module
@@ -61,12 +62,13 @@ class Flows:
     edge_kinds = frozenset({"reference", "uses", "exposes"})
     refined_kinds: frozenset[str] = frozenset()
 
-    def produce(self, section: Mapping[str, Any], reader: PackReader, sink: PackSink, root: Path) -> None:
+    def produce(self, section: Mapping[str, Any], reader: PackReader, sink: PackSink, services: PackServices) -> None:
         ProducerPlan(
             [
                 ProducerStep(PRODUCER.format("flow"), frozenset({"reference", "uses"}), lambda: self.run(reader)),
                 ProducerStep(PRODUCER.format("slots"), frozenset({"exposes"}), lambda: self.slots(reader)),
-            ]
+            ],
+            "test",
         ).run(sink)
         sink.add_symbols({"products.billing.backend.models.Invoice": {"decl": "class", "database": "billing"}})
 
@@ -329,8 +331,8 @@ class World:
         return load_config(self.repo, path)
 
     def context(self, config: Config) -> NativeRuleContext:
-        labeler = Engine(config, self.graph, self.repo).labeler
-        return NativeRuleContext(config, self.graph, labeler, self.repo)
+        engine = engine_of(config, self.graph, self.repo)
+        return NativeRuleContext(config, self.graph, engine.labeler, engine.inputs)
 
     def rows(self, config: Config, name: str) -> list[tuple[Any, ...]]:
         """What rule `name` reports."""
@@ -364,7 +366,7 @@ def run_lines(world: World, at: int | str, base: str, rules: str) -> list[list[A
     """A whole run of one config as stored lines: each rule's findings (identity, message, flags,
     subjects) and incomplete items (key, reason, subjects), the levels, or the config error."""
     try:
-        result = Engine(world.config(rules, base), world.graph, world.repo).evaluate()
+        result = engine_of(world.config(rules, base), world.graph, world.repo).evaluate()
     except ConfigError as error:
         # A problem names the config file, which sits in this run's temporary directory.
         root = str(world.root.resolve())
@@ -936,7 +938,7 @@ CONFLICTS = {
 def test_a_label_set_two_ways_stops_the_native_run_before_any_rule(world: World, name: str) -> None:
     config = world.config("", CONFLICTS[name])
     with pytest.raises(ConfigError):
-        Engine(config, world.graph, world.repo).run_rules()
+        engine_of(config, world.graph, world.repo).run_rules()
 
 
 PROVIDED = (
@@ -1577,7 +1579,7 @@ TWO_SILOS = 'values = ["cell", "control"], on = "symbol"'
 def outcome(world: World, config: Config) -> list[str]:
     """The problems of the config error a whole run stops with, or none."""
     try:
-        Engine(config, world.graph, world.repo).run_rules()
+        engine_of(config, world.graph, world.repo).run_rules()
     except ConfigError as error:
         return sorted(error.problems)
     return []
@@ -1846,13 +1848,30 @@ def test_a_domain_that_reads_a_provider_conflict_meets_it(world: World) -> None:
     a rule that reads `review` stops the run on that conflict, worded with both sources."""
     config = world.config(rule_table("reviewed", {**EDGE, "deny": "src.review == 'x'"}), DOMAIN_READS_A_CONFLICT)
     with pytest.raises(ConfigError) as raised:
-        Engine(config, world.graph, world.repo).evaluate()
+        engine_of(config, world.graph, world.repo).evaluate()
     source = world.root / "config" / CONFIG_FILE
     # the provider gives a set to a text field: its value is named by its `repr`
     assert (
         f"core.a: field 'lead' set differently by 'someone' from [[assign]] core/**  ({source}); "
         "frozenset({'@team-core'}) from provider codeowners (codeowners)"
     ) in str(raised.value)
+
+
+def test_a_rule_judged_twice_gives_the_same_rows_and_meets_the_same_conflicts(world: World) -> None:
+    """No evaluator call depends on the calls before it (D253): the rows `prepare` held, the same
+    rule judged again once they are taken, and a fresh evaluator give the same rows, and each
+    meets the conflict `review`'s domain reads."""
+    config = world.config(rule_table("reviewed", {**EDGE, "deny": "src.review == 'x'"}), DOMAIN_READS_A_CONFLICT)
+    native = world.context(config)
+    at = native.plan.index["reviewed"]
+    prepared, met = native.evaluator.prepare([at])
+    assert met != []
+    held = native.evaluator.judge(at, prepared)
+    again = native.evaluator.judge(at, prepared)
+    alone = native.evaluator.judge(at)
+    fresh = world.context(config).evaluator.judge(at)
+    assert held == again == alone == fresh
+    assert held[1] == met
 
 
 # An edge rule that sees every edge at its origin, so the evaluator reads each destination symbol.
@@ -1881,7 +1900,8 @@ def symbol_reads(world: World, config: Config) -> dict[str, dict[str, str]]:
     columns = [["dst", "symbol"], ["dst", "module"], ["dst", "external"], *(["dst", name] for name in names)]
     handles = [edge.handle for edge in world.graph.edges]
     out: dict[str, dict[str, str]] = {}
-    for read in native.evaluator.edge_values(native.plan.index["reads"], handles, columns):
+    reads, _ = native.evaluator.edge_values(native.plan.index["reads"], handles, columns)
+    for read in reads:
         for symbol, module, external, *values in read or []:
             if symbol in ("-", "?", module) or module in ("-", "?") or external != "-":
                 continue
@@ -2089,9 +2109,14 @@ class Lying:
         change = self.changes.get(name)
         if change is None:
             return found
+        return lambda *args: self.lied(name, change, *found(*args))
+
+    @staticmethod
+    def lied(name: str, change: Any, rows: Any, met: Any) -> tuple[Any, Any]:
+        """An answer with its rows changed, and what its call met."""
         if name == "judge":
-            return lambda *args: judged_columns(change(judged_rows(found(*args))))
-        return lambda *args: change(list(found(*args)))
+            return judged_columns(change(judged_rows(rows))), met
+        return change(list(rows)), met
 
 
 def lie(monkeypatch: pytest.MonkeyPatch, **changes: Any) -> None:
@@ -2140,7 +2165,7 @@ def test_a_name_the_rule_code_does_not_know_stops_the_run(
     config = world.config(rules)
     lie(monkeypatch, **lies)
     with pytest.raises(EngineError, match=f"'{name}' is not a valid"):
-        Engine(config, world.graph, world.repo).evaluate()
+        engine_of(config, world.graph, world.repo).evaluate()
 
 
 LEVELS = (
@@ -2152,7 +2177,7 @@ LEVELS = (
 
 def test_a_level_gives_its_stored_groups(world: World) -> None:
     def levels() -> dict[str, tuple[list[str], dict[str, list[str]]]]:
-        result = Engine(config, world.graph, world.repo).evaluate()
+        result = engine_of(config, world.graph, world.repo).evaluate()
         return {name: (level.passing, dict(level.failing)) for name, level in result.levels.items()}
 
     config = world.config(LEVELS)
@@ -2168,7 +2193,7 @@ OWNERS = [f"team-{letter}" for letter in "zyxwvutsrqponmlkjihgfedcba"]
 def test_a_level_grouped_by_a_set_field_names_a_group_by_its_sorted_items(world: World) -> None:
     base = CONFIG.replace('owners = ["team-core", "team-devex"]', f"owners = {json.dumps(OWNERS)}")
     rules = LEVELS + '\n[levels.owned]\ngroup_by = "owners"\nrequires = ["crossing"]\n'
-    level = Engine(world.config(rules, base), world.graph, world.repo).evaluate().levels["owned"]
+    level = engine_of(world.config(rules, base), world.graph, world.repo).evaluate().levels["owned"]
     items = ", ".join(repr(owner) for owner in sorted(OWNERS))
     assert f"frozenset({{{items}}})" in [*level.passing, *level.failing]
 
@@ -2177,7 +2202,7 @@ def test_the_scan_names_a_set_label_by_its_sorted_items(world: World) -> None:
     base = CONFIG.replace('owners = ["team-core", "team-devex"]', f"owners = {json.dumps(OWNERS)}")
     crossing = {**EDGE, "kinds": ["import"], "deny": "dst.package != src.package", "ledger": True}
     rules = rule_table("crossing", {**crossing, "growth_key": ["src.owners"]}) + '\n[roles]\ngroup = "owners"\n'
-    result = Engine(world.config(rules, base), world.graph, world.repo).evaluate()
+    result = engine_of(world.config(rules, base), world.graph, world.repo).evaluate()
     owners = "frozenset({" + ", ".join(repr(owner) for owner in sorted(OWNERS)) + "})"
     assert owners in source_labels(result, {}, StoredFindings())["owners"].values()
     assert owners in {group for src, dst, _, _ in group_triples(result, world.graph) for group in (src, dst)}
@@ -2190,7 +2215,7 @@ def test_a_set_a_provider_gives_a_text_field_reads_as_its_sorted_items(world: Wo
     base += '\n[providers.codeowners]\nuse = "codeowners"\nfile = "TEAMS"\nsets = ["lead"]\n'
     rules = LEVELS + '\n[levels.led]\ngroup_by = "lead"\nrequires = ["crossing"]\n'
     try:
-        level = Engine(world.config(rules, base), world.graph, world.repo).evaluate().levels["led"]
+        level = engine_of(world.config(rules, base), world.graph, world.repo).evaluate().levels["led"]
     finally:
         teams.unlink()
     lead = "frozenset({" + ", ".join(repr(f"@{owner}") for owner in sorted(OWNERS)) + "})"
@@ -2208,7 +2233,7 @@ def test_a_level_reads_a_within_group_rule_only_inside_one_group(world: World, w
     level = '\n[levels.own]\ngroup_by = "package"\nrequires = ["crossing", "inside"]\nstrict = ["crossing", "inside"]\n'
     if within_group:
         level += 'within_group = ["crossing", "inside"]\n'
-    result = Engine(world.config(WITHIN_GROUP + level), world.graph, world.repo).evaluate().levels["own"]
+    result = engine_of(world.config(WITHIN_GROUP + level), world.graph, world.repo).evaluate().levels["own"]
     reasons = [reason for found in result.failing.values() for reason in found]
     # A row whose destination did not resolve names one group: it still counts.
     known = {reason.split(":")[0] for reason in reasons if ": unknown: " not in reason}
@@ -2228,7 +2253,7 @@ def test_a_group_that_claims_a_level_it_fails_fails_the_run_whatever_the_ledger(
     world: World, rewrite_ledger: bool
 ) -> None:
     config = world.config(WITHIN_GROUP + CLAIMED)
-    result = Engine(config, world.graph, world.repo).evaluate(rewrite_ledger=rewrite_ledger)
+    result = engine_of(config, world.graph, world.repo).evaluate(rewrite_ledger=rewrite_ledger)
     level = result.levels["own"]
     # One narrowed path of a package is enough for the package to claim the level.
     assert level.claims == {"alerts": "inputs.narrowed", "billing": "inputs.narrowed"}
@@ -2242,7 +2267,7 @@ def test_a_group_that_claims_a_level_it_fails_fails_the_run_whatever_the_ledger(
 def test_a_group_that_claims_a_level_it_passes_and_a_group_that_claims_nothing_fail_no_run(world: World) -> None:
     rules = rule_table("crossing", {**EDGE, "kinds": ["import"], "deny": "false"})
     claimed = CLAIMED.replace('"products/billing", ', "")
-    result = Engine(world.config(rules + claimed), world.graph, world.repo).evaluate(rewrite_ledger=True)
+    result = engine_of(world.config(rules + claimed), world.graph, world.repo).evaluate(rewrite_ledger=True)
     level = result.levels["own"]
     assert level.claims == {"alerts": "inputs.narrowed"}
     assert "billing" in level.blocks
@@ -2252,7 +2277,7 @@ def test_a_group_that_claims_a_level_it_passes_and_a_group_that_claims_nothing_f
 
 def test_a_level_claimed_through_an_input_the_run_cannot_read_fails_the_run(world: World) -> None:
     config = world.config(WITHIN_GROUP + CLAIMED)
-    result = Engine(config, world.graph, None).evaluate(rewrite_ledger=True)
+    result = engine_of(config, world.graph, None).evaluate(rewrite_ledger=True)
     assert "no repo root" in result.levels["own"].claim_error
     assert result.claims_failed()
 
@@ -2300,7 +2325,7 @@ def test_a_level_reads_a_layout_root_without_init_as_its_own_group(
     loose = World(tmp_path)
     rule = {"primitive": "layout", "within": "products/{product}", "files": ["backend/facade/api.py"], "ledger": False}
     level = '\n[levels.faced]\ngroup_by = "package"\nrequires = ["faced"]\nstrict = ["faced"]\n'
-    result = Engine(loose.config(rule_table("faced", rule) + level), loose.graph, loose.repo).evaluate()
+    result = engine_of(loose.config(rule_table("faced", rule) + level), loose.graph, loose.repo).evaluate()
     assert result.levels["faced"].failing["loose"] == [
         "faced: strict, so the ledger does not excuse it: products/loose lacks backend/facade/api.py"
     ]
@@ -2309,7 +2334,7 @@ def test_a_level_reads_a_layout_root_without_init_as_its_own_group(
 def problems(world: World, config: Config) -> list[str]:
     """The problems of the config error a whole evaluation stops with, or none."""
     try:
-        Engine(config, world.graph, world.repo).evaluate()
+        engine_of(config, world.graph, world.repo).evaluate()
     except ConfigError as error:
         return sorted(error.problems)
     return []
@@ -2359,7 +2384,7 @@ def test_an_expected_kind_no_symbol_holds_makes_a_rule_incomplete(world: World) 
     config = world.config(rules, EXPECTED_KINDS)
 
     def reasons() -> list[str]:
-        return [item.reason for item in Engine(config, world.graph, world.repo).evaluate().incomplete()]
+        return [item.reason for item in engine_of(config, world.graph, world.repo).evaluate().incomplete()]
 
     assert reasons() == ["kind ghost matched no symbol, but [kinds] marks it expected"]
 

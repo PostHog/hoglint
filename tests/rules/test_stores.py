@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import fcntl
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,7 @@ from hoglint.ledger.cache import (
     StoreList,
 )
 from hoglint.ledger.store import CacheRoot
+from hoglint.native.answer_store import store_lock
 from hoglint.native.replay import COLD_SWITCHES, REUSE_SWITCHES
 
 NEW = Store(
@@ -62,7 +64,13 @@ def test_the_prune_leaves_the_warm_locks_alone(tmp_path: Path) -> None:
 
 
 def test_the_replay_switches_are_the_views_of_the_store_list() -> None:
-    assert {store.name for store in STORES.stores if store.shared} == {"facts", "packs", "inputs", "extractors"}
+    assert {store.name for store in STORES.stores if store.shared} == {
+        "facts",
+        "packs",
+        "inputs",
+        "extractors",
+        "changes",
+    }
     assert STORES.cold_environment() == COLD_SWITCHES
     assert set(STORES.switches()) == set(REUSE_SWITCHES)
 
@@ -91,7 +99,17 @@ def test_the_first_failed_store_warns_in_one_line_with_its_own_text(
         ({"HOGLINT_PACK_MEMO": "trace", "HOGLINT_LINK_TRACE": "1"}, {"pack-memo"}, "trace", True),
         (
             {"HOGLINT_PACK_MEMO": "off", "HOGLINT_NO_ANSWER_CACHE": "1"},
-            {"pack-memo", "site-packages", "turbo", "parsed", "inputs", "policy-hints"},
+            {
+                "pack-memo",
+                "changes",
+                "focused",
+                "site-packages",
+                "turbo",
+                "parsed",
+                "rule-answers",
+                "inputs",
+                "policy-hints",
+            },
             "off",
             False,
         ),
@@ -108,3 +126,34 @@ def test_the_run_stores_read_each_switch_once_from_the_environment(
     with stores.as_current():
         assert AnswerStore.off() is ("turbo" in off)
     assert not AnswerStore.off()
+
+
+def test_prune_keeps_the_change_database_and_sidecars_together(tmp_path: Path) -> None:
+    directory = tmp_path / "changes"
+    directory.mkdir()
+    files = [directory / ("v1.sqlite" + suffix) for suffix in ("", "-wal", "-shm")]
+    for path in files:
+        path.write_bytes(b"old")
+        os.utime(path, (OLD, OLD))
+    with store_lock(files[0], fcntl.LOCK_SH):
+        CacheRoot(tmp_path, max_bytes=0).prune()
+        assert all(path.read_bytes() == b"old" for path in files)
+    CacheRoot(tmp_path, max_bytes=0).prune()
+    assert not any(path.exists() for path in files)
+
+
+def test_the_prune_leaves_the_quick_checks_index_to_itself(tmp_path: Path) -> None:
+    """The index is one SQLite file with its WAL, and its first runs' locks must keep their
+    inodes: the cache root's prune skips the store, and the index prunes itself."""
+    files = [tmp_path / "focused" / name for name in ("v1.sqlite", "v1.sqlite-wal", "build-key.lock")]
+    files[0].parent.mkdir()
+    for path in files:
+        path.write_bytes(b"old")
+        os.utime(path, (OLD, OLD))
+    CacheRoot(tmp_path, max_bytes=0).prune()
+    assert all(path.read_bytes() == b"old" for path in files)
+
+
+def test_change_store_follows_answer_caching() -> None:
+    assert RunStores({}).on("changes")
+    assert not RunStores(STORES.cold_environment()).on("changes")

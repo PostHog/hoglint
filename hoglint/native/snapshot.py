@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from hoglint.ledger.listing import (
+    LINK_MODE,
     SOURCE_SUFFIXES,
     SUBMODULE_MODE,
     TreeListing,
@@ -63,11 +64,13 @@ def hash_worktree_files(repo: Path, paths: list[str]) -> list[str]:
 
 @dataclass(frozen=False)
 class BlobSnapshot:
-    """path -> (blob oid, read from the working tree) for every source file of one snapshot."""
+    """path -> (blob oid, read from the working tree) for every source file of one snapshot;
+    `links` names the source paths that are symlinks, whose bytes are another file's."""
 
     repo: Path
     blobs: dict[str, tuple[str, bool]] = field(default_factory=dict)
     conflicts: list[str] = field(default_factory=list)
+    links: set[str] = field(default_factory=set)
 
     @property
     def root(self) -> Path:
@@ -91,15 +94,23 @@ class BlobSnapshot:
                     snapshot.conflicts.append(record.path)
                 continue
             snapshot.blobs[record.path] = (record.oid, False)
+            if record.mode == LINK_MODE:
+                snapshot.links.add(record.path)
         return snapshot
 
     @staticmethod
-    def tree(repo: Path, tree: str) -> BlobSnapshot:
+    def tree(repo: Path, tree: str, listing: TreeListing | None = None) -> BlobSnapshot:
+        """The source files of git tree `tree`, from its listing when the run has read it."""
         snapshot = BlobSnapshot(repo)
-        listing = TreeListing.of(repo, tree)
+        listing = listing or TreeListing.ls_tree(repo, tree)
         for path in listing.paths:
             if is_source(path):
-                snapshot.blobs[path] = (listing.blob(path) or NULL_OID, False)
+                # Only a link asks `Listing.blob` to follow it: a regular file's blob is its own.
+                mode = listing.modes[path]
+                found = listing.blob(path) if mode == LINK_MODE else listing.blobs.get(path)
+                snapshot.blobs[path] = (found or NULL_OID, False)
+                if mode == LINK_MODE:
+                    snapshot.links.add(path)
         return snapshot
 
     @staticmethod
@@ -110,6 +121,8 @@ class BlobSnapshot:
         for path in listing.paths:
             if not is_source(path):
                 continue
+            if listing.modes.get(path) == LINK_MODE:
+                snapshot.links.add(path)
             on_disk = listing.disk_file(path)
             if on_disk is not None:
                 dirty[path] = on_disk

@@ -2,23 +2,22 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
-from pathlib import Path
+from collections.abc import Collection, Iterable, Mapping
 from typing import Any
 
 from hoglint.core.harness import Output, ProducerPlan, ProducerStep
-from hoglint.core.memo import ItemOutput, ItemRun, Items, TracedQuery
+from hoglint.core.memo import ItemOutput, ItemRun, Items, Made, TracedQuery
+from hoglint.core.postings import party
 from hoglint.core.sites import FileScope
 from hoglint.facts import FactNeeds
-from hoglint.ledger.cache import PACKS
-from hoglint.ledger.store import cache_root
 from hoglint.model import Edge
-from hoglint.native.graph import NativeSink
-from hoglint.packs.django.app_setup import APP_SETUP_PRODUCER, AppSetupImports
+from hoglint.packs.django.app_setup import APP_SETUP, APP_SETUP_PRODUCER, AppSetupImports
 from hoglint.packs.django.apps import AppReader, AppRegistry
 from hoglint.packs.django.config import ALLOWED_KEYS, SECTION, DjangoPackConfig, hook_problems
-from hoglint.packs.django.installs import INSTALLS_PRODUCER, InstallsItems, InstallsProducer
+from hoglint.packs.django.folds import Claims, Loads
+from hoglint.packs.django.installs import HOOK_CALLBACK, INSTALLS_PRODUCER, InstallsItems, InstallsProducer
 from hoglint.packs.django.loaders import (
+    AUTODISCOVERED,
     AUTODISCOVERED_PRODUCER,
     LOADS_PRODUCER,
     AppLoads,
@@ -27,6 +26,7 @@ from hoglint.packs.django.loaders import (
 )
 from hoglint.packs.django.migrations import (
     MIGRATION_PRODUCER,
+    SUMMARY_CODE,
     AliasProjection,
     MigrationEdges,
     MigrationReader,
@@ -42,11 +42,12 @@ from hoglint.packs.django.relations import (
     RelationEdges,
     RelationItems,
 )
-from hoglint.packs.django.setting_loads import LOADER_NAMES, LOADERS, SETTING_LOADS_PRODUCER, SettingLoads
-from hoglint.packs.django.setting_names import SETTINGS_PRODUCER, SettingNames
+from hoglint.packs.django.setting_loads import LOADER_NAMES, LOADERS, SETTING_LOADS_PRODUCER, SettingItems, SettingLoads
+from hoglint.packs.django.setting_names import SETTING, SETTINGS_PRODUCER, SettingNames
 from hoglint.packs.django.signals import SIGNALS_PRODUCER, SignalItems, SignalProducer, SignalValues
+from hoglint.packs.django.symbol_inputs import SYMBOL_FIELDS, DjangoSymbolInputs
 from hoglint.packs.django.uses import GET_MODEL_PRODUCER, USES_PRODUCER, GetModelItems, GetModelProducer
-from hoglint.plugins import PackReader, PackSink, ProducerFailure, Refinement
+from hoglint.plugins import Failed, PackReader, PackServices, PackSink, ProducerFailure, Refinement, SymbolView
 
 APPS_PRODUCER = "django.apps@1"
 MODELS_PRODUCER = "django.models@1"
@@ -57,6 +58,8 @@ EDGE_KINDS = frozenset({*MODEL_KINDS, "migration-parent", "installs", "loads"})
 # Core kinds the steps refine: the settings steps name each dotted path's setting, and the
 # installs, app setup and autodiscovery steps mark the imports that run.
 REFINED_KINDS = frozenset({"dotted-path", "import"})
+# The attributes those steps set on the core edges they refine (`Refinement`).
+REFINED_ATTRIBUTES = frozenset({SETTING, APP_SETUP, HOOK_CALLBACK, AUTODISCOVERED})
 FACT_NEEDS = FactNeeds(
     kinds=frozenset({"imports", "defs", "assigns", "binds", "refs", "derived", "uses", "calls", "callees", "mentions"}),
     watch_callees=frozenset({"get_model", "setdefault", "append", "connect", "autodiscover_tasks", *LOADER_NAMES}),
@@ -99,15 +102,15 @@ class ModelStepItems(ModelItems):
         super().__init__(run.registry, run.files)
         self.run = run
 
-    def finish(self) -> Iterable[Output]:
+    def finish(self) -> Iterable[Made]:
         self.registry.answer_reads()
         if not self.registry.models:
             raise NoModels("no first-party model found")
         failures = self.registry.failures
-        if failures:
-            reason = f"{len(failures)} classes unread, first {failures[0]}"
-            self.run.sink.fail(MODELS_PRODUCER, ProducerFailure(reason, MODEL_KINDS))
-        return ()
+        if not failures:
+            return ()
+        reason = f"{len(failures)} classes unread, first {failures[0]}"
+        return (Failed(ProducerFailure(reason, MODEL_KINDS)),)
 
 
 class MigrationItems(Items):
@@ -121,7 +124,7 @@ class MigrationItems(Items):
 
     def routes(self, path: str) -> object:
         """The routes of the routing file, the one `path` names in the config."""
-        return sorted(AliasProjection(self.run.repo_root, self.run.config.routing).route.items())
+        return sorted(AliasProjection(self.run.services, self.run.config.routing).route.items())
 
     def folds(self) -> list[str]:
         return ["graph"]
@@ -129,10 +132,10 @@ class MigrationItems(Items):
     def run_item(self, key: str) -> ItemOutput:
         run = self.run
         assert run.apps is not None
-        projection = AliasProjection(run.repo_root, run.config.routing)
+        projection = AliasProjection(run.services, run.config.routing)
         if run.config.routing is not None:
             self.routing.note(str(run.config.routing.path))
-        cache = SummaryCache(cache_root() / PACKS)
+        cache = SummaryCache(run.services.store, SUMMARY_CODE)
         graph = MigrationReader(run.reader, run.apps, run.config, cache).read(projection)
         aliases = {app: sorted(found) for app, found in graph.aliases.items()}
         return ItemOutput(list(MigrationEdges(graph).produce()), aliases)
@@ -144,11 +147,10 @@ class MigrationItems(Items):
 class DjangoRun:
     """One run of the pack's producers. Each step stores what later steps read."""
 
-    def __init__(self, reader: PackReader, config: DjangoPackConfig, repo_root: Path, sink: PackSink) -> None:
+    def __init__(self, reader: PackReader, config: DjangoPackConfig, services: PackServices) -> None:
         self.reader = reader
         self.config = config
-        self.repo_root = repo_root
-        self.sink = sink
+        self.services = services
         self.files: list[FileScope] = []
         self.apps: AppRegistry | None = None
         self.registry: ModelRegistry | None = None
@@ -165,13 +167,7 @@ class DjangoRun:
     def scan_files(self) -> list[FileScope]:
         assert self.apps is not None
         roots = self.scan_roots(self.apps)
-        return [
-            scope
-            for scope in self.reader.files
-            if scope.record.get("status") == "ok"
-            and self.reader.first_party.contains(scope.module)
-            and any(scope.module == root or scope.module.startswith(root + ".") for root in roots)
-        ]
+        return party(self.reader, roots)
 
     def read_apps(self) -> list[Edge]:
         """The app registry and the files to scan, outside a plan (tests)."""
@@ -190,11 +186,10 @@ class DjangoRun:
         ItemRun(ModelStepItems(self), None).outputs()
         return []
 
-    def use_edges(self) -> Sequence[Output]:
+    def use_items(self) -> NativeUses:
         """The link judges the uses (D49)."""
         assert self.registry is not None
-        assert isinstance(self.sink, NativeSink)
-        return NativeUses(self.reader, self.registry, self.sink).produce(self.files, USES_KINDS)
+        return NativeUses(self.reader, self.registry, self.files)
 
     def relation_items(self) -> RelationItems:
         assert self.registry is not None
@@ -216,14 +211,15 @@ class DjangoRun:
         )
         return InstallsItems(producer, signals, self.files)
 
-    def load_edges(self) -> list[Edge]:
+    def load_edges(self, files: list[FileScope] | None = None) -> list[Made]:
         """The loads of Django and Celery. What hoglint cannot read fails the producer, since a
         failure is what reaches every rule and group: an installed app whose name it cannot read
         (its models, admin and task modules are unknown), and a Celery autodiscovery it cannot
         read (its edge has no target)."""
         assert self.apps is not None
-        tasks = TaskLoads(self.reader, self.apps).produce()
+        tasks = TaskLoads(self.reader, self.apps).produce(files)
         self.task_modules = {str(edge.target) for edge in tasks if edge.target is not None}
+        loads: list[Made] = [*AppLoads(self.reader, self.apps).produce(), *tasks]
         reasons: list[str] = []
         unnamed = [app.entry for app in self.apps.apps if not app.name_read]
         if unnamed:
@@ -236,8 +232,8 @@ class DjangoRun:
                 f" is not one literal module name, the method named off a call or imported, or an app name), first {first}"
             )
         if reasons:
-            self.sink.fail(LOADS_PRODUCER, ProducerFailure("; ".join(reasons), frozenset({"loads"})))
-        return [*AppLoads(self.reader, self.apps).produce(), *tasks]
+            loads.append(Failed(ProducerFailure("; ".join(reasons), frozenset({"loads"}))))
+        return loads
 
     def setting_names(self) -> list[Refinement]:
         assert self.apps is not None
@@ -255,19 +251,16 @@ class DjangoRun:
         assert self.apps is not None
         return AutodiscoveredImports(self.reader, self.apps, self.task_modules).produce()
 
-    def symbols(self) -> list[Edge]:
-        """Model and app symbols. Rules on model edges read them through `dst.kind`, so a failure
-        here makes those edge kinds incomplete."""
+    def symbol_items(self) -> ModelFacts:
         assert self.registry is not None
         assert self.apps is not None
         assert self.aliases is not None
-        self.sink.add_symbols(ModelFacts(self.registry, self.apps).symbols(self.aliases))
-        return []
+        return ModelFacts(self.registry, self.apps, self.aliases)
 
     def plan(self) -> ProducerPlan:
         return ProducerPlan(
             [
-                ProducerStep(APPS_PRODUCER, frozenset(), items=lambda: AppItems(self), stored=False),
+                ProducerStep(APPS_PRODUCER, frozenset(), items=lambda: AppItems(self)),
                 ProducerStep(
                     MODELS_PRODUCER,
                     MODEL_KINDS,
@@ -286,15 +279,13 @@ class DjangoRun:
                     frozenset({"relation", "reverse-accessor", "model-label"}),
                     after=(MODELS_PRODUCER,),
                     items=self.relation_items,
-                    stored=False,
                 ),
-                ProducerStep(USES_PRODUCER, USES_KINDS, self.use_edges, (MODELS_PRODUCER,)),
+                ProducerStep(USES_PRODUCER, USES_KINDS, after=(MODELS_PRODUCER,), items=self.use_items),
                 ProducerStep(
                     GET_MODEL_PRODUCER,
                     frozenset({"model-label"}),
                     after=(MODELS_PRODUCER,),
                     items=self.get_model_items,
-                    stored=False,
                 ),
                 ProducerStep(
                     SIGNALS_PRODUCER, frozenset({"signal"}), after=(MODELS_PRODUCER,), items=self.signal_items
@@ -308,24 +299,37 @@ class DjangoRun:
                     after=(APPS_PRODUCER, MODELS_PRODUCER) if self.config.hook_model_labels else (APPS_PRODUCER,),
                     items=self.installs_items,
                 ),
-                ProducerStep(LOADS_PRODUCER, frozenset({"loads"}), self.load_edges, (APPS_PRODUCER,)),
-                ProducerStep(SETTINGS_PRODUCER, frozenset({"dotted-path"}), self.setting_names, (APPS_PRODUCER,)),
+                ProducerStep(LOADS_PRODUCER, frozenset({"loads"}), items=lambda: Loads(self), after=(APPS_PRODUCER,)),
+                ProducerStep(
+                    SETTINGS_PRODUCER,
+                    frozenset({"dotted-path"}),
+                    items=lambda: Claims(self, self.setting_names),
+                    after=(APPS_PRODUCER,),
+                ),
                 # After the setting names, which refine only the edges core makes in settings modules.
                 ProducerStep(
                     SETTING_LOADS_PRODUCER,
                     frozenset({"dotted-path"}),
-                    self.setting_loads,
-                    (APPS_PRODUCER, SETTINGS_PRODUCER),
+                    items=lambda: SettingItems(self),
+                    after=(APPS_PRODUCER, SETTINGS_PRODUCER),
                 ),
-                ProducerStep(APP_SETUP_PRODUCER, frozenset({"import"}), self.app_setup_imports, (APPS_PRODUCER,)),
+                ProducerStep(
+                    APP_SETUP_PRODUCER,
+                    frozenset({"import"}),
+                    items=lambda: Claims(self, self.app_setup_imports),
+                    after=(APPS_PRODUCER,),
+                ),
                 ProducerStep(
                     AUTODISCOVERED_PRODUCER,
                     frozenset({"import"}),
-                    self.autodiscovered_imports,
-                    (APPS_PRODUCER, LOADS_PRODUCER),
+                    items=lambda: Claims(self, self.autodiscovered_imports),
+                    after=(APPS_PRODUCER, LOADS_PRODUCER),
                 ),
-                ProducerStep(SYMBOLS_PRODUCER, MODEL_KINDS, self.symbols, (MODELS_PRODUCER, MIGRATION_PRODUCER)),
-            ]
+                ProducerStep(
+                    SYMBOLS_PRODUCER, MODEL_KINDS, after=(MODELS_PRODUCER, MIGRATION_PRODUCER), items=self.symbol_items
+                ),
+            ],
+            SECTION,
         )
 
 
@@ -336,7 +340,9 @@ class DjangoPack:
     allowed_keys = ALLOWED_KEYS
     edge_kinds = EDGE_KINDS
     refined_kinds = REFINED_KINDS
+    refined_attributes = REFINED_ATTRIBUTES
     policy_file_keys = ("db_routing",)  # keys that name policy data files; see hoglint/ledger/envelope.py
+    symbol_fields = SYMBOL_FIELDS
 
     def fact_needs(self, section: Mapping[str, Any]) -> FactNeeds:
         """A declared hook's calls get `calls` rows, also under an import alias, so its `installs`
@@ -363,12 +369,39 @@ class DjangoPack:
         configs: an entry in a settings module moves the fact on a symbol in another file."""
         return (APP_KIND, MODEL_KIND)
 
-    def produce(self, section: Mapping[str, Any], reader: PackReader, sink: PackSink, root: Path) -> None:
-        self.run(reader, DjangoPackConfig.from_section(section), sink, root)
+    def symbol_context(self, section: Mapping[str, Any], view: SymbolView) -> dict[str, list[str]]:
+        """The classes and the settings names that the digests of the symbol facts' inputs read
+        (hoglint/packs/django/symbol_inputs.py)."""
+        return DjangoSymbolInputs(DjangoPackConfig.from_section(section), view).context()
+
+    def symbol_reads(
+        self, section: Mapping[str, Any], view: SymbolView, paths: Collection[str] | None
+    ) -> dict[str, list[list[str]]]:
+        """Per file, what resolving its class bases reads in other modules."""
+        return DjangoSymbolInputs(DjangoPackConfig.from_section(section), view).reads(paths)
+
+    def symbol_inputs(
+        self,
+        section: Mapping[str, Any],
+        view: SymbolView,
+        context: Mapping[str, list[str]],
+        wanted: Mapping[str, list[str]],
+        paths: Collection[str] | None,
+    ) -> dict[str, dict[str, str]]:
+        """Per file, a digest of each part of what the symbol facts read in it."""
+        return DjangoSymbolInputs(DjangoPackConfig.from_section(section), view).inputs(context, wanted, paths)
+
+    def produce(self, section: Mapping[str, Any], reader: PackReader, sink: PackSink, services: PackServices) -> None:
+        self.run(reader, DjangoPackConfig.from_section(section), sink, services)
 
     @staticmethod
-    def run(reader: PackReader, config: DjangoPackConfig, sink: PackSink, root: Path) -> None:
-        DjangoRun(reader, config, root, sink).plan().run(sink, reader)
+    def run(
+        reader: PackReader,
+        config: DjangoPackConfig,
+        sink: PackSink,
+        services: PackServices,
+    ) -> None:
+        DjangoRun(reader, config, services).plan().run(sink, reader)
 
 
 DJANGO_PACK = DjangoPack()

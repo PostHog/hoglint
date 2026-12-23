@@ -25,7 +25,7 @@ pub mod link;
 mod sources;
 
 pub use config::{
-    ENGINE_ID, ExtractConfig, FACTS_ID, Kind, Kinds, NATIVE_ID, SCHEMA_VERSION, sha256_hex,
+    ENGINE_ID, ExtractConfig, FACTS_ID, Kind, Kinds, NATIVE_ID, SCHEMA_VERSION, hex, sha256_hex,
 };
 pub use encode::record_line;
 pub use extract::{extract, inventory};

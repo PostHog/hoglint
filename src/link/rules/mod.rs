@@ -7,30 +7,36 @@
 //! Python words the rows it gives. The stored runs and tables (`tests/native/generated_runs.jsonl`,
 //! `tests/model_repo/`) and `tests/rules/judgment.txt` hold what it gives, row order included.
 
+mod columns;
 pub mod conflicts;
 pub mod coverage;
 pub mod cycle;
+mod delta;
 pub mod edges;
 pub mod entities;
 pub mod env;
 pub mod explain;
 pub mod export;
+pub mod focus;
 pub mod glob;
+mod inputs;
 pub mod labels;
 pub mod offers;
 pub mod pass;
 pub mod path_labels;
 pub mod plan;
+pub mod producers;
 pub mod reach;
 pub mod selector;
 pub mod signature;
 pub mod sources;
 pub mod staged;
+pub mod strings;
 pub mod symbols;
 pub mod use_shape;
 pub mod value;
 
-use self::conflicts::Conflict;
+use self::conflicts::{Conflict, Met};
 use self::coverage::{Cover, CoverInputs, Kept, Required, required};
 use self::entities::EntityRule;
 use self::env::{Cx, Endpoint, Env, Role, UNKNOWN_ATTRS};
@@ -46,16 +52,37 @@ use self::plan::{
 use self::selector::{Compiler, EdgeField, EndField, Node, Operand, Reading, Ref};
 use self::signature::Signature;
 use self::staged::{Staged, truth};
+use self::strings::{RuleStrings, Strings};
+use self::symbols::page::{self, ClassTrace, FocusSymbols};
 use self::symbols::{KindSets, SymbolFacts};
 use self::use_shape::UseShape;
 use self::value::{Truth, Value, any_of, render};
 use super::Link;
-use super::intern::{EMPTY, Interner, Sid};
+use super::intern::{EMPTY, Sid};
+use super::paths::longest_prefix;
 use super::scope::{Res, ctx};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::hash::Hash;
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Where a focused judgment (`Rules::from_focus`) takes its symbol facts and kinds.
+pub enum FocusKinds {
+    /// Built over the whole link, as `from_paths` builds them; with `trace`, the judgment keeps
+    /// what the focused index stores beside them (`Rules::symbol_page`).
+    Build { trace: bool },
+    /// The focused index's symbol page, opened over the selection's rows (`symbols::page`).
+    Opened(Box<FocusSymbols>),
+}
+
+/// What a focused judgment's patch writes of the symbol page (`Rules::symbol_page`).
+enum FocusPage {
+    /// Facts built over the whole link, and what building them saw.
+    Built(ClassTrace),
+    /// The index's page with the selection's rows made again.
+    Patched(page::Patch),
+}
 
 /// What an export module hands out by import, as `handout_zones` reads it.
 pub enum Handed {
@@ -66,45 +93,46 @@ pub enum Handed {
     From(Vec<(Sid, Option<u32>)>),
 }
 
+/// An error for an edge id past the link's edges, so a bad id from a caller is an error and
+/// not a panic.
+fn known_edge(link: &Link, id: u32) -> Result<(), String> {
+    if id as usize >= link.edges.len() {
+        return Err(format!("no edge {id} in the link"));
+    }
+    Ok(())
+}
+
 /// The longest dotted prefix of `name` that is a graph module, and its place
 /// (`GraphIndex.find_module`).
 fn longest_module(
-    it: &Interner,
+    it: Strings<'_>,
     module_at: &FxHashMap<Sid, u32>,
     name: &str,
 ) -> Option<(Sid, u32)> {
-    let mut head = name;
-    loop {
-        if let Some(sid) = it.get(head)
-            && let Some(&at) = module_at.get(&sid)
-        {
-            return Some((sid, at));
-        }
-        head = head.rsplit_once('.')?.0;
-    }
+    let found = longest_prefix(name, |head| {
+        let sid = it.get(head)?;
+        module_at.get(&sid).map(|&at| (sid, at))
+    });
+    found.map(|(_, module)| module)
 }
 
 /// The longest dotted prefix of a first-party name that is a graph module or a directory without
 /// `__init__.py` (`directories`: their ids, a directory two graph modules place apart included),
 /// with the graph module's place.
 fn name_owner(
-    it: &Interner,
+    it: Strings<'_>,
     module_at: &FxHashMap<Sid, u32>,
     directories: &FxHashSet<Sid>,
     name: &str,
 ) -> Option<(Sid, Option<u32>)> {
-    let mut head = name;
-    loop {
-        if let Some(sid) = it.get(head) {
-            if let Some(&at) = module_at.get(&sid) {
-                return Some((sid, Some(at)));
-            }
-            if directories.contains(&sid) {
-                return Some((sid, None));
-            }
+    let found = longest_prefix(name, |head| {
+        let sid = it.get(head)?;
+        if let Some(&at) = module_at.get(&sid) {
+            return Some((sid, Some(at)));
         }
-        head = head.rsplit_once('.')?.0;
-    }
+        directories.contains(&sid).then_some((sid, None))
+    });
+    found.map(|(_, owner)| owner)
 }
 
 /// The core shapes a class has by a base or a metaclass (`exports.SHAPE_BASES`), as sets: a
@@ -128,7 +156,7 @@ impl CoreBases {
 }
 
 /// What a rule decides for one destination of one edge (`rules.base.Judgment`).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Judgment {
     Clean,
     Unresolved,
@@ -172,6 +200,7 @@ impl Judgment {
 
 /// One destination of one edge a rule does not judge clean: what Python words its finding or
 /// incomplete item from, with no judgment of its own.
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Row {
     pub edge: u32,
     /// The destination's place among the edge's destinations.
@@ -191,6 +220,7 @@ pub struct Row {
 /// read as unknown, joined as the message names them (empty for any other judgment), the
 /// export name that hands the edge's origin to its source, for a rule that asks (`offers.rs`),
 /// and the edge's origins, the dotted names it resolves to joined by commas, for a rule that asks.
+#[derive(PartialEq, Eq, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Words {
     pub src_symbol: Option<String>,
     pub dst_symbol: Option<String>,
@@ -263,6 +293,7 @@ impl Identity {
 
 /// What a row of a reach or cycle rule names besides its edge and source: its identity, its
 /// destination's module and its words.
+#[derive(PartialEq, Eq)]
 pub struct Named {
     pub identity: Vec<String>,
     pub dst_module: Option<Sid>,
@@ -462,16 +493,113 @@ const EXPORTED: Node = Node::Bare(Operand::Ref(Ref::Dst(EndField::Exported)));
 /// Edges per parallel task.
 const CHUNK: usize = 4096;
 
+/// The id the next `Rules` gets (`Rules::id`).
+static NEXT_RULES: AtomicU64 = AtomicU64::new(1);
+
 /// What `Rules::prepare` found in one pass: per judged rule its rows, per (coverage rule, edge
-/// cover) its kept destinations.
-#[derive(Default)]
-struct Prepared {
+/// cover) its kept destinations. `judge` and `coverage` take what they read out of it, so each
+/// entry answers once; a call gives the same rows with it or without it. Only the `Rules` that
+/// made it may take from it (`rules`). The pass's conflicts cannot be told to one rule, so each
+/// rule taken meets all of them: a rule's set is a superset of its own, and the union over the
+/// rules is the same as without it.
+pub struct Prepared {
+    pub label_hits: usize,
+    pub address_stats: (usize, usize, bool),
+    pub full: bool,
+    pub chunks: Vec<(u32, Vec<u8>)>,
+    pub visited: usize,
+    pub previous: Vec<u8>,
+    pub next: Vec<u8>,
+    pub hits: usize,
+    pub rebuilt: usize,
+    pub edges_judged: usize,
+    relations: Option<delta::relations::Relations>,
+    pub restored: usize,
+    pub counts: Vec<(String, usize)>,
+    /// The id of the `Rules` that made it (`Rules::id`).
+    rules: u64,
     rows: FxHashMap<usize, Result<Vec<Row>, String>>,
     kept: FxHashMap<(usize, usize), Vec<Kept>>,
+    /// What the pass met.
+    met: Vec<Conflict>,
+}
+
+impl Prepared {
+    pub fn walk_inputs(&self) -> usize {
+        self.relations
+            .as_ref()
+            .map(|r| r.source_names)
+            .unwrap_or_default()
+    }
+    pub fn walks(&self) -> (usize, usize) {
+        self.relations
+            .as_ref()
+            .map(|r| (r.updates, r.hits))
+            .unwrap_or_default()
+    }
+    /// Compare complete ordered rows and cover contributions before any
+    /// caller takes a batch, including negative and conflicting outcomes.
+    pub fn same(&self, other: &Self) -> bool {
+        self.rows == other.rows && self.kept == other.kept && self.met == other.met
+    }
+
+    /// Meets in `met` what the pass met.
+    fn meet_in(&self, met: &Met) {
+        for conflict in &self.met {
+            met.meet(conflict.clone());
+        }
+    }
+
+    /// An error unless the `Rules` with id `rules` made it: another plan's rows are no answer.
+    fn check_made_by(&self, rules: u64) -> Result<(), String> {
+        if self.rules != rules {
+            return Err("prepared rows of other rules than the ones that read them".to_string());
+        }
+        Ok(())
+    }
+
+    /// The rows held for judged rule `index`, taken, with what the pass met. Only the `Rules`
+    /// with id `rules` may take them.
+    fn take_rows(
+        &mut self,
+        rules: u64,
+        index: usize,
+        met: &Met,
+    ) -> Result<Option<Result<Vec<Row>, String>>, String> {
+        self.check_made_by(rules)?;
+        let Some(rows) = self.rows.remove(&index) else {
+            return Ok(None);
+        };
+        self.meet_in(met);
+        Ok(Some(rows))
+    }
+
+    /// The kept destinations held for edge cover `at` of coverage rule `index`, taken, with what
+    /// the pass met. Only the `Rules` with id `rules` may take them.
+    fn take_kept(
+        &mut self,
+        rules: u64,
+        index: usize,
+        at: usize,
+        met: &Met,
+    ) -> Result<Option<Vec<Kept>>, String> {
+        self.check_made_by(rules)?;
+        let Some(kept) = self.kept.remove(&(index, at)) else {
+            return Ok(None);
+        };
+        self.meet_in(met);
+        Ok(Some(kept))
+    }
 }
 
 /// The tables of one run and its compiled rules.
 pub struct Rules {
+    pub path_cache: Vec<u8>,
+    pub path_updates: usize,
+    layout: String,
+    pub journal: producers::Journal,
+    pub emitted: OnceLock<Vec<String>>,
+    pub delta: Option<producers::Base>,
     /// The graph's modules: each one's record, and each module's place.
     modules: Vec<Sid>,
     module_files: Vec<u32>,
@@ -506,12 +634,11 @@ pub struct Rules {
     pub touch: bool,
     /// (field, module) whose value reads provider labels of the module that are set two ways.
     tainted: FxHashSet<(usize, u32)>,
-    /// The conflicts rules met while they ran.
-    met: Mutex<FxHashSet<Conflict>>,
-    /// What `prepare` found, until `judge` and `coverage` take it.
-    prepared: Mutex<Prepared>,
+    /// What labelling every module at `new` met: `conflicts` gives it with the rest.
+    met_labelling: Vec<Conflict>,
     /// The link's edges every export rule reads, gathered for the first one.
     export_inputs: OnceLock<ExportInputs>,
+    export_symbols: OnceLock<Vec<String>>,
     /// Every export's offers by origin, gathered for the first rule that asks for offers.
     offers: OnceLock<Offers>,
     /// What each export module hands out by import.
@@ -520,10 +647,22 @@ pub struct Rules {
     pub directory_ids: FxHashSet<Sid>,
     /// The id of the `unknown` attr key.
     pub unknown_attr: Sid,
+    /// The strings the rules name that the link lacks (D253): the link is read-only here.
+    pub strings: RuleStrings,
+    /// The freeze id of the link the rules were made over (`Link::freeze`): `cx` reads no other.
+    link_id: u64,
+    /// An id no other `Rules` in this process has: two plans can share one link, and a
+    /// `Prepared` answers only the plan that made it.
+    id: u64,
     /// The first declared field that holds a zone.
     pub zone_field: Option<usize>,
     /// The field of `[roles] group`, when the config names one.
     pub group_field: Option<usize>,
+    /// For a focused judgment (`from_focus`): the source modules whose edges every pass judges,
+    /// in place of every candidate. Only the modules their edges read are labelled.
+    focus: Option<Vec<Sid>>,
+    /// For a focused judgment that keeps them: what its patch writes of the symbol page.
+    focus_page: Option<FocusPage>,
 }
 
 fn role_of(name: &str) -> Result<Role, String> {
@@ -568,14 +707,16 @@ struct Compiled {
 impl Compiled {
     fn new(link: &Link, plan: &Plan) -> Result<Compiled, String> {
         let names: Vec<String> = plan.fields.iter().map(|field| field.name.clone()).collect();
+        // The rules own no string yet: the plan compiles against the link's alone.
+        let none = RuleStrings::over(&link.core.it);
         let entity = Compiler {
             fields: &names,
-            it: &link.core.it,
+            it: none.with(&link.core.it),
             reading: Reading::Entity,
         };
         let edge = Compiler {
             fields: &names,
-            it: &link.core.it,
+            it: none.with(&link.core.it),
             reading: Reading::Edge,
         };
         let mut fields = Vec::with_capacity(plan.fields.len());
@@ -677,15 +818,162 @@ impl Compiled {
 }
 
 impl Rules {
+    pub fn symbol_counts(&self) -> (usize, usize) {
+        self.facts.counts()
+    }
+    pub fn path_count(&self) -> usize {
+        self.modules.len()
+    }
+    pub fn new(link: &Link, text: &str, threads: usize) -> Result<Rules, String> {
+        Self::from_paths(
+            link,
+            text,
+            threads,
+            None,
+            None,
+            &|_| None,
+            producers::Journal::default(),
+        )
+    }
+    pub fn from_paths(
+        link: &Link,
+        text: &str,
+        threads: usize,
+        previous: Option<&[u8]>,
+        delta: Option<producers::Base>,
+        load: producers::Load<'_>,
+        journal: producers::Journal,
+    ) -> Result<Rules, String> {
+        Self::build(link, text, threads, previous, delta, load, journal, None)
+    }
+
+    /// The modules a focused judgment of the edges of `sources` labels, in graph order
+    /// (`focus.rs`).
+    pub fn focus_modules(link: &Link, sources: &[Sid]) -> Result<Vec<Sid>, String> {
+        if link.freeze_id().is_none() {
+            return Err("rules read a frozen link: freeze it first".to_string());
+        }
+        let (modules, files) = Self::graph_modules(link);
+        let hand_outs = focus::LinkHandOuts::new(link);
+        Ok(focus::focus_modules(
+            link, &modules, &files, sources, &hand_outs,
+        ))
+    }
+
+    /// `focus_modules` before every view is installed: the hand-outs come from `hand_outs`, and
+    /// the link need not be frozen, only its edge index built (`Link::build_unfrozen_index`).
+    pub fn focus_modules_with(
+        link: &Link,
+        sources: &[Sid],
+        hand_outs: &dyn focus::HandOuts,
+    ) -> Vec<Sid> {
+        let (modules, files) = Self::graph_modules(link);
+        focus::focus_modules(link, &modules, &files, sources, hand_outs)
+    }
+
+    /// Labels `modules` only (`focus_modules` of `sources`) and judges only the edges of
+    /// `sources`. The plan's modules are those, in graph order. The symbol facts and kinds come
+    /// from `kinds`.
+    pub fn from_focus(
+        link: &Link,
+        text: &str,
+        threads: usize,
+        modules: &FxHashSet<Sid>,
+        sources: Vec<Sid>,
+        kinds: FocusKinds,
+    ) -> Result<Rules, String> {
+        Self::build(
+            link,
+            text,
+            threads,
+            None,
+            None,
+            &|_| None,
+            producers::Journal::default(),
+            Some((modules, sources, kinds)),
+        )
+    }
+
+    /// What a focused judgment's patch writes of the symbol page (`symbols::page::Page`): the
+    /// page built over the whole link, or the index's with the selection's rows made again. None
+    /// for a judgment that keeps no page (`FocusKinds::Build` with no trace).
+    pub fn symbol_page(&self, link: &Link) -> Result<Option<page::Page>, String> {
+        match &self.focus_page {
+            None => Ok(None),
+            Some(FocusPage::Built(trace)) => {
+                page::built(link, &self.facts, &self.kind_sets, trace).map(Some)
+            }
+            Some(FocusPage::Patched(patch)) => patch.page().map(Some),
+        }
+    }
+
     #[expect(
         clippy::too_many_lines,
+        clippy::too_many_arguments,
         reason = "the build steps in their order, sharing local state"
     )]
-    pub fn new(link: &mut Link, text: &str, threads: usize) -> Result<Rules, String> {
+    fn build(
+        link: &Link,
+        text: &str,
+        threads: usize,
+        previous: Option<&[u8]>,
+        delta: Option<producers::Base>,
+        load: producers::Load<'_>,
+        mut journal: producers::Journal,
+        mut focus: Option<(&FxHashSet<Sid>, Vec<Sid>, FocusKinds)>,
+    ) -> Result<Rules, String> {
+        let Some(link_id) = link.freeze_id() else {
+            return Err("rules read a frozen link: freeze it first".to_string());
+        };
         let plan = Plan::parse(text)?;
-        let (modules, module_files) = Self::graph_modules(link);
-        let facts = SymbolFacts::new(link);
-        let kind_sets = facts.kind_sets(link, &plan.kinds);
+        let (mut modules, mut module_files) = Self::graph_modules(link);
+        if let Some((wanted, _, _)) = &focus {
+            let kept: Vec<(Sid, u32)> = modules
+                .iter()
+                .copied()
+                .zip(module_files.iter().copied())
+                .filter(|(module, _)| wanted.contains(module))
+                .collect();
+            modules = kept.iter().map(|(module, _)| *module).collect();
+            module_files = kept.iter().map(|(_, file)| *file).collect();
+        }
+
+        let kinds = focus
+            .as_mut()
+            .map(|(_, _, kinds)| std::mem::replace(kinds, FocusKinds::Build { trace: false }));
+        let mut focus_page = None;
+        let (facts, kind_sets) = if let Some(base) = &delta {
+            journal.derive(link, base, load, &plan.kinds)?
+        } else {
+            match kinds {
+                Some(FocusKinds::Opened(opened)) => {
+                    if !plan
+                        .kinds
+                        .iter()
+                        .map(|kind| &kind.name)
+                        .eq(opened.kind_names())
+                    {
+                        return Err("the symbol page was opened under other kinds".to_string());
+                    }
+                    let (facts, sets, patch) = opened.split();
+                    focus_page = Some(FocusPage::Patched(patch));
+                    (facts, sets)
+                }
+                Some(FocusKinds::Build { trace: true }) => {
+                    let mut trace = ClassTrace::default();
+                    let facts = SymbolFacts::traced(link, Some(&mut trace));
+                    let sets = facts.kind_sets(link, &plan.kinds);
+                    focus_page = Some(FocusPage::Built(trace));
+                    (facts, sets)
+                }
+                _ => {
+                    let facts = SymbolFacts::new(link);
+                    let sets = facts.kind_sets(link, &plan.kinds);
+                    (facts, sets)
+                }
+            }
+        };
+
         let compiled = Compiled::new(link, &plan)?;
         let read = compiled.provider_reads();
         let Compiled {
@@ -704,7 +992,8 @@ impl Rules {
             .iter()
             .map(|file| &*link.core.facts.files[*file as usize].path)
             .collect();
-        let mut labels = Labels::new(&plan, fields, &paths, &module_names, &exports)?;
+        let (mut labels, path_cache, path_updates) =
+            Labels::new(&plan, fields, &paths, &module_names, &exports, previous)?;
         // D43 and D54: Python sends the column of every field `reads` names, so this cannot fail.
         if let Some(&field) = read.iter().find(|&&field| !labels.columns[field]) {
             return Err(format!(
@@ -749,13 +1038,37 @@ impl Rules {
         let mut directories: Vec<&str> = labels.namespaces.keys().map(AsRef::as_ref).collect();
         directories.extend(labels.namespace_clashes.iter().map(AsRef::as_ref));
         directories.sort_unstable();
+        let mut strings = RuleStrings::over(&link.core.it);
         let directory_ids: FxHashSet<Sid> = directories
             .into_iter()
-            .map(|name| link.core.it.intern(name))
+            .map(|name| strings.intern(&link.core.it, name))
             .collect();
-        let unknown_attr = link.core.it.intern(UNKNOWN_ATTRS);
-        let endpoint_keys = Self::endpoint_keys(link);
-        let handed = Self::handed(link, &module_at, &directory_ids, &labels);
+        let unknown_attr = strings.intern(&link.core.it, UNKNOWN_ATTRS);
+        let endpoint_keys = if delta.is_some() {
+            FxHashSet::default()
+        } else {
+            Self::endpoint_keys(link)
+        };
+        journal.valid &= path_updates == 0 || journal.relist();
+        let old = (journal.valid && !journal.relist())
+            .then(|| load(8))
+            .flatten();
+        let saved = old
+            .as_deref()
+            .and_then(delta::pages::unpack::<producers::Origins>);
+        if delta.is_some() && saved.is_none() {
+            journal.origins_built = true;
+            journal.valid &= journal.relist();
+        }
+        let handed = Self::handed(
+            link,
+            strings.with(&link.core.it),
+            &module_at,
+            &directory_ids,
+            &labels,
+            saved.as_ref().map(|prior| (prior, &journal.dirty)),
+            focus.is_some(),
+        );
         let zone_field =
             (0..labels.fields.len()).find(|&field| labels.fields[field].kind == FieldKind::Zone);
         let group_field = plan
@@ -772,6 +1085,14 @@ impl Rules {
             ));
         }
         let mut out = Rules {
+            layout: plan.modules,
+            path_cache,
+            path_updates,
+            delta,
+            journal,
+            emitted: OnceLock::new(),
+            link_id,
+            id: NEXT_RULES.fetch_add(1, Ordering::Relaxed),
             endpoint_keys,
             modules,
             module_files,
@@ -798,18 +1119,21 @@ impl Rules {
             pool,
             touch: false,
             tainted: FxHashSet::default(),
-            met: Mutex::new(FxHashSet::default()),
-            prepared: Mutex::new(Prepared::default()),
+            met_labelling: Vec::new(),
             export_inputs: OnceLock::new(),
+            export_symbols: OnceLock::new(),
             offers: OnceLock::new(),
             handed,
             directory_ids,
             unknown_attr,
+            strings,
             zone_field,
             group_field,
+            focus: focus.map(|(_, sources, _)| sources),
+            focus_page,
         };
         out.tainted = out.provider_reads();
-        out.values = out.module_values(link);
+        out.restore_columns(link, load, saved)?;
         out.touch = !out.tainted.is_empty() || !out.contested_fields().is_empty();
         if reads_ordinal {
             out.ordinals = ordinals(link, &plan.repeats);
@@ -856,22 +1180,32 @@ impl Rules {
     /// run-time imports of handed names and its `rebind` edges come from. A type-only or test import hands
     /// nothing out, and a third-party name has no zone.
     fn handed(
-        link: &mut Link,
+        link: &Link,
+        it: Strings<'_>,
         module_at: &FxHashMap<Sid, u32>,
         directories: &FxHashSet<Sid>,
         labels: &Labels,
+        saved: Option<(&producers::Origins, &FxHashSet<Sid>)>,
+        focused: bool,
     ) -> FxHashMap<Sid, Handed> {
+        // A focused judgment reads the hand-outs of labelled modules only.
         let modules: Vec<(Sid, bool)> = link
             .hand_outs
             .iter()
+            .filter(|(module, _)| !focused || module_at.contains_key(*module))
             .map(|(module, found)| (*module, found.unread))
             .collect();
         let mut out = FxHashMap::default();
         for (module, unread) in modules {
-            let handed = if unread {
+            let handed = if let Some((prior, dirty)) = saved
+                && !dirty.contains(&module)
+                && let Some(previous) = prior.lookup(module, it, module_at)
+            {
+                previous
+            } else if unread {
                 Handed::Unknown
             } else {
-                Self::handed_from(link, module_at, directories, labels, module)
+                Self::handed_from(link, it, module_at, directories, labels, module)
             };
             out.insert(module, handed);
         }
@@ -882,7 +1216,8 @@ impl Rules {
     /// in first-seen order; unknown when one of those imports did not resolve, or a first-party
     /// name no module answers for.
     fn handed_from(
-        link: &mut Link,
+        link: &Link,
+        it: Strings<'_>,
         module_at: &FxHashMap<Sid, u32>,
         directories: &FxHashSet<Sid>,
         labels: &Labels,
@@ -893,29 +1228,28 @@ impl Rules {
             .filter_map(|kind| link.kind_sid(kind))
             .collect();
         let rebind = link.kind_sid("rebind");
-        let ids: Vec<u32> = kinds
+        let bindings: Vec<_> = kinds
             .iter()
             .flat_map(|&kind| module_scope_imports(link, kind, module))
             .collect();
         let found = &link.hand_outs[&module];
-        let edges = &link.edges;
         // Each target's name, and whether its import is third party.
         let mut targets: Vec<(String, bool)> = Vec::new();
-        for id in ids {
-            if edges.seen_ctx(id) & (ctx::TYPE_ONLY | ctx::TEST) != 0 {
+        for b in bindings {
+            if b.context & (ctx::TYPE_ONLY | ctx::TEST) != 0 {
                 continue;
             }
-            if !binds_handed(link, found, id) {
+            if !binds_handed(found, &b) {
                 continue;
             }
-            let res = edges.res_of(id);
+            let res = b.res;
             if res == Res::Unresolved {
                 return Handed::Unknown;
             }
-            for target in edges.targets_of(id) {
+            for target in &b.targets {
                 // A rebind of a class's member (`Kind = Model.Kind`) hands out the member, not
                 // the module it is defined in: no capability by what it hands out.
-                if Some(edges.kind_of(id)) == rebind && link.core.it.s(target.s).contains('.') {
+                if Some(b.kind) == rebind && it.s(target.s).contains('.') {
                     continue;
                 }
                 targets.push((link.core.ent_text(*target), res == Res::External));
@@ -924,8 +1258,7 @@ impl Rules {
         let mut from = Vec::new();
         let mut seen: FxHashSet<Sid> = FxHashSet::default();
         for (target, external) in targets {
-            let Some(owner) =
-                Self::handed_owner(&link.core.it, module_at, directories, labels, &target)
+            let Some(owner) = Self::handed_owner(it, module_at, directories, labels, &target)
             else {
                 if external {
                     continue;
@@ -943,7 +1276,7 @@ impl Rules {
     /// directory, with the graph module's place. None when there is
     /// none, or when a directory two graph modules place apart comes first.
     fn handed_owner(
-        it: &Interner,
+        it: Strings<'_>,
         module_at: &FxHashMap<Sid, u32>,
         directories: &FxHashSet<Sid>,
         labels: &Labels,
@@ -1094,11 +1427,13 @@ impl Rules {
         self.module_files[at as usize]
     }
 
-    pub fn module_path<'l>(&self, link: &'l Link, at: u32) -> &'l str {
+    // The helpers below read a link an entry point already checked (`own` or `cx`); they run
+    // per row, so they are no entry point of their own.
+    fn module_path<'l>(&self, link: &'l Link, at: u32) -> &'l str {
         &link.core.facts.files[self.module_file(at) as usize].path
     }
 
-    pub fn module_name<'l>(&self, link: &'l Link, at: u32) -> &'l str {
+    fn module_name<'l>(&self, link: &'l Link, at: u32) -> &'l str {
         link.core.it.s(self.modules[at as usize])
     }
 
@@ -1106,21 +1441,9 @@ impl Rules {
         self.ordinals.get(id as usize).copied().unwrap_or(0)
     }
 
-    pub fn has_symbol(&self, link: &Link, name: &str) -> bool {
-        SymbolFacts::has(link, name)
-    }
-
-    pub fn symbol_decl<'l>(&self, link: &'l Link, name: &str) -> &'l str {
-        SymbolFacts::decl(link, name)
-    }
-
-    pub fn symbol_fact<'l>(&self, link: &'l Link, name: &str, key: &str) -> &'l str {
-        SymbolFacts::fact(link, name, key)
-    }
-
     /// Whether a symbol (none for a module) belongs to an export past its paths: a listed symbol
     /// when the export names them, else by class when it decides by class, else always.
-    pub fn export_member(&self, link: &Link, export: &Export, symbol: Option<&str>) -> Truth {
+    fn export_member(&self, link: &Link, export: &Export, symbol: Option<&str>) -> Truth {
         if !export.symbols.is_empty() {
             let listed =
                 symbol.is_some_and(|symbol| export.symbols.iter().any(|name| name == symbol));
@@ -1138,7 +1461,7 @@ impl Rules {
     /// Whether a symbol belongs to an export that decides by class, past the path test: a listed
     /// base itself or a class that inherits one; unknown when a base on the way up did not
     /// resolve.
-    pub fn member_by_class(&self, link: &Link, bases: &[String], symbol: &str) -> Truth {
+    fn member_by_class(&self, link: &Link, bases: &[String], symbol: &str) -> Truth {
         if bases.iter().any(|base| base == symbol) {
             return Truth::True;
         }
@@ -1161,23 +1484,69 @@ impl Rules {
         known_kinds(link, &rule.kinds).unwrap_or_default()
     }
 
-    /// The edges a rule sees, in id order.
-    fn candidates(link: &mut Link, rule: &Edges) -> Vec<u32> {
-        match known_kinds(link, &rule.kinds) {
-            Some(kinds) => link.candidates(&kinds, rule.include, rule.exclude),
-            None => Vec::new(),
+    /// `link`, when it is the frozen link these rules were made over (its freeze id), never
+    /// another snapshot's, and its string table has not grown since: the rules' own ids start
+    /// where the link's ended. Every entry point that reads the link starts here or at `cx`.
+    fn own<'a>(&self, link: &'a Link) -> Result<&'a Link, String> {
+        if link.freeze_id() != Some(self.link_id) {
+            return Err(
+                "these rules were made over another link than the one they read".to_string(),
+            );
         }
+        if !self.strings.over_whole(&link.core.it) {
+            return Err("the link the rules read grew after the rules were made".to_string());
+        }
+        Ok(link)
+    }
+
+    /// What every judgment reads: these rules over their own link (`own`), and what the call
+    /// meets in `met`.
+    pub(crate) fn cx<'a>(&'a self, link: &'a Link, met: &'a Met) -> Result<Cx<'a>, String> {
+        Ok(Cx {
+            link: self.own(link)?,
+            rules: self,
+            strings: &self.strings,
+            met,
+        })
+    }
+
+    /// The edges a rule sees, in id order: of a focused judgment, only those of its sources.
+    fn candidates(&self, link: &Link, rule: &Edges) -> Vec<u32> {
+        let Some(kinds) = known_kinds(link, &rule.kinds) else {
+            return Vec::new();
+        };
+        let Some(sources) = &self.focus else {
+            return link.candidates(&kinds, rule.include, rule.exclude);
+        };
+        let mut out: Vec<u32> = Vec::new();
+        for &module in sources {
+            if kinds.is_empty() {
+                out.extend(link.index.source_rows(module));
+                continue;
+            }
+            for &kind in &kinds {
+                out.extend_from_slice(link.index.module_ids(kind, module));
+            }
+        }
+        out.retain(|&id| link.sees(id, rule.include, rule.exclude));
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// The source modules of a focused judgment, None for a whole one.
+    fn focus_sources(&self) -> Option<&[Sid]> {
+        self.focus.as_deref()
     }
 
     /// Runs `judge` over every candidate of a rule, chunk by chunk on the pool, and returns what
     /// each chunk found in id order.
     fn over_candidates<'a, T: Send>(
         &'a self,
-        link: &'a Link,
+        cx: Cx<'a>,
         ids: &[u32],
         judge: impl Fn(&Cx<'a>, u32, &mut Vec<Endpoint<'a>>, &mut Vec<T>) + Sync,
     ) -> Vec<T> {
-        let cx = Cx { link, rules: self };
         let chunks: Vec<&[u32]> = ids.chunks(CHUNK).collect();
         let found: Vec<Vec<T>> = self.pool.install(|| {
             chunks
@@ -1196,8 +1565,7 @@ impl Rules {
     }
 
     /// The environment of destination `target` of edge `id`, as `role` reads its destinations.
-    fn env_at<'a>(&'a self, link: &'a Link, role: Role, id: u32, target: u32) -> Env<'a> {
-        let cx = Cx { link, rules: self };
+    fn env_at(cx: Cx<'_>, role: Role, id: u32, target: u32) -> Env<'_> {
         let mut dsts = Vec::with_capacity(2);
         cx.dst_endpoints(id, role, &mut dsts);
         Env::new(cx, Some(id), cx.src_endpoint(id), dsts[target as usize])
@@ -1206,7 +1574,7 @@ impl Rules {
     /// `rows`, which come grouped by edge in id order, with the edges in the order rule `id`
     /// judges them; an edge's rows keep their order.
     fn in_rule_order<T>(
-        link: &mut Link,
+        link: &Link,
         id: &str,
         rule: &Edges,
         rows: Vec<T>,
@@ -1223,9 +1591,21 @@ impl Rules {
 
     /// Every destination of every candidate edge that rule `index` does not judge clean, in rule
     /// order (`Link::rule_order`); a rule with `offered` keeps the rows its offer selects.
-    pub fn judge(&self, link: &mut Link, index: usize) -> Result<Vec<Row>, String> {
-        self.prepared_rows(index)
-            .unwrap_or_else(|| Self::kept_rows(self.judged(link, index, None)))
+    /// `prepared` holds what `prepare` found; the rows it holds for the rule are taken from it.
+    pub fn judge(
+        &self,
+        link: &Link,
+        met: &Met,
+        index: usize,
+        prepared: Option<&mut Prepared>,
+    ) -> Result<Vec<Row>, String> {
+        let link = self.own(link)?;
+        if let Some(held) = prepared
+            && let Some(rows) = held.take_rows(self.id, index, met)?
+        {
+            return rows;
+        }
+        Self::kept_rows(self.judged(link, met, index, None))
     }
 
     /// (destination, offer, kept, unresolved) of each row rule `index` judges at edge `edge`
@@ -1233,11 +1613,14 @@ impl Rules {
     /// whether the row is kept because its end did not resolve. Empty for a rule with no `offered`.
     pub fn edge_offers(
         &self,
-        link: &mut Link,
+        link: &Link,
+        met: &Met,
         index: usize,
         edge: u32,
     ) -> Result<Vec<EdgeOffer>, String> {
-        let (rows, offered) = self.judged(link, index, Some(edge))?;
+        let link = self.own(link)?;
+        known_edge(link, edge)?;
+        let (rows, offered) = self.judged(link, met, index, Some(edge))?;
         let Some(wanted) = offered else {
             return Ok(Vec::new());
         };
@@ -1253,22 +1636,26 @@ impl Rules {
     }
 
     /// What export rule `index` reports, in order.
-    pub fn export(&self, link: &mut Link, index: usize) -> Result<Vec<ExportRow>, String> {
+    pub fn export(&self, link: &Link, met: &Met, index: usize) -> Result<Vec<ExportRow>, String> {
+        let cx = self.cx(link, met)?;
         let (_, export) = self.rule_as(index, "export", |kind| match kind {
             RuleKind::Export(found) => Some(found),
             _ => None,
         })?;
         let inputs = self
             .export_inputs
-            .get_or_init(|| ExportInputs::read(self, link));
-        let cx = Cx { link, rules: self };
+            .get_or_init(|| ExportInputs::read(self, cx.link));
         Ok(Walk::new(cx, export, inputs).run())
     }
 
     /// The path globs of the policy that match no graph module's path, as (list, entry, glob):
     /// `match` and `except_paths` of an `[[assign]]`, `exports` and `zones` for their `paths`.
     /// Entry and glob are places in the config's order; the config words a stale name.
-    pub fn unmatched_globs(&self, link: &Link) -> Vec<(&'static str, usize, usize)> {
+    pub fn unmatched_globs(
+        &self,
+        link: &Link,
+    ) -> Result<Vec<(&'static str, usize, usize)>, String> {
+        let link = self.own(link)?;
         let paths: Vec<&str> = (0..self.modules.len() as u32)
             .map(|at| self.module_path(link, at))
             .collect();
@@ -1292,7 +1679,7 @@ impl Rules {
         for (entry, matched) in zones.into_iter().enumerate() {
             push("zones", entry, matched);
         }
-        out
+        Ok(out)
     }
 
     /// Every name kind `name` holds, sorted.
@@ -1302,13 +1689,7 @@ impl Rules {
             .iter()
             .position(|known| known == name)
             .ok_or_else(|| format!("no kind {name}"))?;
-        let mut out: Vec<String> = self
-            .kind_sets
-            .kinds_of
-            .iter()
-            .filter(|(_, kinds)| kinds.contains(&kind))
-            .map(|(member, _)| member.clone())
-            .collect();
+        let mut out = self.kind_sets.members(Some(kind));
         out.sort();
         Ok(out)
     }
@@ -1317,10 +1698,13 @@ impl Rules {
     /// rule covers (`CoverInputs`; an edge cover's entry is ignored).
     pub fn coverage(
         &self,
-        link: &mut Link,
+        link: &Link,
+        met: &Met,
         index: usize,
         inputs: CoverInputs,
+        mut prepared: Option<&mut Prepared>,
     ) -> Result<Required, String> {
+        let cx = self.cx(link, met)?;
         let (id, covers) = self.rule_as(index, "coverage", |kind| match kind {
             RuleKind::Coverage { covers, .. } => Some(covers),
             _ => None,
@@ -1335,12 +1719,21 @@ impl Rules {
         let mut kept = Vec::with_capacity(covers.len());
         for (at, cover) in covers.iter().enumerate() {
             kept.push(if matches!(cover, Cover::Edges { .. }) {
-                self.cover_kept(link, index, at, cover)
+                let held = match prepared.as_deref_mut() {
+                    Some(held) => held.take_kept(self.id, index, at, met)?,
+                    None => None,
+                };
+                held.unwrap_or_else(|| self.cover_kept(cx, cover))
             } else {
                 Vec::new()
             });
         }
-        Ok(required(Cx { link, rules: self }, covers, &inputs, &kept))
+        if let Some(p) = prepared
+            && p.relations.is_some()
+        {
+            return Self::cover_delta(cx, covers, inputs, kept, p);
+        }
+        Ok(required(cx, covers, &inputs, &kept))
     }
 
     /// Rule `index`'s id and what its mode reads, when `pick` finds the mode `mode` names.
@@ -1371,7 +1764,7 @@ impl Rules {
             .map_err(|error| format!("a selector that does not parse: {error}"))?;
         let node = Compiler {
             fields: &self.field_names,
-            it: &link.core.it,
+            it: self.strings.with(&link.core.it),
             reading: Reading::Edge,
         }
         .node(&tree)?;
@@ -1387,15 +1780,17 @@ impl Rules {
     /// each read with its source as both ends.
     pub fn passing(
         &self,
-        link: &mut Link,
+        link: &Link,
+        met: &Met,
         kinds: &[String],
         selector: &str,
     ) -> Result<Vec<u32>, String> {
-        let node = self.selector(link, selector)?;
+        let cx = self.cx(link, met)?;
+        let node = self.selector(cx.link, selector)?;
         let mut out = Vec::new();
-        for kind in known_kinds(link, kinds).unwrap_or_default() {
-            let ids = link.ids_of_kind(kind);
-            out.extend(self.over_candidates(link, &ids, |cx, id, _, kept| {
+        for kind in known_kinds(cx.link, kinds).unwrap_or_default() {
+            let ids = cx.link.ids_of_kind(kind);
+            out.extend(self.over_candidates(cx, ids, |cx, id, _, kept| {
                 let src = cx.src_endpoint(id);
                 if selector::evaluate(&node, &Env::new(*cx, Some(id), src, src)) != Truth::False {
                     kept.push(id);
@@ -1499,6 +1894,21 @@ fn known_kinds(link: &Link, names: &[String]) -> Option<Vec<Sid>> {
     (!out.is_empty() || names.is_empty()).then_some(out)
 }
 
+/// The edges of `dirty` that a rule over `edges` sees, in `dirty`'s order.
+fn dirty_candidates(link: &Link, dirty: &[u32], edges: &Edges) -> Vec<u32> {
+    let Some(kinds) = known_kinds(link, &edges.kinds) else {
+        return Vec::new();
+    };
+    dirty
+        .iter()
+        .copied()
+        .filter(|&id| {
+            (kinds.is_empty() || kinds.contains(&link.edges.kind_of(id)))
+                && link.sees(id, edges.include, edges.exclude)
+        })
+        .collect()
+}
+
 /// The dotted names edge `id` resolves to, joined by commas in target order; None for an edge
 /// that resolves to nothing. A target that is a whole module is the module's name.
 fn origins_of(cx: &Cx<'_>, id: u32) -> Option<String> {
@@ -1589,16 +1999,11 @@ pub fn judged_at_import(link: &Link, reported: &FxHashSet<(Sid, Sid)>, id: u32) 
 fn import_judging(link: &Link, reported: &FxHashSet<(Sid, Sid)>, id: u32) -> Option<Sid> {
     let module = link.module_of_edge(id);
     let it = &link.core.it;
-    let mut text = it.s(link.edges.surface_of(id));
-    loop {
-        if let Some(surface) = it.get(text)
-            && reported.contains(&(module, surface))
-        {
-            return Some(surface);
-        }
-        let (head, _) = text.rsplit_once('.')?;
-        text = head;
-    }
+    let found = longest_prefix(it.s(link.edges.surface_of(id)), |text| {
+        it.get(text)
+            .filter(|&surface| reported.contains(&(module, surface)))
+    });
+    found.map(|(_, surface)| surface)
 }
 
 /// `rows`, grouped by edge in id order (`edges` lists each edge once), with the edges put in
@@ -1635,7 +2040,7 @@ fn evaluate_ref<'a>(field: Ref, env: &Env<'a>) -> Value<'a> {
 /// The judgment of one destination of a judged rule: its selection, a signature rule's unknown
 /// type, its verdict and `unless`. `deny`, `allow` and `require` are all judged, so each one's
 /// reads are made.
-pub fn decide<'a>(rule: &'a Judged, env: &Env<'a>) -> Judgment {
+pub(crate) fn decide<'a>(rule: &'a Judged, env: &Env<'a>) -> Judgment {
     let unknown_type = || match (&rule.signature, env.edge) {
         (Some(signature), Some(id)) => signature.unknown_type(&env.cx, id, &env.dst),
         _ => false,
@@ -1809,5 +2214,73 @@ mod tests {
             rows += 1;
         }
         assert_eq!(rows, 16, "the table has {rows} rows");
+    }
+
+    /// The plan of an empty config over an empty snapshot.
+    const EMPTY_PLAN: &str = r#"{"module_count": 0, "group": null, "modules": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "fields": [], "assigns": [], "zones": {"within": [], "default": "internal", "default_sources": [], "zones": [{"name": "internal", "parent": "", "paths": [], "override": false, "source": "zones.internal"}]}, "registries": [], "exports": [], "shapes": [], "core_bases": {"abc": [], "abc_metas": [], "enum": [], "protocol": [], "exception": []}, "kinds": [], "provided": [], "failed": [], "rules": [], "levels": [], "repeats": []}"#;
+
+    /// An empty snapshot's link.
+    fn empty_link() -> crate::link::Link {
+        let mut it = crate::link::intern::Interner::new();
+        let facts = crate::link::facts::decode_lines(&mut it, Vec::new()).expect("no records");
+        crate::link::Link::build(&crate::link::LinkConfig::default(), it, facts)
+            .expect("an empty link")
+    }
+
+    /// An empty snapshot's link, frozen.
+    fn frozen_link() -> crate::link::Link {
+        let mut link = empty_link();
+        link.freeze();
+        link
+    }
+
+    #[test]
+    fn rules_read_only_the_link_they_were_made_over() {
+        let mut first = frozen_link();
+        let second = frozen_link();
+        assert_ne!(first.freeze_id(), second.freeze_id());
+        let rules = super::Rules::new(&first, EMPTY_PLAN, 1).expect("an empty plan");
+        assert!(rules.conflicts(&first).is_ok());
+        assert_eq!(
+            rules.conflicts(&second).err().as_deref(),
+            Some("these rules were made over another link than the one they read")
+        );
+        assert_eq!(first.freeze(), first.freeze_id().unwrap_or_default());
+        assert!(rules.conflicts(&first).is_ok());
+    }
+
+    #[test]
+    fn rules_refuse_a_link_that_grew_after_they_were_made() {
+        let mut link = frozen_link();
+        let rules = super::Rules::new(&link, EMPTY_PLAN, 1).expect("an empty plan");
+        link.core
+            .it
+            .intern("a name interned after the rules were made");
+        assert_eq!(
+            rules.conflicts(&link).err().as_deref(),
+            Some("the link the rules read grew after the rules were made")
+        );
+    }
+
+    #[test]
+    fn a_frozen_link_refuses_pack_edges_and_keeps_its_indexes() {
+        let mut link = frozen_link();
+        let pack = link.core.it.get("").expect("the empty string");
+        assert_eq!(
+            link.add_pack(Vec::new(), pack, &[]).err().as_deref(),
+            Some("the link is frozen for the rules; an edge came after the last pack output")
+        );
+        let rules = super::Rules::new(&link, EMPTY_PLAN, 1).expect("an empty plan");
+        assert!(rules.conflicts(&link).is_ok());
+    }
+
+    #[test]
+    fn rules_refuse_a_link_that_is_not_frozen() {
+        assert_eq!(
+            super::Rules::new(&empty_link(), EMPTY_PLAN, 1)
+                .err()
+                .as_deref(),
+            Some("rules read a frozen link: freeze it first")
+        );
     }
 }
