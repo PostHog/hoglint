@@ -90,8 +90,8 @@ def check(repo: Path, patch: pytest.MonkeyPatch, *, oracle: bool = True, partial
 
 
 def change_store(tmp_path: Path) -> Path:
-    """The change store of `check`'s cached runs. The quick check's index beside it is also named
-    `v1.sqlite`, so a glob can find either."""
+    """The change store of `check`'s cached runs. The quick check's index beside it is an
+    SQLite file too, so a glob can find either."""
     return tmp_path / "cache1" / "hoglint" / "changes" / "v1.sqlite"
 
 

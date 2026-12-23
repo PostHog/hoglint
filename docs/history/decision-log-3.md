@@ -2234,4 +2234,23 @@ A review bot read the whole pull request and left eleven findings. Each was test
 - Decided: postcard, pinned and without features, behind one module that also checks the size a page claims before it allocates. The three stored parts each carry a sha256. A damaged one counts as absent: the check builds the facts over the whole link and writes them again.
 - Mine: replace the crate, over an `ignore` entry, because the rule exists for decoders of stored bytes like this one.
 - Measured (PostHog, a Linux box): pages keep their size within 0.2%, and a quick check costs 5 to 7 ms more CPU, both changes together (5 pairs per case).
-- Limits: the index's plain rows (`counts`, `pairs`, `handouts`, `offers`) have no digest of their own, so only SQLite's checks guard them (page 08, "Open").
+- Limits: the index's plain rows (`counts`, `pairs`, `handouts`, `offers`) have no digest of their own, so only SQLite's checks guard them. D325 gives each a checksum.
+
+**D325 (driver, Dec 23). The second review: no wrong block from a pack's attribute, and no damaged index value decides.**
+
+- What prompted it: the review bot read the pull request again and left five findings. Each was tested before it was fixed, and all of them held.
+- Decided:
+  - a rule can read an attribute that a pack sets on core's edges, such as the mark on an import in an installed app's `ready()`. The quick check runs no pack, so `edge.app_setup != 'ready'` matched there and not in the full check, and the commit was blocked. A row of such a rule that blocks now goes to the full check, and so does a stale, dropped or lowered ledger line of one. A pass stays quick, and the push catches a miss;
+  - every read of the index decodes in one place. A value that does not decode, or that has another shape, deletes the index, and the commit gets a first run. Before, a damaged `inputs` text exited 3 on every commit, and other values made every commit a full check;
+  - each plain row of the index (`counts`, `pairs`, `files`, `handouts`, `offers`) carries a checksum of its other cells. A row that does not match is the same damage. Before, a count that changed from 1 to 0 let a commit drop the ledger line of a finding it still had;
+  - the full JSON report marks a finding that only warns with `blocking: false`, as its counts did already;
+  - a link that opens the fact cache for one read at a time stores a damaged record anew. Before, its repair found no connection, and every later check extracted the record from git again.
+- Mine: no analysis of which way an attribute moves a rule, and no deferral of these rules to the push, over a narrower hand-off, because the rule stays one line and PostHog pays nothing.
+- Mine (builder): an unknown that blocks counts as a row, and an identity column that reads such an attribute counts as a read, over the review's case alone, because both can block wrongly the same way.
+- Mine (builder): the ledger lines of these rules join the lines a pack's edge may count (D318, D319), over a second set, so a refresh keeps their higher count too.
+- Mine (builder): one checksum over all cells of a row, the key cells as the query asked for them, over one per value, because a damaged index of SQLite's can hand over another row.
+- Mine (builder): a new file, `focused/v2.sqlite`, over a version in the key alone, because an older file keeps its tables and every write into it fails.
+- Turned down: a retry of the damaged read, and a repair of the one row. A first run writes every row anyway, and damage is rare.
+- Tests: each finding has a case that failed before. No test covers an unknown of a rule that reads such an attribute. The damage test now covers sixteen kinds of damage, and each ends in a quick check.
+- Measured (PostHog, a Linux box): none of the 25 rules the quick check serves there reads such an attribute, so no commit gets a new hand-off. The checksums cost a first run about 17 ms (14,074 rows) and an ordinary quick check about 0.1 ms. A commit that drops an import between two packages reads every group pair, 2,479 rows, and pays about 3 ms. Runs of the whole command show no difference past their spread. A first form of the checksum cost that commit 6 ms, over the limit of 5 ms set before the runs, so the cells are joined as text now.
+- Limits: a row whose own key cell changed is not found, so nothing checks it (page 08, "Open").

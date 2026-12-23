@@ -5,7 +5,7 @@ Two stores under the cache root, read by every worktree of the machine:
 - the change store's root (`changes/v1.sqlite`) under a fixed identity, one row per key. It holds
   every file's link answer, as a root of the change core does. The rows of a clone's keys are not
   bounded by count: each lives until the sidecar drops its index, or byte pressure evicts it;
-- a sidecar (`focused/v1.sqlite`) with what a staged-line verdict reads besides the link: the blob
+- a sidecar (`focused/v2.sqlite`) with what a staged-line verdict reads besides the link: the blob
   map of the rolled tree, per-file judged results (the newest two blobs of each path), per-file
   ledger counts, per-file group-pair edge counts of the cycle rules and the pack lookups. The
   lazy parts let a check read only the views it needs: each module's hand-outs, by module and by
@@ -44,14 +44,18 @@ from hoglint.native.answer_store import Miss, connect, corrupt, discard, drop_ro
 # Part of every index key: an index of another version is never found, so the next check builds a
 # new one (v2: per-file hand-outs and group pairs; v3: the digests of the pack symbol facts' inputs;
 # v4: the settings loader calls read, in the symbol context and the settings digest; v5: the
-# settings that name a model, in both; v6: per file, the ledger lines that a pack's edge counts).
-VERSION = "focused-v6"
-SIDECAR = Path(FOCUSED) / "v1.sqlite"
+# settings that name a model, in both; v6: per file, the ledger lines that a pack's edge counts;
+# v7: a checksum per plain row).
+VERSION = "focused-v7"
+# The number moves with the tables: `CREATE TABLE IF NOT EXISTS` leaves an older file's as they are.
+SIDECAR = Path(FOCUSED) / "v2.sqlite"
 NULL_OID = "0" * 40
 REGULAR_MODE = "100644"
 # Per path, the judged results of this many blobs stay: the newest, and the one a retry after a
 # blocked commit still needs as HEAD's.
 KEPT_BLOBS = 2
+# `crc`: the checksum of the row's other cells (`summed`). The bodies of `blobs` and `lookups` carry
+# zlib's own, the parts of `lazy` a digest, and no damaged cell of `meta` serves a wrong row.
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS failures(key TEXT PRIMARY KEY, reason TEXT NOT NULL, at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS meta(
@@ -61,15 +65,16 @@ CREATE TABLE IF NOT EXISTS meta(
 CREATE TABLE IF NOT EXISTS blobs(key TEXT PRIMARY KEY, body BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS files(
     key TEXT NOT NULL, path TEXT NOT NULL, blob TEXT NOT NULL, written INTEGER NOT NULL, body BLOB NOT NULL,
-    PRIMARY KEY(key, path, blob)
+    crc INTEGER NOT NULL, PRIMARY KEY(key, path, blob)
 );
 CREATE TABLE IF NOT EXISTS counts(
-    key TEXT NOT NULL, line TEXT NOT NULL, path TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(key, line, path)
+    key TEXT NOT NULL, line TEXT NOT NULL, path TEXT NOT NULL, n INTEGER NOT NULL, crc INTEGER NOT NULL,
+    PRIMARY KEY(key, line, path)
 );
 CREATE INDEX IF NOT EXISTS counts_by_path ON counts(key, path);
 CREATE TABLE IF NOT EXISTS pairs(
     key TEXT NOT NULL, rule TEXT NOT NULL, path TEXT NOT NULL, src TEXT NOT NULL, dst TEXT NOT NULL,
-    core INTEGER NOT NULL, pack INTEGER NOT NULL, PRIMARY KEY(key, rule, path, src, dst)
+    core INTEGER NOT NULL, pack INTEGER NOT NULL, crc INTEGER NOT NULL, PRIMARY KEY(key, rule, path, src, dst)
 );
 CREATE INDEX IF NOT EXISTS pairs_by_path ON pairs(key, path);
 CREATE TABLE IF NOT EXISTS lookups(key TEXT NOT NULL, name TEXT NOT NULL, body BLOB NOT NULL, PRIMARY KEY(key, name));
@@ -77,8 +82,13 @@ CREATE TABLE IF NOT EXISTS lazy(
     key TEXT PRIMARY KEY, root BLOB NOT NULL, kinds TEXT NOT NULL, page BLOB NOT NULL, owners BLOB NOT NULL,
     links BLOB NOT NULL
 );
-CREATE TABLE IF NOT EXISTS handouts(key TEXT NOT NULL, module TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(key, module));
-CREATE TABLE IF NOT EXISTS offers(key TEXT NOT NULL, origin TEXT NOT NULL, module TEXT NOT NULL, PRIMARY KEY(key, origin, module));
+CREATE TABLE IF NOT EXISTS handouts(
+    key TEXT NOT NULL, module TEXT NOT NULL, body TEXT NOT NULL, crc INTEGER NOT NULL, PRIMARY KEY(key, module)
+);
+CREATE TABLE IF NOT EXISTS offers(
+    key TEXT NOT NULL, origin TEXT NOT NULL, module TEXT NOT NULL, crc INTEGER NOT NULL,
+    PRIMARY KEY(key, origin, module)
+);
 """
 # How long a write that runs after the verdict waits for the sidecar's write lock: a patch and a
 # failure record. Another worktree's first run holds that lock while it writes its whole index,
@@ -98,6 +108,13 @@ MAX_AGE_SECONDS = 7 * 86400
 KEYED_TABLES = ("meta", "blobs", "files", "counts", "pairs", "lookups", "lazy", "handouts", "offers")
 # The tables of the lazy parts: they pair with the change-store root `lazy.root` names.
 LAZY_TABLES = ("lazy", "handouts", "offers")
+# What a stored value that does not decode, that decodes to another shape, or whose checksum does
+# not hold raises.
+UNDECODABLE = (zlib.error, ValueError, TypeError)
+
+
+class IndexDeleted(Miss):
+    """The sidecar held damage, so it is deleted, and the commit gets a first run."""
 
 
 def is_source(path: str) -> bool:
@@ -117,8 +134,37 @@ def encode(value: object) -> bytes:
     return zlib.compress(json.dumps(value, separators=(",", ":"), sort_keys=True).encode(), 1)
 
 
-def decode(body: bytes) -> Any:
-    return json.loads(zlib.decompress(body))
+def typed(value: Any, kind: type) -> Any:
+    if not isinstance(value, kind):
+        raise TypeError(f"the index holds a {type(value).__name__} where it stores a {kind.__name__}")
+    return value
+
+
+def decode(body: bytes, kind: type = dict) -> Any:
+    return typed(json.loads(zlib.decompress(body)), kind)
+
+
+def checksum(cells: tuple[Any, ...]) -> int:
+    return zlib.crc32("\0".join(map(str, cells)).encode())
+
+
+def summed(*cells: str | int | bytes) -> tuple[Any, ...]:
+    """A plain row as the index stores it: `cells`, then their checksum. SQLite does not see a cell
+    that changed in place, and a changed count or path would decide a verdict."""
+    return (*cells, checksum(cells))
+
+
+def whole_row(*row: Any) -> None:
+    """Raises when the last cell of a stored row is not the checksum of the others. The key cells
+    are the ones the query asked for: a damaged index of SQLite's can give another row."""
+    if checksum(row[:-1]) != row[-1]:
+        raise ValueError("a row of the index whose checksum does not hold")
+
+
+def unreadable(error: sqlite3.DatabaseError) -> bool:
+    """Whether SQLite calls the store corrupt, or a text cell is not UTF-8: Python's own error for
+    that carries no SQLite error code."""
+    return corrupt(error) or (isinstance(error, sqlite3.OperationalError) and not hasattr(error, "sqlite_errorcode"))
 
 
 def line_text(key: LineKey) -> str:
@@ -210,7 +256,7 @@ class FileResults:
 
     @staticmethod
     def of(blob: str, body: bytes) -> FileResults:
-        rows, counts, obligations, conflicts, handouts, pairs, pack_lines = decode(body)
+        rows, counts, obligations, conflicts, handouts, pairs, pack_lines = decode(body, list)
         return FileResults(blob, rows, counts, obligations, conflicts, handouts, pairs, pack_lines)
 
 
@@ -263,18 +309,22 @@ class HandOutStore:
     def handed(self, module: str) -> list[str]:
         self.asked += 1
         with self.index.reads() as db:
-            row = db.execute("SELECT body FROM handouts WHERE key=? AND module=?", (self.key.digest, module)).fetchone()
-        if row is None:
-            return []
-        return [name for _, name in json.loads(row[0])]
+            asked = (self.key.digest, module)
+            row = db.execute("SELECT body,crc FROM handouts WHERE key=? AND module=?", asked).fetchone()
+            if row is None:
+                return []
+            whole_row(*asked, *row)
+            return [name for _, name in json.loads(row[0])]
 
     def offering(self, origins: list[str]) -> list[str]:
         self.asked += 1
         out: set[str] = set()
         with self.index.reads() as db:
             for origin in origins:
-                rows = db.execute("SELECT module FROM offers WHERE key=? AND origin=?", (self.key.digest, origin))
-                out.update(module for (module,) in rows)
+                asked = (self.key.digest, origin)
+                for module, crc in db.execute("SELECT module,crc FROM offers WHERE key=? AND origin=?", asked):
+                    whole_row(*asked, module, crc)
+                    out.add(module)
         return sorted(out)
 
 
@@ -304,16 +354,19 @@ class FocusedIndex:
 
     @contextmanager
     def whole(self) -> Iterator[None]:
-        """Around the sidecar's own statements: a sidecar SQLite calls corrupt is deleted with its
-        WAL, as the change store discards its own. The index is a cache, so the next check builds a
+        """Around the sidecar's own statements: a sidecar SQLite cannot read is deleted with its
+        WAL, as the change store discards its own. The index is a cache, so a first run builds a
         new one, where a malformed one would fail every check, and every first run's build too."""
         try:
             yield
         except sqlite3.DatabaseError as error:
-            if not corrupt(error):
+            if not unreadable(error):
                 raise
-            discard(self.path)
-            raise Miss("the index store was corrupt, so it was deleted") from error
+            raise self.deleted() from error
+
+    def deleted(self) -> IndexDeleted:
+        discard(self.path)
+        return IndexDeleted("the index store was corrupt, so it was deleted")
 
     @contextmanager
     def connect(self, timeout: float = 5) -> Iterator[sqlite3.Connection]:
@@ -345,24 +398,28 @@ class FocusedIndex:
 
     @contextmanager
     def reads(self) -> Iterator[sqlite3.Connection]:
-        """A connection for one read: the shared one inside `reading`, else a fresh one."""
-        if self.holding is None:
-            with self.connect() as db, self.whole():
-                yield db
-            return
-        if self.held is None:
-            self.held = self.holding.enter_context(self.connect())
-            self.held.execute("BEGIN")
-        with self.whole():
-            yield self.held
+        """A connection for one read: the shared one inside `reading`, else a fresh one. Each read
+        decodes its values inside, because one that does not decode is damage too."""
+        try:
+            if self.holding is None:
+                with self.connect() as db, self.whole():
+                    yield db
+                return
+            if self.held is None:
+                self.held = self.holding.enter_context(self.connect())
+                self.held.execute("BEGIN")
+            with self.whole():
+                yield self.held
+        except UNDECODABLE as error:
+            raise self.deleted() from error
 
     def meta(self, key: IndexKey) -> IndexMeta | None:
         with self.reads() as db:
             row = db.execute("SELECT root,inputs,created FROM meta WHERE key=?", (key.digest,)).fetchone()
-        if row is None:
-            return None
-        root, inputs, created = row
-        return IndexMeta(root, json.loads(inputs), created)
+            if row is None:
+                return None
+            root, inputs, created = row
+            return IndexMeta(typed(root, bytes), typed(json.loads(inputs), dict), typed(created, int))
 
     def record_failure(self, key: IndexKey, reason: str) -> None:
         """A first run that found no room for the index: later checks of the key hand off to the
@@ -374,24 +431,27 @@ class FocusedIndex:
         """The reason of the key's last recorded failure within `BUILD_BACKOFF` seconds, else ""."""
         with self.reads() as db:
             row = db.execute("SELECT reason, at FROM failures WHERE key=?", (key.digest,)).fetchone()
-        if row is None or time.time() - row[1] > BUILD_BACKOFF:
-            return ""
-        return row[0]
+            if row is None or time.time() - typed(row[1], float) > BUILD_BACKOFF:
+                return ""
+            return typed(row[0], str)
 
     def blobs(self, key: IndexKey) -> dict[str, str]:
         with self.reads() as db:
             row = db.execute("SELECT body FROM blobs WHERE key=?", (key.digest,)).fetchone()
-        return decode(row[0]) if row is not None else {}
+            return decode(row[0]) if row is not None else {}
 
     def results(self, key: IndexKey, paths: Iterable[str]) -> dict[str, list[FileResults]]:
         """Each path's stored results, newest first."""
         out: dict[str, list[FileResults]] = {}
         with self.reads() as db:
             for path in sorted(set(paths)):
+                asked = (key.digest, path)
                 rows = db.execute(
-                    "SELECT blob,body FROM files WHERE key=? AND path=? ORDER BY written DESC", (key.digest, path)
+                    "SELECT blob,written,body,crc FROM files WHERE key=? AND path=? ORDER BY written DESC", asked
                 ).fetchall()
-                out[path] = [FileResults.of(blob, body) for blob, body in rows]
+                for row in rows:
+                    whole_row(*asked, *row)
+                out[path] = [FileResults.of(blob, body) for blob, _, body, _ in rows]
         return out
 
     def counts(self, key: IndexKey, lines: Iterable[str]) -> dict[str, dict[str, int]]:
@@ -399,9 +459,9 @@ class FocusedIndex:
         out: dict[str, dict[str, int]] = {}
         with self.reads() as db:
             for line in sorted(set(lines)):
-                for path, n in db.execute(
-                    "SELECT path,n FROM counts WHERE key=? AND line=?", (key.digest, line)
-                ).fetchall():
+                asked = (key.digest, line)
+                for path, n, crc in db.execute("SELECT path,n,crc FROM counts WHERE key=? AND line=?", asked):
+                    whole_row(*asked, path, n, crc)
                     out.setdefault(line, {})[path] = n
         return out
 
@@ -412,22 +472,27 @@ class FocusedIndex:
         prefix = "[" + json.dumps(rule) + ","
         out: dict[str, dict[str, int]] = {}
         with self.reads() as db:
-            for line, path, n in db.execute(
-                "SELECT line,path,n FROM counts WHERE key=? AND line>=? AND line<?",
+            for line, path, n, crc in db.execute(
+                "SELECT line,path,n,crc FROM counts WHERE key=? AND line>=? AND line<?",
                 (key.digest, prefix, prefix + "￿"),
             ):
+                whole_row(key.digest, line, path, n, crc)
                 out.setdefault(line, {})[path] = n
         return out
 
     def pairs(self, key: IndexKey) -> list[tuple[str, str, str, str, int, int]]:
         """(rule, path, src, dst, core edges, pack edges) of every file's group pairs."""
+        out = []
         with self.reads() as db:
-            return db.execute("SELECT rule,path,src,dst,core,pack FROM pairs WHERE key=?", (key.digest,)).fetchall()
+            for row in db.execute("SELECT rule,path,src,dst,core,pack,crc FROM pairs WHERE key=?", (key.digest,)):
+                whole_row(key.digest, *row)
+                out.append(row[:-1])
+        return out
 
     def lookup(self, key: IndexKey, name: str) -> Any | None:
         with self.reads() as db:
             row = db.execute("SELECT body FROM lookups WHERE key=? AND name=?", (key.digest, name)).fetchone()
-        return decode(row[0]) if row is not None else None
+            return decode(row[0]) if row is not None else None
 
     def lazy(self, key: IndexKey, root: bytes, kinds: str) -> LazyData | None:
         """The lazy parts, when they pair with the root `root` and the kinds digest `kinds`."""
@@ -553,8 +618,8 @@ class FocusedIndex:
             db.execute("DELETE FROM pairs WHERE key=? AND path=?", (key.digest, path))
         for path, blob in sorted((replaced or {}).items()):
             db.execute(
-                "INSERT OR IGNORE INTO files VALUES(?,?,?,?,?)",
-                (key.digest, path, blob, row[1], FileResults(blob).body()),
+                "INSERT OR IGNORE INTO files VALUES(?,?,?,?,?,?)",
+                summed(key.digest, path, blob, row[1], FileResults(blob).body()),
             )
         self.write_results(db, key, written, patches)
         self.write_lazy(db, key, root, lazy)
@@ -582,16 +647,16 @@ class FocusedIndex:
             db.executemany("DELETE FROM offers WHERE key=? AND module=?", modules)
         handed = [(module, targets) for module, targets in lazy.records if targets is not None]
         db.executemany(
-            "INSERT INTO handouts VALUES(?,?,?)",
+            "INSERT INTO handouts VALUES(?,?,?,?)",
             [
-                (digest, module, json.dumps([list(pair) for pair in targets], separators=(",", ":")))
+                summed(digest, module, json.dumps([list(pair) for pair in targets], separators=(",", ":")))
                 for module, targets in handed
             ],
         )
         db.executemany(
-            "INSERT OR IGNORE INTO offers VALUES(?,?,?)",
+            "INSERT OR IGNORE INTO offers VALUES(?,?,?,?)",
             [
-                (digest, origin, module)
+                summed(digest, origin, module)
                 for module, targets in handed
                 for origin in sorted({origin for origin, _ in targets})
             ],
@@ -616,17 +681,17 @@ class FocusedIndex:
         digest = key.digest
         items = sorted(results.items())
         db.executemany(
-            "INSERT OR REPLACE INTO files VALUES(?,?,?,?,?)",
-            [(digest, path, found.blob, 0, found.body()) for path, found in items],
+            "INSERT OR REPLACE INTO files VALUES(?,?,?,?,?,?)",
+            [summed(digest, path, found.blob, 0, found.body()) for path, found in items],
         )
         db.executemany(
-            "INSERT INTO counts VALUES(?,?,?,?)",
-            [(digest, line, path, n) for path, found in items for line, n in sorted(found.counts.items()) if n],
+            "INSERT INTO counts VALUES(?,?,?,?,?)",
+            [summed(digest, line, path, n) for path, found in items for line, n in sorted(found.counts.items()) if n],
         )
         db.executemany(
-            "INSERT INTO pairs VALUES(?,?,?,?,?,?,?)",
+            "INSERT INTO pairs VALUES(?,?,?,?,?,?,?,?)",
             [
-                (digest, rule, path, src, dst, core, pack)
+                summed(digest, rule, path, src, dst, core, pack)
                 for path, found in items
                 for rule, src, dst, core, pack in found.pairs
             ],
@@ -638,7 +703,8 @@ class FocusedIndex:
         most `KEPT_BLOBS` blobs kept per path."""
         for path, found in sorted(results.items()):
             db.execute(
-                "INSERT OR REPLACE INTO files VALUES(?,?,?,?,?)", (key.digest, path, found.blob, written, found.body())
+                "INSERT OR REPLACE INTO files VALUES(?,?,?,?,?,?)",
+                summed(key.digest, path, found.blob, written, found.body()),
             )
             db.execute(
                 "DELETE FROM files WHERE key=? AND path=? AND blob NOT IN "
@@ -647,13 +713,13 @@ class FocusedIndex:
             )
             db.execute("DELETE FROM counts WHERE key=? AND path=?", (key.digest, path))
             db.executemany(
-                "INSERT INTO counts VALUES(?,?,?,?)",
-                [(key.digest, line, path, n) for line, n in sorted(found.counts.items()) if n],
+                "INSERT INTO counts VALUES(?,?,?,?,?)",
+                [summed(key.digest, line, path, n) for line, n in sorted(found.counts.items()) if n],
             )
             db.execute("DELETE FROM pairs WHERE key=? AND path=?", (key.digest, path))
             db.executemany(
-                "INSERT INTO pairs VALUES(?,?,?,?,?,?,?)",
-                [(key.digest, rule, path, src, dst, core, pack) for rule, src, dst, core, pack in found.pairs],
+                "INSERT INTO pairs VALUES(?,?,?,?,?,?,?,?)",
+                [summed(key.digest, rule, path, src, dst, core, pack) for rule, src, dst, core, pack in found.pairs],
             )
 
 

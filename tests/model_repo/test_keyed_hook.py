@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import struct
+import sqlite3
 from array import array
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 from threading import Barrier, get_ident
 from typing import Any
@@ -443,6 +445,34 @@ def test_many_pack_queries_share_one_reader(tmp_path: Path, monkeypatch: pytest.
         assert not result.get("fallback")
         assert result["consumer_facts"] > 1
         assert result["sparse_db_opens"] == 1
+
+
+def test_a_damaged_record_that_a_sparse_link_reads_is_stored_anew(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The binary facts of each file stay whole, so every later link would take them from the cache
+    and extract the damaged record from git again."""
+    native_module()
+    repo = tmp_path / "repo"
+    with stub_site():
+        copy_tree(repo)
+        plant(repo)
+        for i in range(4):
+            write(repo, f"posthog/test_delta_{i}.py", f"from posthog.backing_{i} import work\n")
+            write(repo, f"posthog/backing_{i}.py", "def work(): pass\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-m", "backing files")
+        check(repo, monkeypatch, oracle=False)
+        [database] = (tmp_path / "cache1" / "hoglint" / "facts").rglob("*.sqlite")
+        with closing(sqlite3.connect(database)) as facts, facts:
+            damaged = facts.execute("UPDATE records SET json=zeroblob(64)").rowcount
+        for i in range(4):
+            write(repo, f"posthog/test_delta_{i}.py", f"from posthog.backing_{i} import work\nwork()\n")
+        result = check(repo, monkeypatch, oracle=False)
+        assert not result.get("fallback")
+        with closing(sqlite3.connect(database)) as facts:
+            (left,) = facts.execute("SELECT count(*) FROM records WHERE json=zeroblob(64)").fetchone()
+        assert damaged - left >= result["consumer_facts"] > 0
 
 
 @pytest.mark.parametrize("step", ["uses", "installs"])

@@ -195,6 +195,27 @@ def test_a_record_the_database_cannot_give_is_extracted_again(
         assert stored_record(ours, oid) == stored_record(theirs, oid)
 
 
+@pytest.mark.parametrize("damage", [drop_the_record, garble_the_record, garble_the_frames, flip_a_value_character])
+def test_a_record_of_a_lone_file_is_stored_anew(
+    tmp_path: Path, damage: Callable[[sqlite3.Connection, str], None]
+) -> None:
+    """A link of one file gives its connection back after each read, as a sparse link does."""
+    native = native_module()
+    repo = make_repo(tmp_path)
+    subprocess.run(["git", "-C", str(repo), "rm", "-q", "--cached", "app/__init__.py", "app/views.py"], check=True)
+    database = fact_database(native, tmp_path)
+    link(native, BlobSnapshot.index(repo), database)
+    run, counts = link(native, BlobSnapshot.index(repo), database)
+    assert counts == (1, 0)
+    with sqlite3.connect(database.path) as conn:
+        (oid,) = conn.execute("SELECT oid FROM keys").fetchone()
+        whole = stored_record(conn, oid)
+        damage(conn, oid)
+    records(run)
+    with sqlite3.connect(database.path) as conn:
+        assert stored_record(conn, oid) == whole
+
+
 RECORD_DAMAGE = [reuse_the_id, drop_the_record, garble_the_record, garble_the_frames, flip_a_value_character]
 
 

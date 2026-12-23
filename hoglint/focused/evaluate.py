@@ -79,26 +79,31 @@ def excludes_only(leaf: Compare | Bare) -> bool:
 
 class FocusPlan:
     """Per rule, served (empty reason) or deferred with why (design section 5). `gaps` names the
-    served rules that read refinement attrs a pack sets: they read them as absent on the edges the
-    pack refines, and the plan names them so the slip test can tell that gap."""
+    served rules that read refinement attrs a pack sets, in a selector or an identity column: they
+    read them as absent on the edges the pack refines, so a row that blocks may be none, and a
+    ledger line may count too low (`gap_blocks`, `pack_made_stale`). `pack_read` names those and the
+    served rules that also read edges only a pack makes: the quick link's counts of their ledger
+    lines may be wrong."""
 
     def __init__(self, config: Config) -> None:
         self.vocabulary = PackVocabulary(config)
         self.reasons = {spec.id: self.reason(spec) for spec in config.rules.values()}
         self.gaps = sorted(
-            spec.id
-            for spec in config.rules.values()
-            if not self.reasons[spec.id] and edge_reads(spec, self.vocabulary.refinements)
+            spec.id for spec in config.rules.values() if not self.reasons[spec.id] and self.reads_refinements(spec)
         )
-        # The served rules that also read edges only a pack makes: a rule with no kinds of its own
-        # and none from its view reads every kind.
         self.pack_read = frozenset(
             spec.id
             for spec in config.rules.values()
-            if not self.reasons[spec.id] and self.reads_pack_kinds(rule_kinds(spec, config.views))
+            if not self.reasons[spec.id]
+            and (spec.id in self.gaps or self.reads_pack_kinds(rule_kinds(spec, config.views)))
         )
 
+    def reads_refinements(self, spec: RuleSpec) -> bool:
+        names = self.vocabulary.refinements
+        return bool(edge_reads(spec, names)) or any(f"edge.{name}" in spec.identity for name in names)
+
     def reads_pack_kinds(self, kinds: tuple[str, ...]) -> bool:
+        """A rule with no kinds of its own and none from its view reads every kind."""
         return not kinds or not self.vocabulary.kinds.isdisjoint(kinds)
 
     def reason(self, spec: RuleSpec) -> str:
@@ -388,9 +393,9 @@ def merged(new: FileResults, old: FileResults | None, deferred: set[str]) -> Fil
 
 def with_pack_counts(new: FileResults, old: FileResults | None, plan: FocusPlan, config: Config) -> FileResults:
     """The new results of a file outside the commit, with the higher of its old and new count for each
-    ledger line of a rule that reads edges only a pack makes. The focused link holds no such edge,
-    so the new results lack a line that only one of them counts, and the next checks would read a
-    line the file still has as stale.
+    ledger line of a rule that reads what only a pack gives (`FocusPlan.pack_read`). The focused link
+    holds no such edge or attribute, so the new results can lack a line that one of them counts, and
+    the next checks would read a line the file still has as stale.
 
     The kept count is too high when the edge did go. The full check still judges each stale or
     dropped line of these rules (`pack_made_stale`), and each block such a line could pay for

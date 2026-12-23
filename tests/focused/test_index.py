@@ -5,12 +5,13 @@ from __future__ import annotations
 
 import sqlite3
 import multiprocessing
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from hoglint.focused.index import BuildLock, FocusedIndex, IndexKey
+from hoglint.focused.index import BuildLock, FileResults, FocusedIndex, IndexDeleted, IndexKey, LazyPatch
 from hoglint.native.answer_store import Miss, Overlay, Reader, alias_root, connect, publish
 from hoglint.native.memo_store import MemoStore
 from native.require import native_module
@@ -40,7 +41,7 @@ def test_one_first_run_per_clone_at_a_time(tmp_path: Path) -> None:
 
 
 def test_a_first_run_drops_the_indexes_no_check_patched_for_a_month(tmp_path: Path) -> None:
-    index = FocusedIndex(tmp_path / "focused" / "v1.sqlite")
+    index = FocusedIndex(tmp_path / "focused" / "v2.sqlite")
     sections = native_module().Sections
     with connect(tmp_path / "changes" / "v1.sqlite") as db:
         for key in (OLD, NEW):
@@ -70,7 +71,7 @@ def test_a_prune_keeps_an_index_root_written_after_its_cutoff(tmp_path: Path) ->
     index, while the sidecar still holds that key's idle index. A first run of this clone that
     prunes in between drops the idle index, but not the fresh root: without it, the other clone's
     next check finds the index and no root, and pays one more first run."""
-    index = FocusedIndex(tmp_path / "focused" / "v1.sqlite")
+    index = FocusedIndex(tmp_path / "focused" / "v2.sqlite")
     sections = native_module().Sections
     store = tmp_path / "changes" / "v1.sqlite"
     index.build(OLD, b"root", BLOBS, {}, {}, {"symbol_facts": {}}, "no index")
@@ -102,6 +103,41 @@ def test_a_first_run_that_replaces_an_index_root_leaves_no_page_behind(tmp_path:
         publish(db, OLD.identity, sections({"answer": b"patched"}), "clone")
         answers = {identity: Reader(db, identity).get("answer") for identity in (NEW.identity, OLD.identity)}
     assert answers == {NEW.identity: b"second", OLD.identity: b"patched"}
+
+
+LINE = '["core-internals",["app.a","app.b"]]'
+
+
+@pytest.mark.parametrize(
+    ("damage", "read"),
+    [
+        ("UPDATE counts SET n=0", lambda index: index.counts(NEW, [LINE])),
+        ("UPDATE counts SET path='b.py'", lambda index: index.counts(NEW, [LINE])),
+        ("UPDATE counts SET n=0", lambda index: index.rule_counts(NEW, "core-internals")),
+        ("UPDATE pairs SET core=0", lambda index: index.pairs(NEW)),
+        ("UPDATE files SET blob='" + "2" * 40 + "'", lambda index: index.results(NEW, ["a.py"])),
+        ("UPDATE files SET written=9", lambda index: index.results(NEW, ["a.py"])),
+        ("UPDATE handouts SET body='[]'", lambda index: index.hand_outs(NEW).handed("app.a")),
+        ("UPDATE offers SET module='app.c'", lambda index: index.hand_outs(NEW).offering(["app.b"])),
+    ],
+    ids=["count", "count-path", "rule-count", "pair", "blob", "version", "hand-out", "offer"],
+)
+def test_a_changed_cell_of_a_stored_row_deletes_the_index(
+    tmp_path: Path, damage: str, read: Callable[[FocusedIndex], object]
+) -> None:
+    """A cell that changes in place reads well, and a count, a blob or an offer decides a verdict."""
+    index = FocusedIndex(tmp_path / "focused" / "v2.sqlite")
+    found = FileResults(BLOBS["a.py"], counts={LINE: 1}, pairs=[["cycles", "app", "lib", 1, 0]])
+    index.build(NEW, b"root", BLOBS, {}, {"a.py": found}, {}, "no index")
+    lazy = LazyPatch("kinds", b"page", b"owners", b"links", [("app.a", [("app.b", "app.b.name")])], True)
+    with index.patching() as db:
+        assert index.patch(db, NEW, b"root", b"next root", BLOBS, {}, [], lazy)
+    assert read(index)
+    with index.connect() as db, db:
+        assert db.execute(damage).rowcount == 1
+    with pytest.raises(IndexDeleted):
+        read(index)
+    assert index.meta(NEW) is None
 
 
 def open_after(start: Any, store: str, path: Path) -> str:

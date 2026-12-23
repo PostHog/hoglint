@@ -436,6 +436,11 @@ def check_ways(ways: list[dict[str, Any]]) -> None:
     assert all(set(way) == WAY_KEYS and way["safety"] in SAFETIES for way in ways), ways
 
 
+def check_blocking(data: dict[str, Any]) -> None:
+    """The rows a line report marks as blocking are the ones its `lines.blocking` counts."""
+    assert data["lines"]["blocking"] == {part: sum(row["blocking"] for row in data[part]) for part in BLOCKING_KEYS}
+
+
 def check_check(data: dict[str, Any]) -> None:
     assert set(data) == CHECK_KEYS, sorted(data)
     assert data["format"] == (FORMAT if data["lines"] is None else LINE_SCOPE_FORMAT)
@@ -463,7 +468,7 @@ def check_check(data: dict[str, Any]) -> None:
     if lines is not None:
         assert set(lines) == LINES_KEYS
         assert set(lines["outside"]) == OUTSIDE_KEYS
-        assert set(lines["blocking"]) == BLOCKING_KEYS
+        check_blocking(data)
         assert all(set(counts) == BY_RULE_KEYS for counts in lines["by_rule"].values())
         assert set(lines["staged"]) == STAGED_KEYS
         assert all(set(delta) == DELTA_KEYS for delta in lines["staged"].values())

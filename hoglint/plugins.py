@@ -397,9 +397,9 @@ class Pack(Protocol):
 
     A pack whose refinements set attributes on core edges of its `refined_kinds` declares
     `refined_attributes: frozenset[str]`. A quick check runs no pack, so those edges read the
-    attributes as absent there; a rule that reads one is still judged, and a rule that selects by
-    any other attribute of the pack's vocabulary waits for the full check
-    (hoglint/focused/evaluate.py)."""
+    attributes as absent there. A rule that reads one is still judged, and a row of it that blocks
+    goes to the full check; a rule that selects by any other attribute of the pack's vocabulary
+    waits for the push (hoglint/focused/evaluate.py)."""
 
     name: str  # the config section it owns, named after the pack
     allowed_keys: frozenset[str]

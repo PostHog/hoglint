@@ -50,6 +50,7 @@ from hoglint.focused.index import (
     Changes,
     FileResults,
     FocusedIndex,
+    IndexDeleted,
     IndexKey,
     IndexMeta,
     LazyPatch,
@@ -437,15 +438,26 @@ def unknown_origin(report: FocusedLineReport) -> str:
 
 def pack_made_stale(report: FocusedLineReport, plan: FocusPlan, pack_lines: set[LineKey]) -> str:
     """Why the verdict needs the full check, or "": a ledger line that a pack's edge may count, stale
-    or dropped by the staged ledger. That is a line of a rule that reads edges only a pack makes, or
-    one that such an edge of a core kind counted in a first run (`pack_lines`). The quick link holds
-    no pack edge, so the line's findings may still be there: a stale line may be none, and a dropped
-    one may uncover them."""
+    or dropped by the staged ledger. That is a line of a rule that reads edges only a pack makes or
+    attributes only a pack sets, or one that such an edge of a core kind counted in a first run
+    (`pack_lines`). The quick link holds neither, so the line's findings may still be there: a stale
+    line may be none, and a dropped one may uncover them."""
     stale = report.stale_split.caused | report.stale_split.other
     if any(line[0] in plan.pack_read or line in pack_lines for line in stale):
         return "a stale ledger line that a pack's edge may count"
     if any(line[0] in plan.pack_read or line in pack_lines for line in report.changes.dropped):
         return "a dropped ledger line that a pack's edge may count"
+    return ""
+
+
+def gap_blocks(report: FocusedLineReport, plan: FocusPlan) -> str:
+    """Why the verdict needs the full check, or "": a finding or an unknown that blocks, of a rule
+    that reads an attribute a pack sets on core edges. The quick link reads the attribute as absent,
+    so `!=` or `not` can match here and not in the full check."""
+    unknowns, _ = report.unknowns_split
+    rules = {finding.rule for finding in report.findings.blocking} | {item.rule for item, _ in unknowns}
+    if not rules.isdisjoint(plan.gaps):
+        return "a row that blocks, of a rule that reads an attribute a pack sets"
     return ""
 
 
@@ -515,6 +527,8 @@ class FocusedCheck:
             failed = self.index.recent_failure(key)
             meta = None if failed else self.index.meta(key)
             reason = "" if failed else self.missing(key, meta)
+        except IndexDeleted as error:
+            return self.first_run(key, f"index unusable: {error}")
         except (sqlite3.Error, OSError, Miss) as error:
             if isinstance(error, sqlite3.DatabaseError) and corrupt(error):
                 # The change store: the index deletes its own malformed store (`FocusedIndex.whole`).
@@ -902,7 +916,10 @@ class FocusedCheck:
                 for text in version.pack_lines
             }
             undecided = (
-                unknown_stale(report, info) or pack_made_stale(report, plan, pack_lines) or unknown_origin(report)
+                unknown_stale(report, info)
+                or pack_made_stale(report, plan, pack_lines)
+                or gap_blocks(report, plan)
+                or unknown_origin(report)
             )
             if undecided:
                 return HandOff(undecided)

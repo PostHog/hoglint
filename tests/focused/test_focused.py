@@ -9,6 +9,7 @@ import json
 import sqlite3
 import weakref
 from collections.abc import Callable
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -42,7 +43,7 @@ from model_repo.test_hook_lines import (  # noqa: F401 - fixtures
     touch_lines,
 )
 from model_repo.test_hook_output import EXCEPTION, ONE_FINDING, SHELF_COUNTS, git, run, write
-from model_repo.test_json_output import run_cli
+from model_repo.test_json_output import check_blocking, run_cli
 from prove.staged import blocking
 
 FINDING = "core-internals: posthog.api.price_badge names products.catalog.backend.logic.pricing.price_for"
@@ -654,6 +655,13 @@ def test_an_import_of_a_module_the_index_lacks_gets_the_full_hooks_verdict(
     assert focus(focused)["refreshed"] == (1 if relisted else 0), focused
     assert bool(focus(focused)["warnings"]) == (not relisted), focused
     assert focused["focused"] is True, focused_text
+    # The full report names the row that only warns as one that does not block.
+    code, printed, _ = run_cli(repo, "check", "--index", "--lines", "--json")
+    whole = json.loads(printed)
+    assert (code, mode(whole)) == (0, ("quick", "")), whole
+    assert whole["lines"]["focus"]["warnings"] == focus(focused)["warnings"], whole
+    check_blocking(whole)
+    assert {row["staged"] for row in whole["findings"]} == (set() if relisted else {True}), whole
 
 
 PRESET = "tools/hoglint/presets/posthog.toml"
@@ -1042,7 +1050,7 @@ def test_a_commit_that_reaches_the_refresh_cap_rebuilds_the_index(
     assert mode(focused) == ("first-run", "the refresh cap"), focused
 
 
-def test_a_corrupt_index_costs_a_full_check_and_is_built_again(
+def test_a_corrupt_index_costs_one_first_run(
     repo: Path,  # noqa: F811 - the fixture
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1060,8 +1068,8 @@ def test_a_corrupt_index_costs_a_full_check_and_is_built_again(
     full_code, full_text, full = hook(repo, False, monkeypatch)
     code, text, report = hook(repo, True, monkeypatch)
     assert (code, blocking(report)) == (full_code, blocking(full)), (full_text, text)
-    assert mode(report) == ("full", "the index cannot be read"), report
-    assert mode(hook(repo, True, monkeypatch)[2]) == ("first-run", "no index")
+    assert mode(report) == ("first-run", "index unusable: the index store was corrupt, so it was deleted"), report
+    assert mode(hook(repo, True, monkeypatch)[2]) == ("quick", "")
 
 
 def a_first_run_holds_the_index(root: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[int, str, dict[str, Any]]:
@@ -2440,6 +2448,20 @@ def blank_sections(frames: bool) -> Callable[[], None]:
     return blank
 
 
+USE_THE_EXPORT = "    from products.catalog.backend.facade.api import count_entries\n\n    return count_entries\n"
+
+
+def spoil(statement: str) -> Callable[[], None]:
+    """Changes stored index values in place: SQLite still reads them, and they do not decode, or
+    decode to what the index never writes."""
+
+    def change() -> None:
+        with closing(sqlite3.connect(FocusedIndex().path)) as db, db:
+            assert db.execute(statement).rowcount > 0
+
+    return change
+
+
 @pytest.mark.parametrize(
     "damage",
     [
@@ -2451,8 +2473,33 @@ def blank_sections(frames: bool) -> Callable[[], None]:
         lambda: break_table(FocusedIndex().path, "meta"),
         lambda: break_table(FocusedIndex().path, "files"),
         lambda: break_table(FocusedIndex().path, "counts"),
+        spoil("UPDATE meta SET inputs=substr(inputs,2)"),
+        spoil("UPDATE meta SET inputs=CAST(x'ff' AS TEXT)"),
+        spoil("UPDATE meta SET created='soon'"),
+        spoil("INSERT INTO failures SELECT key,'no room','soon' FROM meta"),
+        spoil("UPDATE blobs SET body=substr(body,2)"),
+        spoil("UPDATE files SET body=substr(body,2)"),
+        spoil("UPDATE lookups SET body=substr(body,2)"),
+        spoil("UPDATE handouts SET body=substr(body,2)"),
     ],
-    ids=["roots", "pages", "objects", "sections", "frames", "index-meta", "index-files", "index-counts"],
+    ids=[
+        "roots",
+        "pages",
+        "objects",
+        "sections",
+        "frames",
+        "index-meta",
+        "index-files",
+        "index-counts",
+        "inputs",
+        "not-text",
+        "created",
+        "failure",
+        "blob-map",
+        "results",
+        "lookups",
+        "hand-outs",
+    ],
 )
 def test_a_damaged_store_is_replaced_and_the_checks_are_quick_again(
     repo: Path,  # noqa: F811 - the fixture
@@ -2464,8 +2511,14 @@ def test_a_damaged_store_is_replaced_and_the_checks_are_quick_again(
     write(repo, PRICE_BADGE, CLEAN_BADGE)
     commit(repo, "the setup")
     assert mode(hook(repo, True, monkeypatch)[2])[0] == "first-run"
+    # The first quick check stores the hand-outs, which the next ones read.
+    append(repo, PRICE_BADGE, "# one more line\n")
+    git(repo, "add", "-A")
+    assert mode(hook(repo, True, monkeypatch)[2]) == ("quick", "")
+    commit(repo, "a note")
     damage()
-    write(repo, *ONE_FINDING)
+    # The import of an export makes the check read that module's hand-outs.
+    write(repo, PRICE_BADGE, ONE_FINDING[1] + "\n\ndef entries() -> object:\n" + USE_THE_EXPORT)
     git(repo, "add", "-A")
     full_code, full_text, full = hook(repo, False, monkeypatch)
     modes = []
@@ -2475,6 +2528,30 @@ def test_a_damaged_store_is_replaced_and_the_checks_are_quick_again(
         modes.append(mode(report))
     assert "first-run" in [ran for ran, _ in modes[:2]], modes
     assert modes[2] == ("quick", ""), modes
+
+
+def test_a_changed_count_in_the_index_hides_no_dropped_ledger_line(
+    repo: Path,  # noqa: F811 - the fixture
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The commit stages the ledger alone, so only the index says that the code still has the
+    finding of the line it drops."""
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "own-cache"))
+    write(repo, *ONE_FINDING)
+    write_ledger(repo)
+    commit(repo, "the setup")
+    assert mode(hook(repo, True, monkeypatch)[2])[0] == "first-run"
+    spoil("UPDATE counts SET n=0")()
+    ledger = (repo / "hoglint.ledger").read_text()
+    kept = [line for line in ledger.splitlines(keepends=True) if "posthog.api.price_badge" not in line]
+    assert len(kept) < len(ledger.splitlines()), ledger
+    write(repo, "hoglint.ledger", "".join(kept))
+    git(repo, "add", "-A")
+    full_code, full_text, full = hook(repo, False, monkeypatch)
+    assert (full_code, blocking(full)[0]) == (1, [("ledger-dropped", "")]), full_text
+    code, text, report = hook(repo, True, monkeypatch)
+    assert (code, blocking(report)) == (full_code, blocking(full)), (full_text, text)
 
 
 # A rule that reads only a kind of edge core makes. The Django pack makes one of that kind too, for a
@@ -2557,5 +2634,156 @@ def test_an_offer_reader_that_loads_by_a_setting_gets_the_full_hooks_verdict(
     git(repo, "add", "-A")
     full_code, full_text, full = hook(repo, False, monkeypatch)
     assert full_code == 0, full_text
+    focused_code, focused_text, focused = hook(repo, True, monkeypatch)
+    assert (focused_code, blocking(focused)) == (full_code, blocking(full)), (full_text, focused_text)
+
+
+# The Django pack sets `app_setup = "ready"` on an import in the body of an installed app's `ready()`.
+# A quick link runs no pack, so there the attribute is absent.
+DEPOT_APPS = "products/depot/backend/apps.py"
+READY_IMPORT = "        from products.depot.backend import registration  # noqa: F401\n"
+READY_LINE = "ready-imports\t"
+
+
+def ready_rule(selectors: str, identity: str = '"module-pair"') -> str:
+    return (
+        "\n[rules.ready-imports]\n"
+        'primitive  = "edge"\n'
+        'kinds      = ["import"]\n'
+        f"from       = \"src.module == 'products.depot.backend.apps' and 'function_local' in edge.context\"\n"
+        f"{selectors}"
+        f"identity   = {identity}\n"
+        'growth_key = ["src.module"]\n'
+    )
+
+
+def import_in_ready(root: Path, name: str) -> None:
+    text = (root / DEPOT_APPS).read_text()
+    assert READY_IMPORT in text
+    added = f"        from products.depot.backend.logic import {name}  # noqa: F401\n"
+    write(root, DEPOT_APPS, text.replace(READY_IMPORT, READY_IMPORT + added))
+
+
+COLD = "dst.module == 'products.depot.backend.logic.cold' and edge.surface == 'products.depot.backend.logic.cold'"
+
+
+@pytest.mark.parametrize(
+    ("rule", "code"),
+    [
+        (ready_rule(f"deny       = \"{COLD} and edge.app_setup != 'ready'\"\n"), 0),
+        (ready_rule(f'select     = "{COLD}"\nallow      = "edge.app_setup == \'ready\'"\n'), 0),
+        (ready_rule(f'deny       = "{COLD}"\n', '["src.module", "edge.app_setup"]'), 1),
+    ],
+    ids=["denies-the-absent", "allows-the-present", "names-it-in-the-identity"],
+)
+def test_a_row_that_a_pack_attribute_decides_gets_the_full_hooks_verdict(
+    repo: Path,  # noqa: F811 - the fixture
+    monkeypatch: pytest.MonkeyPatch,
+    rule: str,
+    code: int,
+) -> None:
+    write(repo, PRICE_BADGE, CLEAN_BADGE)
+    append(repo, PRESET, rule)
+    commit(repo, "the setup")
+    assert mode(hook(repo, True, monkeypatch)[2])[0] == "first-run"
+    import_in_ready(repo, "cold")
+    git(repo, "add", "-A")
+    full_code, full_text, full = hook(repo, False, monkeypatch)
+    assert full_code == code, full_text
+    focused_code, focused_text, focused = hook(repo, True, monkeypatch)
+    assert (focused_code, blocking(focused)) == (full_code, blocking(full)), (full_text, focused_text)
+    assert mode(focused)[0] == "full", focused
+
+
+def edit_the_apps(root: Path) -> None:
+    append(root, DEPOT_APPS, "# one more line\n")
+
+
+def drop_the_ready_line(root: Path) -> None:
+    text = (root / "hoglint.ledger").read_text()
+    write(root, "hoglint.ledger", "".join(line for line in text.splitlines(True) if not line.startswith(READY_LINE)))
+
+
+def drop_the_ready_line_beside_an_edit(root: Path) -> None:
+    drop_the_ready_line(root)
+    edit_the_apps(root)
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [(edit_the_apps, 0), (drop_the_ready_line_beside_an_edit, 1)],
+    ids=["edit-beside-it", "line-dropped"],
+)
+def test_a_ledger_line_that_a_pack_attribute_counts_gets_the_full_hooks_verdict(
+    repo: Path,  # noqa: F811 - the fixture
+    monkeypatch: pytest.MonkeyPatch,
+    change: Callable[[Path], None],
+    code: int,
+) -> None:
+    write(repo, PRICE_BADGE, CLEAN_BADGE)
+    append(repo, PRESET, ready_rule("deny       = \"edge.app_setup == 'ready'\"\n"))
+    write_ledger(repo)
+    assert READY_LINE in (repo / "hoglint.ledger").read_text()
+    commit(repo, "the setup")
+    assert mode(hook(repo, True, monkeypatch)[2])[0] == "first-run"
+    change(repo)
+    git(repo, "add", "-A")
+    full_code, full_text, full = hook(repo, False, monkeypatch)
+    assert full_code == code, full_text
+    focused_code, focused_text, focused = hook(repo, True, monkeypatch)
+    assert (focused_code, blocking(focused)) == (full_code, blocking(full)), (full_text, focused_text)
+    assert mode(focused)[0] == "full", focused
+
+
+def move_the_import_into_ready(root: Path) -> None:
+    text = (root / DEPOT_APPS).read_text()
+    local = "    from products.depot.backend.logic.transfer import move_bins\n\n    move_bins(kind)\n"
+    assert local in text
+    write(root, DEPOT_APPS, text.replace(local, "    return None\n"))
+    import_in_ready(root, "transfer")
+
+
+# A check of another file links the pulled file again and writes its counts, made without the attribute:
+# too low for the first rule, too high for the second. The next commit drops the line in the ledger alone.
+@pytest.mark.parametrize(
+    ("rule", "pull", "code"),
+    [
+        ("deny       = \"edge.app_setup == 'ready'\"\n", edit_the_apps, 1),
+        (
+            "select     = \"dst.module == 'products.depot.backend.logic.transfer'\"\n"
+            "allow      = \"edge.app_setup == 'ready'\"\n",
+            move_the_import_into_ready,
+            0,
+        ),
+    ],
+    ids=["line-kept", "line-gone"],
+)
+def test_a_refreshed_files_pack_attribute_line_gets_the_full_hooks_verdict(
+    repo: Path,  # noqa: F811 - the fixture
+    monkeypatch: pytest.MonkeyPatch,
+    rule: str,
+    pull: Callable[[Path], None],
+    code: int,
+) -> None:
+    write(repo, PRICE_BADGE, CLEAN_BADGE)
+    append(repo, PRESET, ready_rule(rule))
+    write_ledger(repo)
+    commit(repo, "the setup")
+    assert mode(hook(repo, True, monkeypatch)[2])[0] == "first-run"
+    pull(repo)
+    commit(repo, "an edit the index never saw")
+    write(
+        repo,
+        "products/depot/backend/note.py",
+        "from products.depot.backend.apps import DepotConfig\n\nAPP = DepotConfig\n",
+    )
+    git(repo, "add", "-A")
+    found, text, report = hook(repo, True, monkeypatch)
+    assert (found, mode(report), focus(report)["refreshed"]) == (0, ("quick", ""), 1), text
+    commit(repo, "a commit beside the app")
+    drop_the_ready_line(repo)
+    git(repo, "add", "-A")
+    full_code, full_text, full = hook(repo, False, monkeypatch)
+    assert full_code == code, full_text
     focused_code, focused_text, focused = hook(repo, True, monkeypatch)
     assert (focused_code, blocking(focused)) == (full_code, blocking(full)), (full_text, focused_text)

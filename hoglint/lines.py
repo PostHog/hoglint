@@ -998,7 +998,7 @@ class LineReport(CheckReport):
     # ── JSON ──
 
     def blocks(self, finding: FindingRecord) -> bool:
-        return self.owns(finding)
+        return self.owns(finding) and finding not in self.findings.doubted
 
     def staged_of(self, finding: FindingRecord) -> bool | None:
         return self.owns(finding)

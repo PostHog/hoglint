@@ -269,7 +269,7 @@ Some words have two meanings; the entry names both.
   The commit hook's check, `check --index --lines`: it links and judges the commit's Python files against the index and patches the index after its verdict.
   It defers what it cannot judge from those files to the push, and stale evidence makes a row warn, never block.
   Called the focused check in the code (`FocusedCheck`, `lines.focused`).
-- **Index** (`hoglint/focused/index.py`, `focused/v1.sqlite`; D268, D276, D290).
+- **Index** (`hoglint/focused/index.py`, `focused/v2.sqlite`; D268, D276, D290, D325).
   The quick check's stored result of one repository: the rolled tree, each file's judged rows, ledger counts and obligations, the pack symbol facts with their symbol inputs and the fact keys each pack wrote, and the stored relations, paired with a change root.
   Keyed by repository, engine, framework, analysis settings, Python and policy, never by commit. The policy is a digest of the expanded config without each rule's words, with the bytes of the policy's data files but the ledger and the exceptions file (`index_policy`), so each policy keeps its own index.
 - **First run** (`lines.focus.mode` `first-run`; D270, D285, D286).

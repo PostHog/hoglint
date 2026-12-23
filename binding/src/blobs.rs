@@ -655,11 +655,10 @@ impl StoredRecords {
 
     /// Rewrites the stored record of an entry whose record could not be read, so the next run
     /// reads it from the cache again; an entry that went away is left alone. Logged once.
+    /// It opens a connection of its own: `read` gave its one back, and one kept from before a
+    /// damaged database was moved aside would write into the old file.
     fn repair(&self, stored: &Stored, json: &str) {
-        let Ok(db) = self.db.lock() else {
-            return;
-        };
-        let Some(db) = db.as_ref() else {
+        let Some(db) = self.db_path.as_deref().and_then(open_cache) else {
             return;
         };
         let record = pack(
@@ -669,7 +668,7 @@ impl StoredRecords {
             &value_ranges(json),
         );
         let repaired = db.repair_record(&stored.config, &stored.oid, &record, json.len());
-        if repaired.is_ok() && !REPAIRED.swap(true, Ordering::Relaxed) {
+        if matches!(repaired, Ok(true)) && !REPAIRED.swap(true, Ordering::Relaxed) {
             eprintln!(
                 "hoglint: the fact cache could not give the record of {}, so it was extracted again and stored anew",
                 stored.path
