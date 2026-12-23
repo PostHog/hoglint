@@ -472,11 +472,13 @@ class CiReport:
         return self.section_lines(section, rows) if rows else []
 
     def problems(self) -> list[str]:
-        """The problems that block and have no row: compare's failed base scan, then each of the
-        check's problems with its why and fixes, which stay when a long list of stale lines is cut.
+        """The problems that block and have no row: the line that leaves every module unread, which
+        the rows it causes do not name, compare's failed base scan, then each of the check's
+        problems with its why and fixes, which stay when a long list of stale lines is cut.
         The unknowns' problems come back as rows."""
         failure = (self.compare or {}).get("base", {}).get("failure")
-        out = [f"base scan failed (blocks): {failure}"] if failure else []
+        out = self.origin() if self.status else []
+        out += [f"base scan failed (blocks): {failure}"] if failure else []
         for problem in self.check.get("problems", []):
             if not problem["blocking"] or problem["kind"] == "unknowns":
                 continue
@@ -484,6 +486,11 @@ class CiReport:
             out += [problem["title"], *first_rows(rows), *guidance(problem["why"], problem["ways"], problem["explain"])]
             out += [f"  {note}" for note in problem["notes"]]
         return out
+
+    def origin(self) -> list[str]:
+        """The line that leaves the names of every module unread, as the check words it."""
+        origin = self.check.get("unread_modules")
+        return [origin["text"]] if origin else []
 
     def did_not_run(self) -> str:
         """The first line the checker wrote, and the next one when the first only opens a list, such
@@ -562,6 +569,7 @@ class CiReport:
         for key, value in sorted((self.compare or {}).get("base", {}).items()):
             if value:
                 out.append(f"base {key}: {value}")
+        out += self.origin()
         for _key, section in self.sections():
             if section["rows"]:
                 out += [f"{section['title']} ({len(section['rows'])})", *[f"  {row}" for row in section["rows"]]]

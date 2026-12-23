@@ -67,6 +67,7 @@ Format 2 of this file had the same keys; its `outside` and `by_rule` counts were
 | `counts` | `new` (new findings of rules that can block; with `--lines` some of them sit outside the staged lines and do not block), `advisory`, `moved`, `accepted` (findings in the ledger), `old_unknowns` and `advisory_unknowns`. |
 | `notes` | Exceptions past their review date: `text`, `exception` and `review_by`. They do not block. |
 | `lines` | With `--lines`, the line scope (see below); else `null`. |
+| `unread_modules` | The line that leaves the names of every module unread, so that unknowns and lost levels in other files can come from it: `path`, `line` (the first by path and line), `others` (how many more such lines the code has) and `text` (what the text prints under the verdict). Absent when no line does that, or when the run reports no blocking `not-modelled` unknown and no lost level. |
 
 ### A finding row
 

@@ -59,6 +59,20 @@ fn is_type_checking_test(test: &Expr) -> bool {
     }
 }
 
+/// `__name__ == "__main__"`, in either order.
+fn is_main_test(test: &Expr) -> bool {
+    let Expr::Compare(compare) = test else {
+        return false;
+    };
+    let ([ast::CmpOp::Eq], [left, right]) = (&*compare.ops, &*compare.operands) else {
+        return false;
+    };
+    let name = |expr: &Expr| matches!(expr, Expr::Name(n) if n.id.as_str() == "__name__");
+    let main =
+        |expr: &Expr| matches!(expr, Expr::StringLiteral(s) if s.value.to_str() == "__main__");
+    (name(left) && main(right)) || (main(left) && name(right))
+}
+
 fn name_id(expr: &Expr) -> &str {
     match expr {
         Expr::Name(n) => n.id.as_str(),
@@ -284,12 +298,32 @@ const HOOKS: [&str; 3] = ["meta_path", "path_hooks", "path_importer_cache"];
 
 /// The limit rows (`emit_limit`) the import-system rule writes through its row lists: a row that
 /// starts with `%` is a limit site, not a value row.
-const HANDED_ON: &str =
-    "handed on in a function body: what the recipient does with it is not followed";
 const FRAME_REACHED: &str =
     "a change made through the frame, module or referrers it returns is not seen";
 const MODULES_REMOVED: &str = "a removal or restoration of a `sys.modules` entry is not read";
 const PATH_CHANGED: &str = "the reading keeps the repository layout whatever `sys.path` holds";
+
+/// A body that importing the file does not run by itself, where limit 9 reads a module value
+/// handed on as a limit site and not as a change of any module.
+#[derive(Clone, Copy)]
+enum HandedIn {
+    Function,
+    MainBlock,
+}
+
+impl HandedIn {
+    /// What the reading does not follow, for the limit site.
+    fn what(self) -> &'static str {
+        match self {
+            Self::Function => {
+                "handed on in a function body: what the recipient does with it is not followed"
+            }
+            Self::MainBlock => {
+                "handed on in an `if __name__ == \"__main__\":` block: what the recipient does with it is not followed"
+            }
+        }
+    }
+}
 
 /// The methods that change a list in place (limit 11's `sys.path` sites).
 const PATH_CHANGERS: [&str; 10] = [
@@ -463,13 +497,15 @@ const ENTRY_POINTS: [&str; 26] = [
     "safeimport",
 ];
 
-/// Where a node sits: its scope, the def whose header holds it (-1 = none), and the flags of
-/// the enclosing statements.
+/// Where a node sits: its scope, the def whose header holds it (-1 = none), the flags of the
+/// enclosing statements, and whether it is inside the body of `if __name__ == "__main__":`. That
+/// last one is for limit 9 alone (`HandedIn`), so no row carries it.
 #[derive(Clone, Copy)]
 struct At {
     scope: i64,
     header: i64,
     flags: u32,
+    main_block: bool,
 }
 
 impl At {
@@ -634,6 +670,8 @@ pub(crate) struct Walker<'a, 'w> {
     /// Whether the file has code that may bind a module-level name with no assignment statement
     /// (`namespace_writers`): no module-level name then resolves a key (`bound_once`).
     namespace_writers: bool,
+    /// Whether the file has code that may set its own `__name__` (`NamespaceWriters::sets_main_name`).
+    sets_main_name: bool,
     /// The names bound to a module value, by scope (`follow`).
     computed: HashMap<(i64, &'a str), Tracked>,
     /// The names a `sys.modules` key was resolved through (`literal_text`), for the row that
@@ -644,8 +682,8 @@ pub(crate) struct Walker<'a, 'w> {
     protected_names: HashMap<&'a str, Protected<'a>>,
     /// The `for` statement whose iterable is being walked (`iter_modules_read`).
     for_stmt: Option<&'a ast::StmtFor>,
-    /// The `!` rows written, by scope and text (`emit_value_row`).
-    values_seen: HashSet<(i64, String)>,
+    /// The `!` rows written, by scope, text and, for a change of a module, line (`emit_value_row`).
+    values_seen: HashSet<(i64, String, i64)>,
     /// The names each function declares `global`, by its scope (`emit_global`).
     globals: HashMap<i64, HashSet<String>>,
     /// What each scope binds of the names an import binds (`import_visible`).
@@ -699,6 +737,7 @@ impl<'a, 'w> Walker<'a, 'w> {
             star_first_party: false,
             suite: &[],
             namespace_writers: false,
+            sets_main_name: false,
             computed: HashMap::new(),
             protected_names: HashMap::new(),
             key_names: RefCell::new(Vec::new()),
@@ -716,7 +755,9 @@ impl<'a, 'w> Walker<'a, 'w> {
 
     pub(crate) fn run(mut self, suite: &'a [Stmt]) -> Walk {
         self.suite = suite;
-        self.namespace_writers = namespace_writers(suite);
+        let writers = NamespaceWriters::of(suite);
+        self.namespace_writers = writers.found();
+        self.sets_main_name = writers.sets_main_name();
         if self.wants_any(&[Kind::Escapes, Kind::Computed, Kind::Derived]) {
             self.bindings(suite);
         }
@@ -730,6 +771,7 @@ impl<'a, 'w> Walker<'a, 'w> {
             scope: -1,
             header: -1,
             flags: 0,
+            main_block: false,
         };
         self.body(suite, module);
         self.out
@@ -1855,6 +1897,7 @@ impl<'a, 'w> Walker<'a, 'w> {
             scope: -1,
             header: -1,
             flags,
+            main_block: at.main_block,
         };
         if !(keeps && module_builtin && operand && self.wants(Kind::Assigns)) {
             let pos = self.lines.pos(target.range.start());
@@ -2001,10 +2044,9 @@ impl<'a, 'w> Walker<'a, 'w> {
         }
         self.child(Frame::Terminal("if-test"), test, at);
         let type_checking = is_type_checking_test(test);
-        self.body(
-            body,
-            Self::inner(at, if type_checking { TYPE_ONLY } else { IF }),
-        );
+        let mut body_at = Self::inner(at, if type_checking { TYPE_ONLY } else { IF });
+        body_at.main_block |= is_main_test(test) && !self.binds_main_name();
+        self.body(body, body_at);
         let else_at = Self::inner(at, if type_checking { TC_ELSE } else { IF });
         let Some(first) = rest.first() else {
             return;
@@ -2013,6 +2055,15 @@ impl<'a, 'w> Walker<'a, 'w> {
             Some(t) => self.visit_if(t, &first.body, first.range.start(), &rest[1..], else_at),
             None => self.body(&first.body, else_at),
         }
+    }
+
+    /// Whether the file binds `__name__` itself, in any scope and by any form, or has code that may
+    /// (`NamespaceWriters::sets_main_name`): a test of it then says nothing about how the file runs.
+    fn binds_main_name(&self) -> bool {
+        self.binds_name("__name__")
+            || self.bound.contains_key("__name__")
+            || self.parameters.contains("__name__")
+            || self.sets_main_name
     }
 
     /// Decorators, bases, class keywords, annotations, defaults and type params belong to the
@@ -2057,6 +2108,7 @@ impl<'a, 'w> Walker<'a, 'w> {
             scope: idx as i64,
             header: -1,
             flags: at.flags | flag,
+            main_block: at.main_block,
         };
         self.body(node.body(), body_at);
     }
@@ -2300,6 +2352,7 @@ impl<'a, 'w> Walker<'a, 'w> {
             scope: -1,
             header: -1,
             flags: 0,
+            main_block: false,
         };
         self.out.escapes.push(Tag {
             site: module.site(pos),
@@ -4274,6 +4327,16 @@ impl<'a, 'w> Walker<'a, 'w> {
         self.object_rows(protected.object, used, at)
     }
 
+    /// The body around `at` that importing the file does not run, when there is one (limit 9). A
+    /// class body or a header inside the main block does not run on import either. Any other
+    /// class body counts as import-time code.
+    fn handed_in(&self, at: At) -> Option<HandedIn> {
+        if at.scope >= 0 && !self.defs.is_class(at.scope) {
+            return Some(HandedIn::Function);
+        }
+        at.main_block.then_some(HandedIn::MainBlock)
+    }
+
     /// The rows a use of a protected object writes (t30's brief and rulings A and C): none for a
     /// read; of shared import machinery, a change or a handoff is every first-party name; of
     /// `sys`, a change of an import-system attribute (the hooks, `modules`, an unknown name) or a
@@ -4286,12 +4349,12 @@ impl<'a, 'w> Walker<'a, 'w> {
     fn object_rows(&self, object: Object, used: Use<'a>, at: At) -> Vec<String> {
         let any = || vec!["^hooks".to_string(), "+:*".to_string()];
         // Limit 9's round 9b sentence, widened to `sys` and `builtins` (round 11, droppable, the
-        // owner's call): handed on in a function body, the module is not followed; a visible
-        // change of it still is.
-        let function = at.scope >= 0 && !self.defs.is_class(at.scope);
+        // owner's call): handed on in a function body or in the main block, the module is not
+        // followed; a visible change of it still is.
+        let handed_in = self.handed_in(at);
         match (object, used) {
             (_, Use::Read | Use::Inner) => Vec::new(),
-            (Object::Sys | Object::Builtins, Use::Handed) if function => {
+            (Object::Sys | Object::Builtins, Use::Handed) if let Some(body) = handed_in => {
                 let name = if object == Object::Sys {
                     "sys"
                 } else {
@@ -4299,7 +4362,8 @@ impl<'a, 'w> Walker<'a, 'w> {
                 };
                 let operation = self.handoff_operation(name);
                 vec![format!(
-                    "%limit-9\t{operation}\tthe module `{name}` {HANDED_ON}"
+                    "%limit-9\t{operation}\tthe module `{name}` {}",
+                    body.what()
                 )]
             }
             (Object::Machinery, _) => any(),
@@ -5182,8 +5246,8 @@ impl<'a, 'w> Walker<'a, 'w> {
     /// each first-party module it may be (`!+MODULE:NAME`; an empty module is any, `*` any
     /// member). A name bound to it keeps it (`computed`). Any other use hands it on: at module
     /// level, in a class body or a header, every read that may depend on the module is unread
-    /// (`!+MODULE:*`); in a function body the reading does not follow the handoff (limit 9's
-    /// sentence, waiting on the owner), and the file's own records fail closed (`!*`).
+    /// (`!+MODULE:*`); in a function body or the main block (`handed_in`) the reading does not
+    /// follow the handoff (limit 9's sentence), and the file's own records fail closed (`!*`).
     fn follow(&mut self, tracked: Tracked, at: At, pos: (i64, i64)) {
         self.follow_at(tracked, at, pos, self.stack.len() - 1);
     }
@@ -5271,7 +5335,6 @@ impl<'a, 'w> Walker<'a, 'w> {
         let frames = &self.path[..self.stack[index].1];
         let parent = index.checked_sub(1).map(|i| self.stack[i].0);
         let module = tracked.module.clone().unwrap_or_default();
-        let function = at.scope >= 0 && !self.defs.is_class(at.scope);
         let changed = |member: &Member| match member {
             Member::Name(name) => format!("+{module}:{name}"),
             _ => format!("+{module}:*"),
@@ -5283,6 +5346,7 @@ impl<'a, 'w> Walker<'a, 'w> {
             return;
         }
         let used = self.module_use(frames, parent, &member, method);
+        let handed_in = self.handed_in(at);
         if modules && tracked.module.is_none() && !matches!(used, ModuleUse::Read) {
             return self.emit_value_row(at, pos, "+:*".to_string());
         }
@@ -5301,14 +5365,16 @@ impl<'a, 'w> Walker<'a, 'w> {
                 let row = changed(&changed_member);
                 self.emit_value_row(at, pos, row);
             }
-            ModuleUse::Handed if function => {
+            // A module a literal or a name proves is no computed value: outside a function only
+            // a change counts.
+            ModuleUse::Handed
+                if tracked.module.is_some() && !matches!(handed_in, Some(HandedIn::Function)) => {}
+            ModuleUse::Handed if let Some(body) = handed_in => {
                 let operation = self.handoff_operation("a computed module");
-                let what = format!("a module value computed from a name, {HANDED_ON}");
+                let what = format!("a module value computed from a name, {}", body.what());
                 self.emit_limit(at, pos, 9, &operation, &what);
                 self.emit_value_row(at, pos, "*".to_string());
             }
-            // A module a literal or a name proves is no computed value: only a change counts.
-            ModuleUse::Handed if tracked.module.is_some() => {}
             ModuleUse::Handed => self.emit_value_row(at, pos, "+:*".to_string()),
         }
     }
@@ -5519,9 +5585,11 @@ impl<'a, 'w> Walker<'a, 'w> {
                 .is_some_and(|f| std::ptr::eq(f, *child))
     }
 
-    /// One `!` row, once per text and scope in the file.
+    /// One `!` row, once per text and scope in the file. A change of a module (`+`) is written once
+    /// per line too, because the report counts the lines that leave every module unread.
     fn emit_value_row(&mut self, at: At, pos: (i64, i64), text: String) {
-        if !self.values_seen.insert((at.scope, text.clone())) {
+        let line = if text.starts_with('+') { pos.0 } else { 0 };
+        if !self.values_seen.insert((at.scope, text.clone(), line)) {
             return;
         }
         self.out.escapes.push(Tag {
@@ -7442,44 +7510,64 @@ impl<'a> Visitor<'a> for SpecUses<'_> {
     }
 }
 
-/// Whether a file has code that may bind a module-level name with no assignment statement
-/// (family 2): `globals`, `exec` or `eval` named anywhere, `vars()` or `locals()` with no
-/// argument, the own module by `__name__` (`sys.modules[__name__]`, `import_module(__name__)`),
-/// or a frame's namespace (`f_globals`, `f_locals`) or a function's (`__globals__`).
-fn namespace_writers(suite: &[Stmt]) -> bool {
-    let mut found = NamespaceWriters::default();
-    found.visit_body(suite);
-    found.found
-}
-
+/// The code of a file that may bind a module-level name with no assignment statement (family 2).
 #[derive(Default)]
 struct NamespaceWriters {
-    found: bool,
+    /// The namespace itself: `globals`, `exec` or `eval` named anywhere, `vars()` or `locals()`
+    /// with no argument, or a frame's namespace (`f_globals`, `f_locals`) or a function's
+    /// (`__globals__`).
+    namespace: bool,
+    /// The own module by `__name__` (`sys.modules[__name__]`, `import_module(__name__)`).
+    own_module: bool,
+    /// A way to set an attribute that a store of another name does not show: `.__name__` stored,
+    /// `setattr`, `delattr`, `vars` or `__dict__`.
+    setter: bool,
+}
+
+impl NamespaceWriters {
+    fn of(suite: &[Stmt]) -> Self {
+        let mut writers = Self::default();
+        writers.visit_body(suite);
+        writers
+    }
+
+    fn found(&self) -> bool {
+        self.namespace || self.own_module
+    }
+
+    /// Whether the file may set its own `__name__`. A script often names its own module only to
+    /// hand it on (`plugins=[sys.modules[__name__]]`), so that alone is not enough.
+    fn sets_main_name(&self) -> bool {
+        self.namespace || (self.own_module && self.setter)
+    }
 }
 
 impl<'a> Visitor<'a> for NamespaceWriters {
     fn visit_expr(&mut self, expr: &'a Expr) {
         let own = |key: &Expr| matches!(key, Expr::Name(n) if n.id.as_str() == "__name__");
-        let found = match expr {
-            Expr::Name(name) => matches!(name.id.as_str(), "globals" | "exec" | "eval"),
+        match expr {
+            Expr::Name(name) => match name.id.as_str() {
+                "globals" | "exec" | "eval" => self.namespace = true,
+                "setattr" | "delattr" | "vars" => self.setter = true,
+                _ => {}
+            },
             Expr::Call(call) => {
                 let callee = callee_text(call);
                 let last = callee.rsplit('.').next().unwrap_or_default();
                 let bare = call.arguments.args.is_empty() && call.arguments.keywords.is_empty();
-                (matches!(last, "vars" | "locals") && bare)
-                    || (matches!(last, "import_module" | "__import__")
-                        && call.arguments.args.first().is_some_and(own))
+                self.namespace |= matches!(last, "vars" | "locals") && bare;
+                self.own_module |= matches!(last, "import_module" | "__import__")
+                    && call.arguments.args.first().is_some_and(own);
             }
-            Expr::Subscript(subscript) => own(&subscript.slice),
-            Expr::Attribute(attribute) => {
-                matches!(
-                    attribute.attr.as_str(),
-                    "f_globals" | "f_locals" | "__globals__"
-                )
-            }
-            _ => false,
-        };
-        self.found = self.found || found;
+            Expr::Subscript(subscript) => self.own_module |= own(&subscript.slice),
+            Expr::Attribute(attribute) => match attribute.attr.as_str() {
+                "f_globals" | "f_locals" | "__globals__" => self.namespace = true,
+                "__dict__" | "__setattr__" | "__delattr__" => self.setter = true,
+                "__name__" => self.setter |= attribute.ctx != ExprContext::Load,
+                _ => {}
+            },
+            _ => {}
+        }
         visitor::walk_expr(self, expr);
     }
 }

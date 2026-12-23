@@ -42,8 +42,9 @@ from model_repo.test_hook_lines import (  # noqa: F401 - fixtures
     repo,
     touch_lines,
 )
-from model_repo.test_hook_output import EXCEPTION, ONE_FINDING, SHELF_COUNTS, git, run, write
+from model_repo.test_hook_output import EXCEPTION, LOADER, ONE_FINDING, SHELF_COUNTS, git, run, write
 from model_repo.test_json_output import check_blocking, run_cli
+from model_repo.test_unread_modules import FIRST, HANDOFF, NAMED, accept
 from prove.staged import blocking
 
 FINDING = "core-internals: posthog.api.price_badge names products.catalog.backend.logic.pricing.price_for"
@@ -1902,6 +1903,24 @@ def test_a_commit_that_brings_a_package_line_back_stays_quick(
     full_code, full_text, _ = hook(repo, False, monkeypatch)
     code, text, report = hook(repo, True, monkeypatch)
     assert (code, full_code, mode(report)) == (0, 0, ("quick", "")), (full_text, text)
+
+
+def test_a_quick_check_names_the_line_that_leaves_every_module_unread(
+    repo: Path,  # noqa: F811 - the fixture
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The line sits in a file the commit does not stage, so the quick link knows its place only
+    from the root it links against."""
+    write(repo, FIRST, HANDOFF)
+    accept(repo, repo.parent / "ledger")
+    assert mode(hook(repo, True, monkeypatch)[2])[0] == "first-run"
+    write(repo, "posthog/api/plugin_loader.py", LOADER)
+    git(repo, "add", "-A")
+    full_code, full_text, _ = hook(repo, False, monkeypatch)
+    code, text, report = hook(repo, True, monkeypatch)
+    assert (code, full_code, mode(report)) == (2, 2, ("quick", "")), (full_text, text)
+    for shown in (text, full_text):
+        assert shown.count(f"{FIRST}:3: {NAMED}") == 1, shown
 
 
 def test_an_index_of_a_dropped_change_is_built_again_once(

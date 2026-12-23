@@ -63,6 +63,13 @@ UNREADABLE_WHY = (
     "hoglint cannot read this file: it does not decode or parse as Python, it is a link that leads nowhere "
     "or out of the repository, or it cannot be read. The fault is in the file, not in hoglint."
 )
+# The line that leaves the names of every module unread, printed once under the verdict: the rows it
+# causes sit in other files and cannot name it.
+UNREAD_MODULES = (
+    "{place}: hoglint cannot tell which modules this line changes, so it trusts no module's names, and unknowns "
+    "and lost levels in other files can come from it{others}. Name the module with a string literal, or pass the "
+    'module on only in a function or an `if __name__ == "__main__":` block; if neither fits, stop and tell the person.'
+)
 # The most the hook's view prints, under a harness's cap on hook output. Problems stop at
 # `PROBLEMS_BUDGET`, so a first finding starts in a harness's short preview; findings stop where
 # the closing lines still fit.
@@ -250,6 +257,9 @@ class View:
     json: bool = False
     json_out: Path | None = None
     hook_file: bool = False
+    # Whether the text names the line that leaves every module unread (`UNREAD_MODULES`): compare
+    # prints it above its own sections, so its head check does not.
+    origin: bool = True
     # What the hook's check chose (hoglint/focused/check.py): `lines.focus` in a line report's JSON.
     focus: Mapping[str, Any] | None = None
 
@@ -342,6 +352,7 @@ class CheckReport:
         self.removals = removals
         self.show_all = view.all or bool(view.rule) or touched is not None
         self.rule = view.rule
+        self.show_origin = view.origin
 
     # ── rows ──
 
@@ -492,6 +503,27 @@ class CheckReport:
             )
         return out
 
+    def unread_modules(self) -> dict[str, Any] | None:
+        """The line that leaves the names of every module unread, the first by path and line when
+        there are several; None when the run reports nothing such a line causes: a blocking value
+        hoglint does not follow, or a group that loses a level."""
+        origins = self.summary.poison_origins
+        if not origins:
+            return None
+        unread = any(item.kind is IncompleteKind.NOT_MODELLED for item, _ in self.blocking_unknowns())
+        if not unread and not self.lost_levels():
+            return None
+        path, line = origins[0]
+        others = len(origins) - 1
+        more = f" or from {plural(others, 'other line')} like it" if others else ""
+        text = UNREAD_MODULES.format(place=f"{path}:{line}", others=more)
+        return {"path": path, "line": line, "others": others, "text": text}
+
+    def origin_line(self) -> list[str]:
+        """`unread_modules` as the text prints it, right under the verdict."""
+        origin = self.unread_modules() if self.show_origin else None
+        return [origin["text"]] if origin is not None else []
+
     def ledger_problems(self) -> list[Problem]:
         equality = self.summary.equality
         out = self.moved_problems(self.moved_findings())
@@ -555,9 +587,12 @@ class CheckReport:
             )
         ]
 
-    def lost_level_problems(self) -> list[Problem]:
+    def lost_levels(self) -> list[LineDiff]:
         equality = self.summary.equality
-        lost = [d for d in equality.stale if is_level_line(d.key)] if equality is not None else []
+        return [d for d in equality.stale if is_level_line(d.key)] if equality is not None else []
+
+    def lost_level_problems(self) -> list[Problem]:
+        lost = self.lost_levels()
         if not lost:
             return []
         ledger = self.policy.ledger
@@ -821,7 +856,7 @@ class CheckReport:
         if not violations and not problems:
             line = f"hoglint: no new problems ({advisory} advisory rows, {self.advisory_unknowns_count()}{old_unknowns} old unknowns, {accepted} old findings in the ledger)."
             return "\n".join([line, *notes]) + "\n"
-        out = [self.verdict(violations, problems)]
+        out = [self.verdict(violations, problems), *self.origin_line()]
         if violations:
             out.extend(self.by_rule(violations))
         out.extend([self.guard(violations), ""])
@@ -893,6 +928,7 @@ class CheckReport:
         violations = [f for f in self.violations() if not self.rule or f.rule == self.rule]
         problems = self.problems()
         out = [self.verdict(violations, problems) if violations or problems else NO_NEW_PROBLEMS]
+        out.extend(self.origin_line())
         if violations:
             out.extend(self.by_rule(violations))
             out.append(self.guard(violations))
@@ -1061,9 +1097,11 @@ class CheckReport:
         used = {row["rule"] for row in rows} | {problem.see for problem, _ in problems if problem.see}
         used |= {item["rule"] for problem, _ in problems for item in problem.items if "rule" in item}
         summary = self.summary
+        origin = self.unread_modules()
         return {
             "format": FORMAT,
             **self.verdict_json(),
+            **({"unread_modules": origin} if origin is not None else {}),
             "headline": self.headline_line(),
             "findings": findings,
             "unknowns": unknowns,

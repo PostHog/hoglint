@@ -90,7 +90,9 @@ pub enum Write {
     Handed(Ent, i32, u32, String, (bool, Option<Ent>)),
     BasedClass(Ent),
     Poisoned(Sid),
-    PoisonAll,
+    /// A change that may reach every module, with its line when it is a cause
+    /// (`Producers::poison_origins`).
+    PoisonAll(Option<u32>),
     PathChanged,
     HooksTouched,
     PatchedBuiltin(String),
@@ -428,7 +430,11 @@ impl Writer<'_> {
                 self.u8(22);
                 self.sid(*module);
             }
-            Write::PoisonAll => self.u8(23),
+            Write::PoisonAll(origin) => {
+                self.u8(23);
+                self.u8(u8::from(origin.is_some()));
+                self.u32(origin.unwrap_or_default());
+            }
             Write::PathChanged => self.u8(24),
             Write::HooksTouched => self.u8(25),
             Write::PatchedBuiltin(name) => {
@@ -588,7 +594,7 @@ fn input_address(op: &Write) -> Option<(InputBucket, Sid)> {
         Declared(e, ..) | Attribute(e, ..) | Registrable(e, ..) => (Kind::Memo, e.m, e.s),
         MemberLoaders(m, _) => (Kind::Loader, *m, 0),
         PathList(m, _) => return Some((InputBucket::Lists(*m), 0)),
-        PoisonAll | PathChanged | HooksTouched | PatchedBuiltin(_) | Poisoned(_) => {
+        PoisonAll(_) | PathChanged | HooksTouched | PatchedBuiltin(_) | Poisoned(_) => {
             return Some((InputBucket::Flags, 0));
         }
         Defined(..) | Sequence(..) | UnreadCause(..) | Bound(..) | Rebound(..)
@@ -604,7 +610,7 @@ pub fn inputs(it: &Interner, file: &str, work: &FileWork, index: &mut Inputs) {
         // writers still retain their independent path-specific effects.
         let mut all = false;
         for op in &segment.ops {
-            if matches!(op, Write::PoisonAll) {
+            if matches!(op, Write::PoisonAll(_)) {
                 all = true;
             }
             if all && matches!(op, Write::Poisoned(_)) {
@@ -988,7 +994,10 @@ impl<'b> Reader<'b> {
             ),
             21 => Write::BasedClass(self.ent()?),
             22 => Write::Poisoned(self.sid()?),
-            23 => Write::PoisonAll,
+            23 => {
+                let (cause, line) = (self.u8()? == 1, self.u32()?);
+                Write::PoisonAll(cause.then_some(line))
+            }
             24 => Write::PathChanged,
             25 => Write::HooksTouched,
             26 => Write::PatchedBuiltin(self.text(it)?),
@@ -1305,7 +1314,8 @@ mod tests {
             Write::Handed(ent, -1, 7, "pkg.make".to_string(), (false, Some(ent))),
             Write::BasedClass(ent),
             Write::Poisoned(m),
-            Write::PoisonAll,
+            Write::PoisonAll(Some(4)),
+            Write::PoisonAll(None),
             Write::PathChanged,
             Write::HooksTouched,
             Write::PatchedBuiltin("open".to_string()),
