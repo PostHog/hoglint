@@ -7,7 +7,7 @@ listing (listing.py), a git tree's or the working tree's, into directories.
 
 Side inputs are the files a run reads besides its sources and its policy files: what providers
 and coverage adapters declare (`inputs` in plugins.py), the files layout rules ask about, and
-the ledger. `RunInputs` holds their path patterns, which depend on the config alone, so they are
+the ledger. `RunPatterns` holds their path patterns, which depend on the config alone, so they are
 known before a run.
 """
 
@@ -20,15 +20,14 @@ from collections.abc import Callable, Iterable
 from functools import cached_property
 from os.path import commonprefix
 from pathlib import Path
-from typing import ClassVar
 
 from hoglint.config.model import Config
 from hoglint.config.schema import required_file
 from hoglint.globs import CAPTURE_RE, Braces, alternatives, literal_ends, tokens, translate
 from hoglint.ledger.cache import INPUTS, INPUTS_STORE, RunStores, write_atomic
 from hoglint.ledger.envelope import ConfigInputs, EngineError
-from hoglint.ledger.listing import SOURCE_SUFFIXES, Listing, TreeListing
-from hoglint.plugins import PLUGIN_ROOTS, REGISTRY, declared_inputs
+from hoglint.ledger.listing import SOURCE_SUFFIXES, Listing, Listings
+from hoglint.plugins import REGISTRY, declared_inputs
 
 SOURCE_INPUTS = tuple(f"**/*{suffix}" for suffix in SOURCE_SUFFIXES)
 INPUTS_DIGEST_CHARS = 40
@@ -81,21 +80,13 @@ class InputPatterns:
         return hashlib.sha256("\0".join(self.patterns).encode()).hexdigest()[:PATTERN_DIGEST_CHARS]
 
 
-class RunInputs:
-    """The path patterns of everything a run of `config` reads but its policy files. One per
-    config object (`of`), so every reader of a run's patterns reads the same ones."""
-
-    taken: ClassVar[dict[int, RunInputs]] = {}
+class RunPatterns:
+    """The path patterns of everything a run of `config` reads but its policy files. A command
+    keeps one per config object (`RunLoads.patterns`), so every reader of a run's patterns
+    reads the same ones."""
 
     def __init__(self, config: Config) -> None:
         self.config = config
-
-    @staticmethod
-    def of(config: Config) -> RunInputs:
-        found = RunInputs.taken.get(id(config))
-        if found is None:
-            found = RunInputs.taken[id(config)] = RunInputs(config)
-        return found
 
     def declared(self) -> tuple[str, ...]:
         """What each provider and coverage adapter declares: the files a plugin reads, a level's
@@ -149,9 +140,10 @@ class InputDigests:
     (tree, patterns) pair is kept under `<cache>/inputs`, and a tree seen before needs no listing.
     That file is a cache: one that does not read is computed again."""
 
-    def __init__(self, cache: Path, stores: RunStores | None = None) -> None:
+    def __init__(self, cache: Path, stores: RunStores | None = None, listings: Listings | None = None) -> None:
         self.root = cache / INPUTS
         self.stores = stores or RunStores.current()
+        self.listings = listings or Listings()
         self.known: dict[tuple[str, str], tuple[str, bool]] = {}
 
     @staticmethod
@@ -167,14 +159,14 @@ class InputDigests:
         if not tree:
             return ""
         if not self.stores.on(INPUTS_STORE.name):
-            return self.compute(TreeListing.of(repo, tree), patterns)
+            return self.compute(self.listings.tree(repo, tree), patterns)
         key = (tree, patterns.digest())
         found = self.known.get(key)
         if found is None:
             self.stores.opened(INPUTS_STORE.name)
             found = self.read(key)
             if found is None:
-                listing = TreeListing.of(repo, tree)
+                listing = self.listings.tree(repo, tree)
                 found = self.compute(listing, patterns), any(map(patterns.matches, listing.link_oids))
                 self.keep(key, found)
             self.known[key] = found
@@ -225,7 +217,7 @@ class InputDigests:
 class TreeFiles:
     """Files of one snapshot, written into directories on request: a git tree, or the working
     tree as git sees it (D40), so a plugin of a working tree run never reads an ignored file or a
-    file behind a skip-worktree bit. As a `TreeRoot` (plugins.py) it writes one directory per
+    file behind a skip-worktree bit. As a run's `RunFiles` (plugins.py) it writes one directory per
     plugin, each holding exactly the files the plugin declares, into `work_dir`, and answers
     whether a path exists only for a path `asked` matches: the run's input patterns, so the
     answer is in the run's key. The first plugin directory reads the bytes of every file
@@ -237,11 +229,13 @@ class TreeFiles:
         work_dir: Path | None = None,
         asked: InputPatterns | None = None,
         declared: InputPatterns | None = None,
+        stores: RunStores | None = None,
     ) -> None:
         self._listing = listing
         self.work_dir = work_dir
         self.asked = asked
         self.declared = declared
+        self.stores = stores or RunStores.of_environment()
         self.plugin_roots: dict[tuple[str, ...], Path] = {}
 
     @cached_property
@@ -263,12 +257,10 @@ class TreeFiles:
     def scratch(self, prefix: str) -> Path:
         return Path(tempfile.mkdtemp(prefix=prefix, dir=self.work_dir)).resolve()
 
-    def run_root(self) -> Path:
-        """An empty directory that stands for the snapshot: rules and providers that get it as
-        their repo root read the snapshot through `PLUGIN_ROOTS`."""
-        root = self.scratch("tree-")
-        PLUGIN_ROOTS.add(root, self)
-        return root
+    @cached_property
+    def root(self) -> Path:
+        """An empty directory that stands for the snapshot, which a message may name."""
+        return self.scratch("tree-")
 
     def plugin_root(self, patterns: tuple[str, ...]) -> Path:
         found = self.plugin_roots.get(patterns)
@@ -284,8 +276,25 @@ class TreeFiles:
                 f"cannot read {unreadable[0]}{more}: a link that leads nowhere in the snapshot, or a lost file"
             )
         self.plugin_roots[patterns] = root
-        PLUGIN_ROOTS.add(root, self)
         return root
+
+    def logical(self, text: str) -> str:
+        """`text` with each scratch directory this run wrote named by the snapshot's own paths:
+        a message names `products/x/turbo.json`, never the directory a run happened to write."""
+        roots = list(self.plugin_roots.values())
+        if "root" in vars(self):  # the snapshot's directory, only when the run made it
+            roots.append(self.root)
+        for root in roots:
+            text = text.replace(f"{root}/", "").replace(str(root), ".")
+        return text
+
+    def file(self, path: str) -> Path | None:
+        """Where the snapshot holds the file `path`, written into a directory of its own; None
+        when it holds no such file. An absolute path is a file of its own policy root
+        (`PolicyFiles.anchored`), read as it is."""
+        root = self.root if Path(path).is_absolute() else self.plugin_root((path,))
+        found = root / path
+        return found if found.is_file() else None
 
     def inputs_key(self, patterns: tuple[str, ...]) -> str:
         """The inputs digest (`InputDigests.compute`) of the files `patterns` match: what a plugin

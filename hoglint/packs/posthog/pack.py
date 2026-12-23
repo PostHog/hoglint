@@ -4,13 +4,12 @@ the signature slots of contract surfaces itself (`src/link/surface.rs`)."""
 from __future__ import annotations
 
 from collections.abc import Mapping
-from pathlib import Path
 from typing import Any
 
 from hoglint.core.harness import ProducerPlan, ProducerStep
 from hoglint.facts import FactNeeds
 from hoglint.packs.posthog.drives import DRIVES_PRODUCER, DriveItems, DrivesProducer
-from hoglint.plugins import PackReader, PackSink
+from hoglint.plugins import PackReader, PackServices, PackSink
 
 SECTION = "posthog"
 EDGE_KINDS = frozenset({"drives"})
@@ -32,7 +31,7 @@ class PosthogPack:
     def fact_needs(self, section: Mapping[str, Any]) -> FactNeeds:
         return FACT_NEEDS
 
-    def produce(self, section: Mapping[str, Any], reader: PackReader, sink: PackSink, root: Path) -> None:
+    def produce(self, section: Mapping[str, Any], reader: PackReader, sink: PackSink, services: PackServices) -> None:
         self.run(reader, sink)
 
     @staticmethod
@@ -41,7 +40,7 @@ class PosthogPack:
             return DriveItems(DrivesProducer(reader))
 
         step = ProducerStep(DRIVES_PRODUCER, EDGE_KINDS, items=items)
-        ProducerPlan([step]).run(sink, reader)
+        ProducerPlan([step], SECTION).run(sink, reader)
 
 
 POSTHOG_PACK = PosthogPack()

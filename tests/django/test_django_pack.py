@@ -18,8 +18,10 @@ from hoglint.ledger.cache import RunStores
 from hoglint.model import Resolution
 from hoglint.packs.django.apps import AppReader
 from hoglint.packs.django.config import DatabaseRouting, DjangoPackConfig
-from hoglint.packs.django.migrations import AliasProjection, MigrationReader, SummaryCache
+from hoglint.packs.django.migrations import SUMMARY_CODE, AliasProjection, MigrationReader, SummaryCache
 from hoglint.packs.django.pack import MODEL_KINDS
+from hoglint.plugins import PackServices
+from hoglint.source import DirectoryPackStore
 
 # The extractor's statement flags, from the built engine: a missing one fails collection here.
 FUNC = statement_flags()["FUNC"]
@@ -717,6 +719,11 @@ def test_a_failed_migration_read_fails_the_symbols_that_carry_its_databases() ->
     assert failed["django.symbols@1"].kinds == MODEL_KINDS
 
 
+def summary_cache(root: Path) -> SummaryCache:
+    """The migration summaries in the packs' store under `root`, as a run opens it."""
+    return SummaryCache(DirectoryPackStore(root, RunStores.of_environment()), SUMMARY_CODE)
+
+
 def migration_parents(settings_value: str, cache: SummaryCache) -> list[str]:
     swappable = {"call": "swappable_dependency", "args": ["settings.AUTH_USER_MODEL"]}
     migrations = {
@@ -737,14 +744,14 @@ def migration_parents(settings_value: str, cache: SummaryCache) -> list[str]:
     snapshot = FactRepo(migrations).link(CoreConfig(first_party=FIRST_PARTY)).reader()
     config = DjangoPackConfig(settings_modules=("proj.settings",))
     reader = MigrationReader(snapshot, AppReader(snapshot).read(config), config, cache)
-    graph = reader.read(AliasProjection(Path("."), None))
+    graph = reader.read(AliasProjection(PackServices({}), None))
     edges = [f"{child[0]}.{child[1]} -> {parent[0]}.{parent[1]}" for child, parent in graph.graph.edges()]
     return edges + [f"unresolved {key[0]}.{key[1]}" for _, key in graph.graph.unresolved_keys]
 
 
 def test_a_cached_migration_summary_reads_the_settings_of_each_run(tmp_path: Path) -> None:
-    first = migration_parents("billing.Invoice", SummaryCache(tmp_path))
-    second = migration_parents("ghost.User", SummaryCache(tmp_path))
+    first = migration_parents("billing.Invoice", summary_cache(tmp_path))
+    second = migration_parents("ghost.User", summary_cache(tmp_path))
 
     assert first == ["shop.0001_initial -> billing.0001_initial"]
     assert second == ["unresolved ghost.__first__"]
@@ -754,7 +761,7 @@ def test_a_cached_migration_summary_reads_the_settings_of_each_run(tmp_path: Pat
 def test_a_migration_summary_cache_that_cannot_be_used_changes_no_parent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fault: str
 ) -> None:
-    expected = migration_parents("billing.Invoice", SummaryCache(tmp_path / "healthy"))
+    expected = migration_parents("billing.Invoice", summary_cache(tmp_path / "healthy"))
     monkeypatch.setattr(RunStores, "warned", set())
     stored = next((tmp_path / "healthy").glob("migrations-*.json"))
     broken = tmp_path / "broken"
@@ -768,7 +775,7 @@ def test_a_migration_summary_cache_that_cannot_be_used_changes_no_parent(
     else:
         cache_file.write_bytes(orjson.dumps(dict.fromkeys(orjson.loads(stored.read_bytes()), "wrong")))
     try:
-        assert migration_parents("billing.Invoice", SummaryCache(broken)) == expected
+        assert migration_parents("billing.Invoice", summary_cache(broken)) == expected
     finally:
         cache_file.chmod(0o600)
     assert capsys.readouterr().err.count("cannot use the cache") == (fault == "unreadable")

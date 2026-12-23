@@ -20,6 +20,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from typing import Protocol
 
 from hoglint.model import Edge, Finding, FindingStatus, WitnessRow, owner_module
+from hoglint.rules.rule_store import RuleImage
 
 # The place of a table's own `ObjectRows` among its sources.
 OBJECTS = 0
@@ -54,6 +55,10 @@ class RowSource(Protocol):
 
 class RowColumns(RowSource, Protocol):
     """A source that gives its rows' identities and flags as columns, for a table to copy."""
+
+    def presentation(self, at: int) -> bytes: ...
+
+    def prepare_output(self, image: RuleImage) -> tuple[bytes, bytes]: ...
 
     identities: list[tuple[str, ...]]
     identity_at: array[int]
@@ -116,6 +121,7 @@ class FindingTable:
         "sources",
         "taken",
         "unknown",
+        "witness_stamp",
     )
 
     def __init__(self, ledger: bool) -> None:
@@ -125,6 +131,7 @@ class FindingTable:
         self.identity_at = array("I")
         self.ledgerable = bytearray()
         self.unknown = bytearray()
+        self.witness_stamp = b""
         self.allowed = bytearray()
         self.accepted: set[int] = set()
         self.objects = ObjectRows()
@@ -240,10 +247,12 @@ class FindingTable:
     def witness_ids(self) -> array[int]:
         """The witnesses' edge ids, row by row."""
         out = array("I")
-        sources, source_of, source_at = self.sources, self.source_of, self.source_at
         for row in range(len(self.identity_at)):
-            out.extend(sources[source_of[row]].witness_ids(source_at[row]))
+            out.extend(self.row_witness_ids(row))
         return out
+
+    def row_witness_ids(self, row: int) -> tuple[int, ...]:
+        return self.sources[self.source_of[row]].witness_ids(self.source_at[row])
 
     def subjects(self, row: int) -> tuple[str, ...]:
         return self.sources[self.source_of[row]].subjects(self.source_at[row])

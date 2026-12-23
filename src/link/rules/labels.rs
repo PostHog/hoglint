@@ -2,7 +2,8 @@
 //! graph module, its registry and the exports that cover its path. Each module's labels are
 //! computed once per run; a field's domain fills the modules no source labels.
 
-use super::conflicts::{Conflict, conflict_key};
+mod saved;
+use super::conflicts::{Conflict, Met, conflict_key};
 use super::env::Cx;
 use super::glob::{Captures, ExportPaths, Glob, capture, fill, globs_matched};
 use super::plan::{
@@ -38,7 +39,7 @@ pub struct Field {
 }
 
 /// One label value, or what a field reads where no source sets it.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Cell {
     Unknown,
     None,
@@ -498,6 +499,7 @@ pub const NAMESPACE_PROBE: &str = "\0.py";
 
 /// A directory without `__init__.py` that holds graph modules (`labels.NamespaceDirectories`):
 /// an edge can name one, and the path of a file directly inside it labels it.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Namespace {
     pub directory: String,
     /// The path that labels the directory: the probe file directly inside it.
@@ -595,6 +597,7 @@ pub struct Apart;
 /// The label tables of one run: per graph module, each field's label (None where no source
 /// sets it), its registry and the exports covering its path.
 pub struct Labels {
+    pub paths_decoded: usize,
     pub fields: Vec<Field>,
     pub assigns: Vec<Assign>,
     pub zones: Zones,
@@ -650,6 +653,7 @@ impl Labels {
             .map(|field| failed.contains(&field.name))
             .collect();
         Ok(Labels {
+            paths_decoded: 0,
             labels: vec![Vec::with_capacity(count); fields.len()],
             columns: vec![false; fields.len()],
             provided: vec![Vec::new(); fields.len()],
@@ -674,7 +678,8 @@ impl Labels {
         paths: &[&str],
         modules: &[&str],
         exports: &[Export],
-    ) -> Result<Labels, String> {
+        previous: Option<&[u8]>,
+    ) -> Result<(Labels, Vec<u8>, usize), String> {
         if exports.len() > MAX_EXPORTS {
             return Err(format!(
                 "{} exports; the evaluator reads at most {MAX_EXPORTS}",
@@ -689,37 +694,9 @@ impl Labels {
             &plan.failed,
             paths.len(),
         )?;
-        for (at, (path, module)) in paths.iter().zip(modules).enumerate() {
-            out.label_module(at as u32, path, module, exports);
-        }
-        let (directories, clashes) = namespace_paths(paths, modules);
-        out.namespace_clashes = clashes.into_iter().map(String::into_boxed_str).collect();
-        let mut inside: FxHashMap<&str, Vec<u32>> = FxHashMap::default();
-        for (_, directory) in &directories {
-            inside.insert(directory.as_str(), Vec::new());
-        }
-        for (at, path) in paths.iter().enumerate() {
-            let parent = path.rsplit_once('/').map_or("", |(parent, _)| parent);
-            if let Some(found) = inside.get_mut(parent) {
-                found.push(at as u32);
-            }
-        }
-        for (name, directory) in &directories {
-            let path = format!("{directory}/{NAMESPACE_PROBE}");
-            let found = &inside[directory.as_str()];
-            let labels = out.label_namespace(&path, found);
-            out.namespaces.insert(
-                name.as_str().into(),
-                Namespace {
-                    directory: directory.clone(),
-                    path,
-                    inside: found.clone(),
-                    labels,
-                },
-            );
-        }
+        let (data, updates) = out.restore_paths(paths, modules, exports, previous)?;
         out.fill_provided(plan, paths)?;
-        Ok(out)
+        Ok((out, data, updates))
     }
 
     /// What assignments and zones say about one path, each candidate with its origin, and the
@@ -1039,8 +1016,13 @@ impl Rules {
     /// the provider failed, else what the domain says. A value whose domain read provider labels
     /// that are set two ways is tainted: reading it meets that conflict, since the domain is read
     /// only when the value is.
-    pub(super) fn module_values(&mut self, link: &Link) -> Vec<Vec<Cell>> {
-        let cx = Cx { link, rules: self };
+    pub(super) fn module_values(
+        &mut self,
+        link: &Link,
+        mut previous: Option<Vec<Vec<Cell>>>,
+    ) -> Result<Vec<Vec<Cell>>, String> {
+        let met = Met::default();
+        let cx = self.cx(link, &met)?;
         let count = self.modules.len();
         let mut out = Vec::with_capacity(self.labels.fields.len());
         let mut tainted = Vec::new();
@@ -1049,41 +1031,50 @@ impl Rules {
                 out.push(Vec::new());
                 continue;
             }
-            let column = (0..count as u32)
-                .map(|at| match &self.labels.labels[field][at as usize] {
-                    Some(label) => label.clone(),
-                    None if self.labels.failed[field] => Cell::Unknown,
-                    None => {
-                        let module = Some(self.modules[at as usize]);
-                        let (value, read) = cx.domain_value_read(field, module, Some(at), None);
-                        if read {
-                            tainted.push((field, at));
-                        }
-                        match value {
-                            Value::Unknown => Cell::Unknown,
-                            _ => Cell::None,
-                        }
+            let mut value = |at: u32| match &self.labels.labels[field][at as usize] {
+                Some(label) => label.clone(),
+                None if self.labels.failed[field] => Cell::Unknown,
+                None => {
+                    let module = Some(self.modules[at as usize]);
+                    let (value, read) = cx.domain_value_read(field, module, Some(at), None);
+                    if read {
+                        tainted.push((field, at));
                     }
-                })
-                .collect();
-            out.push(column);
+                    match value {
+                        Value::Unknown => Cell::Unknown,
+                        _ => Cell::None,
+                    }
+                }
+            };
+            if let Some(columns) = previous.as_mut() {
+                let column = &mut columns[field];
+                for m in &self.journal.dirty {
+                    if let Some(&at) = self.module_at.get(m) {
+                        column[at as usize] = value(at);
+                    }
+                }
+                out.push(std::mem::take(column));
+            } else {
+                out.push((0..count as u32).map(value).collect());
+            }
         }
         self.tainted.extend(tainted);
-        out
+        self.met_labelling = met.sorted();
+        Ok(out)
     }
 
     /// The label symbol assignments give a symbol's field, as a value.
     /// Their values are fixed: a symbol assignment fills no template.
-    pub fn symbol_label<'a>(
+    pub(crate) fn symbol_label<'a>(
         &'a self,
-        link: &Link,
+        cx: Cx<'_>,
         symbol: &str,
         field: usize,
     ) -> Option<Value<'a>> {
         if self.symbol_assigns.is_empty() || symbol.is_empty() {
             return None;
         }
-        let cx = Cx { link, rules: self };
+        let link = cx.link;
         let path = cx
             .module_of_symbol(symbol)
             .map(|(_, at)| self.module_path(link, at));
@@ -1125,7 +1116,7 @@ impl Rules {
             .iter()
             .any(|value| conflict_key(value) != conflict_key(pool[0]))
         {
-            self.meet(Conflict::Symbol(symbol.to_string(), field));
+            cx.met.meet(Conflict::Symbol(symbol.to_string(), field));
             return None;
         }
         let text: &'a str = match pool[0] {
@@ -1150,7 +1141,7 @@ impl Rules {
     }
 
     /// Whether a symbol assignment's `symbols` spec matches a symbol.
-    pub fn symbol_matches(
+    pub(super) fn symbol_matches(
         &self,
         link: &Link,
         assign: &Assign,

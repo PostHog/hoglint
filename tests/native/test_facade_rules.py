@@ -14,7 +14,7 @@ from hoglint.native.rules import NativeRuleContext
 from hoglint.native.source import NativeGraphSource
 from hoglint.project_python import ProjectLookup
 from hoglint.rules import exports
-from hoglint.rules.engine import Engine
+from rules.engines import engine_of
 from rules.support import PRESET
 from stub_site import stub_site_lookup
 
@@ -2115,7 +2115,8 @@ def preset_plans(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, presets: list[
         for preset in presets:
             (repo / "tools/hoglint/presets/posthog.toml").write_text(preset)
             config = load_config(repo, repo / CONFIG_FILE)
-            plans.append(NativeRuleContext(config, graph, Engine(config, graph, repo).labeler, repo).plan.data())
+            engine = engine_of(config, graph, repo)
+            plans.append(NativeRuleContext(config, graph, engine.labeler, engine.inputs).plan.data())
     finally:
         gc.enable()
     return plans

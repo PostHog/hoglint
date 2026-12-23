@@ -508,26 +508,30 @@ impl FactDb {
     }
 
     /// Replaces the record of the entry of (config, oid), or puts back one that is gone, when the
-    /// entry is there: `record` is its compressed JSON text (`pack`) of `json_len` bytes.
+    /// entry is there: `record` is its compressed JSON text (`pack`) of `json_len` bytes. False
+    /// when it is not.
     pub(crate) fn repair_record(
         &self,
         config: &str,
         oid: &str,
         record: &[u8],
         json_len: usize,
-    ) -> Result<()> {
+    ) -> Result<bool> {
+        let mut found = false;
         self.write(|conn| {
-            conn.execute(
+            let rows = conn.execute(
                 "INSERT OR REPLACE INTO records (id, json) SELECT id, ?1 FROM keys WHERE config = ?2 AND oid = ?3",
                 params![record, config, oid],
             )?;
+            found = rows > 0;
             conn.execute(
                 "UPDATE keys SET json_len = ?1, bytes = ?2 + (SELECT length(body) FROM facts WHERE facts.id = keys.id)
                  WHERE config = ?3 AND oid = ?4",
                 params![json_len as i64, record.len() as i64, config, oid],
             )?;
             Ok(())
-        })
+        })?;
+        Ok(found)
     }
 
     /// Records that this run read the entries of `keys` ((config id, oid)) today.

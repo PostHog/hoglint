@@ -6,9 +6,9 @@ from __future__ import annotations
 import pytest
 
 from hoglint.native.labels import NativeLabeler
-from hoglint.rules.engine import Engine
 from hoglint.selectors import Catalog, FieldInfo, FieldType, Selector, SelectorError, Truth
 
+from rules.engines import engine_of
 from rules.support import GraphBuilder, config_from, native_graph
 
 SELECTED = """
@@ -40,7 +40,7 @@ MODULE = "products.billing.backend.facade.contracts"
 @pytest.fixture(scope="module")
 def labels(tmp_path_factory: pytest.TempPathFactory) -> NativeLabeler:
     root = tmp_path_factory.mktemp("selected")
-    engine = Engine(config_from(root, SELECTED), native_graph(GraphBuilder().module(MODULE).graph), root)
+    engine = engine_of(config_from(root, SELECTED), native_graph(GraphBuilder().module(MODULE).graph), root)
     engine.rule_context().find_conflicts()
     return engine.labeler
 

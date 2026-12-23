@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 import json
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from hoglint.native.parity import compare_dumps, seed_env
 from hoglint.native.replay import SEEDS, THREADS
 
 from prove.base import Check, Context, Native, Outcome, clone, last_lines
+from prove.staged import StagedChecks
 
 # Tests that fail in this repo's environment for a known reason; any other failure fails the suite.
 KNOWN_FAILURES = {
@@ -74,7 +76,8 @@ class Suite(Check):
         log = context.log("pytest")
         argv = [str(context.python), "-m", "pytest", "-q", "-rfE", "-p", "no:cacheprovider"]
         argv += ["--basetemp", str(context.scratch / "pytest")]
-        code = context.run(log, argv, context.env("pytest"))
+        env = context.env("pytest")
+        code = context.run(log, argv, env)
         text = log.read_text()
         failed = re.findall(r"^(?:FAILED|ERROR) (.+?)(?: - .*)?$", text, flags=re.MULTILINE)
         known = [test for test in failed if test.split("[")[0] in KNOWN_FAILURES]
@@ -85,6 +88,8 @@ class Suite(Check):
             line += f"; known: {len(known)} ({'; '.join(sorted({KNOWN_FAILURES[t.split('[')[0]] for t in known}))})"
         if unknown:
             line += f"; {len(unknown)} new, first: {'; '.join(unknown[:3])}"
+        if shutil.which("uv", path=env["PATH"]) is None:
+            line += "; no uv on PATH, which the engine-hash tests install with"
         return [Outcome(self.name, code in (0, 1) and not unknown and bool(summary), line)]
 
 
@@ -333,4 +338,5 @@ LOCAL_CHECKS: tuple[type[Check], ...] = (
     Ty,
     Determinism,
     StoreModes,
+    StagedChecks,
 )

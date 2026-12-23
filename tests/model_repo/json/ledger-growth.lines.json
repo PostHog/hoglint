@@ -798,7 +798,7 @@
       ]
     }
   ],
-  "format": 1,
+  "format": 4,
   "headline": "hoglint: this commit is blocked: 1 problem.",
   "levels": {
     "isolated": {

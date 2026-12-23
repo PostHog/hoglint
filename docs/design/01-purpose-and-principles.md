@@ -1,7 +1,7 @@
 # 1. What Hoglint is for, and its fixed principles
 
 > Design record by topic, compiled Nov 11, 2026, from the decision log and the research.
-> Current as of Dec 14, 2026.
+> Current as of Dec 21, 2026. Principle 6's exception for the commit hook's quick check (D267) is the latest change.
 
 ## As it stands
 
@@ -12,7 +12,7 @@
 - Unknown is never clean: a parse failure, an unresolved name or an exhausted budget is a stored obligation, and an incomplete run exits 2.
 - A cache problem only costs time: keys come from the bytes read, a miss is never an error, a corrupt store is moved aside.
 - Core names no framework or company: Django and PostHog live in packs, and the engine's word for a public surface is `export`.
-- Every run is exact: a reused answer must equal a full run, and an oracle must prove it.
+- Every run is exact: a reused answer must equal a full run, and an oracle must prove it. The one exception is the commit hook's quick check, which defers some rules to the push and lets stale evidence warn; the push and CI stay exact.
 - One native engine builds the graph and judges every rule, and a change names every row it moves.
 - The seam rule: Python hands Rust the config and the snapshot once and gets back the rows it prints; judging is a pure function of its inputs, and the shell does the I/O around it.
 - The principles below are numbered as `AGENTS.md` numbers them, and each there says how it is checked (D222).
@@ -84,6 +84,11 @@ See `05-engine.md`.
 A cached or reused answer must equal a full run.
 D5 (the whole repo every run) is the current form.
 Any reuse must keep this property and prove it with an oracle (D59 point 3, D61).
+- The one exception is the commit hook's quick check (owner, Dec 19; D267).
+  It judges the commit's files against an index that may be outdated, defers the rules it cannot judge from those files to the push, and lets evidence from a stale index entry warn, never block.
+  So it may miss a block, which the push and CI catch; a block the full check would not give is a bug (D60).
+  The owner: "'the agent learns about those findings only at push' this is totally fine, if we speed up things in turn", and of the index, "even with the danger it's outdated or imprecise".
+- The push (`compare`) and CI stay exact, and so does every full check the quick check sends (D273).
 
 **Principle 7: the seam rule, a functional core in an imperative shell.**
 Python hands Rust the config and the snapshot once and gets back rows it prints.
@@ -91,7 +96,7 @@ A call per row, or an object per row that nobody prints, is the defect to look f
 - Judging is a pure function of the snapshot, the config and the facts (D223).
   The link, the rules, `compare.py`, `lines.py`, `watched.py`, `closure.py` and `selectors.py` read no file, run no process, read no environment or clock and print nothing; `tests/core/test_pure_core.py` holds it.
   The shell (`cli.py`, `hook.py`, the stores) does the I/O before and after; a date decides only at report time, from the stored review dates.
-- The known exception: providers, which the labeler opens while rules run, over a root written from the snapshot (D40), and which run their own code against the installed environment.
+- The known exception: providers, which the shell opens through `RuleInputs.capture` before judgment (D40), and which run their own code against the installed environment.
   The research's list of inputs that can bypass the snapshot (the environment, Django settings, files outside the index, the owners files; `docs/research/engine-prior-art.md`) names them: they reach a run's keys through the files a provider declares, not through purity.
 
 ## Why
@@ -130,4 +135,4 @@ A call per row, or an object per row that nobody prints, is the defect to look f
 
 ## Sources
 
-`docs/research/data-model.md` (sections 8, 9, 16, 19); `docs/history/decision-log.md` (D5, D8, D28); `docs/history/decision-log-2.md` (D32, D43); `docs/history/decision-log-3.md` (D48, D54, D59, D61); `docs/research/adversarial-reviews.md`; `docs/research/tach-fork.md`; `docs/research/generality.md`; not published (the plan, the design page, the owner's messages).
+`docs/research/data-model.md` (sections 8, 9, 16, 19); `docs/history/decision-log.md` (D5, D8, D28); `docs/history/decision-log-2.md` (D32, D43); `docs/history/decision-log-3.md` (D48, D54, D59, D61, D267, D273); `docs/research/adversarial-reviews.md`; `docs/research/tach-fork.md`; `docs/research/generality.md`; not published (the plan, the design page, the owner's messages).

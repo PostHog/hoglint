@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import dataclasses
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from hoglint.cli import Commands
 from hoglint.ledger.scan import group_triples
+from hoglint.native import source as native_source
 from hoglint.native.graph import NativeGraph
 from native.require import native_module
 
@@ -36,15 +38,35 @@ def from_group(triples: set[tuple[str, str, str, str]], group: str) -> set[tuple
     return {triple for triple in triples if triple[0] == group}
 
 
+class OutsideEdge:
+    """`run_packs` that then adds, as a pack would, an import edge sited in `vendor.models`, a
+    module that is not a graph module, as the Django pack does in a third-party model module."""
+
+    def __init__(self) -> None:
+        self.run_packs = native_source.run_packs
+
+    def __call__(self, packs: Any, reader: Any, sink: Any, policies: Any, store: Any = None) -> None:
+        self.run_packs(packs, reader, sink, policies, store)
+        crossing = next(edge for edge in sink.graph.edges if edge.kind == "import" and edge.targets)
+        outside = dataclasses.replace(crossing, site=dataclasses.replace(crossing.site, module="vendor.models"))
+        sink.add_edges("test@1", [outside], "test")
+
+
+def model_run(tmp_path: Path, name: str, run_packs: Any = None) -> Any:
+    repo = tmp_path / name / "repo"
+    copy_tree(repo)
+    (tmp_path / name / "work").mkdir()
+    with pytest.MonkeyPatch.context() as patch, stub_site():
+        patch.setenv("XDG_CACHE_HOME", str(tmp_path / name / "cache"))
+        if run_packs is not None:
+            patch.setattr(native_source, "run_packs", run_packs)
+        commands = Commands(repo, tmp_path / name / "work", memo=False)
+        return commands.runner.run(repo)
+
+
 def test_the_link_lists_the_group_edges_the_sources_hold(tmp_path: Path) -> None:
     native_module()
-    repo = tmp_path / "repo"
-    copy_tree(repo)
-    (tmp_path / "work").mkdir()
-    with pytest.MonkeyPatch.context() as patch, stub_site():
-        patch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
-        commands = Commands(repo, tmp_path / "work", memo=False)
-        run = commands.runner.run(repo)
+    run = model_run(tmp_path, "plain")
     assert isinstance(run.graph, NativeGraph)
     triples = group_triples(run.result, run.graph)
     assert from_group(triples, "shelf") == SHELF
@@ -52,10 +74,9 @@ def test_the_link_lists_the_group_edges_the_sources_hold(tmp_path: Path) -> None
     assert ("reports", "shelf", "import", "prod") in triples
     assert all(src != dst for src, dst, _, _ in triples)
 
-    # A pack can site an edge in a module that is not a graph module, as the Django pack does in a
-    # third-party model module. It has no group, so it adds no triple, and the walk does not fail.
-    crossing = next(edge for edge in run.graph.edges if edge.kind == "import" and edge.targets)
-    outside = dataclasses.replace(crossing, site=dataclasses.replace(crossing.site, module="vendor.models"))
-    run.graph.extend([outside])
-    assert "vendor.models" in run.graph.link.edge_modules()
-    assert group_triples(run.result, run.graph) == triples
+    # A pack can site an edge in a module that is not a graph module. It has no group, so it adds
+    # no triple, and the walk does not fail. Packs write before the rules freeze the link (D253).
+    outside = model_run(tmp_path, "outside", OutsideEdge())
+    assert isinstance(outside.graph, NativeGraph)
+    assert "vendor.models" in outside.graph.link.edge_modules()
+    assert group_triples(outside.result, outside.graph) == triples

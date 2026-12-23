@@ -1,6 +1,6 @@
 """The parts that `check` and `compare` share between their text and their JSON (`--json`).
 
-The JSON is format 1 of the contract `hoglint help json` describes. A report builds it from the
+`hoglint help json` describes the contract and its formats. A report builds it from the
 same rows and problems its text prints, and holds every row: the text's cuts do not apply.
 `Section` is one titled list of rows of compare's report, as text rows and as data.
 """
@@ -15,8 +15,13 @@ from typing import Any
 # The version of the JSON contract of `check --json` and `compare --json`. It moves when a key
 # changes meaning or goes away; a new key does not move it.
 FORMAT = 1
-# The compact line report omits keys that full-report readers require.
-LINE_REPORT_FORMAT = 2
+# The full report of the line scope, `check --index --lines --json`. After a quick check, the counts
+# off the staged lines are null. 4, because the compact line report had 2 and has 3: one number
+# names one set of keys, so a reader of both can tell them apart.
+LINE_SCOPE_FORMAT = 4
+# The compact line report omits keys that full-report readers require. 3: after a quick check,
+# the counts off the staged lines are null.
+LINE_REPORT_FORMAT = 3
 # The verdict word of each exit code.
 VERDICTS = {0: "pass", 1: "fail", 2: "undecided", 3: "not-judged"}
 

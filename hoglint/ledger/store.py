@@ -3,8 +3,10 @@
 Root: `$XDG_CACHE_HOME/hoglint`, else `~/.cache/hoglint`, one per machine and shared by every
 worktree. It holds the fact cache (`facts/`, namespaced by the `[facts]` id), run summaries
 (`summaries/`), the inputs digests of known trees (`inputs/`, see inputs.py), answers stored by
-the content they depend on (`answers/`, see cache.py), extractor binaries (`extractors/`) and the
-engines base commits pin (`engines/`, see `EngineInstalls` in cli.py). `extractors/` and
+the content they depend on (`answers/`, see cache.py), the change store (`changes/`, see
+hoglint/native/answer_store.py) and the quick check's index (`focused/`, see
+hoglint/focused/index.py), extractor binaries (`extractors/`) and the engines base commits pin
+(`engines/`, see `EngineInstalls` in cli.py). `extractors/` and
 `engines/` hold executable content: they are never part of a store copied from another machine
 (docs/design/06-fact-cache-and-summaries.md says what is).
 
@@ -57,6 +59,7 @@ from compression import zstd
 
 from hoglint.facts import BINARY_NAME
 from hoglint.ledger.cache import (
+    CHANGE_STORE,
     ENGINES,
     EXTRACTOR_STORE,
     EXTRACTORS,
@@ -72,6 +75,7 @@ from hoglint.ledger.cache import (
     write_atomic,
 )
 from hoglint.ledger.envelope import NATIVE, PROTOCOL, BinaryIds, EngineError, Envelope
+from hoglint.ledger.records import FindingIndex
 from hoglint.ledger.scan import ALL_SECTIONS, ZSTD_LEVEL, ProtocolError, ScanSummary
 from hoglint.project_python import ProjectPython
 
@@ -249,7 +253,13 @@ class CacheRoot:
         age bound. A unit counts its whole size, and goes whole; one that cannot be removed counts
         on, so the prune goes on to the next. The marks stay, and so do the warm locks
         (`WARM_LOCKS`)."""
-        cutoff = (now or time.time()) - self.max_age.total_seconds()
+        current = time.time() if now is None else now
+        changes = self.root / CHANGE_STORE
+        if changes.parent.is_dir():
+            from hoglint.native.answer_store import expire  # noqa: PLC0415 - only for an existing store
+
+            expire(changes, current)
+        cutoff = current - self.max_age.total_seconds()
         skipped = (*self.listed.pruned_apart(), *WHOLE_UNITS, WARM_LOCKS)
         walk = Walk.of(self.root, skipped=tuple(self.root / directory for directory in skipped))
         entries = [
@@ -279,7 +289,7 @@ class SummaryStore:
     written."""
 
     def __init__(self, root: Path | None = None, stores: RunStores | None = None) -> None:
-        self.stores = stores or RunStores.current()
+        self.stores = stores or RunStores.of_environment()
         self.cache = CacheRoot(root or cache_root(), listed=self.stores.listed)
         self.root = self.cache.root / SUMMARIES
         self.pruned = False
@@ -336,6 +346,23 @@ class SummaryStore:
             for name in sorted((sections | {INCOMPLETES_SECTION}) - {ENVELOPE_SECTION}):
                 parts[name] = self.read_section(key, manifest["sections"][name])
             summary = ScanSummary.from_sections(parts)
+            if "declarations" in parts:
+                section = parts["declarations"]
+                if section["snapshot"] != key.to_json() or section["python"] != summary.builtins:
+                    return None
+                names = section["names"]
+                if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+                    return None
+                summary.declarations = names
+            if "projection" in parts:
+                index = FindingIndex()
+                new, index.sites, index.debt, index.unplaced, index.accepted = parts["projection"]["places"]
+                index.new = {at: (name, tuple(identity)) for at, name, identity in new}
+                summary.findings.index = index
+            if "line_scope" in parts:
+                summary.findings.head_paths = {
+                    (rule, tuple(identity)): set(paths) for rule, identity, paths in parts["line_scope"]["paths"]
+                }
             if summary.envelope != key or summary.extractor_failed or not self.same_builtins(summary):
                 return None
             self.touch(path)
@@ -381,6 +408,34 @@ class SummaryStore:
 
     def write(self, key: Envelope, summary: ScanSummary) -> Path:
         parts = summary.to_sections()
+        # Comparisons and ordinary full scans have no staged projection.
+        index = summary.findings.index
+        if index is not None and self.stores.on("changes"):
+            if summary.declarations is not None:
+                parts["declarations"] = {
+                    "snapshot": key.to_json(),
+                    "python": summary.builtins,
+                    "names": summary.declarations,
+                }
+            if index.chunks:
+                parts["findings"]["findings"] = orjson.Fragment(b"[" + b",".join(index.chunks) + b"]")
+            parts["projection"] = {
+                "places": [
+                    [[i, name, identity] for i, (name, identity) in index.new.items()],
+                    index.sites,
+                    index.debt,
+                    index.unplaced,
+                    index.accepted,
+                ]
+            }
+            # Extra section in the same manifest. A missing or damaged
+            # projection falls back to the full findings, never empty paths.
+            if not index.paths:
+                paths = summary.findings.witness_paths(frozenset(rule for rule, _ in summary.lines))
+                evidence = [[rule, key, sorted(files)] for (rule, key), files in paths.items()]
+            else:
+                evidence = index.paths
+            parts["line_scope"] = {"lines": parts["findings"]["lines"], "paths": evidence}
         manifest: dict[str, Any] = {ENVELOPE_SECTION: parts.pop(ENVELOPE_SECTION)}
         for name, part in parts.items():
             raw = orjson.dumps(part)
@@ -399,7 +454,7 @@ class SummaryStore:
 class ExtractorStore:
     def __init__(self, root: Path | None = None, stores: RunStores | None = None) -> None:
         self.root = root or cache_root() / EXTRACTORS
-        self.stores = stores or RunStores.current()
+        self.stores = stores or RunStores.of_environment()
 
     def path(self, native_id: str) -> Path:
         return self.root / native_id / BINARY_NAME

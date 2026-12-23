@@ -230,7 +230,7 @@ def answer_of(
     commands = Commands(repo, work / "run")
     out = io.StringIO()
     try:
-        with stub_site(), contextlib.redirect_stdout(out), commands.stores.as_current():
+        with stub_site(), contextlib.redirect_stdout(out):
             assert commands.watched(None, None, None) == 0
             edges = list(commands.runner.run(repo).graph.edges)
     finally:

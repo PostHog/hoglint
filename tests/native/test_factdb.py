@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import json
 import time
 import hashlib
@@ -13,6 +14,7 @@ from typing import Any
 import pytest
 
 from core.support import set_modified
+from hoglint.core.analysis import FactSource
 from hoglint.core.config import CoreConfig
 from hoglint.ledger.store import Walk
 from hoglint.native.analysis import LITE_KINDS
@@ -43,13 +45,18 @@ def fact_database(native: Any, root: Path) -> FactDatabase:
     return FactDatabase(root / "cache" / "facts", native.FACTS_ID, native.FACT_LAYOUT)
 
 
-def link(native: Any, snapshot: BlobSnapshot, database: FactDatabase | None) -> tuple[Any, tuple[int, int]]:
+def link(
+    native: Any, snapshot: BlobSnapshot, database: FactDatabase | None, facts: FactSource | None = None
+) -> tuple[Any, tuple[int, int]]:
     paths = sorted(snapshot.blobs)
     blobs = [(path, *snapshot.blobs[path]) for path in paths]
     extract = {"first_party": ["app"], "kinds": [], "lite_kinds": list(LITE_KINDS)}
     config = link_config(CoreConfig(), tuple(paths), {})
     db = str(database.path) if database is not None else None
-    return native.link_blobs(str(snapshot.repo), blobs, [], json.dumps(extract), json.dumps(config), db, 1)
+    arguments = (str(snapshot.repo), blobs, [], json.dumps(extract), json.dumps(config), db, 1)
+    if facts is None:
+        return native.link_blobs(*arguments)
+    return native.link_blobs(*arguments, recover=facts.recover)
 
 
 def imports(linked: Any) -> list[str]:
@@ -186,6 +193,65 @@ def test_a_record_the_database_cannot_give_is_extracted_again(
     link(native, BlobSnapshot.index(repo), clean)
     with sqlite3.connect(database.path) as ours, sqlite3.connect(clean.path) as theirs:
         assert stored_record(ours, oid) == stored_record(theirs, oid)
+
+
+@pytest.mark.parametrize("damage", [drop_the_record, garble_the_record, garble_the_frames, flip_a_value_character])
+def test_a_record_of_a_lone_file_is_stored_anew(
+    tmp_path: Path, damage: Callable[[sqlite3.Connection, str], None]
+) -> None:
+    """A link of one file gives its connection back after each read, as a sparse link does."""
+    native = native_module()
+    repo = make_repo(tmp_path)
+    subprocess.run(["git", "-C", str(repo), "rm", "-q", "--cached", "app/__init__.py", "app/views.py"], check=True)
+    database = fact_database(native, tmp_path)
+    link(native, BlobSnapshot.index(repo), database)
+    run, counts = link(native, BlobSnapshot.index(repo), database)
+    assert counts == (1, 0)
+    with sqlite3.connect(database.path) as conn:
+        (oid,) = conn.execute("SELECT oid FROM keys").fetchone()
+        whole = stored_record(conn, oid)
+        damage(conn, oid)
+    records(run)
+    with sqlite3.connect(database.path) as conn:
+        assert stored_record(conn, oid) == whole
+
+
+RECORD_DAMAGE = [reuse_the_id, drop_the_record, garble_the_record, garble_the_frames, flip_a_value_character]
+
+
+@pytest.mark.parametrize("damage", RECORD_DAMAGE)
+def test_the_harness_source_fails_a_record_that_went_away_with_its_path_and_reads_no_git(
+    tmp_path: Path, damage: Callable[[sqlite3.Connection, str], None]
+) -> None:
+    """The production source extracts such a record again from git (the test above); the
+    harness's serves recorded facts only, so with the repo gone it still names the file."""
+    native = native_module()
+    repo = make_repo(tmp_path)
+    database = fact_database(native, tmp_path)
+    link(native, BlobSnapshot.index(repo), database)
+    snapshot = BlobSnapshot.index(repo)
+    run, counts = link(native, snapshot, database, FactSource.recorded())
+    assert counts == (3, 0)
+    with sqlite3.connect(database.path) as conn:
+        (oid,) = conn.execute("SELECT oid FROM keys ORDER BY id DESC LIMIT 1").fetchone()
+        damage(conn, oid)
+    repo.rename(tmp_path / "gone")
+    [path] = [path for path, (blob, _) in snapshot.blobs.items() if blob == oid]
+    with pytest.raises(Exception, match=re.escape(f"{path}: the fact source serves recorded facts only")):
+        records(run)
+
+
+def test_the_harness_source_fails_a_file_the_cache_has_no_record_of_with_its_path(tmp_path: Path) -> None:
+    native = native_module()
+    repo = make_repo(tmp_path)
+    database = fact_database(native, tmp_path)
+    link(native, BlobSnapshot.index(repo), database)
+    (repo / "app" / "new.py").write_text("NEW = 1\n")
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+    with pytest.raises(Exception, match=re.escape("app/new.py: the fact source serves recorded facts only")):
+        link(native, BlobSnapshot.index(repo), database, FactSource.recorded())
+    _, counts = link(native, BlobSnapshot.index(repo), database, FactSource.repairing())
+    assert counts == (3, 1)
 
 
 def views_oid(repo: Path) -> str:

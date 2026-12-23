@@ -6,11 +6,13 @@ Owners are never decided here: edges carry modules, and labels decide packages l
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, cast
 
 from hoglint.core.harness import FileItems
 from hoglint.core.memo import NOTHING, ItemOutput, TracedMap, TracedMemo, TracedQuery
+from hoglint.core.postings import matching
 from hoglint.core.records import NO_CONST, RecordBodies, const_of, is_const, value_text
 from hoglint.core.sites import FileScope
 from hoglint.core.symbols import entity
@@ -34,6 +36,18 @@ def ancestry(defs: list[dict], idx: int) -> list[int]:
     while idx != -1:
         idx = defs[idx]["s"]
         out.append(idx)
+    return out
+
+
+def meta_parent_values(record: Mapping[str, Any], meta_idx: int) -> list[object]:
+    """The parents a `Meta` names through its bases, as written in the class's module: `P` of
+    `class Meta(P.Meta)`, whether the base is a dotted name or an attribute of another value."""
+    out: list[object] = []
+    for base in record["defs"][meta_idx].get("bases", ()):
+        if isinstance(base, str) and base.endswith(".Meta"):
+            out.append(base[: -len(".Meta")])
+        elif isinstance(base, dict) and base.get("a") == "Meta":
+            out.append(base["v"])
     return out
 
 
@@ -99,13 +113,8 @@ class ModelIndex:
         attrs: dict[str, object] = {}
         record = self.info(ref).bodies.record
         module = ref.module
-        for base in record["defs"][meta_idx].get("bases", ()):
-            parent_value = None
-            if isinstance(base, str) and base.endswith(".Meta"):
-                parent_value = base[: -len(".Meta")]
-            elif isinstance(base, dict) and base.get("a") == "Meta":
-                parent_value = base["v"]
-            if parent_value is None or depth >= 5:
+        for parent_value in meta_parent_values(record, meta_idx):
+            if depth >= 5:
                 continue
             parent = self.resolver.resolve_class(module, parent_value)
             if parent is None:
@@ -312,11 +321,12 @@ class ModelItems(FileItems):
         for ref in registry.reader.subclasses(MODEL_BASE):
             if str(ref) != MODEL_BASE:
                 by_module.setdefault(ref.module, []).append(ref)
-        super().__init__(registry.reader, [scope for scope in files if scope.module in by_module])
+        super().__init__(registry.reader, matching(files, by_module))
         self.registry = registry
         self.by_module = by_module
         self.found = TracedQuery(registry.reader.tracer, self.FOUND, self.refs_in, ref_names, plain=True)
         self.found.answer_reads()
+        registry.reader.tracer.publish((self.FOUND,), lambda: [(p, ref_names(self.refs_in(p))) for p in self.files])
 
     def refs_in(self, path: str) -> list[EntityId] | None:
         scope = self.files.get(path)
@@ -363,8 +373,9 @@ class ModelRegistry:
         self.apps = apps
         self.index = ModelIndex(reader)
         self.models: TracedMap[EntityId, ModelEntry] = TracedMap(reader.tracer, self.MODEL, {}, key=str)
-        self.labels = TracedQuery(reader.tracer, self.LABEL, self.label_of, ref_name)
-        self.by_label: dict[str, EntityId] = {}
+        # A miss subscribes both to the local winner and to the external
+        # resolution below. Either can change independently.
+        self.by_label: TracedMap[str, EntityId] = TracedMap(reader.tracer, self.LABEL, {}, form=ref_name)
         self.failures: list[str] = []
 
     def entry_of(self, ref: EntityId, path: str, line: int) -> ModelEntry | None:
@@ -387,11 +398,9 @@ class ModelRegistry:
     def answer_reads(self) -> None:
         """Answers the registry's reads again in this run, once every model is in."""
         self.models.answer_reads()
-        self.labels.answer_reads()
-
-    def label_of(self, value: str, app_label: str, own: list[str] | None) -> EntityId | None:
-        """`read_label` with the model a `self` names as [module, symbol]: a read's key parts."""
-        return self.read_label(value, app_label, None if own is None else entity(*own))
+        self.reader.tracer.publish((self.MODEL,), lambda: [e.data() for e in dict.values(self.models)])
+        self.by_label.answer_reads()
+        self.reader.tracer.publish((self.LABEL,), lambda: [(key, str(v)) for key, v in dict.items(self.by_label)])
 
     def add(self, entry: ModelEntry) -> None:
         self.models[entry.ref] = entry
@@ -408,7 +417,7 @@ class ModelRegistry:
 
     def resolve_label(self, value: str, app_label: str, self_ref: EntityId | None) -> EntityId | None:
         """`app.Model`, `Model` (same app) or `self` to a model class, as Django's registry would."""
-        return self.labels(value, app_label, None if self_ref is None else [self_ref.module, self_ref.symbol])
+        return self.read_label(value, app_label, self_ref)
 
     def read_label(self, value: str, app_label: str, self_ref: EntityId | None) -> EntityId | None:
         if value == RECURSIVE:

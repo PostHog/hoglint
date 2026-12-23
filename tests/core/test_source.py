@@ -10,11 +10,12 @@ from hoglint.cli import core_symbols
 from hoglint.config import load_config
 from hoglint.config.model import Config
 from hoglint.facts import FACT_KINDS, FactNeeds
+from hoglint.ledger.listing import Listings
 from hoglint.native.analysis import NativeAnalysis
 from hoglint.native.config import link_config
 from hoglint.native.source import NativeGraphSource
-from hoglint.plugins import PackReader, PackSink, ProducerFailure
-from hoglint.source import GraphSource, run_packs
+from hoglint.plugins import Pack, PackReader, PackServices, PackSink, ProducerFailure
+from hoglint.source import GraphSource, read_pack_policies, run_packs
 from rules.test_compare import git_in, write_files
 
 DECLARED = FactNeeds(kinds=frozenset({"imports"}), watch_callees=frozenset({"connect"}))
@@ -26,7 +27,7 @@ class UndeclaredPack:
     edge_kinds: frozenset[str] = frozenset()
     refined_kinds: frozenset[str] = frozenset()
 
-    def produce(self, section: Mapping[str, Any], reader: PackReader, sink: PackSink, root: Path) -> None:
+    def produce(self, section: Mapping[str, Any], reader: PackReader, sink: PackSink, services: PackServices) -> None:
         return None
 
 
@@ -63,10 +64,10 @@ class ReadingPack(UndeclaredPack):
     def __init__(self) -> None:
         self.read: list[str] = []
 
-    def produce(self, section: Mapping[str, Any], reader: PackReader, sink: PackSink, root: Path) -> None:
-        self.read.append((root / section["routing"]).read_text())
+    def produce(self, section: Mapping[str, Any], reader: PackReader, sink: PackSink, services: PackServices) -> None:
+        self.read.append(services.policy(section["routing"]).decode())
         if "also" in section:
-            self.read.append((root / section["also"]).read_text())
+            self.read.append(services.policy(section["also"]).decode())
 
 
 class FailureSink:
@@ -95,8 +96,9 @@ def test_a_pack_reads_only_the_policy_files_it_names_from_the_runs_snapshot(
     routing = str(policy / "routing.yaml") if anchored else "conf/routing.yaml"
     section = {"routing": routing, **({"also": "conf/other.yaml"} if reads_more else {})}
     pack, sink = ReadingPack(), FailureSink()
-    listing = GraphSource.listing_of(tmp_path, tree if snapshot == "git tree" else "")
-    run_packs([(pack, section)], cast(PackReader, None), cast(PackSink, sink), listing)
+    listing = Listings().of(tmp_path, tree if snapshot == "git tree" else "")
+    packs: list[tuple[Pack, Mapping[str, Any]]] = [(cast(Pack, pack), section)]
+    run_packs(packs, cast(PackReader, None), cast(PackSink, sink), read_pack_policies(packs, listing))
     assert pack.read == ["anchored routes" if anchored else "routes"]
     assert bool(sink.failed) is fails, sink.failed
 
@@ -133,7 +135,8 @@ def test_the_pack_memo_key_holds_the_policy_file_of_the_snapshot_and_every_confi
     source = NativeGraphSource(tmp_path / "work")
 
     def key(config: Config, tree: str) -> str:
-        return source.memo_config(config, cast(Any, packs), GraphSource.listing_of(repo, tree))
+        policies = read_pack_policies(cast(Any, packs), Listings().of(repo, tree))
+        return source.memo_config(config, cast(Any, packs), policies)
 
     assert key(api, first) == key(api, first)
     assert key(api, first) != key(api, second)

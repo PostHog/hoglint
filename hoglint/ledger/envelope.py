@@ -5,7 +5,7 @@ whole envelope equals the one the run would have. Every part is built from file 
 summary made on Linux CI and one made on a Mac agree:
 - inputs: a digest of (path, blob oid) over the git tree's run inputs, sorted by path: its
   sources, the side inputs the config's plugins and layout rules declare, and the ledger (see
-  `RunInputs` in inputs.py). A tree is a commit's, or the index's from `git write-tree`. A
+  `RunPatterns` in inputs.py). A tree is a commit's, or the index's from `git write-tree`. A
   change to any other file keeps the key. Empty for a working tree that differs from HEAD in an
   input, which is never stored.
 - engine: the engine name, then the `[engine]` id of `engine-sources.txt`: a digest of the Rust

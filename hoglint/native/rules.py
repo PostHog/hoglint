@@ -11,16 +11,20 @@ from __future__ import annotations
 from array import array
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from functools import cached_property
-from pathlib import Path
+from hashlib import sha256
 from typing import Any, TypeVar
 
+import orjson
+
 from hoglint.config.model import Config, CoverSpec, RuleSpec
+from hoglint.core.work import count
 from hoglint.index import DECL_NAMES, MODULE_SCOPE, ClassMaps, GraphIndex, Memo, SymbolFacts
 from hoglint.model import Edge, Finding, FindingDetail, Graph, Owners, Shown, WitnessRow, owner_module
 from hoglint.native.bridge import engine_errors, import_module
 from hoglint.native.graph import SYMBOL_KINDS, NativeGraph, NativeSymbols
 from hoglint.native.labels import NativeLabeler
 from hoglint.native.plan import RulePlan
+from hoglint.rule_inputs import RuleInputs
 from hoglint.rules.base import (
     EdgeRule,
     Endpoint,
@@ -32,10 +36,11 @@ from hoglint.rules.base import (
     named_seen,
     subjects_of,
 )
-from hoglint.rules.engine import primitive_of
+from hoglint.rules.engine import EngineScope, primitive_of
 from hoglint.rules.entities import CoveragePrimitive, EdgeInventory, EntityRule
 from hoglint.rules.exports import ExportPrimitive
 from hoglint.rules.graphs import CyclePrimitive, CycleRow, Found, ReachPrimitive
+from hoglint.rules.rule_store import RuleImage, policy
 from hoglint.selectors import Truth
 
 T = TypeVar("T")
@@ -124,9 +129,10 @@ class RowEdges:
     summary keeps of them, all read on the first read of any: a reader of one finding's witness
     reads most of them."""
 
-    __slots__ = ("core", "ids", "made", "rows")
+    __slots__ = ("core", "encoded", "ids", "made", "rows")
 
     def __init__(self, core: Any, ids: array[int]) -> None:
+        self.encoded: bytes | None = None
         self.core = core
         self.ids = ids
         self.made: dict[int, Edge] | None = None
@@ -139,7 +145,11 @@ class RowEdges:
 
     def witness_rows(self) -> dict[int, WitnessRow]:
         if self.rows is None:
-            found = self.core.link.witness_rows(self.ids.tobytes())
+            found = (
+                self.core.link.witness_rows(self.ids.tobytes())
+                if self.encoded is None
+                else orjson.loads(b"[" + self.encoded.replace(b"\n", b",") + b"]")
+            )
             self.rows = {
                 at: (kind, path, line, column, surface, tuple(targets))
                 for at, (kind, path, line, column, surface, targets) in zip(self.ids, found, strict=True)
@@ -239,6 +249,7 @@ class JudgedRows:
         "no_place",
         "offer_at",
         "origin_at",
+        "render_keys",
         "row_edges",
         "rule",
         "src_at",
@@ -315,6 +326,61 @@ class JudgedRows:
             self.row_edges = RowEdges(self.ctx.native.native.core, ids)
         return self.row_edges
 
+    def prepare_output(self, image: RuleImage) -> tuple[bytes, bytes]:
+        """Rebind raw witnesses by value. Row order and handles can both shift.
+
+        Keep a byte slice per distinct witness. Only the complete legacy
+        summary needs the expanded clean payloads.
+        """
+        rows = self.edge_rows()
+        link = rows.core.link
+        keys: bytes = link.witness_keys(rows.ids.tobytes())
+        self.render_keys = {edge: keys[i * 33 : i * 33 + 32] for i, edge in enumerate(rows.ids)}
+        before = image.page(0)
+        data = image.page(1)
+        if not data or before != keys:
+            old = (
+                {}
+                if not before or not data
+                else dict(zip((before[i : i + 33] for i in range(0, len(before), 33)), data.split(b"\n"), strict=True))
+            )
+            current = [keys[i : i + 33] for i in range(0, len(keys), 33)]
+            missing = [i for i, k in enumerate(current) if k not in old]
+            ids = array("I", (rows.ids[i] for i in missing))
+            for i, value in zip(missing, link.witness_rows(ids.tobytes()), strict=True):
+                old[current[i]] = orjson.dumps(value)
+            data = b"\n".join(old[k] for k in current)
+            image.save_from([(0, keys), (1, data)])
+        rows.encoded = data
+        if image.verify and orjson.dumps(list(rows.witness_rows().values())) != orjson.dumps(
+            link.witness_rows(rows.ids.tobytes())
+        ):
+            raise AssertionError("output witness rebound to a different edge")
+        scopes = dict(zip(rows.ids, keys[32::33], strict=True))
+        # Edge ids move. Bind the source's row order to the ordered
+        # distinct witnesses by local position, including repetitions.
+        rank = {edge: i for i, edge in enumerate(rows.ids)}
+        stamp = sha256(keys)
+        stamp.update(array("I", (rank.get(edge, self.no_place) for edge in self.edges)).tobytes())
+        return bytes(scopes.get(edge, 0) for edge in self.edges), stamp.digest()
+
+    def presentation(self, at: int) -> bytes:
+        # Worded reads Seen and the judgment. The witness digest
+        # includes current coordinates, surface, kind and refined attrs.
+        return self.render_keys[self.edges[at]] + orjson.dumps(
+            (
+                self.rule.spec.primitive,
+                self.src(at),
+                self.text(self.src_symbol_at[at]),
+                self.dst(at),
+                self.text(self.dst_symbol_at[at]),
+                self.texts[self.label_at[at]],
+                self.texts[self.unknown_at[at]],
+                self.offer(at),
+                self.judgment(at),
+            )
+        )
+
     def handle(self, at: int) -> EdgeHandle:
         return EdgeHandle(self.edge_rows(), self.edges[at])
 
@@ -379,12 +445,17 @@ class NativeRuleContext(RuleContext):
     """RuleContext over a NativeGraphIndex: the evaluator judges, selects and searches; Python
     makes findings and messages."""
 
-    def __init__(self, config: Config, graph: Graph, labeler: NativeLabeler, repo_root: Path | None = None) -> None:
-        super().__init__(config, graph, labeler, repo_root)
+    def __init__(self, config: Config, graph: Graph, labeler: NativeLabeler, inputs: RuleInputs) -> None:
+        super().__init__(config, graph, labeler, inputs)
         index = labeler.index
         assert isinstance(index, NativeGraphIndex)
         self.native = index
+        self.initial_reads = index.native.link.consumer_reads()
         self.owners: dict[str, Owners | None] = {}
+        # What `prepare` judged in one pass, until `judged` and `coverage_required` take it: a
+        # value of this run, never of the evaluator.
+        self.prepared: Any = None
+        self.verify = False
         labeler.read_from(self)
 
     @cached_property
@@ -394,37 +465,116 @@ class NativeRuleContext(RuleContext):
 
     @cached_property
     def evaluator(self) -> Any:
-        """The native evaluator of this run: labels, and every edge rule compiled."""
+        """The native evaluator of this run: labels, and every edge rule compiled. The rules read
+        the link only: it is frozen first, if the graph source did not freeze it once the last
+        pack output was applied (D253)."""
         native: Any = import_module()
         link = self.native.native.link
+        if not link.frozen:
+            link.freeze()
         with engine_errors():
-            return native.Rules(link, self.plan.text(lambda plan: native.Rules.reads(link, plan)))
+            text = self.plan.text(lambda plan: native.Rules.reads(link, plan))
+            images = self.inputs.images
+            if images is None:
+                self.rule_policy = self.edge_policy = b""
+                return native.Rules(link, text)
+            self.rule_policy, self.edge_policy = policy(text)
+            paths = RuleImage(self.edge_policy, [-4], images)
+            journal = RuleImage(self.edge_policy, [-6], images)
+            delta = self.inputs.delta
+            providers_changed = delta is not None and journal.page(10) != self.rule_policy
+            evaluator = native.Rules(link, text, delta, paths.read(), journal.page, providers_changed)
 
-    def run_rule(self, call: Callable[..., T], rule: RuleType, *args: Any) -> T:
-        """`call`, one of the evaluator's calls on one rule, on `rule`'s place in the plan."""
-        with engine_errors():
-            return call(self.plan.index[rule.spec.id], *args)
+            data, n, total = evaluator.path_cache()
+            paths.publish(data)
+            count("rule_paths_decoded", evaluator.paths_decoded())
+            count("rule_global_rebuilds", int(n > 0 and n == total))
+            offers = RuleImage(self.rule_policy, [-5], images)
+            previous = journal.page(9) if delta else offers.read()
+            data, n, total = evaluator.offer_cache(previous or b"")
+            if delta:
+                journal.save_from([(9, data), (10, self.rule_policy)])
+            else:
+                offers.publish(data)
+            count("rule_global_rebuilds", int(n > 0 and n == total))
+            if delta:
+                evaluator.emit(journal.page)
+                journal.save_from(evaluator.contributions())
+                full, scanned, pages = evaluator.writer_counts()
+                count("rule_core_stamps", evaluator.core_stamps())
+                count("rule_writer_pages", pages)
+                count("rule_writer_full", int(full))
+                count("rule_writers_scanned", scanned)
+                rebuilt = evaluator.production_rebuilt()
+                count("rule_label_build_all", int(rebuilt))
+            if paths.verify:
+                self.cold = native.Rules(link, text)
+                if self.cold.conflicts() != evaluator.conflicts():
+                    raise AssertionError("restored label conflicts differ")
+            return evaluator
+
+    def run_rule(self, call: Callable[..., tuple[T, Any]], rule: RuleType, *args: Any) -> T:
+        """`call`, one of the evaluator's calls on one rule, on `rule`'s place in the plan, with
+        the labels set two ways that it met recorded (`NativeLabeler.ask`)."""
+        return self.labeler.ask(call, self.plan.index[rule.spec.id], *args)
+
+    def changed_keys(self) -> list[str]:
+        keys = []
+        for key, before, after in self.evaluator.changes():
+            if before != after:
+                keys.append(key)
+                count("rule_key_changes." + key[0], 1)
+        return keys
 
     def prepare(self, specs: list[RuleSpec]) -> None:
-        """The evaluator judges every rule over edges among `specs` in one pass over the edges
-        and holds the rows until each rule asks for them (`judged`)."""
+        """The evaluator judges every rule over edges among `specs` in one pass over the edges;
+        this run holds the rows until each rule asks for them (`judged`)."""
         index = self.plan.index
-        with engine_errors():
-            self.evaluator.prepare([index[spec.id] for spec in specs])
+        evaluator = self.evaluator
+        rules = [index[spec.id] for spec in specs]
+        # Folded imports have their own row layout.
+        image = RuleImage(self.edge_policy + b"/folded-imports", rules, self.inputs.images)
+        if self.inputs.delta:
+            evaluator.subscribe(self.changed_keys())
+        self.prepared = self.labeler.ask(evaluator.prepare, rules, image.read(), image.page)
+        if image.verify:
+            truth, _ = self.cold.prepare(rules)
+            if not self.prepared.same(truth):
+                raise AssertionError("restored rule rows, covers or conflicts differ")
+        count("rule_label_key_hits", self.prepared.label_hits())
+        count("rule_selected_shards_opened", evaluator.symbol_counts()[1])
+        _, scanned, _ = self.prepared.address_stats()
+        count("relation_row_scan", scanned)
+        count("rule_full_selection", int(self.prepared.full()))
+        count("rule_global_comparisons", self.prepared.visited() if self.prepared.full() else 0)
+        count("rule_sources_visited", self.prepared.visited())
+        count("restored_rule_edges", self.prepared.restored())
+        for name, n in self.prepared.counts():
+            count("judged." + name, n)
+        self.verify = image.verify
+        updates, hits = self.prepared.walks()
+        sources = self.prepared.walk_inputs()
+        count("walk_source_names", sources)
+        count("walk_updates", updates)
+        count("walk_restored", hits)
+        image.save(self.prepared)
+        count("edges_judged", self.prepared.edges_judged())
+
+    def record_rule_reads(self) -> None:
+        # The assembly sweep precedes the evaluator. Account for it separately.
+        before = self.initial_reads
+        after = self.native.native.link.consumer_reads()
+        count("rule_column_reads", after[0] - before[0] + after[3] - before[3])
 
     def find_conflicts(self) -> None:
         """The evaluator labels every module before any rule runs and finds each label set two
         ways, with the sources of each (D44, D168)."""
         with engine_errors():
             conflicts = self.evaluator.conflicts()
+        total, opened = self.evaluator.symbol_counts()
+        count("rule_symbol_shards", total)
+        count("rule_label_shards_opened", opened)
         self.labeler.word(conflicts)
-
-    def met_conflicts(self) -> None:
-        """The labels set two ways that the evaluator met so far, in rules and levels: those met
-        only where something reads them."""
-        with engine_errors():
-            met = self.evaluator.met()
-        self.labeler.word(met)
 
     @staticmethod
     def alone_reports(rule: EdgeRule, rows: JudgedRows) -> Iterator[tuple[int, RuleRun]]:
@@ -439,7 +589,7 @@ class NativeRuleContext(RuleContext):
         rule's findings table in the order the rule judges: a violation (or a slot of unknown
         type the rule reports as a finding) is a row of the evaluator's columns, and a row the
         rule's `report` words is a row it made."""
-        rows = JudgedRows(self, rule, self.run_rule(self.evaluator.judge, rule))
+        rows = JudgedRows(self, rule, self.run_rule(self.evaluator.judge, rule, self.prepared))
         table = rule.run.findings
         number = table.take(rows)
         start = 0
@@ -453,6 +603,9 @@ class NativeRuleContext(RuleContext):
     def export_run(self, rule: ExportPrimitive) -> RuleRun:
         """The evaluator's check of an export rule, its rows made into findings and incomplete
         items in order; a witness edge is kept as a handle."""
+        # One ordered walk is cheaper than verifying every symbol and
+        # replaying compiled visits. The shared visited set owns first trails.
+        count("export_fresh_walks")
         rows = self.run_rule(self.evaluator.export, rule)
         core = self.native.native.core
         edges = RowEdges(core, distinct_ids(row[5] for row in rows if row[5] is not None))
@@ -485,7 +638,7 @@ class NativeRuleContext(RuleContext):
         """The evaluator's rows of an inventory over edges: the first destination with each
         identity, kept as a handle, and the ones it cannot place, which the rule reports itself;
         then the classification file's entries, as `EdgeInventory.evaluate` compares them."""
-        rows = JudgedRows(self, rule, self.run_rule(self.evaluator.judge, rule))
+        rows = JudgedRows(self, rule, self.run_rule(self.evaluator.judge, rule, self.prepared))
         for _, reported in self.alone_reports(rule, rows):
             rule.run.findings.extend(reported.findings)
             rule.run.incomplete.extend(reported.incomplete)
@@ -513,7 +666,19 @@ class NativeRuleContext(RuleContext):
             rule.run.findings.append(self.finding(spec, identity, rule.stale(identity), None, ledgerable=False))
 
     def entity_rows(self, rule: EntityRule) -> list[tuple[str, str, str | None, int, list[str]]]:
-        return self.run_rule(self.evaluator.entities, rule)
+        evaluator = self.evaluator
+        index = self.plan.index[rule.spec.id]
+        store = RuleImage(self.rule_policy, [-1, index], self.inputs.images)
+        previous = store.read()
+        if previous is None:
+            return self.run_rule(evaluator.entities, rule)
+        rows, data, judged, reused = self.run_rule(evaluator.entity_delta, rule, previous)
+        count("entities_judged", judged)
+        count("entities_reused", reused)
+        if store.verify and rows != self.run_rule(evaluator.entities, rule):
+            raise AssertionError("restored entities differ")
+        store.publish(data)
+        return rows
 
     def layout_roots(self, within: str) -> list[str]:
         with engine_errors():
@@ -538,7 +703,7 @@ class NativeRuleContext(RuleContext):
                 witnesses.append(None)
                 continue
             witnesses.append(run.findings.witness_ids().tobytes())
-        paths, incomplete = self.run_rule(self.evaluator.coverage, rule, witnesses)
+        paths, incomplete = self.relation(self.evaluator.coverage, rule, witnesses)
         covers = rule.spec.covers
         for what, at, module, surface in incomplete:
             if what == "not-run":
@@ -571,8 +736,31 @@ class NativeRuleContext(RuleContext):
             found = self.owners[module] = super().owner(module)
         return found
 
+    def relation(self, call: Callable[..., tuple[T, Any]], rule: RuleType, *args: Any) -> T:
+        if self.prepared is None:
+            return self.folded(call, rule, *args)
+        store = RuleImage(self.rule_policy, [-2, self.plan.index[rule.spec.id]], self.inputs.images)
+        data = store.read()
+        if data is None:
+            return self.folded(call, rule, *args)
+        self.prepared.feed(data)
+        result = self.folded(call, rule, *args)
+        state, hits, changed = self.prepared.refreshed()
+        store.publish(state)
+        count(getattr(call, "__name__", "relation") + "_hits", hits)
+        count(getattr(call, "__name__", "relation") + "_updates", changed)
+        return result
+
+    def folded(self, call: Callable[..., tuple[T, Any]], rule: RuleType, *args: Any) -> T:
+        result = self.run_rule(call, rule, *args, self.prepared)
+        if self.verify:
+            truth, _ = call(self.plan.index[rule.spec.id], *args)
+            if result != truth:
+                raise AssertionError(f"compact relation differs for {rule.spec.id}")
+        return result
+
     def cycle_rows(self, rule: CyclePrimitive) -> list[CycleRow]:
-        rows = self.run_rule(self.evaluator.pairs, rule)
+        rows = self.folded(self.evaluator.pairs, rule)
         with engine_errors():
             return [CycleRow(edge, target, Judgment(name), *rest) for edge, target, name, *rest in rows]
 
@@ -582,7 +770,7 @@ class NativeRuleContext(RuleContext):
 
     def reach_found(self, rule: ReachPrimitive) -> list[Found]:
         """The evaluator's search of a reach rule, its paths made into Edges."""
-        found = self.run_rule(self.evaluator.reach, rule)
+        found = self.folded(self.evaluator.reach, rule)
         with engine_errors():
             verdicts = [Truth(verdict) if verdict is not None else None for _, _, _, verdict, _ in found]
         ids = distinct_ids(edge for _, _, path, _, _ in found for edge, _ in path)
@@ -593,6 +781,58 @@ class NativeRuleContext(RuleContext):
             seen = named_seen(walked[-1], source, named, what == "unresolved") if walked else None
             out.append(Found(what, source, walked, seen, verdict))
         return out
+
+
+class ScopedRuleContext(NativeRuleContext):
+    """The rule context of a scoped run (`EngineScope`): the evaluator labels only the modules the
+    scope's edges read and judges only the edges of its source modules (`Rules.focused`), with no
+    stored rule image. Everything that words and keeps rows is `NativeRuleContext`'s."""
+
+    def __init__(
+        self, config: Config, graph: Graph, labeler: NativeLabeler, inputs: RuleInputs, scope: EngineScope
+    ) -> None:
+        self.scope = scope
+        super().__init__(config, graph, labeler, inputs)
+
+    @cached_property
+    def modules(self) -> list[str]:
+        """The modules the evaluator labels, in graph order (`Rules.focus_modules`)."""
+        native: Any = import_module()
+        with engine_errors():
+            found: list[str] = native.Rules.focus_modules(self.native.native.link, sorted(self.scope.sources))
+        return found
+
+    @cached_property
+    def plan(self) -> RulePlan:
+        rules = [primitive_of(spec)(self, spec) for spec in self.config.rules.values()]
+        return RulePlan(self.config, self.native.native, self.labeler.providers, rules, focus=self.modules)
+
+    @cached_property
+    def evaluator(self) -> Any:
+        native: Any = import_module()
+        link = self.native.native.link
+        if not link.frozen:
+            link.freeze()
+        with engine_errors():
+            text = self.plan.text(lambda plan: native.Rules.reads(link, plan))
+            self.rule_policy, self.edge_policy = policy(text)
+            # The link holds the index's symbol page when the check opened it (`focus_symbols`).
+            evaluator = native.Rules.focused(link, text, self.modules, sorted(self.scope.sources), self.scope.trace)
+        # The evaluator's value columns hold the scope's modules only, in this order.
+        self.labeler.module_ordinal = {module: at for at, module in enumerate(self.modules)}
+        self.labeler.value_columns = {}
+        return evaluator
+
+    def prepare(self, specs: list[RuleSpec]) -> None:
+        index = self.plan.index
+        self.prepared = self.labeler.ask(self.evaluator.prepare, [index[spec.id] for spec in specs])
+        self.verify = False
+
+    def counters(self) -> tuple[int, int]:
+        """(modules labelled, edges judged) of the run."""
+        if self.prepared is None:
+            return 0, 0
+        return len(self.modules), self.prepared.edges_judged()
 
 
 class NativeGraphIndex(GraphIndex):
@@ -608,6 +848,7 @@ class NativeGraphIndex(GraphIndex):
         self.module_of_symbol = Memo(self.find_module)
 
     context_class: type[RuleContext] = NativeRuleContext
+    scoped_context_class: type[RuleContext] = ScopedRuleContext
     labeler_class: type[NativeLabeler] = NativeLabeler
 
     def modules_of(self, kind: str) -> list[str]:

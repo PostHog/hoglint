@@ -1,9 +1,11 @@
 //! Endpoints and the selector environment of one edge, and the label environment a field's
 //! domain reads.
 
-use super::conflicts::Conflict;
+use super::conflicts::{Conflict, Met};
 use super::labels::{Cell, FieldKind, Namespace};
 use super::selector::{EdgeField, EndField, EntityField, Ref, Resolve, evaluate};
+use super::strings::{RuleStrings, Strings};
+use super::symbols::SymbolFacts;
 use super::value::{Truth, Value, any_of, split_list};
 use super::{Handed, Rules, longest_module, name_owner};
 use crate::link::Link;
@@ -23,7 +25,7 @@ pub enum Role {
 
 /// The dotted name of an endpoint's symbol: none, one interned name, or a module and a name
 /// inside it.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Symbol {
     None,
     Name(Sid),
@@ -69,11 +71,15 @@ const NO_DESTINATION: Endpoint<'static> = Endpoint {
     scope: "",
 };
 
-/// The link and the run's tables, which every environment reads.
+/// The link and the run's tables, which every environment reads, and the strings it reads
+/// them with: the rules' own over the link's (`RuleStrings`).
 #[derive(Clone, Copy)]
-pub struct Cx<'a> {
-    pub link: &'a Link,
-    pub rules: &'a Rules,
+pub(crate) struct Cx<'a> {
+    pub(crate) link: &'a Link,
+    pub(crate) rules: &'a Rules,
+    pub(crate) strings: &'a RuleStrings,
+    /// The conflicts this call meets (`conflicts::Met`).
+    pub(crate) met: &'a Met,
 }
 
 fn head(name: &str) -> &str {
@@ -94,11 +100,16 @@ fn head_owned<'a>(cx: &Cx<'a>, name: Symbol) -> &'a str {
 }
 
 impl<'a> Cx<'a> {
-    pub fn text(&self, sid: Sid) -> &'a str {
-        self.link.core.it.s(sid)
+    /// The link's strings and the rules' own, as one table.
+    pub(crate) fn it(&self) -> Strings<'a> {
+        self.strings.with(&self.link.core.it)
     }
 
-    pub fn symbol_text(&self, symbol: Symbol) -> Option<Cow<'a, str>> {
+    pub(crate) fn text(&self, sid: Sid) -> &'a str {
+        self.it().s(sid)
+    }
+
+    pub(crate) fn symbol_text(&self, symbol: Symbol) -> Option<Cow<'a, str>> {
         match symbol {
             Symbol::None => None,
             Symbol::Name(name) => Some(Cow::Borrowed(self.text(name))),
@@ -111,19 +122,19 @@ impl<'a> Cx<'a> {
     }
 
     /// The graph module of `module`, if it is one.
-    pub fn module_at(&self, module: Sid) -> Option<u32> {
+    pub(crate) fn module_at(&self, module: Sid) -> Option<u32> {
         self.rules.module_at.get(&module).copied()
     }
 
     /// The graph module named `name` and its place, if it is one.
-    pub fn module_named(&self, name: &str) -> Option<(Sid, u32)> {
-        let sid = self.link.core.it.get(name)?;
+    pub(crate) fn module_named(&self, name: &str) -> Option<(Sid, u32)> {
+        let sid = self.it().get(name)?;
         self.module_at(sid).map(|at| (sid, at))
     }
 
     /// The longest dotted prefix of `name` that is a graph module (`GraphIndex.find_module`).
-    pub fn module_of_symbol(&self, name: &str) -> Option<(Sid, u32)> {
-        longest_module(&self.link.core.it, &self.rules.module_at, name)
+    pub(crate) fn module_of_symbol(&self, name: &str) -> Option<(Sid, u32)> {
+        longest_module(self.it(), &self.rules.module_at, name)
     }
 
     /// The longest dotted prefix of a first-party name that is a graph module or a directory
@@ -131,15 +142,10 @@ impl<'a> Cx<'a> {
     ///, with the graph module's place.
     fn name_owner(&self, name: &str) -> Option<(Sid, Option<u32>)> {
         let rules = self.rules;
-        name_owner(
-            &self.link.core.it,
-            &rules.module_at,
-            &rules.directory_ids,
-            name,
-        )
+        name_owner(self.it(), &rules.module_at, &rules.directory_ids, name)
     }
 
-    pub fn path_at(&self, at: Option<u32>) -> Option<&'a str> {
+    pub(crate) fn path_at(&self, at: Option<u32>) -> Option<&'a str> {
         at.map(|at| self.rules.module_path(self.link, at))
     }
 
@@ -155,7 +161,7 @@ impl<'a> Cx<'a> {
     /// What stands for a directory without `__init__.py` an endpoint names: each module file
     /// directly inside it, else the directory itself with a trailing slash. None for an endpoint
     /// that names no such directory.
-    pub fn namespace_files(&self, endpoint: &Endpoint<'a>) -> Option<Vec<String>> {
+    pub(crate) fn namespace_files(&self, endpoint: &Endpoint<'a>) -> Option<Vec<String>> {
         if endpoint.external.is_some() {
             return None;
         }
@@ -164,7 +170,7 @@ impl<'a> Cx<'a> {
     }
 
     /// Whether an endpoint names a dotted name two directories without `__init__.py` hold.
-    pub fn namespace_clash(&self, endpoint: &Endpoint<'a>) -> bool {
+    pub(crate) fn namespace_clash(&self, endpoint: &Endpoint<'a>) -> bool {
         endpoint.module.is_some_and(|module| {
             self.rules
                 .labels
@@ -192,7 +198,7 @@ impl<'a> Cx<'a> {
     }
 
     /// The `src` endpoint of edge `id`.
-    pub fn src_endpoint(&self, id: u32) -> Endpoint<'a> {
+    pub(crate) fn src_endpoint(&self, id: u32) -> Endpoint<'a> {
         let (module, scope) = self.link.site_of(id);
         let at = self.module_at(module);
         let scope_text = self.text(scope);
@@ -219,7 +225,7 @@ impl<'a> Cx<'a> {
     }
 
     /// The endpoint a first-party name inside a module is, as an edge's origin would be.
-    pub fn entity_endpoint(&self, ent: Ent) -> Endpoint<'a> {
+    pub(crate) fn entity_endpoint(&self, ent: Ent) -> Endpoint<'a> {
         let at = self.module_at(ent.m);
         Endpoint {
             module: Some(ent.m),
@@ -233,7 +239,7 @@ impl<'a> Cx<'a> {
     }
 
     /// The endpoint a module alone is.
-    pub fn module_endpoint(&self, module: Sid) -> Endpoint<'a> {
+    pub(crate) fn module_endpoint(&self, module: Sid) -> Endpoint<'a> {
         let at = self.module_at(module);
         Endpoint {
             module: Some(module),
@@ -247,7 +253,7 @@ impl<'a> Cx<'a> {
     }
 
     /// The environment of a module on its own, with no edge and no destination.
-    pub fn module_env(&self, module: Sid) -> Env<'a> {
+    pub(crate) fn module_env(&self, module: Sid) -> Env<'a> {
         Env::new(*self, None, self.module_endpoint(module), NO_DESTINATION)
     }
 
@@ -260,7 +266,7 @@ impl<'a> Cx<'a> {
                 Some((module, _)) => Some(module),
                 None => match name {
                     Symbol::Name(sid) => Some(sid),
-                    _ => self.link.core.it.get(&text),
+                    _ => self.it().get(&text),
                 },
             };
             let at = found.map(|(_, at)| at);
@@ -296,7 +302,7 @@ impl<'a> Cx<'a> {
     }
 
     /// The `dst` endpoints of edge `id` as `role` reads them.
-    pub fn dst_endpoints(&self, id: u32, role: Role, out: &mut Vec<Endpoint<'a>>) {
+    pub(crate) fn dst_endpoints(&self, id: u32, role: Role, out: &mut Vec<Endpoint<'a>>) {
         out.clear();
         let edges = &self.link.edges;
         let (res, surface) = (edges.res_of(id), edges.surface_of(id));
@@ -354,7 +360,13 @@ impl<'a> Cx<'a> {
     }
 
     /// Whether the edge has `src.*`/`dst.*` attrs.
-    pub fn has_endpoint_attrs(&self, id: u32) -> bool {
+    pub(crate) fn has_endpoint_attrs(&self, id: u32) -> bool {
+        if self.rules.delta.is_some() {
+            return self.link.edges.attrs_with(id).any(|&(key, _)| {
+                let name = self.text(key);
+                name.starts_with("src.") || name.starts_with("dst.")
+            });
+        }
         let keys = &self.rules.endpoint_keys;
         !keys.is_empty()
             && self
@@ -364,13 +376,13 @@ impl<'a> Cx<'a> {
                 .any(|(key, _)| keys.contains(key))
     }
 
-    pub fn attr(&self, id: u32, name: Option<Sid>) -> &'a str {
+    pub(crate) fn attr(&self, id: u32, name: Option<Sid>) -> &'a str {
         attr_sid(self.link, id, name).map_or("", |value| self.text(value))
     }
 
     /// Whether the producer could not tell attr `name` of edge `id`: it names it in the edge's
     /// `unknown` attr (`Edge.attr_unknown`).
-    pub fn attr_unknown(&self, id: u32, name: Option<Sid>) -> bool {
+    pub(crate) fn attr_unknown(&self, id: u32, name: Option<Sid>) -> bool {
         let Some(name) = name else {
             return false;
         };
@@ -379,7 +391,7 @@ impl<'a> Cx<'a> {
         listed.split(',').any(|found| found == name)
     }
 
-    pub fn cell(&self, cell: &'a Cell) -> Value<'a> {
+    pub(crate) fn cell(&self, cell: &'a Cell) -> Value<'a> {
         match cell {
             Cell::Unknown => Value::Unknown,
             Cell::None => Value::None,
@@ -391,17 +403,17 @@ impl<'a> Cx<'a> {
     }
 
     /// The symbol's kind from [kinds].
-    pub fn kind(&self, symbol: &str, first_party: bool) -> Value<'a> {
+    pub(crate) fn kind(&self, symbol: &str, first_party: bool) -> Value<'a> {
         let rules = self.rules;
-        if let Some(kinds) = rules.kind_sets.kinds_of.get(symbol) {
+        if let Some(kinds) = rules.kind_sets.get(symbol) {
             return match kinds.as_slice() {
                 [one] => Value::text(&rules.kind_names[*one]),
                 _ => Value::Unknown,
             };
         }
         let without_facts =
-            first_party && !rules.kind_names.is_empty() && !rules.has_symbol(self.link, symbol);
-        if rules.kind_sets.unknown.contains(symbol) || without_facts {
+            first_party && !rules.kind_names.is_empty() && !SymbolFacts::has(self.link, symbol);
+        if rules.kind_sets.uncertain(symbol) || without_facts {
             return Value::Unknown;
         }
         Value::None
@@ -409,7 +421,7 @@ impl<'a> Cx<'a> {
 
     /// The zones, each with its ancestors, of the modules whose names a module hands out by import;
     /// unknown when one of those zones cannot be told.
-    pub fn handout_zones(&self, module: Option<Sid>) -> Value<'a> {
+    pub(crate) fn handout_zones(&self, module: Option<Sid>) -> Value<'a> {
         let rules = self.rules;
         let Some(found) = module.and_then(|module| rules.handed.get(&module)) else {
             return Value::None;
@@ -436,7 +448,7 @@ impl<'a> Cx<'a> {
 
     /// Whether an export's `within` holds a module: a graph module by its file, a
     /// directory without `__init__.py` by the path that labels it; none for a module with neither.
-    pub fn door(&self, module: Option<Sid>, at: Option<u32>) -> Value<'a> {
+    pub(crate) fn door(&self, module: Option<Sid>, at: Option<u32>) -> Value<'a> {
         let rules = self.rules;
         if let Some(at) = at {
             return Value::Bool(rules.labels.door_of[at as usize]);
@@ -451,7 +463,7 @@ impl<'a> Cx<'a> {
 
     /// Whether discovery excludes a graph module: its file has no scope, since only analyzed files
     /// get one. None outside the graph (a third-party module, a directory without `__init__.py`).
-    pub fn excluded(&self, at: Option<u32>) -> Value<'a> {
+    pub(crate) fn excluded(&self, at: Option<u32>) -> Value<'a> {
         let Some(at) = at else {
             return Value::None;
         };
@@ -460,7 +472,7 @@ impl<'a> Cx<'a> {
     }
 
     /// The context of a graph module's own code, from its path; none outside the graph.
-    pub fn module_context(&self, at: Option<u32>) -> Value<'a> {
+    pub(crate) fn module_context(&self, at: Option<u32>) -> Value<'a> {
         let Some(at) = at else {
             return Value::None;
         };
@@ -494,7 +506,7 @@ impl<'a> Cx<'a> {
     }
 
     /// A field's value on a module and, for a symbol field, the symbol.
-    pub fn field_value(
+    pub(crate) fn field_value(
         &self,
         field: usize,
         module: Option<Sid>,
@@ -505,7 +517,7 @@ impl<'a> Cx<'a> {
         let spec = &rules.labels.fields[field];
         if !spec.on_symbol {
             if let Some(at) = at {
-                rules.read_module_field(field, at);
+                rules.read_module_field(self.met, field, at);
                 return self.cell(&rules.values[field][at as usize]);
             }
             if let Some(label) = self.namespace_label(module, at, field) {
@@ -519,10 +531,10 @@ impl<'a> Cx<'a> {
         let Some(symbol) = symbol else {
             return Value::None;
         };
-        if let Some(label) = rules.symbol_label(self.link, symbol, field) {
+        if let Some(label) = rules.symbol_label(*self, symbol, field) {
             return label;
         }
-        let fact = rules.symbol_fact(self.link, symbol, &spec.name);
+        let fact = SymbolFacts::fact(self.link, symbol, &spec.name);
         if !fact.is_empty() {
             return Value::text(fact);
         }
@@ -533,7 +545,7 @@ impl<'a> Cx<'a> {
     }
 
     /// A field with no label: unknown inside its domain, else none.
-    pub fn domain_value(
+    pub(crate) fn domain_value(
         &self,
         field: usize,
         module: Option<Sid>,
@@ -542,14 +554,14 @@ impl<'a> Cx<'a> {
     ) -> Value<'a> {
         let (value, read) = self.domain_value_read(field, module, at, symbol);
         if let (true, Some(at)) = (read, at) {
-            self.rules.meet(Conflict::Provided(at));
+            self.met.meet(Conflict::Provided(at));
         }
         value
     }
 
     /// `domain_value`, and whether the domain read provider labels of the module that are set
     /// two ways.
-    pub fn domain_value_read(
+    pub(crate) fn domain_value_read(
         &self,
         field: usize,
         module: Option<Sid>,
@@ -595,7 +607,7 @@ fn label_symbol<'s>(module: &str, symbol: &'s str) -> Cow<'s, str> {
 /// The environment of one edge and one destination. With no edge it is the environment of two
 /// endpoints: edge fields are unknown.
 #[derive(Clone, Copy)]
-pub struct Env<'a> {
+pub(crate) struct Env<'a> {
     pub cx: Cx<'a>,
     pub edge: Option<u32>,
     pub src: Endpoint<'a>,
@@ -630,7 +642,12 @@ impl<'a> Resolve<'a> for Env<'a> {
 }
 
 impl<'a> Env<'a> {
-    pub fn new(cx: Cx<'a>, edge: Option<u32>, src: Endpoint<'a>, dst: Endpoint<'a>) -> Env<'a> {
+    pub(crate) fn new(
+        cx: Cx<'a>,
+        edge: Option<u32>,
+        src: Endpoint<'a>,
+        dst: Endpoint<'a>,
+    ) -> Env<'a> {
         let attrs = edge.is_some_and(|id| cx.has_endpoint_attrs(id));
         Env {
             cx,
@@ -644,7 +661,7 @@ impl<'a> Env<'a> {
     }
 
     /// The edge's (shape, shape detail), or the ones the primitive set.
-    pub fn shape_of(&self, id: u32) -> (&'a str, &'a str) {
+    pub(crate) fn shape_of(&self, id: u32) -> (&'a str, &'a str) {
         if let Some(shape) = self.shape {
             return shape;
         }
@@ -718,7 +735,7 @@ impl<'a> Env<'a> {
     }
 
     /// The endpoint answers what it knows better than its module, then labels.
-    fn read_endpoint(&self, endpoint: &Endpoint<'a>, field: EndField) -> Value<'a> {
+    pub(super) fn read_endpoint(&self, endpoint: &Endpoint<'a>, field: EndField) -> Value<'a> {
         let cx = self.cx;
         if field == EndField::Symbol {
             return match cx
@@ -753,7 +770,7 @@ impl<'a> Env<'a> {
                 None => Value::None,
             },
             EndField::Decl => match cx.symbol_text(endpoint.symbol) {
-                Some(symbol) => Value::text_or_none(cx.rules.symbol_decl(cx.link, &symbol)),
+                Some(symbol) => Value::text_or_none(SymbolFacts::decl(cx.link, &symbol)),
                 None => Value::None,
             },
             EndField::Registry => cx.registry(endpoint.at, false),
@@ -810,7 +827,7 @@ impl<'a> Env<'a> {
     /// Whether a module hands out the name a symbol in it is bound by. A name it does not bind by
     /// import is its own definition; one it imports and keeps to itself is no part of what it
     /// exports, unknown when its `__all__` cannot be read.
-    fn hands_out(&self, endpoint: &Endpoint<'a>) -> Truth {
+    pub(super) fn hands_out(&self, endpoint: &Endpoint<'a>) -> Truth {
         let cx = self.cx;
         let Some(module) = endpoint.module else {
             return Truth::True;
@@ -842,7 +859,7 @@ impl<'a> Env<'a> {
     }
 
     /// Whether an export hands the endpoint to this environment's source: `exported` holds.
-    pub fn hands_to_source(&self, endpoint: &Endpoint<'a>) -> bool {
+    pub(crate) fn hands_to_source(&self, endpoint: &Endpoint<'a>) -> bool {
         matches!(self.exported(endpoint), Value::Bool(true))
     }
 
@@ -938,8 +955,8 @@ fn last_name(text: Cow<'_, str>) -> Cow<'_, str> {
 
 /// What a field's domain reads: builtins of the entity, and the
 /// labels of other fields, with no domain.
-pub struct LabelEnv<'a, 's> {
-    pub cx: Cx<'a>,
+pub(crate) struct LabelEnv<'a, 's> {
+    pub(crate) cx: Cx<'a>,
     pub module: Option<Sid>,
     pub at: Option<u32>,
     pub symbol: Option<&'s str>,
@@ -972,7 +989,7 @@ impl<'a> Resolve<'a> for LabelEnv<'a, '_> {
                 _ => Value::None,
             },
             EntityField::Decl => match self.symbol {
-                Some(symbol) => Value::text_or_none(cx.rules.symbol_decl(cx.link, symbol)),
+                Some(symbol) => Value::text_or_none(SymbolFacts::decl(cx.link, symbol)),
                 None => Value::None,
             },
             EntityField::Kind => match self.symbol {
@@ -996,9 +1013,7 @@ impl<'a> LabelEnv<'a, '_> {
         let rules = cx.rules;
         if rules.labels.fields[field].on_symbol {
             return match self.symbol.filter(|symbol| !symbol.is_empty()) {
-                Some(symbol) => rules
-                    .symbol_label(cx.link, symbol, field)
-                    .unwrap_or(Value::None),
+                Some(symbol) => rules.symbol_label(cx, symbol, field).unwrap_or(Value::None),
                 None => Value::None,
             };
         }
@@ -1021,8 +1036,8 @@ impl<'a> LabelEnv<'a, '_> {
 
 /// What an entity selector reads: builtins of the entity, and declared fields with their
 /// domain.
-pub struct EntityEnv<'a, 's> {
-    pub cx: Cx<'a>,
+pub(crate) struct EntityEnv<'a, 's> {
+    pub(crate) cx: Cx<'a>,
     pub module: Option<Sid>,
     pub at: Option<u32>,
     pub symbol: Option<&'s str>,
@@ -1033,7 +1048,7 @@ pub struct EntityEnv<'a, 's> {
 impl<'a, 's> EntityEnv<'a, 's> {
     /// The environment of a symbol (or of a module, with no symbol) owned by graph module
     /// `owner`, its name and place, when it has one.
-    pub fn of(
+    pub(crate) fn of(
         cx: Cx<'a>,
         owner: Option<(Sid, u32)>,
         symbol: Option<&'s str>,

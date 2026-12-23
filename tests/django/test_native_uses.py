@@ -13,15 +13,15 @@ from core.support import Linked, func_def, import_row
 from django_facts import APPS, DJANGO, FIRST_PARTY, FactRepo
 from hoglint.core.config import CoreConfig
 from hoglint.core.harness import ProducerPlan, ProducerStep
-from hoglint.core.memo import PackMemo
+from hoglint.core.memo import ItemRun, PackMemo
 from hoglint.core.reader import BuildReader
-from hoglint.model import Graph
+from hoglint.model import Edge, Graph
 from hoglint.packs.django.config import DjangoPackConfig
 from hoglint.packs.django.native_uses import NativeUses, file_id
 from hoglint.packs.django.pack import USES_KINDS, DjangoPack, DjangoRun
 from hoglint.packs.django.shapes import VOCABULARY
 from hoglint.packs.posthog.pack import PosthogPack
-from hoglint.plugins import PackSink, Refinement
+from hoglint.plugins import PackServices, Refinement
 from test_drives import repo as drives_repo
 
 # One use per row: (model, chain, up) and the shape the link gives it: (shape, detail, flow shape).
@@ -125,9 +125,9 @@ def linked(*groups: dict[str, dict], first_party: tuple[str, ...] = FIRST_PARTY)
     return FactRepo(*groups).link(CoreConfig(first_party=first_party))
 
 
-def django_run(reader: BuildReader, sink: PackSink) -> DjangoRun:
+def django_run(reader: BuildReader) -> DjangoRun:
     """The pack up to its model registry, which `django.uses` reads."""
-    run = DjangoRun(reader, DjangoPackConfig(settings_modules=("proj.settings",)), Path("."), sink)
+    run = DjangoRun(reader, DjangoPackConfig(settings_modules=("proj.settings",)), PackServices({}))
     run.read_apps()
     run.read_models()
     return run
@@ -135,8 +135,8 @@ def django_run(reader: BuildReader, sink: PackSink) -> DjangoRun:
 
 def test_the_link_gives_every_use_its_shape_and_fails_the_files_it_cannot_read() -> None:
     made = linked(DJANGO, APPS, views(), UNREADABLE)
-    graph, reader, sink = made.graph, made.reader(), made.sink()
-    run = django_run(reader, sink)
+    graph, reader = made.graph, made.reader()
+    run = django_run(reader)
     assert run.registry is not None
     staged = graph.link.django_uses(
         [file_id(scope) for scope in run.files], [(m.module, m.symbol) for m in run.registry.models], VOCABULARY
@@ -161,7 +161,9 @@ def test_the_link_gives_every_use_its_shape_and_fails_the_files_it_cannot_read()
         ("shop/lost_scope.py", "IndexError: list index out of range"),
         ("shop/short_row.py", "ValueError: not enough values to unpack (expected 9, got 8)"),
     ]
-    failures = NativeUses(reader, run.registry, sink).produce(run.files, USES_KINDS)
+    failures = [
+        edge for edge in ItemRun(NativeUses(reader, run.registry, run.files)).outputs() if isinstance(edge, Edge)
+    ]
     assert sorted(edge.site.path for edge in failures) == sorted(UNREADABLE)
     assert sorted(edge.attr("error") for edge in failures) == [
         "IndexError: list index out of range",
@@ -173,7 +175,7 @@ def test_the_link_gives_every_use_its_shape_and_fails_the_files_it_cannot_read()
 def test_a_later_producer_meets_the_fields_the_link_producer_set() -> None:
     made = linked(DJANGO, APPS, views())
     graph = made.graph
-    DjangoPack.run(made.reader(), DjangoPackConfig(settings_modules=("proj.settings",)), made.sink(), Path("."))
+    DjangoPack.run(made.reader(), DjangoPackConfig(settings_modules=("proj.settings",)), made.sink(), PackServices({}))
     uses = graph.by_kind("reference")
     flowing = next(edge for edge in uses if edge.attr("flow_shape") == "write(delete)")
     locked = next(edge for edge in uses if edge.shape == "lock")
@@ -184,7 +186,7 @@ def test_a_later_producer_meets_the_fields_the_link_producer_set() -> None:
             Refinement(flowing.handle, "lock", "", (("flow_shape", "lock"),)),
         ]
 
-    ProducerPlan([ProducerStep("test.relabel@1", USES_KINDS, relabel)]).run(made.sink())
+    ProducerPlan([ProducerStep("test.relabel@1", USES_KINDS, relabel)], "test").run(made.sink())
     reason = graph.failed_producers["test.relabel@1"].reason
     assert reason.startswith("sets shape of edge ")
     assert reason.endswith(" (django.uses@1 set 'instance-single') and 2 more apart")
@@ -195,7 +197,7 @@ def both_packs(memo: PackMemo | None) -> Graph:
     group = drives_repo().records
     made = linked(group, first_party=(*FIRST_PARTY, "posthog", "products", "common"))
     reader = made.reader(memo)
-    DjangoPack.run(reader, DjangoPackConfig(settings_modules=("proj.settings",)), made.sink(), Path("."))
+    DjangoPack.run(reader, DjangoPackConfig(settings_modules=("proj.settings",)), made.sink(), PackServices({}))
     PosthogPack.run(reader, made.sink())
     if memo is not None:
         memo.flush()

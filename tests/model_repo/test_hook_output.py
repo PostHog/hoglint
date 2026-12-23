@@ -52,7 +52,7 @@ def run(repo: Path, work: Path, action: Callable[[Commands], int]) -> str:
     commands = Commands(repo, work, today=DAY)
     out = io.StringIO()
     try:
-        with contextlib.redirect_stdout(out), commands.stores.as_current():
+        with contextlib.redirect_stdout(out):
             code = action(commands)
     finally:
         commands.snapshots.close()

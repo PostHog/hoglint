@@ -34,17 +34,19 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 /// One source file of a snapshot: its path, blob oid, and whether its bytes come from the
 /// working tree (dirty or untracked) rather than from git's object store.
+#[derive(Clone)]
 pub(crate) struct Blob {
     pub path: String,
     pub oid: String,
     pub from_disk: bool,
 }
 
+#[derive(Clone)]
 pub(crate) struct BlobRequest {
     pub repo: PathBuf,
     pub blobs: Vec<Blob>,
@@ -54,12 +56,18 @@ pub(crate) struct BlobRequest {
     pub lite: ExtractConfig,
     /// The fact database file; None runs without a cache.
     pub db: Option<PathBuf>,
+    pub reader: Option<Arc<SparseReader>>,
+    /// The fact source the shell hands in: true recovers an entry the database cannot give by
+    /// extracting it again from git or disk (a cache problem only costs time); false serves
+    /// recorded facts only, and a miss fails with its path.
+    pub recover: bool,
 }
 
 /// Counts of what one run read, and seconds per loading stage.
 #[derive(Default, Debug)]
 pub(crate) struct BlobStats {
     pub hits: usize,
+    pub body_bytes: usize,
     pub extracted: usize,
     pub stages: Vec<(&'static str, f64)>,
     /// The cache key of each record in fact order: blob oid, or content hash for a third-party
@@ -123,6 +131,44 @@ fn git_blob_id(bytes: &[u8], like: &str) -> String {
 static WARNED: AtomicBool = AtomicBool::new(false);
 static REPAIRED: AtomicBool = AtomicBool::new(false);
 static DAMAGED: AtomicBool = AtomicBool::new(false);
+
+/// One idle handle per sparse link. Never share a transaction or hold
+/// the lock during extraction. Concurrent decoders can open their own
+/// handle, but only one is kept between requests.
+#[derive(Default)]
+pub(crate) struct SparseReader {
+    idle: Mutex<Option<FactDb>>,
+    opens: std::sync::atomic::AtomicUsize,
+}
+
+impl SparseReader {
+    pub(crate) fn opens(&self) -> usize {
+        self.opens.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn close(&self) {
+        self.idle.lock().expect("fact reader").take();
+    }
+}
+
+fn acquire(path: &Path, reader: Option<&SparseReader>) -> Option<FactDb> {
+    if let Some(reader) = reader {
+        if let Some(db) = reader.idle.lock().ok()?.take() {
+            return Some(db);
+        }
+        reader.opens.fetch_add(1, Ordering::Relaxed);
+    }
+    open_cache(path)
+}
+
+fn recycle(reader: Option<&SparseReader>, db: Option<FactDb>) {
+    if let (Some(reader), Some(db)) = (reader, db)
+        && let Ok(mut idle) = reader.idle.lock()
+        && idle.is_none()
+    {
+        *idle = Some(db);
+    }
+}
 
 /// Logs a fact cache error, once per process: the run goes on without the cache.
 fn warn(error: &DbError) {
@@ -252,6 +298,9 @@ struct Slot<'r> {
 }
 
 /// The slots of a request, and the bytes of its third-party files: their key is their content.
+pub(crate) fn snapshot_keys(request: &BlobRequest) -> Vec<Option<String>> {
+    slots(request).0.into_iter().map(|slot| slot.key).collect()
+}
 fn slots(request: &BlobRequest) -> (Vec<Slot<'_>>, Vec<Option<Vec<u8>>>) {
     let external: Vec<Option<Vec<u8>>> = request
         .external
@@ -407,6 +456,14 @@ fn extract_missing(
     let missing: Vec<usize> = (0..slots.len())
         .filter(|&i| slots[i].stored.is_none() && slots[i].fresh.is_none())
         .collect();
+    if let Some(&first) = missing.first()
+        && !request.recover
+    {
+        return Err(format!(
+            "{}: the fact source serves recorded facts only, and the fact cache has no record of it",
+            slots[first].path
+        ));
+    }
     let from_git: Vec<(usize, String)> = missing
         .iter()
         .filter_map(|&i| match &slots[i].source {
@@ -518,14 +575,17 @@ fn extract_again(again: &Again, record: &Stored) -> Result<String, String> {
 
 /// The records' JSON text, one record at a time (`RecordText`): a fresh record from memory, a
 /// stored one from the database by natural key over one connection opened on first use, and
-/// one whose entry went away extracted again.
+/// one whose entry went away extracted again when the shell's fact source recovers (`again`),
+/// else an error that names the file.
 struct StoredRecords {
     db_path: Option<PathBuf>,
+    reader: Option<Arc<SparseReader>>,
     db: Mutex<Option<FactDb>>,
     records: Vec<Json>,
-    again: Again,
+    again: Option<Again>,
     /// The last record read: a pack reads several keys of one record in a row.
     last: Mutex<Option<(usize, Vec<u8>)>>,
+    demands: Mutex<(std::collections::BTreeSet<usize>, usize)>,
 }
 
 impl StoredRecords {
@@ -535,19 +595,24 @@ impl StoredRecords {
         let path = self.db_path.as_deref()?;
         let mut db = self.db.lock().ok()?;
         if db.is_none() {
-            *db = open_cache(path);
+            *db = acquire(path, self.reader.as_deref());
         }
-        match db
-            .as_ref()?
-            .read_json(&stored.config, &stored.oid, stored.json_len, range)
-        {
-            Ok(found) => found,
-            Err(error) => {
-                give_up(path, &error);
-                *db = None;
-                None
-            }
+        let result =
+            match db
+                .as_ref()?
+                .read_json(&stored.config, &stored.oid, stored.json_len, range)
+            {
+                Ok(found) => found,
+                Err(error) => {
+                    give_up(path, &error);
+                    *db = None;
+                    None
+                }
+            };
+        if self.reader.is_some() || self.records.len() == 1 {
+            recycle(self.reader.as_deref(), db.take());
         }
+        result
     }
 
     /// Calls `use_text` with one record's JSON text. A stored record is read and decompressed
@@ -573,7 +638,13 @@ impl StoredRecords {
         let json = if let Some(json) = self.read(stored, 0..stored.json_len) {
             json
         } else {
-            let json = extract_again(&self.again, stored)?;
+            let again = self.again.as_ref().ok_or_else(|| {
+                format!(
+                    "{}: the fact source serves recorded facts only, and the fact cache no longer gives its record",
+                    stored.path
+                )
+            })?;
+            let json = extract_again(again, stored)?;
             self.repair(stored, &json);
             json.into_bytes()
         };
@@ -584,11 +655,10 @@ impl StoredRecords {
 
     /// Rewrites the stored record of an entry whose record could not be read, so the next run
     /// reads it from the cache again; an entry that went away is left alone. Logged once.
+    /// It opens a connection of its own: `read` gave its one back, and one kept from before a
+    /// damaged database was moved aside would write into the old file.
     fn repair(&self, stored: &Stored, json: &str) {
-        let Ok(db) = self.db.lock() else {
-            return;
-        };
-        let Some(db) = db.as_ref() else {
+        let Some(db) = self.db_path.as_deref().and_then(open_cache) else {
             return;
         };
         let record = pack(
@@ -598,7 +668,7 @@ impl StoredRecords {
             &value_ranges(json),
         );
         let repaired = db.repair_record(&stored.config, &stored.oid, &record, json.len());
-        if repaired.is_ok() && !REPAIRED.swap(true, Ordering::Relaxed) {
+        if matches!(repaired, Ok(true)) && !REPAIRED.swap(true, Ordering::Relaxed) {
             eprintln!(
                 "hoglint: the fact cache could not give the record of {}, so it was extracted again and stored anew",
                 stored.path
@@ -608,6 +678,15 @@ impl StoredRecords {
 }
 
 impl RecordText for StoredRecords {
+    fn demands(&self) -> (usize, usize) {
+        let reads = self.demands.lock().expect("consumer counters");
+        (reads.0.len(), reads.1)
+    }
+    fn release_reader(&mut self) {
+        self.db = Mutex::new(None);
+        self.last = Mutex::new(None);
+    }
+
     fn record(&self, file: usize) -> Result<Vec<u8>, String> {
         self.with_record(file, |json| Ok(json.to_vec()))
     }
@@ -615,6 +694,11 @@ impl RecordText for StoredRecords {
     /// Reads only the frames of `range` of a stored record. A record whose entry went away is
     /// made again whole, and kept for the next key of it.
     fn slice(&self, file: usize, range: Range<usize>) -> Result<Vec<u8>, String> {
+        {
+            let mut reads = self.demands.lock().expect("consumer counters");
+            reads.0.insert(file);
+            reads.1 += range.len();
+        }
         if let Json::Stored(stored) = &self.records[file]
             && let Some(found) = self.read(stored, range.clone())
         {
@@ -676,8 +760,7 @@ enum Decoded {
 /// ids do not depend on threads. A fresh record that does not decode is an error. A stored entry
 /// that does not decode is damage: the caller extracts those files and decodes again, with a new
 /// interner, so the damage leaves no string behind.
-fn decode(slots: &[Slot], bodies: &[u8]) -> Result<Decoded, String> {
-    let mut it = Interner::new();
+fn decode(slots: &[Slot], bodies: &[u8], mut it: Interner) -> Result<Decoded, String> {
     let mut start = 0;
     let mut files: Vec<Option<FileFacts>> = Vec::with_capacity(slots.len());
     let mut pending: Vec<Pending> = Vec::new();
@@ -741,12 +824,28 @@ fn decode(slots: &[Slot], bodies: &[u8]) -> Result<Decoded, String> {
 /// strings. New entries are stored on the way out. The JSON text is read only when something
 /// asks for it (`FactSet::text`).
 pub(crate) fn load(request: &BlobRequest) -> Result<(Interner, FactSet, BlobStats), String> {
+    load_into(request, None)
+}
+
+/// Consumer facts must use the ids already in the assembled graph.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one load owns the cache transaction and all fallbacks"
+)]
+pub(crate) fn load_into(
+    request: &BlobRequest,
+    mut existing: Option<Interner>,
+) -> Result<(Interner, FactSet, BlobStats), String> {
+    let attaching = existing.is_some();
     let clock = std::time::Instant::now();
     let mut marks: Vec<(&'static str, f64)> = Vec::new();
     let mut mark = |name: &'static str| marks.push((name, clock.elapsed().as_secs_f64()));
     let full = Profile::new(&request.full);
     let lite = Profile::new(&request.lite);
-    let mut db = request.db.as_deref().and_then(open_cache);
+    let mut db = request
+        .db
+        .as_deref()
+        .and_then(|path| acquire(path, request.reader.as_deref()));
     let (mut slots, mut external) = slots(request);
     let mut bodies: Vec<u8> = Vec::new();
     read_cache(
@@ -762,9 +861,12 @@ pub(crate) fn load(request: &BlobRequest) -> Result<(Interner, FactSet, BlobStat
         extract_missing(request, (&full, &lite), &mut slots, &mut external)?;
     mark("facts.extract");
     let (it, files) = loop {
-        match decode(&slots, &bodies)? {
+        match decode(&slots, &bodies, existing.take().unwrap_or_default())? {
             Decoded::Facts(it, files) => break (it, files),
             Decoded::Damaged(damaged) => {
+                if attaching {
+                    return Err("damaged consumer facts".into());
+                }
                 forget(&mut slots, &damaged);
                 let (more, changed) =
                     extract_missing(request, (&full, &lite), &mut slots, &mut external)?;
@@ -774,16 +876,20 @@ pub(crate) fn load(request: &BlobRequest) -> Result<(Interner, FactSet, BlobStat
         }
     };
     // The binary facts are decoded: free them before the link allocates its tables.
+    let body_bytes = bodies.len();
     drop(bodies);
     mark("facts.decode");
     let saved = match (db.take(), request.db.as_deref()) {
         (Some(found), Some(path)) => {
             let saved = save(&found, &it, &slots, &files, (&full, &lite));
             // Closed first: a connection that closes after the move could delete the new `-wal`.
-            drop(found);
             match saved {
-                Ok(()) => true,
+                Ok(()) => {
+                    recycle(request.reader.as_deref(), Some(found));
+                    true
+                }
                 Err(error) => {
+                    drop(found);
                     if error.corrupt {
                         give_up(path, &error);
                     }
@@ -819,17 +925,20 @@ pub(crate) fn load(request: &BlobRequest) -> Result<(Interner, FactSet, BlobStat
         .collect();
     let text = Box::new(StoredRecords {
         db_path: request.db.clone(),
+        reader: request.reader.clone(),
         db: Mutex::new(None),
         records,
         last: Mutex::new(None),
-        again: Again {
+        demands: Mutex::default(),
+        again: request.recover.then(|| Again {
             repo: request.repo.clone(),
             full: request.full.clone(),
             lite: request.lite.clone(),
-        },
+        }),
     });
     let stats = BlobStats {
         hits: slots.len() - extracted,
+        body_bytes,
         extracted,
         stages: cumulative_to_spans(marks),
         keys: slots.iter().map(|slot| slot.key.clone()).collect(),

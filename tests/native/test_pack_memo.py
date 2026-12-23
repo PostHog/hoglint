@@ -26,6 +26,7 @@ from hoglint.core.memo import (
     Tracer,
     part_of,
 )
+from hoglint.core.work import measure, visit_scopes
 from hoglint.ledger.cache import FACT_STORE, MEMO, RunStores
 from hoglint.model import LANGUAGE_PYTHON, Context, Edge, EntityId, Resolution, Site
 from hoglint.native.analysis import LITE_KINDS
@@ -360,3 +361,34 @@ def test_a_pack_memo_that_cannot_open_says_so_apart_from_the_fact_cache(
     monkeypatch.setattr(RunStores, "warned", set())
     RunStores.of_environment().fail(FACT_STORE.name, OSError("disk full"))
     assert "the fact cache is not usable" in capsys.readouterr().err
+
+
+def test_scopes_before_first_item_even_when_empty() -> None:
+
+    class Probe(Items):
+        def __init__(self, empty: bool):
+            self.empty = empty
+            visit_scopes(3)
+
+        def keys(self) -> list[str]:
+            return [] if self.empty else ["one"]
+
+        def prepare(self, keys: Any) -> None:
+            visit_scopes(len(keys))
+
+        def run_item(self, key: str) -> ItemOutput:
+            visit_scopes(7)
+            return ItemOutput([])
+
+        def finish(self) -> list[Any]:
+            visit_scopes(2)
+            return []
+
+    with measure() as work:
+        for empty in (True, False):
+            step = ProducerStep(str(empty), frozenset(), items=lambda empty=empty: Probe(empty))
+            ProducerPlan.outputs(step, None)
+    for row in work["scope_steps"].values():
+        assert row.pop("facts") == 0
+    assert work["scope_steps"]["True"] == {"before": 5, "total": 5, "items": 0}
+    assert work["scope_steps"]["False"] == {"before": 4, "total": 13, "items": 1}

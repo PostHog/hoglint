@@ -32,7 +32,7 @@ pub const CONTEXT_NAMES: [&str; 7] = [
     "type_checking_else",
 ];
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Res {
     Resolved,
     Unresolved,
@@ -100,7 +100,7 @@ pub struct Scope {
     local_bindings: FxHashMap<(i32, Sid), Vec<(u32, Binding)>>,
     members: FxHashMap<(i32, Sid), (HitKind, Sid)>,
     scoped_names: FxHashSet<Sid>,
-    module_lookups: FxHashMap<Sid, Option<Lookup>>,
+    pub(super) module_lookups: FxHashMap<Sid, Option<Lookup>>,
     ctx_cache: FxHashMap<(u32, bool), u8>,
 }
 
@@ -148,10 +148,40 @@ pub struct LookupNames {
 
 impl Core {
     pub fn new_scope(&mut self, file: u32, base_ctx: u8) -> Scope {
+        self.scope_for(file, base_ctx, false)
+    }
+
+    pub fn lookup_scope(&mut self, file: u32, base_ctx: u8) -> Scope {
+        self.scope_for(file, base_ctx, true)
+    }
+
+    fn scope_for(&mut self, file: u32, base_ctx: u8, demand: bool) -> Scope {
         let facts = self.facts.clone();
         let record = &facts.files[file as usize];
-        let (name, is_package) = self.namer.module_of(&record.path);
-        let module = self.it.intern(&name);
+        let (module, is_package) = self.index.module_of_file[file as usize].unwrap_or_else(|| {
+            let (name, pkg) = self.namer.module_of(&record.path);
+            (self.it.intern(&name), pkg)
+        });
+        Scope::from_rows(
+            &mut self.it,
+            file,
+            module,
+            is_package,
+            base_ctx,
+            if demand { record } else { &record.rows },
+        )
+    }
+}
+
+impl Scope {
+    pub(super) fn from_rows(
+        it: &mut super::intern::Interner,
+        file: u32,
+        module: Sid,
+        is_package: bool,
+        base_ctx: u8,
+        record: &super::facts::FactRows,
+    ) -> Self {
         let mut qualnames: Vec<Sid> = Vec::with_capacity(record.defs.len());
         let mut in_function: Vec<bool> = Vec::with_capacity(record.defs.len());
         for d in &record.defs {
@@ -160,16 +190,14 @@ impl Core {
                 in_function.push(false);
             } else {
                 let parent = d.s as usize;
-                qualnames.push(self.it.join(qualnames[parent], d.n));
+                qualnames.push(it.join(qualnames[parent], d.n));
                 in_function.push(in_function[parent] || !record.defs[parent].is_class());
             }
         }
-        let star = self.star();
+        let star = it.intern("*");
         let mut local_bindings: FxHashMap<(i32, Sid), Vec<(u32, Binding)>> = FxHashMap::default();
         for row in &record.imports {
-            if let Some((bound, binding)) =
-                import_binding(&mut self.it, star, module, is_package, row)
-            {
+            if let Some((bound, binding)) = import_binding(it, star, module, is_package, row) {
                 local_bindings
                     .entry((row.scope, bound))
                     .or_default()
@@ -194,12 +222,12 @@ impl Core {
             }
             for target in &row.targets {
                 let mut names = Vec::new();
-                unpacked_names(&self.it, target, &mut names);
+                unpacked_names(it, target, &mut names);
                 for name in names {
                     if let std::collections::hash_map::Entry::Vacant(e) =
                         members.entry((row.s, name))
                     {
-                        let qualname = self.it.join(qualnames[row.s as usize], name);
+                        let qualname = it.join(qualnames[row.s as usize], name);
                         e.insert((HitKind::Variable, qualname));
                     }
                 }
@@ -226,7 +254,8 @@ impl Core {
             ctx_cache: FxHashMap::default(),
         }
     }
-
+}
+impl Core {
     pub fn is_function_scope(&self, scope: &Scope, at: i32) -> bool {
         if at == -1 {
             return false;
@@ -303,6 +332,7 @@ impl Core {
     /// what a module-level assignment that rebinds the name reads of it (`W = W + [B]` after
     /// `from x import W`). None when no import binds it there.
     pub fn import_before(&mut self, scope: &Scope, name: Sid, line: u32) -> Option<Lookup> {
+        self.rec.read(Kind::Alias, scope.module, name);
         let rows = scope.local_bindings.get(&(-1, name))?;
         let (_, binding) = rows.iter().rev().find(|(at, _)| *at <= line)?;
         if rows.len() > 1 {

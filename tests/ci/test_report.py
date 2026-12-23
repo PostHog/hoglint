@@ -26,6 +26,7 @@ import pytest
 from hoglint.ci.github import workflow_command
 from hoglint.ci.report import ChangedLines, CiReport, GitDiff, GitHubReport, Row, run_report
 from hoglint.cli import main
+from hoglint.output import LINE_SCOPE_FORMAT
 
 FIXTURES = Path(__file__).parent / "fixtures"
 GOLDEN = Path(__file__).parent / "golden"
@@ -210,6 +211,7 @@ class TestCiReport:
     def test_a_new_row_that_does_not_block_is_apart_from_the_rows_that_block(self) -> None:
         # `check --lines --json`: a new finding off the staged lines carries `blocking: false`.
         check = json.loads(fixture("compare.json"))["check"]
+        check["format"] = LINE_SCOPE_FORMAT
         for row in [*check["findings"], *check["unknowns"]]:
             row["blocking"] = False
         ci = report(json.dumps(check), fixture("compare.diff"), status=0)

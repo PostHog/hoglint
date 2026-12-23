@@ -9,9 +9,9 @@
 //! so a file's trace never depends on which file asked first.
 
 use super::Link;
-use super::facts::{Assign, BranchRow, Def, FileFacts, Import, V};
+use super::facts::{Assign, BranchRow, Def, FileFacts, Import, Op, V};
 use super::intern::{EMPTY, Interner, Sid};
-use super::produce::NO_FILE;
+use super::produce::{NO_FILE, range};
 use super::resolve::{Core, Ent, unpacked_names};
 use super::surface::sorted_names;
 use rayon::prelude::*;
@@ -21,6 +21,7 @@ use std::fs::File;
 use std::hash::Hasher;
 use std::io::{BufWriter, Write};
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 
 /// What a read asked. The names are the dump's.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -54,11 +55,42 @@ pub enum Kind {
     Spelled,
     /// The labels a rule row reads of an endpoint's module.
     Label,
+    /// The names some file stores into a module (`m.name = v`, `setattr(m, ...)`): (module,
+    /// name), `*` for a computed name, empty for the whole set.
+    Stored,
+    /// The attributes some file stores on a class: (class module, class name).
+    ClassStored,
+    /// A class whose attributes some reference edge reads as plain attributes, so its body's
+    /// bindings are read as sequences: (class module, class name).
+    ReadClass,
+    /// A class some file uses where no entry accounts for it, or hands to a record
+    /// constructor: (class module, class name).
+    Touched,
+    /// A module some file uses where no entry accounts for it: (module, empty).
+    TouchedModule,
+    /// A class some class statement takes as a base: (class module, class name).
+    Based,
+    /// A whole-tree condition of the import system or the builtins (`^path`, `^hooks`,
+    /// `^poison:MODULE`, `^monkeypatch`): (condition, empty). Builtins use (`^builtin`, name).
+    Flag,
+    /// Whether some other file names a module's name (`name_used_elsewhere`): (module, name).
+    Used,
+    /// The snapshot's files a glob matches (a registry's members): (glob, empty).
+    Glob,
+    /// Whether a module outside a registry's members has a given head and rest: (head*rest,
+    /// empty).
+    Outside,
+    /// A memo of the producers that a later file reads as the first file made it
+    /// (`bound_name`, `registrable`): (module, name). Its first reader writes it.
+    Memo,
+    /// The modules a declared registry loader's own load reads (`member_loaders`): (loader,
+    /// empty).
+    Loader,
 }
 
 impl Kind {
     /// Every kind, in the order of its bit.
-    pub const ALL: [Kind; 14] = [
+    pub const ALL: [Kind; 26] = [
         Kind::Found,
         Kind::Missing,
         Kind::Stars,
@@ -73,6 +105,18 @@ impl Kind {
         Kind::Target,
         Kind::Spelled,
         Kind::Label,
+        Kind::Stored,
+        Kind::ClassStored,
+        Kind::ReadClass,
+        Kind::Touched,
+        Kind::TouchedModule,
+        Kind::Based,
+        Kind::Flag,
+        Kind::Used,
+        Kind::Glob,
+        Kind::Outside,
+        Kind::Memo,
+        Kind::Loader,
     ];
 
     pub fn name(self) -> &'static str {
@@ -91,7 +135,25 @@ impl Kind {
             Kind::Target => "target",
             Kind::Spelled => "spelled",
             Kind::Label => "label",
+            Kind::Stored => "stored",
+            Kind::ClassStored => "class-stored",
+            Kind::ReadClass => "read-class",
+            Kind::Touched => "touched",
+            Kind::TouchedModule => "touched-module",
+            Kind::Based => "based",
+            Kind::Flag => "flag",
+            Kind::Used => "used",
+            Kind::Glob => "glob",
+            Kind::Outside => "outside",
+            Kind::Memo => "memo",
+            Kind::Loader => "loader",
         }
+    }
+
+    /// A kind of cross-file state: a read of it from the file's own module counts, since the
+    /// state is written by other files (`write_traces`).
+    pub fn cross_file(self) -> bool {
+        self as u8 >= Kind::Stored as u8
     }
 }
 
@@ -115,6 +177,11 @@ pub enum Memo {
     Ancestors(Ent),
     /// A module-level lookup of a file's scope: (file, name).
     Lookup(u32, Sid),
+    /// Whether a name can be registered (`registrable`).
+    Registrable(Ent),
+    /// What a name holds where it is bound, read as a declaration (true) or a list
+    /// (`bound_name`).
+    Bound(Ent, bool),
     /// An alias expansion: (alias module, alias name, owner, scope, line).
     Expansion(Sid, Sid, u32, i32, u32),
     /// Whether a class has a dataclass base: (owner, def index).
@@ -163,13 +230,20 @@ fn sort_tail(items: &mut Vec<u64>, start: usize) {
 #[derive(Default)]
 pub struct Recorder {
     pub on: bool,
+    pub trace_sorts: usize,
     /// Reads since the current owner started, cached answers' reads included.
     buf: Vec<u64>,
+    /// Reads noted by code that holds the link only to read (`note`), moved into `buf` before
+    /// any answer's reads are kept or replayed, so a cached answer holds them too.
+    noted: Mutex<Vec<u64>>,
     arena: Vec<u64>,
     memos: FxHashMap<Memo, ReadSet>,
     owner: Option<usize>,
     /// The packed reads of each owner (a scope index), sorted and without repeats.
     traces: Vec<Vec<u64>>,
+    /// What each owner wrote into cross-file state (a `Kind::cross_file` kind), packed as
+    /// reads are, sorted and without repeats once recording ends.
+    writes: Vec<Vec<u64>>,
 }
 
 impl Recorder {
@@ -179,8 +253,45 @@ impl Recorder {
         }
     }
 
+    /// A read from code that holds the link only to read it.
+    pub fn note(&self, kind: Kind, module: Sid, name: Sid) {
+        if self.on {
+            (self.noted.lock())
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(pack(kind, module, name));
+        }
+    }
+
+    /// Moves the noted reads into `buf`, in the order they came.
+    fn take_noted(&mut self) {
+        let noted = self.noted.get_mut().unwrap_or_else(PoisonError::into_inner);
+        if !noted.is_empty() {
+            self.buf.append(noted);
+        }
+    }
+
+    /// A write into cross-file state by the current owner.
+    pub fn write(&mut self, kind: Kind, module: Sid, name: Sid) {
+        if let Some(owner) = self.owner {
+            self.write_to(owner, kind, module, name);
+        }
+    }
+
+    /// A write into cross-file state by `owner`, from a pass that runs outside any owner's
+    /// frame (`read_classes`).
+    pub fn write_to(&mut self, owner: usize, kind: Kind, module: Sid, name: Sid) {
+        if !self.on {
+            return;
+        }
+        if self.writes.len() <= owner {
+            self.writes.resize_with(owner + 1, Vec::new);
+        }
+        self.writes[owner].push(pack(kind, module, name));
+    }
+
     /// Where the reads of an answer about to be computed start.
-    pub fn mark(&self) -> usize {
+    pub fn mark(&mut self) -> usize {
+        self.take_noted();
         self.buf.len()
     }
 
@@ -190,6 +301,7 @@ impl Recorder {
         if !self.on {
             return;
         }
+        self.take_noted();
         sort_tail(&mut self.buf, start);
         let at = self.arena.len() as u32;
         self.arena.extend_from_slice(&self.buf[start..]);
@@ -197,11 +309,35 @@ impl Recorder {
             .insert(memo, (at, (self.buf.len() - start) as u32));
     }
 
+    /// The reads kept for a cached answer, unpacked (`answer::Op`).
+    pub fn memo_reads(&self, memo: Memo) -> Vec<(u8, Sid, Sid)> {
+        self.memos.get(&memo).map_or_else(Vec::new, |&(at, len)| {
+            range(&self.arena, (at, len))
+                .iter()
+                .map(|&read| unpack(read))
+                .collect()
+        })
+    }
+
+    /// Later askers need a restored memo's dependencies even on a hit.
+    pub fn adopt(&mut self, memo: Memo, reads: &[(u8, Sid, Sid)]) {
+        if !self.on {
+            return;
+        }
+        let at = self.arena.len() as u32;
+        for &(kind, module, name) in reads {
+            self.arena
+                .push(pack(Kind::ALL[kind as usize], module, name));
+        }
+        self.memos.insert(memo, (at, reads.len() as u32));
+    }
+
     /// Adds the reads of a cached answer to the current owner's.
     pub fn replay(&mut self, memo: Memo) {
         if !self.on {
             return;
         }
+        self.take_noted();
         if let Some(&(at, len)) = self.memos.get(&memo) {
             self.buf
                 .extend_from_slice(&self.arena[at as usize..(at + len) as usize]);
@@ -216,6 +352,9 @@ impl Recorder {
             self.traces.resize_with(owners, Vec::new);
         }
         self.buf.clear();
+        (self.noted.get_mut())
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
         self.owner = Some(owner);
     }
 
@@ -223,23 +362,80 @@ impl Recorder {
         let Some(owner) = self.owner.take() else {
             return;
         };
-        let trace = &mut self.traces[owner];
-        trace.append(&mut self.buf);
-        sort_tail(trace, 0);
+        self.take_noted();
+        self.traces[owner].append(&mut self.buf);
     }
 
-    /// Ends recording: what packs resolve later belongs to no file's edges.
-    pub fn finish(&mut self) {
+    /// Queries from packs belong to no file producer.
+    pub fn stop(&mut self) {
         self.leave();
+        // Producers replay memo reads from the arena. No pass consumes
+        // an owner's combined trace until all passes have finished.
+        self.trace_sorts = self
+            .traces
+            .par_iter_mut()
+            .filter(|v| !v.is_empty())
+            .map(|trace| {
+                sort_tail(trace, 0);
+                1
+            })
+            .sum();
+        self.writes
+            .par_iter_mut()
+            .for_each(|writes| sort_tail(writes, 0));
         self.on = false;
         self.buf = Vec::new();
+    }
+
+    /// The journal now owns any memo dependencies needed by the oracle.
+    pub fn release(&mut self) {
         self.memos = FxHashMap::default();
         self.arena = Vec::new();
+    }
+
+    /// One owner's reads or writes as (module, name, a bit per kind), in (module, name) order.
+    fn rows(it: &Interner, packed: Option<&Vec<u64>>) -> Vec<(Sid, Sid, u32)> {
+        let mut out: Vec<(Sid, Sid, u32)> = Vec::new();
+        for &read in packed.map_or(&[][..], Vec::as_slice) {
+            let (kind, module, name) = unpack(read);
+            match out.last_mut() {
+                Some(last) if last.0 == module && last.1 == name => last.2 |= 1 << kind,
+                _ => out.push((module, name, 1 << kind)),
+            }
+        }
+        out.sort_unstable_by_key(|&(module, name, _)| (it.s(module), it.s(name)));
+        let mut merged: Vec<(Sid, Sid, u32)> = Vec::with_capacity(out.len());
+        for row in out {
+            match merged.last_mut() {
+                Some(last) if last.0 == row.0 && last.1 == row.1 => last.2 |= row.2,
+                _ => merged.push(row),
+            }
+        }
+        merged
+    }
+
+    /// The reads of one owner as `answer::TraceRow`s.
+    pub fn trace_rows(&self, owner: usize, it: &Interner) -> Vec<(Sid, Sid, u32)> {
+        Self::rows(it, self.traces.get(owner))
+    }
+
+    /// The writes of one owner as `answer::TraceRow`s.
+    pub fn write_rows(&self, owner: usize, it: &Interner) -> Vec<(Sid, Sid, u32)> {
+        Self::rows(it, self.writes.get(owner))
     }
 
     /// The reads of one owner (a scope index), unpacked.
     pub fn trace(&self, owner: usize) -> impl Iterator<Item = (u8, Sid, Sid)> + '_ {
         self.traces
+            .get(owner)
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .map(|&read| unpack(read))
+    }
+
+    /// The writes of one owner into cross-file state, unpacked.
+    pub fn writes(&self, owner: usize) -> impl Iterator<Item = (u8, Sid, Sid)> + '_ {
+        self.writes
             .get(owner)
             .map_or(&[][..], Vec::as_slice)
             .iter()
@@ -387,6 +583,13 @@ impl<'a> Digest<'a> {
         self.number(u64::from(node.f));
         self.number(u64::from(node.stub));
         self.values(&node.bases);
+        self.number(u64::from(node.keywords));
+        self.number(node.attrs.len() as u64);
+        for attr in &node.attrs {
+            self.sid(attr.name);
+            self.value(&attr.value);
+            self.option(attr.ann.as_ref());
+        }
         self.values(&node.dec);
         self.number(node.params.len() as u64);
         for param in &node.params {
@@ -467,6 +670,50 @@ fn entry<'p, 'a>(
     parts.entry(name).or_insert_with(|| Digest::new(it))
 }
 
+/// A changed record can affect the body scans through an imported
+/// name, a dotted use or a monkeypatch binding. Include both sides of
+/// edits even when an alias changes but the same word is still present.
+pub fn scan_names(it: &Interner, record: &FileFacts) -> Vec<String> {
+    let mut words = std::collections::BTreeSet::new();
+    for row in &record.imports {
+        if let Some(name) = row.name {
+            words.insert(it.s(name).to_owned());
+        } else if let Some(target) = row.target {
+            words.insert(it.s(target).to_owned());
+        }
+    }
+    let mut add_chain = |text: &str| {
+        for piece in text.split('.').skip(1) {
+            let name = piece.split(['(', '[']).next().unwrap_or_default();
+            if !name.is_empty() {
+                words.insert(name.to_owned());
+            }
+        }
+    };
+    for row in &record.refs {
+        add_chain(&row.chain);
+    }
+    for row in &record.uses {
+        add_chain(it.s(row.attrs));
+    }
+    for row in &record.escapes {
+        add_chain(it.s(row.name));
+    }
+    let mut patch = record.defs.iter().any(|d| it.s(d.n) == "monkeypatch");
+    for row in &record.assigns {
+        for target in &row.targets {
+            if let V::Chain(n) = target {
+                add_chain(it.s(*n));
+                patch |= row.s == -1 && it.s(*n) == "monkeypatch";
+            }
+        }
+    }
+    if patch {
+        words.insert("^monkeypatch".to_owned());
+    }
+    words.into_iter().collect()
+}
+
 /// What other files can read of one record, by name: a digest per module-level name of every
 /// row that binds it (a def with everything nested in it, an import, an assignment), and the
 /// entries that are no name: the star sources, the lazy map's inputs, the set of names with
@@ -478,6 +725,7 @@ pub fn interface(it: &Interner, record: &FileFacts) -> Vec<(String, u64)> {
     entry(&mut parts, it, NAMES).number(u64::from(record.ok()));
     if record.ok() {
         bindings(it, record, &mut parts);
+        binding_order(it, record, &mut parts);
     }
     let mut out: Vec<(String, u64)> = parts
         .into_iter()
@@ -485,6 +733,119 @@ pub fn interface(it: &Interner, record: &FileFacts) -> Vec<(String, u64)> {
         .collect();
     out.sort_unstable();
     out
+}
+
+/// The resolver ignores absolute locations, but cross-file callers can
+/// use a declaration's location as a witness or resolve a value before
+/// its line. Keep that extra input separate from ordinary name lookups.
+/// Assignment text preserves arguments omitted by the compact `V::Call`.
+pub fn detailed_interface(
+    it: &Interner,
+    facts: &super::facts::FactSet,
+    file: usize,
+) -> Result<Vec<(String, u64)>, String> {
+    let record = &facts.files[file];
+    let mut result = interface(it, record);
+    if !record.ok() {
+        return Ok(result);
+    }
+    let top = top_defs(&record.defs);
+    let mut details = FxHashMap::default();
+    for (i, node) in record.defs.iter().enumerate() {
+        let digest = entry(&mut details, it, it.s(record.defs[top[i]].n));
+        digest.text("def");
+        digest.number(node.l.into());
+        digest.number(node.c.into());
+        digest.number(node.attrs.len() as u64);
+        for attr in &node.attrs {
+            digest.number(attr.line.into());
+        }
+    }
+    for row in &record.imports {
+        let name = top_of(&top, row.scope)
+            .map_or_else(|| import_name(it, row), |root| it.s(record.defs[root].n));
+        let digest = entry(&mut details, it, name);
+        digest.text("import");
+        digest.number(row.line.into());
+        digest.number(row.col.into());
+    }
+    if !record.assigns.is_empty() {
+        let raw = facts
+            .raw(file, "assigns")?
+            .ok_or("missing assignment text")?;
+        let rows: Vec<serde_json::Value> =
+            serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
+        if rows.len() != record.assigns.len() {
+            return Err("assignment text mismatch".into());
+        }
+        for (row, raw) in record.assigns.iter().zip(rows) {
+            let mut names = Vec::new();
+            if let Some(root) = top_of(&top, row.s) {
+                names.push(record.defs[root].n);
+            }
+            if row.s == -1 || row.op == Op::Global {
+                for target in &row.targets {
+                    unpacked_names(it, target, &mut names);
+                }
+            }
+            for name in names {
+                let digest = entry(&mut details, it, it.s(name));
+                digest.text("assign");
+                digest.number(row.l.into());
+                digest.number(row.c.into());
+                digest.text(&raw["v"].to_string());
+            }
+        }
+    }
+    result.extend(
+        details
+            .into_iter()
+            .map(|(name, digest)| (format!("<detail>{name}"), digest.finish())),
+    );
+    result.sort_unstable();
+    Ok(result)
+}
+
+/// The table merges three streams by position. The per-kind digests already
+/// preserve order within a stream. Only their interleaving can be lost when
+/// positions are stripped, so blank lines need not invalidate every importer.
+fn binding_order<'a>(
+    it: &'a Interner,
+    record: &'a FileFacts,
+    parts: &mut FxHashMap<&'a str, Digest<'a>>,
+) {
+    let mut order: FxHashMap<&str, Vec<(u32, u32, u8)>> = FxHashMap::default();
+    for node in record.defs.iter().filter(|d| d.s == -1) {
+        order
+            .entry(it.s(node.n))
+            .or_default()
+            .push((node.l, node.c, 0));
+    }
+    for row in record.imports.iter().filter(|r| r.scope == -1) {
+        order
+            .entry(import_name(it, row))
+            .or_default()
+            .push((row.line, row.col, 1));
+    }
+    for row in record.assigns.iter().filter(|r| r.s == -1) {
+        let mut names = Vec::new();
+        for target in &row.targets {
+            unpacked_names(it, target, &mut names);
+        }
+        for name in names {
+            order.entry(it.s(name)).or_default().push((row.l, row.c, 2));
+        }
+    }
+    for (name, mut events) in order {
+        if events.len() > 1 {
+            events.sort_unstable();
+            let digest = entry(parts, it, name);
+            digest.text("<order>");
+            for (_, _, kind) in events {
+                digest.number(u64::from(kind));
+            }
+        }
+    }
 }
 
 /// The rows of a parsed record, each under the names it binds.
@@ -529,12 +890,29 @@ fn bindings<'a>(
             digest.number(u64::from(import.line.saturating_sub(start)));
         }
     }
+    // A module without a top-level getter has no lazy map. Its string
+    // constants and dictionaries cannot change a failed lazy lookup.
+    let getter = record
+        .defs
+        .iter()
+        .any(|d| d.s == -1 && it.s(d.n) == "__getattr__");
     let mut module_level: Vec<&Assign> = Vec::new();
     for row in &record.assigns {
         if let Some(root) = top_of(&top, row.s) {
             let digest = entry(parts, it, it.s(record.defs[root].n));
             digest.number(row.s as u64 - root as u64);
             digest.assign(row);
+            // A `global` write in a function binds the module's name too: a reader that counts
+            // the name's bindings (`module_bindings`) reads it under the name.
+            if row.op == Op::Global {
+                let mut names = Vec::new();
+                for target in &row.targets {
+                    unpacked_names(it, target, &mut names);
+                }
+                for name in names {
+                    entry(parts, it, it.s(name)).assign(row);
+                }
+            }
             continue;
         }
         module_level.push(row);
@@ -545,8 +923,18 @@ fn bindings<'a>(
         for name in names {
             entry(parts, it, it.s(name)).assign(row);
         }
-        if matches!(row.value, Some(V::Str(..) | V::Dict(..))) {
+        if getter
+            && (matches!(row.value, Some(V::Dict(..)))
+                || matches!(&row.value, Some(V::Str(text,None)) if it.s(*text).ends_with('.')))
+        {
             entry(parts, it, LAZY).assign(row);
+        }
+    }
+    // A module-level form that binds a name the reading cannot read (`=name`: a loop, a `with`,
+    // a walrus) is a binding of the name (`binding_fixed`).
+    for row in record.escapes.iter().filter(|row| row.scope == -1) {
+        if let Some(name) = it.s(row.name).strip_prefix('=') {
+            entry(parts, it, name).text(it.s(row.name));
         }
     }
     let mut names: Vec<&str> = parts
@@ -641,12 +1029,14 @@ fn name_text(it: &Interner, name: Sid) -> &str {
 impl Link {
     /// The reads of the finished edges sited in each analyzed file, core and pack edges alike:
     /// every target and `via` step, the module the surface spells with the name after it, and
-    /// the labels a rule row reads of each endpoint's module.
-    fn edge_reads(&mut self) -> Vec<Vec<Read>> {
-        let mut out: Vec<Vec<Read>> = vec![Vec::new(); self.scopes.len()];
+    /// the labels a rule row reads of each endpoint's module. A read's name is the text the dump
+    /// writes. It looks names up and interns none, so it runs on a frozen link.
+    fn edge_reads(&self) -> Vec<Vec<(Kind, Sid, &str)>> {
+        let it = &self.core.it;
+        let mut out: Vec<Vec<(Kind, Sid, &str)>> = vec![Vec::new(); self.scopes.len()];
         for id in 0..self.edges.len() as u32 {
-            let owner = match self.edges.pack_row(id) {
-                None => self.edges.rows[id as usize].owner as usize,
+            let owner = match self.edges.local_pack(id) {
+                None => self.edges.core_owner(id) as usize,
                 Some(pack) if pack.file == NO_FILE => continue,
                 Some(pack) => match self.scope_of_file.get(&pack.file) {
                     Some(&owner) => owner as usize,
@@ -660,23 +1050,20 @@ impl Link {
                 .iter()
                 .chain(self.edges.via_of_id(id))
             {
-                reads.push((Kind::Target, ent.m, ent.s));
-                reads.push((Kind::Label, ent.m, EMPTY));
+                reads.push((Kind::Target, ent.m, name_text(it, ent.s)));
+                reads.push((Kind::Label, ent.m, ""));
             }
             let surface = self.edges.surface_of(id);
             if surface == EMPTY {
                 continue;
             }
-            let core = &mut self.core;
-            let found = core
-                .index
-                .longest_module(&mut core.it, surface, &mut |_, _| {});
-            let Some((module, end)) = found else {
+            let Some((module, rest)) = self.core.index.longest_module_known(it, it.s(surface))
+            else {
                 continue;
             };
-            let after = core.it.segs(surface).get(end).copied().unwrap_or(EMPTY);
+            let after = rest.split('.').next().unwrap_or("");
             reads.push((Kind::Spelled, module, after));
-            reads.push((Kind::Label, module, EMPTY));
+            reads.push((Kind::Label, module, ""));
         }
         out
     }
@@ -684,11 +1071,12 @@ impl Link {
     /// Writes every analyzed file's trace and every repo file's interface to `path`, one JSON
     /// array per line: `["kinds", [names]]` first, then `["trace", path, module, [[module,
     /// name, kinds], ...]]` per analyzed file, where `kinds` has bit k set for each kind k
-    /// that read (module, name), and `["interface", path, module, [[name, digest], ...]]` per
+    /// that read (module, name), then `["writes", path, module, [[module, name, kinds], ...]]`
+    /// when the file wrote into cross-file state, and `["interface", path, module, [[name, digest], ...]]` per
     /// repo file, then `["handout", module, [handed], [kept], unread]` per export module: what its
     /// rule rows' `dst.exported` reads. A read of the file's own module is left out: a change to the module's files
     /// makes the file recompute anyway.
-    pub fn write_traces(&mut self, path: &Path) -> Result<(), String> {
+    pub fn write_traces(&self, path: &Path) -> Result<(), String> {
         if self.core.it.len() as u64 > ID_MASK {
             return Err("too many strings to pack the reads of a trace".to_string());
         }
@@ -706,11 +1094,14 @@ impl Link {
             let posthoc = edge_reads[owner]
                 .iter()
                 .map(|&(kind, read_module, name)| (kind as u8, read_module, name));
-            for (kind, read_module, name) in rec.trace(owner).chain(posthoc) {
-                if read_module == module {
+            let recorded = rec
+                .trace(owner)
+                .map(|(kind, read_module, name)| (kind, read_module, name_text(it, name)));
+            for (kind, read_module, name) in recorded.chain(posthoc) {
+                if read_module == module && !Kind::ALL[kind as usize].cross_file() {
                     continue;
                 }
-                let key = (it.s(read_module), name_text(it, name));
+                let key = (it.s(read_module), name);
                 *kinds.entry(key).or_insert(0) |= 1 << kind;
             }
             let mut reads: Vec<(&str, &str, u32)> = kinds
@@ -721,6 +1112,20 @@ impl Link {
             let path = &*self.core.facts.files[scope.file as usize].path;
             let module = it.s(module);
             writeln!(out, "{}", json!(["trace", path, module, reads])).map_err(fail)?;
+            let mut writes: FxHashMap<(&str, &str), u32> = FxHashMap::default();
+            for (kind, written, name) in rec.writes(owner) {
+                *writes
+                    .entry((it.s(written), name_text(it, name)))
+                    .or_insert(0) |= 1 << kind;
+            }
+            if !writes.is_empty() {
+                let mut rows: Vec<(&str, &str, u32)> = writes
+                    .into_iter()
+                    .map(|((m, n), mask)| (m, n, mask))
+                    .collect();
+                rows.sort_unstable();
+                writeln!(out, "{}", json!(["writes", path, module, rows])).map_err(fail)?;
+            }
         }
         for (file, digests) in &self.interfaces {
             let module = self.core.index.module_of_file[*file as usize]
@@ -750,4 +1155,14 @@ impl Link {
         }
         out.flush().map_err(fail)
     }
+}
+
+#[test]
+fn trace_rows_follow_text_order() {
+    let mut it = Interner::new();
+    let z = it.intern("z");
+    let a = it.intern("a");
+    let packed = vec![pack(Kind::Found, z, a), pack(Kind::Found, a, z)];
+    let rows = Recorder::rows(&it, Some(&packed));
+    assert_eq!(it.s(rows[0].0), "a");
 }

@@ -7,13 +7,12 @@ levels last (they read every result). Nothing here deletes an edge.
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from hoglint.config.loader import ConfigError
 from hoglint.config.model import Config, RuleSpec
-from hoglint.config.schema import as_tuple
 from hoglint.index import GraphIndex, index_of
 from hoglint.ledger.equality import EqualityResult, check_equality
 from hoglint.ledger.errors import EngineError
@@ -29,14 +28,25 @@ from hoglint.model import (
     Outcome,
     RuleResult,
 )
-from hoglint.project_python import ProjectPython
-from hoglint.rules.base import IncompleteItem, RuleContext, RuleRun, RuleType, context_class, labeler_class, rule_kinds
+from hoglint.rule_inputs import RuleInputs
+from hoglint.rules.base import (
+    IncompleteItem,
+    RuleContext,
+    RuleRun,
+    RuleType,
+    context_class,
+    labeler_class,
+    rule_kinds,
+    scoped_context_class,
+)
 from hoglint.rules.edges import EdgePrimitive, EntrypointPrimitive, SignaturePrimitive, UseShapePrimitive
 from hoglint.rules.entities import CoveragePrimitive, EdgeInventory, EntityInventory, LayoutPrimitive
 from hoglint.rules.exceptions import ExceptionReport, ExceptionsFile, apply_exceptions
 from hoglint.rules.exports import ExportPrimitive
 from hoglint.rules.graphs import CyclePrimitive, ReachPrimitive
 from hoglint.rules.levels import LevelEvaluator, LevelResult
+from hoglint.rules.overlays import overlays
+from hoglint.rules.rule_store import RuleImages
 
 if TYPE_CHECKING:
     from hoglint.native.labels import NativeLabeler
@@ -192,23 +202,6 @@ def item_wrappers(graph: Graph) -> list[tuple[str, str]]:
     return [(item, wrapper) for item, wrapper in link.item_wrappers()]
 
 
-def missing_externals(config: Config) -> list[IncompleteItem]:
-    """An item per `[discovery] external` package with no directory in the site-packages of the
-    project's Python, the only place the run reads third-party sources from (`site_packages_files`)."""
-    project = ProjectPython.current()
-    site = project.purelib
-    out = []
-    for package in as_tuple(config.discovery.get("external")):
-        if not (site / package).is_dir():
-            reason = (
-                f"[discovery] external names {package}, but {project.describe()} has no {package} "
-                "package installed, so the run reads none of its sources; install it there, or name the "
-                "interpreter that has it in [discovery] python"
-            )
-            out.append(IncompleteItem(MISSING_EXTERNALS, package, reason, kind=IncompleteKind.PRODUCER_FAILED))
-    return out
-
-
 class RegistryCalls:
     """The calls of a registry's loader whose name no `[registries]` entry of that loader declares,
     or that the link cannot read (`registry_calls` of the native link). The link records them while
@@ -275,6 +268,21 @@ def primitive_of(spec: RuleSpec) -> type[RuleType]:
     return found
 
 
+def counted_lines(result: RunResult, config: Config) -> dict[LineKey, int]:
+    """Counted rows per ledger line of the run, before any presence clamp: counted per identity
+    place, in the order of each identity's first row."""
+    lines: dict[LineKey, int] = {}
+    for rule_id, run in result.runs.items():
+        spec = config.rules.get(rule_id)
+        if spec is None or not spec.ledger:
+            continue
+        identities = run.findings.identities
+        for place, n in Counter(run.findings.counted_places()).items():
+            key = (rule_id, identities[place])
+            lines[key] = lines.get(key, 0) + n
+    return lines
+
+
 @dataclass(frozen=False, slots=True)
 class RunResult:
     config: Config
@@ -289,6 +297,8 @@ class RunResult:
     limits: list[LimitSite] = field(default_factory=list)
     # (item file, wrapper file) of each first-party wrapper limit 12 trusts: watched with the item.
     wrappers: list[tuple[str, str]] = field(default_factory=list)
+
+    images: RuleImages | None = field(default=None, repr=False, compare=False)
 
     def findings(self) -> list[Finding]:
         return [finding for run in self.runs.values() for finding in run.findings]
@@ -362,19 +372,61 @@ class RunResult:
         return out
 
 
+class ScopeLines(Protocol):
+    """Where a scoped run's ledger counts come from: its fresh rows plus the counts of the files it
+    did not judge (the quick check's `IndexCounts`)."""
+
+    def count(self, result: RunResult, ctx: RuleContext) -> dict[LineKey, int]: ...
+
+    def restricted(self, ledger: LedgerFile) -> LedgerFile: ...
+
+
+@dataclass(frozen=True)
+class EngineScope:
+    """A run that judges part of the graph, as the quick check does. `sources`: the modules whose
+    edges are judged. `places`: the paths whose run-level items, limits and wrappers count; the
+    full run the index came from judged the others. `deferred`: the rules that run nothing, with
+    why. `lines`: where the ledger counts come from. `trace`: whether the evaluator keeps the
+    symbol page a patch writes. Levels, stale names and the expected-kind checks read the whole
+    graph, so a scoped run runs none of them."""
+
+    sources: frozenset[str]
+    places: frozenset[str]
+    deferred: Mapping[str, str]
+    lines: ScopeLines
+    trace: bool = False
+
+
 class Engine:
+    """The rules, the exceptions, the ledger and the levels over one graph, or over part of it
+    (`scope`). `inputs` are what the shell captured for the run (`RuleInputs`): the day, the
+    providers, the coverage inputs, the classification files and the run's files; nothing here
+    reads a file, the clock or the interpreter's packages of its own."""
+
     def __init__(
         self,
         config: Config,
         graph: Graph,
-        repo_root: Path | None = None,
+        inputs: RuleInputs,
         index: GraphIndex | None = None,
+        scope: EngineScope | None = None,
     ) -> None:
         self.config = config
         self.graph = graph
-        self.repo_root = repo_root
+        self.inputs = inputs
         index = index or index_of(graph)
-        self.labeler = labeler_class(index)(config, graph, repo_root, index)
+        self.labeler = labeler_class(index)(config, graph, inputs.providers, index)
+        self.scope = scope
+        # A scoped run's rule context: its caller reads the labelled modules and the symbol page.
+        self.ctx: RuleContext | None = None
+
+    def placed(self, path: str) -> bool:
+        """Whether a run-level item, limit or wrapper at `path` belongs to this run."""
+        return self.scope is None or path in self.scope.places
+
+    def deferred(self, spec: RuleSpec) -> str:
+        """Why the run leaves `spec` out, or "" when it runs it."""
+        return self.scope.deferred.get(spec.id, "") if self.scope is not None else ""
 
     def failed_producers(self, spec: RuleSpec) -> list[str]:
         """A producer named in `requires` (any version), or one that would have made an edge kind the
@@ -420,14 +472,19 @@ class Engine:
 
     def raise_conflicts(self, ctx: RuleContext) -> None:
         """Stops the run with every label set two ways that it met so far, as the evaluator
-        words them (D44, D168). A conflict is met only where something reads the label, so this
-        runs after each rule and after the levels."""
-        ctx.met_conflicts()
+        words them (D44, D168). A conflict is met only where something reads the label, and each
+        evaluator call gives back what it met (`NativeLabeler.ask`). It runs before the rules, on
+        the conflicts found whatever is read, then once after all the rules, once after the runs
+        added after them (providers, stale names and the like), and once after the levels."""
         if self.labeler.conflicts:
             raise ConfigError(sorted(set(self.labeler.conflicts)))
 
     def rule_context(self) -> RuleContext:
-        return context_class(self.labeler.index)(self.config, self.graph, self.labeler, self.repo_root)
+        index = self.labeler.index
+        if self.scope is None:
+            return context_class(index)(self.config, self.graph, self.labeler, self.inputs)
+        self.ctx = scoped_context_class(index)(self.config, self.graph, self.labeler, self.inputs, self.scope)
+        return self.ctx
 
     @staticmethod
     def add_incomplete_run(ctx: RuleContext, rule_id: str, items: list[IncompleteItem]) -> None:
@@ -441,11 +498,15 @@ class Engine:
         ctx = ctx or self.rule_context()
         ctx.find_conflicts()
         self.raise_conflicts(ctx)
-        empty = self.empty_expected_kinds()
+        empty = self.empty_expected_kinds() if self.scope is None else set()
         ordered = sorted(self.config.rules.values(), key=lambda spec: spec.primitive == "coverage")
-        failed = {spec.id: self.failed_producers(spec) + self.missing_kinds(spec, empty) for spec in ordered}
-        ctx.prepare([spec for spec in ordered if not failed[spec.id]])
+        served = [spec for spec in ordered if not self.deferred(spec)]
+        failed = {spec.id: self.failed_producers(spec) + self.missing_kinds(spec, empty) for spec in served}
+        ctx.prepare([spec for spec in served if not failed[spec.id]])
         for spec in ordered:
+            if self.deferred(spec):
+                ctx.results[spec.id] = RuleRun(spec)
+                continue
             failures = failed[spec.id]
             if failures:
                 run = RuleRun(spec)
@@ -459,6 +520,13 @@ class Engine:
                 continue
             ctx.results[spec.id] = primitive_of(spec)(ctx, spec).evaluate()
         self.raise_conflicts(ctx)
+        self.run_level_items(ctx)
+        self.raise_conflicts(ctx)
+        return ctx.results
+
+    def run_level_items(self, ctx: RuleContext) -> None:
+        """The items no rule makes. A scoped run keeps those placed in its paths and the ones
+        with no place, which never block a staged line (row 21)."""
         for name in sorted(self.labeler.providers.failures):
             rule_id = provider_rule(name)
             reason = f"provider {name} failed: {self.labeler.providers.failures[name]}"
@@ -471,16 +539,24 @@ class Engine:
                     )
                 ],
             )
-        stale = StaleNames(self.config, self.labeler).items()
-        if stale:
-            self.add_incomplete_run(ctx, STALE_NAMES, stale)
-        missing = missing_externals(self.config)
+        if self.scope is None:
+            stale = StaleNames(self.config, self.labeler).items()
+            if stale:
+                self.add_incomplete_run(ctx, STALE_NAMES, stale)
+        missing = [
+            IncompleteItem(MISSING_EXTERNALS, package, reason, kind=IncompleteKind.PRODUCER_FAILED)
+            for package, reason in self.inputs.missing_externals
+        ]
         if missing:
             self.add_incomplete_run(ctx, MISSING_EXTERNALS, missing)
-        registry_calls = RegistryCalls(self.labeler).items()
+        registry_calls = [
+            item for item in RegistryCalls(self.labeler).items() if self.placed(item.key.partition("|")[0])
+        ]
         if registry_calls:
             self.add_incomplete_run(ctx, UNDECLARED_REGISTRIES, registry_calls)
-        unread = {edge.site.path: dict(edge.attrs) for edge in self.graph.by_kind("unparsed")}
+        unread = {
+            edge.site.path: dict(edge.attrs) for edge in self.graph.by_kind("unparsed") if self.placed(edge.site.path)
+        }
         if unread:
             items: list[IncompleteItem] = []
             for path, attrs in sorted(unread.items()):
@@ -491,8 +567,6 @@ class Engine:
                     )
                 )
             self.add_incomplete_run(ctx, UNREADABLE, items)
-        self.raise_conflicts(ctx)
-        return ctx.results
 
     def evaluate(
         self,
@@ -504,21 +578,39 @@ class Engine:
         run writes (its own scan), so the next check over the same code finds that ledger equal."""
         ctx = self.rule_context()
         result = RunResult(self.config, self.labeler, self.run_rules(ctx))
+        if self.scope is not None:
+            return self.evaluate_scoped(ctx, result, ledger, exceptions)
         result.limits = limit_sites(self.graph)
         result.wrappers = item_wrappers(self.graph)
-        if exceptions is not None:
-            result.exceptions = apply_exceptions(result.runs, exceptions)
-        result.scan = self.scan_lines(result)
+        if self.inputs.images is not None and self.inputs.delta is not None:
+            result.images = self.inputs.images
+            result.exceptions, result.scan = overlays(result.runs, exceptions, self.inputs.images)
+            if self.inputs.images.verify:
+                expected = {k: bytes(run.findings.allowed) for k, run in result.runs.items()}
+                for run in result.runs.values():
+                    run.findings.allowed = bytearray(len(run.findings))
+                reference = apply_exceptions(result.runs, exceptions) if exceptions else ExceptionReport()
+                if (
+                    reference != result.exceptions
+                    or expected != {k: bytes(run.findings.allowed) for k, run in result.runs.items()}
+                    or list(result.scan.items()) != list(self.scan_lines(result).items())
+                ):
+                    raise AssertionError("keyed exceptions or scan lines differ")
+        else:
+            if exceptions is not None:
+                result.exceptions = apply_exceptions(result.runs, exceptions)
+            result.scan = self.scan_lines(result)
         if rewrite_ledger:
             ledger = LedgerFile(SCHEMA_VERSION, exists=True)
         if ledger is not None:
             self.mark_accepted(result, ledger.lines if not rewrite_ledger else result.scan)
         for name, spec in self.config.levels.items():
-            level = LevelEvaluator(spec, self.labeler, result.runs, self.repo_root).evaluate()
+            level = LevelEvaluator(spec, self.labeler, result.runs, self.inputs).evaluate()
             result.levels[name] = level
             for group in level.passing:
                 result.scan[level_line(name, group)] = 1
         self.raise_conflicts(ctx)
+        ctx.record_rule_reads()
         if rewrite_ledger and ledger is not None:
             ledger.lines = dict(result.scan)
             result.ledger = ledger
@@ -526,18 +618,33 @@ class Engine:
             result.equality = check_equality(result.scan, ledger, SCHEMA_VERSION)
         return result
 
+    def evaluate_scoped(
+        self,
+        ctx: RuleContext,
+        result: RunResult,
+        ledger: LedgerFile | None,
+        exceptions: ExceptionsFile | None,
+    ) -> RunResult:
+        """The rest of a scoped run: the exceptions, then the ledger over the lines it judges."""
+        assert self.scope is not None
+        lines = self.scope.lines
+        result.limits = [site for site in limit_sites(self.graph) if self.placed(site.path)]
+        result.wrappers = [pair for pair in item_wrappers(self.graph) if self.placed(pair[0])]
+        if exceptions is not None:
+            result.exceptions = apply_exceptions(result.runs, exceptions)
+        result.scan = lines.count(result, ctx)
+        if ledger is not None:
+            self.mark_accepted(result, ledger.lines)
+            result.equality = check_equality(result.scan, lines.restricted(ledger), SCHEMA_VERSION)
+        self.raise_conflicts(ctx)
+        ctx.record_rule_reads()
+        return result
+
     def scan_lines(self, result: RunResult) -> dict[LineKey, int]:
-        lines: dict[LineKey, int] = {}
-        for rule_id, run in result.runs.items():
-            spec = self.config.rules.get(rule_id)
-            if spec is None or not spec.ledger:
-                continue
-            identities = run.findings.identities
-            # Counted per identity place, in the order of each identity's first row.
-            for place, count in Counter(run.findings.counted_places()).items():
-                key = (rule_id, identities[place])
-                lines[key] = lines.get(key, 0) + count if spec.counted else 1
-        return lines
+        """The ledger lines of the run: a counted rule's count, any other rule's presence (1)."""
+        return {
+            key: n if self.config.rules[key[0]].counted else 1 for key, n in counted_lines(result, self.config).items()
+        }
 
     def mark_accepted(self, result: RunResult, recorded: dict[LineKey, int]) -> None:
         """A new finding is accepted when the ledger records at least as many as the scan counts.

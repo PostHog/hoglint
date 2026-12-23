@@ -22,6 +22,11 @@ pub fn is_private(callable: &str) -> bool {
 /// The callable an `exposes` edge names: its `callable` attr, else its site's scope, as a pack
 /// names it (`attr` is the interned name `callable`).
 pub fn callable_of(link: &Link, id: u32, attr: Option<Sid>) -> Sid {
+    if let Some(table) = &link.edges.candidates
+        && let Some(s) = table.callable(id)
+    {
+        return s;
+    }
     attr_sid(link, id, attr)
         .filter(|value| !link.core.it.s(*value).is_empty())
         .unwrap_or_else(|| link.site_of(id).1)
@@ -46,7 +51,7 @@ impl Signature {
     }
 
     /// Whether the slot has no annotation, or its type is one the rule reads as unknown.
-    pub fn unknown_type(&self, cx: &Cx, id: u32, dst: &Endpoint) -> bool {
+    pub(crate) fn unknown_type(&self, cx: &Cx, id: u32, dst: &Endpoint) -> bool {
         if cx.attr(id, self.annotation) == "missing" {
             return true;
         }

@@ -13,8 +13,7 @@ import json
 from array import array
 from collections.abc import Callable, Mapping, Sequence
 from functools import cached_property
-from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from hoglint.config.model import Config, KindSpec, LevelSpec
 from hoglint.index import GraphIndex, Memo, index_of
@@ -25,6 +24,8 @@ from hoglint.native.bridge import engine_errors, import_module
 from hoglint.native.plan import label_plan, provided_values, provider_value
 from hoglint.rules.plan import identity_paths, selector_tree
 from hoglint.selectors import NONE, UNKNOWN, Selector, State, Truth, Value
+
+T = TypeVar("T")
 
 # Why a field reads what `explain` shows, when no source sets it (`sources::ExplainedRow`).
 UNSET_SOURCES = {
@@ -88,7 +89,7 @@ class NativeLabeler:
     every module once, when first asked."""
 
     def __init__(
-        self, config: Config, graph: Graph, repo_root: Path | None = None, index: GraphIndex | None = None
+        self, config: Config, graph: Graph, providers: ProviderRunner, index: GraphIndex | None = None
     ) -> None:
         self.config = config
         self.graph = graph
@@ -96,7 +97,7 @@ class NativeLabeler:
         self.facts = self.index.facts
         self.path_to_module = self.index.path_to_module
         self.module_of_symbol = self.index.module_of_symbol
-        self.providers = ProviderRunner(config.providers.values(), repo_root)
+        self.providers = providers
         # Every label set two ways that the run met so far, worded; the engine raises them.
         self.conflicts: list[str] = []
         self.context: Any = None
@@ -119,6 +120,15 @@ class NativeLabeler:
         """Records each label set two ways that the evaluator found or met, worded."""
         self.conflicts.extend(conflict_message(*conflict) for conflict in conflicts)
 
+    def ask(self, call: Callable[..., tuple[T, Any]], *args: Any) -> T:
+        """`call`, an evaluator call that reads labels, on `args`. The call gives back the labels
+        set two ways that it met with its answer; the run keeps their union, so what one call
+        meets does not depend on the calls before it (D253)."""
+        with engine_errors():
+            found, met = call(*args)
+        self.word(met)
+        return found
+
     def value_column(self, name: str) -> tuple[list[Value], array[int]]:
         found = self.value_columns.get(name)
         if found is None:
@@ -139,8 +149,7 @@ class NativeLabeler:
             values, places = self.value_column(name)
             if places[at] != self.no_place:
                 return values[places[at]]
-        with engine_errors():
-            [(kind, items)] = self.answers().module_values(name, [module])
+        [(kind, items)] = self.ask(self.answers().module_values, name, [module])
         return value_of(self.config, kind, items)
 
     def known_text(self, module: str, name: str) -> str | None:
@@ -161,8 +170,7 @@ class NativeLabeler:
 
     def level_groups(self, spec: LevelSpec) -> list[str]:
         """The groups a level judges, each named by its value's text (`label_text`)."""
-        with engine_errors():
-            found = self.answers().level_groups(list(self.config.levels).index(spec.name))
+        found = self.ask(self.answers().level_groups, list(self.config.levels).index(spec.name))
         return sorted({label_text(value_of(self.config, kind, items).data) for kind, items in found})
 
     def layout_roots(self, within: str) -> list[str]:
@@ -182,16 +190,14 @@ class NativeLabeler:
         entity rules read it."""
         if not entities:
             return []
-        with engine_errors():
-            found = self.answers().entity_truths(json.dumps(selector_tree(selector)), list(entities))
+        found = self.ask(self.answers().entity_truths, json.dumps(selector_tree(selector)), list(entities))
         return [Truth(name) for name in found]
 
     def entity_identities(self, columns: tuple[str, ...], entities: Sequence[EntityName]) -> list[tuple[str, ...]]:
         """Each entity's identity columns, rendered as a finding's identity."""
         if not entities:
             return []
-        with engine_errors():
-            found = self.answers().entity_identities(identity_paths(columns), list(entities))
+        found = self.ask(self.answers().entity_identities, identity_paths(columns), list(entities))
         return [tuple(row) for row in found]
 
     def explain(self, module: str) -> list[tuple[str, str, str]]:
@@ -199,8 +205,7 @@ class NativeLabeler:
         names from when it is an export module, and its registry: what a rule row reads of the
         module. The evaluator gives each value and its source; providers are read now."""
         provided = provided_values(self.config, self.providers, self.graph.modules.get(module))
-        with engine_errors():
-            rows, handout, registry = self.answers().explain_labels(module, json.dumps(provided))
+        rows, handout, registry = self.ask(self.answers().explain_labels, module, json.dumps(provided))
         config = self.config
         out = [
             (name, render(value_of(config, kind, items)), source_text(why, source))

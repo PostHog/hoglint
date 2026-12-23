@@ -16,6 +16,7 @@
 //! carry the bypass.
 
 use super::Rules;
+use super::conflicts::{Conflict, Met};
 use super::env::{Cx, Endpoint, Env, Symbol};
 use super::export::{ExportInputs, binds_handed};
 use super::labels::Cell;
@@ -34,19 +35,28 @@ struct Offer {
 /// Every export module's public names, by the origin `(module, name)` they hand out, in export
 /// order, then module name order, then import order; and per origin module, the names an export
 /// hands out, sorted.
-pub struct Offers {
+pub(crate) struct Offers {
     by_origin: FxHashMap<(Sid, Sid), Vec<Offer>>,
     by_module: FxHashMap<Sid, Vec<Sid>>,
+    /// What reading the group field met while the offers were gathered: every call that reads
+    /// the offers meets it, whichever call gathered them first.
+    pub met: Vec<Conflict>,
 }
 
 /// Whether modules `origin` and `export` are of one package: the same text label of the group
 /// field, else, with no group role, what `same_root` says.
-fn same_package(rules: &Rules, origin: u32, export: u32, same_root: impl Fn() -> bool) -> bool {
+fn same_package(
+    rules: &Rules,
+    met: &Met,
+    origin: u32,
+    export: u32,
+    same_root: impl Fn() -> bool,
+) -> bool {
     let Some(field) = rules.group_field else {
         return same_root();
     };
-    rules.read_module_field(field, origin);
-    rules.read_module_field(field, export);
+    rules.read_module_field(met, field, origin);
+    rules.read_module_field(met, field, export);
     let values = &rules.values[field];
     matches!(
         (&values[origin as usize], &values[export as usize]),
@@ -54,52 +64,70 @@ fn same_package(rules: &Rules, origin: u32, export: u32, same_root: impl Fn() ->
     )
 }
 
+mod saved;
 impl Offers {
-    pub fn read(rules: &Rules, link: &Link, inputs: &ExportInputs) -> Offers {
-        let binds = link.core.it.get("binds");
-        let edges = &link.edges;
-        let mut by_origin: FxHashMap<(Sid, Sid), Vec<Offer>> = FxHashMap::default();
-        for (export, covered) in inputs.covered().iter().enumerate() {
-            let paths = &rules.exports[export];
-            for &(module, at) in covered {
-                let Some(found) = link.hand_outs.get(&module) else {
+    fn each(
+        rules: &Rules,
+        link: &Link,
+        inputs: &ExportInputs,
+        met: &Met,
+        (export, module, at): (usize, Sid, u32),
+        mut push: impl FnMut(Sid, Sid, Sid),
+    ) {
+        let paths = &rules.exports[export];
+        let Some(found) = link.hand_outs.get(&module) else {
+            return;
+        };
+        let root = paths.within_root(rules.module_path(link, at));
+        for b in inputs.imports_of(module) {
+            if b.res == Res::Unresolved || !binds_handed(found, b) {
+                continue;
+            }
+            let Some(&name) = b.names.first() else {
+                continue;
+            };
+            if link.core.it.s(name).starts_with('_') {
+                continue;
+            }
+            for target in &b.targets {
+                if target.s == EMPTY {
+                    continue;
+                }
+                let Some(&origin_at) = rules.module_at.get(&target.m) else {
                     continue;
                 };
-                let root = paths.within_root(rules.module_path(link, at));
-                for &id in inputs.imports_of(module) {
-                    if edges.res_of(id) == Res::Unresolved || !binds_handed(link, found, id) {
-                        continue;
-                    }
-                    let Some(name) = edges
-                        .attrs_with(id)
-                        .find(|&&(key, _)| Some(key) == binds)
-                        .map(|&(_, value)| value)
-                    else {
-                        continue;
-                    };
-                    if link.core.it.s(name).starts_with('_') {
-                        continue;
-                    }
-                    for target in edges.targets_of(id) {
-                        if target.s == EMPTY {
-                            continue;
-                        }
-                        let Some(&origin_at) = rules.module_at.get(&target.m) else {
-                            continue;
-                        };
-                        if !same_package(rules, origin_at, at, || {
-                            paths.within_root(rules.module_path(link, origin_at)) == root
-                        }) {
-                            continue;
-                        }
-                        let offers = by_origin.entry((target.m, target.s)).or_default();
+                if !same_package(rules, met, origin_at, at, || {
+                    paths.within_root(rules.module_path(link, origin_at)) == root
+                }) {
+                    continue;
+                }
+                push(target.m, target.s, name);
+            }
+        }
+    }
+    pub(crate) fn read(rules: &Rules, link: &Link, inputs: &ExportInputs) -> Offers {
+        let met = Met::default();
+        let mut by_origin: FxHashMap<(Sid, Sid), Vec<Offer>> = FxHashMap::default();
+        for (export, covered) in inputs.covered().iter().enumerate() {
+            for &(module, at) in covered {
+                Self::each(
+                    rules,
+                    link,
+                    inputs,
+                    &met,
+                    (export, module, at),
+                    |m, s, name| {
+                        let offers = by_origin.entry((m, s)).or_default();
                         if !offers.iter().any(|o| o.module == module && o.name == name) {
                             offers.push(Offer { module, at, name });
                         }
-                    }
-                }
+                    },
+                );
             }
         }
+        Self::finish(link, by_origin, met)
+    }
+    fn finish(link: &Link, by_origin: FxHashMap<(Sid, Sid), Vec<Offer>>, met: Met) -> Offers {
         let mut by_module: FxHashMap<Sid, Vec<Sid>> = FxHashMap::default();
         for &(module, name) in by_origin.keys() {
             by_module.entry(module).or_default().push(name);
@@ -111,13 +139,14 @@ impl Offers {
         Offers {
             by_origin,
             by_module,
+            met: met.sorted(),
         }
     }
 
     /// The first public name, as `module.name`, that an export hands to edge `id`'s source for
     /// one of the edge's origins, or for a name of a module the edge names as a whole; None when
     /// no export does.
-    pub fn of(&self, cx: Cx<'_>, id: u32, src: Endpoint<'_>) -> Option<String> {
+    pub(crate) fn of(&self, cx: Cx<'_>, id: u32, src: Endpoint<'_>) -> Option<String> {
         let edges = &cx.link.edges;
         if edges.res_of(id) != Res::Resolved {
             return None;
@@ -154,5 +183,33 @@ impl Offers {
             }
         }
         None
+    }
+}
+
+impl Offers {
+    pub(super) fn answers(
+        &self,
+        cx: Cx<'_>,
+        keys: &FxHashMap<String, [u8; 32]>,
+    ) -> FxHashMap<String, [u8; 32]> {
+        use std::hash::Hash;
+        self.by_module
+            .iter()
+            .map(|(&m, names)| {
+                let mut stamp = super::inputs::Stamp::default();
+                for &name in names {
+                    cx.text(name).hash(&mut stamp);
+                    for o in &self.by_origin[&(m, name)] {
+                        (
+                            cx.text(o.module),
+                            cx.text(o.name),
+                            keys.get(cx.text(o.module)),
+                        )
+                            .hash(&mut stamp);
+                    }
+                }
+                (cx.text(m).to_owned(), stamp.key())
+            })
+            .collect()
     }
 }

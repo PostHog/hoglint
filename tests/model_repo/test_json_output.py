@@ -41,7 +41,7 @@ from hoglint.ledger.scan import ScanSummary
 from hoglint.lines import LineReport, StagedLines, StagedPolicy
 from hoglint.model import FindingStatus, IncompleteCause, IncompleteKind
 from hoglint.native.labels import ModuleOwners
-from hoglint.output import dumps, unjudged_json
+from hoglint.output import LINE_REPORT_FORMAT, LINE_SCOPE_FORMAT, dumps, unjudged_json
 from hoglint.report import CheckReport, Policy, ReadTimeOwners, View
 from native.require import native_module
 
@@ -71,7 +71,7 @@ from model_repo.test_hook_output import (
 GOLDEN = Path(__file__).parent / "json"
 PAGE = Path(__file__).parents[2] / "hoglint" / "pages" / "json.md"
 
-# The contract, format 1. A key added, removed or renamed here is a change of the contract.
+# The contract, format 1, and format 4 for a line report. A key added, removed or renamed here is a change of the contract.
 FORMAT = 1
 CHECK_KEYS = {
     "format",
@@ -235,7 +235,7 @@ def run_json(repo: Path, work: Path, action: Callable[[Commands], int]) -> str:
     commands = Commands(repo, work, today=DAY)
     out = io.StringIO()
     try:
-        with contextlib.redirect_stdout(out), commands.stores.as_current():
+        with contextlib.redirect_stdout(out):
             action(commands)
     finally:
         commands.snapshots.close()
@@ -315,6 +315,13 @@ SCENARIOS: dict[str, tuple[Callable[[Path], None], tuple[str, ...]]] = {
 }
 
 
+@pytest.fixture(autouse=True)
+def full_hook(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests print the full hook's output. With the answer stores off, `check --index
+    --lines` runs the full check (hoglint/focused/check.py), never the quick check."""
+    monkeypatch.setenv("HOGLINT_NO_ANSWER_CACHE", "1")
+
+
 @pytest.fixture(scope="module")
 def base(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
     native_module()
@@ -339,6 +346,8 @@ def outputs(base: Path) -> dict[str, tuple[str, str]]:
     found: dict[str, tuple[str, str]] = {}
     with pytest.MonkeyPatch.context() as patch, stub_site():
         patch.setenv("XDG_CACHE_HOME", str(base.parent / "cache"))
+        # The full hook's JSON: with the answer stores off, never the quick check's.
+        patch.setenv("HOGLINT_NO_ANSWER_CACHE", "1")
         for name, (change, views) in SCENARIOS.items():
             repo = base.parent / name
             shutil.copytree(base, repo, symlinks=True)
@@ -427,9 +436,14 @@ def check_ways(ways: list[dict[str, Any]]) -> None:
     assert all(set(way) == WAY_KEYS and way["safety"] in SAFETIES for way in ways), ways
 
 
+def check_blocking(data: dict[str, Any]) -> None:
+    """The rows a line report marks as blocking are the ones its `lines.blocking` counts."""
+    assert data["lines"]["blocking"] == {part: sum(row["blocking"] for row in data[part]) for part in BLOCKING_KEYS}
+
+
 def check_check(data: dict[str, Any]) -> None:
     assert set(data) == CHECK_KEYS, sorted(data)
-    assert data["format"] == FORMAT
+    assert data["format"] == (FORMAT if data["lines"] is None else LINE_SCOPE_FORMAT)
     assert data["command"] == "check"
     assert data["verdict"] == VERDICTS[data["exit_code"]]
     for row in data["findings"]:
@@ -454,7 +468,7 @@ def check_check(data: dict[str, Any]) -> None:
     if lines is not None:
         assert set(lines) == LINES_KEYS
         assert set(lines["outside"]) == OUTSIDE_KEYS
-        assert set(lines["blocking"]) == BLOCKING_KEYS
+        check_blocking(data)
         assert all(set(counts) == BY_RULE_KEYS for counts in lines["by_rule"].values())
         assert set(lines["staged"]) == STAGED_KEYS
         assert all(set(delta) == DELTA_KEYS for delta in lines["staged"].values())
@@ -487,9 +501,12 @@ def test_every_output_holds_the_keys_of_format_1(outputs: dict[str, tuple[str, s
         assert data["verdict"] == VERDICTS[data["exit_code"]]
         assert set(data["base"]) == BASE_KEYS
         assert set(data["head"]) == HEAD_KEYS
-        # `from_store` says in a boolean what `source` says in words.
+        # `from_store` says in a boolean what `source` says in words, but where the head's code is the
+        # base's: there the words say that no base scan ran, whatever the store gave.
         base = data["base"]
-        if base["from_store"] is not None:
+        if base["source"].startswith("head code is base code"):
+            assert isinstance(base["from_store"], bool), base
+        elif base["from_store"] is not None:
             assert base["from_store"] == (not base["source"].endswith("so the full base scan ran")), base
         assert data["head"]["from_store"] == bool(data["head"]["source"]), data["head"]
         assert set(data["sections"]) == SECTIONS, set(data["sections"]) ^ SECTIONS
@@ -752,7 +769,7 @@ def test_the_cli_prints_json_and_keeps_its_exit_code(base: Path, tmp_path: Path)
         patch.setenv("XDG_CACHE_HOME", str(base.parent / "cache"))
         code = main(["--repo", str(repo), "check", "--index", "--lines", "--json"])
     data = json.loads(out.getvalue())
-    assert (code, data["exit_code"], data["format"]) == (1, 1, FORMAT)
+    assert (code, data["exit_code"], data["format"]) == (1, 1, LINE_SCOPE_FORMAT)
 
 
 @pytest.mark.parametrize("flags", [["--rule", "core-internals"], ["--write-ledger"], ["--changed"]])
@@ -776,12 +793,12 @@ def run_cli(repo: Path, *args: str) -> tuple[int, str, str]:
 
 
 @pytest.mark.parametrize(
-    ("change", "code", "file_format"),
-    [(one_finding, 1, 2), (config_error, 2, 1)],
+    ("change", "code", "full_format", "file_format"),
+    [(one_finding, 1, LINE_SCOPE_FORMAT, LINE_REPORT_FORMAT), (config_error, 2, FORMAT, FORMAT)],
     ids=["one-finding", "staged-config-error"],
 )
 def test_hook_file_projects_full_json_and_preserves_text(
-    base: Path, tmp_path: Path, change: Callable[[Path], None], code: int, file_format: int
+    base: Path, tmp_path: Path, change: Callable[[Path], None], code: int, full_format: int, file_format: int
 ) -> None:
     repo = tmp_path / "repo"
     shutil.copytree(base, repo, symlinks=True)
@@ -795,7 +812,7 @@ def test_hook_file_projects_full_json_and_preserves_text(
         as_text = run_cli(repo, "check", "--index", "--lines")
     assert (printed[0], as_json[0], as_text[0]) == (code, code, code)
     full = json.loads(as_json[1])
-    assert full["format"] == 1
+    assert full["format"] == full_format
     assert set(full) == CHECK_KEYS
     assert json.loads(target.read_text())["format"] == file_format
     assert target.read_text() == dumps(projected(full))
@@ -1082,7 +1099,7 @@ def projected(full):
     if full.get("lines") is None:
         return full
     result = {k: full[k] for k in ("command", "exit_code", "verdict", "attribution", "counts")}
-    result["format"] = 2
+    result["format"] = LINE_REPORT_FORMAT
     result["lines"] = {k: full["lines"][k] for k in ("outside", "head_skipped", "blocking", "by_rule", "staged")}
     result["problems"] = [{"kind": p["kind"], "blocking": True} for p in full["problems"] if p["blocking"]]
     result["findings"] = [

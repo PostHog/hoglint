@@ -3,7 +3,7 @@
 
 use super::Link;
 use super::intern::{EMPTY, Sid};
-use super::resolve::{Ent, HitKind, absolute_import};
+use super::resolve::{Binding, Core, Ent, HitKind, absolute_import};
 use super::scope::Lookup;
 use crate::strings::leading_attrs;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -64,14 +64,24 @@ impl Link {
     /// first-party import binds, and whose chain resolves to a class among `targets` with at
     /// least one attribute resolved past the root. In scope order, then row order.
     pub fn uses_to(&mut self, targets: &FxHashSet<Ent>) -> Vec<UseHit> {
+        self.uses_in(targets, 0..self.scopes.len(), None)
+    }
+
+    pub fn uses_in(
+        &mut self,
+        targets: &FxHashSet<Ent>,
+        owners: impl Iterator<Item = usize>,
+        mut origins: Option<&mut FxHashSet<Ent>>,
+    ) -> Vec<UseHit> {
         let facts = self.core.facts.clone();
         let mut out = Vec::new();
-        for index in 0..self.scopes.len() {
+        for index in owners {
             let file = &facts.files[self.scopes[index].file as usize];
             let rows: Vec<_> = file.uses.iter().filter(|row| row.attrs != EMPTY).collect();
             if rows.is_empty() {
                 continue;
             }
+            self.ensure_scope(index);
             let roots = rows.iter().map(|row| row.root).collect();
             let bound = self.first_party_roots(index, &roots);
             for row in rows {
@@ -92,10 +102,14 @@ impl Link {
                 let Some(hit) = found.hit else {
                     continue;
                 };
-                if self.core.kind(hit) != HitKind::Class
-                    || rest.len() == names
-                    || !targets.contains(&self.core.origin(hit))
-                {
+                if self.core.kind(hit) != HitKind::Class || rest.len() == names {
+                    continue;
+                }
+                let origin = self.core.origin(hit);
+                if let Some(keys) = origins.as_mut() {
+                    keys.insert(origin);
+                }
+                if !targets.contains(&origin) {
                     continue;
                 }
                 out.push(UseHit {
@@ -108,6 +122,96 @@ impl Link {
                 });
             }
         }
+        out
+    }
+
+    /// Reusing resolver entries produced without a trace would hide the
+    /// dependencies of the first asker. Borrow the existing string ids and
+    /// module index but keep query caches private to this discovery batch.
+    pub fn discovery<T>(&mut self, work: impl FnOnce(&mut Self) -> T) -> T {
+        let core = &mut self.core;
+        let mut clean = Core::new(
+            std::mem::take(&mut core.it),
+            core.facts.clone(),
+            std::mem::take(&mut core.namer),
+            std::mem::take(&mut core.index),
+        );
+        clean.rec.on = true;
+        std::mem::swap(core, &mut clean);
+        let result = work(self);
+        std::mem::swap(&mut self.core, &mut clean);
+        self.core.it = clean.it;
+        self.core.namer = clean.namer;
+        self.core.index = clean.index;
+        result
+    }
+
+    pub fn local_subclasses(&mut self, module: Sid, qualified: Sid) -> Vec<Ent> {
+        let core = &mut self.core;
+        if !core.index.path_of.get(&module).is_some_and(|&file| {
+            core.facts.files[file as usize]
+                .defs
+                .iter()
+                .any(super::facts::Def::is_class)
+        }) {
+            return Vec::new();
+        }
+        let Some(id) = core.table(module) else {
+            return Vec::new();
+        };
+        let classes: Vec<_> = core
+            .table_at(id)
+            .names
+            .iter()
+            .filter(|(_, binding)| matches!(binding, Binding::Class(_, false)))
+            .map(|(s, _)| Ent { m: module, s })
+            .collect();
+        classes
+            .into_iter()
+            .filter(|&class| core.is_subclass(class, qualified))
+            .collect()
+    }
+
+    /// Paths identify current contributors. Module keys also subscribe
+    /// absent names, shadowed modules and namespace prefixes to relisting.
+    pub fn resolution_reads(&self, owner: usize, module: Sid, site: Option<u32>) -> Vec<String> {
+        let core = &self.core;
+        let mut sources = Vec::new();
+        if let Some(i) = site {
+            sources.push(core.facts.files[i as usize].path.to_string());
+        }
+        for m in std::iter::once(module).chain(core.rec.trace(owner).map(|(_, m, _)| m)) {
+            sources.push(format!("\0module/{}", core.it.s(m)));
+            for &file in core
+                .index
+                .path_of
+                .get(&m)
+                .into_iter()
+                .chain(core.index.stub_of.get(&m))
+            {
+                sources.push(core.facts.files[file as usize].path.to_string());
+            }
+        }
+        sources.sort_unstable();
+        sources.dedup();
+        sources
+    }
+
+    pub fn discovery_reads(&self, owner: usize) -> Vec<String> {
+        let scope = &self.scopes[owner];
+        self.resolution_reads(owner, scope.module, Some(scope.file))
+    }
+
+    pub fn aggregate_in(
+        &mut self,
+        owner: usize,
+        targets: &FxHashSet<Ent>,
+        origins: &mut FxHashSet<Ent>,
+    ) -> Vec<UseHit> {
+        // Module lookups retain hit ids belonging to the original resolver.
+        let saved = std::mem::take(&mut self.scopes[owner].module_lookups);
+        let out = self.uses_in(targets, std::iter::once(owner), Some(origins));
+        self.scopes[owner].module_lookups = saved;
         out
     }
 

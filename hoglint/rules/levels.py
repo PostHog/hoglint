@@ -23,20 +23,25 @@ from __future__ import annotations
 import posixpath
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import TYPE_CHECKING
+from hashlib import sha256
+from typing import TYPE_CHECKING, Any
+
+import orjson
 
 from hoglint.config.model import LevelSpec
+from hoglint.core.work import count
 from hoglint.index import Memo
 from hoglint.labels import label_text
 from hoglint.model import FindingStatus
-from hoglint.plugins import REGISTRY, open_coverage
+from hoglint.plugins import REGISTRY
 from hoglint.rules.base import IncompleteItem, RuleRun
 from hoglint.rules.findings import FindingTable
+from hoglint.rules.rule_store import RuleImage
 from hoglint.selectors import State
 
 if TYPE_CHECKING:
     from hoglint.native.labels import NativeLabeler
+    from hoglint.rule_inputs import RuleInputs
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,12 +116,12 @@ class LevelResult:
 
 class LevelEvaluator:
     def __init__(
-        self, spec: LevelSpec, labeler: NativeLabeler, runs: dict[str, RuleRun], repo_root: Path | None = None
+        self, spec: LevelSpec, labeler: NativeLabeler, runs: dict[str, RuleRun], inputs: RuleInputs | None = None
     ) -> None:
         self.spec = spec
         self.labeler = labeler
         self.runs = runs
-        self.repo_root = repo_root
+        self.inputs = inputs
         self.group_of = Memo(self.find_group)
 
     def find_group(self, subject: str) -> str | None:
@@ -138,13 +143,33 @@ class LevelEvaluator:
     def evaluate(self) -> LevelResult:
         result = LevelResult(self.spec.name)
         reasons: dict[str, list[Block]] = {group: [] for group in self.groups()}
+        store = RuleImage(self.spec.name.encode(), [-3], self.inputs.images if self.inputs else None)
+        data = store.read()
+        previous = orjson.loads(data) if data else {}
+        updated: dict[str, Any] = {}
         for rule_id in self.spec.requires:
             run = self.runs.get(rule_id)
             if run is None:
                 for why in reasons.values():
                     why.append(Block(rule_id, text=f"{rule_id} did not run"))
                 continue
-            self.collect(rule_id, run, reasons, result.unowned)
+            if data is None:
+                self.collect(rule_id, run, reasons, result.unowned)
+            else:
+                updated[rule_id] = self.route(rule_id, run, reasons, result.unowned, previous.get(rule_id))
+        if data is not None:
+            if store.verify:
+                truth: dict[str, list[Block]] = {g: [] for g in reasons}
+                lost: list[IncompleteItem] = []
+                for name in self.spec.requires:
+                    if name in self.runs:
+                        self.collect(name, self.runs[name], truth, lost)
+                    else:
+                        for blocks in truth.values():
+                            blocks.append(Block(name, text=f"{name} did not run"))
+                if truth != reasons or lost != result.unowned:
+                    raise AssertionError("restored level differs")
+            store.publish(orjson.dumps(updated))
         for group, why in sorted(reasons.items()):
             if why:
                 result.blocks[group] = why
@@ -159,15 +184,16 @@ class LevelEvaluator:
         in a directory where the input is narrowed."""
         name = str(self.spec.claim_option("adapter"))
         adapter = REGISTRY.coverage_adapters[name]
-        if self.repo_root is None:
+        if self.inputs is None or self.inputs.files is None:
             result.claim_error = f"no repo root to read the {name} inputs from"
             return
         options = {key: value for key, value in self.spec.claimed_by if key != "adapter"}
-        try:
-            handle = open_coverage(adapter, options, self.repo_root)
-        except Exception as error:  # noqa: BLE001 - an unreadable claim fails the run, never passes it
-            result.claim_error = f"cannot read the {name} inputs: {error}"
+        opened = self.inputs.coverage_of(name, options)
+        if opened.error:
+            # An unreadable claim fails the run, never passes it.
+            result.claim_error = f"cannot read the {name} inputs: {opened.error}"
             return
+        handle = opened.handle
         by_directory: dict[str, str | None] = {}
         unplaced: list[str] = []
         for module, path in sorted(self.labeler.graph.modules.items()):
@@ -184,6 +210,53 @@ class LevelEvaluator:
             result.claims.setdefault(group, where)
         if unplaced:
             result.claim_error = f"cannot tell the group of {len(unplaced)} narrowed files, such as {unplaced[0]}"
+
+    def route(
+        self, rule_id: str, run: RuleRun, reasons: dict[str, list[Block]], unowned: list[IncompleteItem], previous: Any
+    ) -> Any:
+        """Reuse only row routing. Expand current identities and incomplete text after the fold."""
+        table = run.findings
+        strict = rule_id in self.spec.strict
+        within = rule_id in self.spec.within_group
+        flags = [
+            (bool(table.unknown[i]), table.status(i), tuple(self.group_of(s) for s in table.subjects(i)))
+            for i in range(len(table))
+        ]
+        subjects = [tuple(self.group_of(s) for s in item.subjects) for item in run.incomplete]
+        stamp = sha256(orjson.dumps((list(reasons), strict, within, flags, subjects))).hexdigest()
+        if previous and previous[0] == stamp:
+            count("level_hits")
+            _, active, incomplete = previous
+        else:
+            active = []
+            incomplete = []
+            for row, (unknown, status, owners) in enumerate(flags):
+                if not (unknown or strict or status is FindingStatus.NEW):
+                    continue
+                groups = dict.fromkeys(owners)
+                if within and len(groups.keys() - {None}) > 1:
+                    continue
+                active.extend((row, g) for g in groups if g in reasons)
+            for names in subjects:
+                selected = [g for g in dict.fromkeys(names) if g in reasons] if names else list(reasons)
+                incomplete.append(selected)
+        for row, group in active:
+            why = (
+                "unknown"
+                if table.unknown[row]
+                else "strict, so the ledger does not excuse it"
+                if strict
+                else "new finding"
+            )
+            if table.status(row) is FindingStatus.ALLOWED:
+                why += "; an exception does not excuse it for a level"
+            reasons[group].append(Block(rule_id, why, table.identity(row), table=table, row=row))
+        for item, assigned in zip(run.incomplete, incomplete, strict=True):
+            if not assigned:
+                unowned.append(item)
+            for group in assigned:
+                reasons[group].append(Block(rule_id, text=f"{rule_id}: incomplete: {item.reason}"))
+        return stamp, active, incomplete
 
     def collect(
         self, rule_id: str, run: RuleRun, reasons: dict[str, list[Block]], unowned: list[IncompleteItem]

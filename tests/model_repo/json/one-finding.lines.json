@@ -831,7 +831,7 @@
       ]
     }
   ],
-  "format": 1,
+  "format": 4,
   "headline": "hoglint: this commit is blocked: 1 new finding.",
   "levels": {
     "isolated": {

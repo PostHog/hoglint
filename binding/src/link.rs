@@ -1,7 +1,9 @@
 //! Building a link, the snapshot's records, and edges as tuples.
 
-use crate::blobs::{Blob, BlobRequest, Watch, configs, load};
+use crate::blobs::{Blob, BlobRequest, BlobStats, Watch, configs, load, load_into};
 use crate::{HitTuple, Pair, ids_bytes, ids_from};
+use hoglint_facts::ExtractConfig;
+use hoglint_facts::hex;
 use hoglint_facts::link::facts::decode_lines;
 use hoglint_facts::link::intern::{Interner, Sid};
 use hoglint_facts::link::packs::Refinements;
@@ -10,14 +12,18 @@ use hoglint_facts::link::packs::refined::{Field, RefinedFields};
 use hoglint_facts::link::paths::ModuleNamer;
 use hoglint_facts::link::produce::NO_FILE;
 use hoglint_facts::link::resolve::{Binding, Ent, HitId};
+use hoglint_facts::link::rules::producers::{Base, Journal};
+use hoglint_facts::link::rules::symbols::page::FocusSymbols;
 use hoglint_facts::link::scope::{Lookup, Res};
 use hoglint_facts::link::surface::sorted_names;
+use hoglint_facts::link::trace::detailed_interface;
 use hoglint_facts::link::{ClassFact, Link as CoreLink, LinkConfig, NewPackRow};
 use pyo3::exceptions::{PyKeyError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyList, PyString, PyTuple};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::HashMap;
+use std::path::Path;
 
 /// A linked snapshot, (cache hits, files extracted), each record's fact cache key, and the
 /// working tree files that changed during the run.
@@ -36,6 +42,34 @@ type ModuleListing = (
     Vec<(String, String)>,
     Vec<String>,
 );
+
+type ShapeRow = (String, String, Vec<(String, String)>);
+
+type SiteImage = (
+    String,
+    std::collections::BTreeSet<Pair>,
+    std::collections::BTreeMap<String, String>,
+);
+
+/// The current snapshot owns every id. Only text crosses a tree boundary.
+#[pyclass(module = "hoglint_native", unsendable)]
+struct UseSites {
+    cached: Vec<u8>,
+    #[pyo3(get)]
+    reused: usize,
+    rows: FxHashMap<u32, Vec<u32>>,
+    digests: Vec<(u32, String)>,
+}
+
+#[pymethods]
+impl UseSites {
+    fn cached<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &self.cached)
+    }
+    fn inputs(&self) -> Vec<(u32, String)> {
+        self.digests.clone()
+    }
+}
 
 /// Refinements a link producer judged and has not applied, and the files it could not read.
 /// Its rows stay in Rust: Python holds one object per batch.
@@ -58,9 +92,22 @@ impl Staged {
     }
 }
 
+type ScopePlan = (bool, Vec<u32>, Vec<u32>, Vec<Vec<u32>>, Vec<u32>);
+
 /// One linked snapshot: facts, module index, resolver state and the core edges.
 #[pyclass(module = "hoglint_native", unsendable)]
 pub(crate) struct Link {
+    pub(crate) contributions: Option<(Base, Journal)>,
+    pub(crate) calls: FxHashMap<String, crate::queries::CallRows>,
+    pending: Option<(BlobRequest, bool)>,
+    headers: Option<Headers>,
+    pub(crate) limits: Option<Vec<u8>>,
+    pub(crate) view_delta: Option<Vec<(String, Vec<u8>)>>,
+    before_pack: usize,
+    discovery_source: Option<BlobRequest>,
+    discovery_batch: usize,
+    attached: (usize, usize),
+    pub(crate) queries: crate::answers::discovery::Directory,
     pub(crate) inner: CoreLink,
     pub(crate) file_of: FxHashMap<String, u32>,
     /// The fact cache key of each record (`BlobStats::keys`); None for JSONL input.
@@ -77,9 +124,155 @@ pub(crate) struct Link {
     pub(crate) threads: usize,
     /// What each pack producer set on each edge it refined, for the sink's conflict check.
     pub(crate) refined: RefinedFields,
+    /// The modules whose views the last `install_views` installed, None for every module (a
+    /// focused check installs only what its edges read, hoglint/focused/link.py).
+    pub(crate) installed: Option<FxHashSet<Sid>>,
+    /// The focused index's symbol page, opened over the selection's rows (`focus_symbols`),
+    /// until `Rules.focused` takes it.
+    pub(crate) focus_symbols: Option<FocusSymbols>,
+}
+
+// Only exceptional statuses need a payload. External input keys
+// pin the files the repo's blob directory cannot certify.
+type Exceptions = std::collections::BTreeMap<String, Option<String>>;
+type Headers = (Exceptions, [u8; 32]);
+fn external_digest(link: &CoreLink, keys: &[Option<String>]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut sha = Sha256::new();
+    for (i, key) in keys.iter().enumerate() {
+        if link.core.index.site[i] {
+            sha.update(link.core.facts.files[i].path.as_bytes());
+            sha.update([0]);
+            sha.update(key.as_deref().unwrap_or("").as_bytes());
+            sha.update([0]);
+        }
+    }
+    sha.finalize().into()
+}
+pub(crate) fn headers(link: &CoreLink, keys: &[Option<String>]) -> Result<Vec<u8>, String> {
+    let mut exceptions = Exceptions::new();
+    for file in &link.core.facts.files {
+        let status = file.status_field();
+        if status.as_deref() != Some("ok") {
+            exceptions.insert(file.path.to_string(), status);
+        }
+    }
+    serde_json::to_vec(&(exceptions, external_digest(link, keys))).map_err(|e| e.to_string())
+}
+impl Link {
+    /// A pool of the threads the link was built with.
+    pub(crate) fn pool(&self) -> PyResult<std::sync::Arc<rayon::ThreadPool>> {
+        crate::shared_pool(self.threads).map_err(crate::invalid)
+    }
+
+    pub(crate) fn sparse(&self) -> bool {
+        self.headers.is_some()
+    }
+    pub(crate) fn current_headers(&self) -> PyResult<Vec<u8>> {
+        if let Some(data) = &self.headers {
+            serde_json::to_vec(data).map_err(crate::invalid)
+        } else {
+            headers(&self.inner, &self.keys).map_err(PyValueError::new_err)
+        }
+    }
+    fn attach_metadata(&mut self, request: &BlobRequest, data: &[u8]) -> Result<(), String> {
+        let (mut exceptions, external): Headers =
+            serde_json::from_slice(data).map_err(|e| e.to_string())?;
+        let keys = crate::blobs::snapshot_keys(request);
+        let facts = &self.inner.core.facts;
+        if keys.len() != facts.files.len()
+            || external != external_digest(&self.inner, &keys)
+            || self
+                .keys
+                .iter()
+                .zip(&keys)
+                .any(|(old, key)| old.is_some() && old != key)
+        {
+            return Err("metadata drift".into());
+        }
+        self.keys = keys;
+        let mut current = Exceptions::new();
+        for f in &facts.files {
+            if f.pending() {
+                if let Some(status) = exceptions.remove(f.path.as_ref()) {
+                    current.insert(f.path.to_string(), status);
+                }
+            } else {
+                let status = f.status_field();
+                if status.as_deref() != Some("ok") {
+                    current.insert(f.path.to_string(), status);
+                }
+            }
+        }
+        self.headers = Some((current, external));
+        self.before_pack = facts.consumer_reads().0;
+        self.inner.finish_consumers();
+        Ok(())
+    }
+
+    /// Full discovery after an inventory or target change explicitly
+    /// requests many files. Read candidates together, leaving all other
+    /// lazy resolution and individual raw-field reads demand-driven.
+    pub(crate) fn seed_discovery(&mut self, owners: &[usize], class: bool) -> PyResult<()> {
+        let facts = &self.inner.core.facts;
+        let paths = owners
+            .iter()
+            .filter_map(|&i| self.queries.candidate(&self.inner, i, class))
+            .map(|i| facts.files[i as usize].path.to_string())
+            .collect();
+        self.prefetch_queries(paths)
+    }
+}
+#[pymethods]
+impl Link {
+    fn check_consumers(&self) -> PyResult<()> {
+        if self.sparse() {
+            self.inner
+                .core
+                .facts
+                .fetched()
+                .map_err(PyValueError::new_err)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn prefetch_queries(
+        &mut self,
+        paths: std::collections::BTreeSet<String>,
+    ) -> PyResult<()> {
+        let Some(request) = &self.discovery_source else {
+            return Ok(());
+        };
+        let facts = &self.inner.core.facts;
+        let Some((ids, it)) = facts.late_batch(&paths) else {
+            return Ok(());
+        };
+        let batch = selected(request, &ids.iter().copied().collect());
+        let (_, mut data, stats) = load_into(&batch, Some(it)).map_err(PyValueError::new_err)?;
+        if !stats.drifted.is_empty()
+            || data.files.len() != ids.len()
+            || stats.keys.len() != ids.len()
+            || ids
+                .iter()
+                .zip(&stats.keys)
+                .any(|(&i, key)| self.keys[i] != *key)
+        {
+            return Err(PyValueError::new_err("unstable discovery inputs"));
+        }
+        self.discovery_batch += ids.len();
+        data.release_reader();
+        for (i, file) in ids.into_iter().zip(data.files) {
+            facts.seed_late(i, file).map_err(PyValueError::new_err)?;
+        }
+        Ok(())
+    }
 }
 
 impl Link {
+    pub(crate) fn writable(&self, what: &str) -> PyResult<()> {
+        self.inner.writable(what).map_err(PyValueError::new_err)
+    }
+
     /// One key of a record as JSON text. The path and the status come from the link's own
     /// record, so the many reads of a file's status read no record text.
     pub(crate) fn raw_value(&self, file: usize, key: &str) -> PyResult<Option<Vec<u8>>> {
@@ -122,13 +315,29 @@ impl Link {
         }
     }
 
+    /// The entity a lookup names, if the link knows both names: a lookup interns nothing, and
+    /// a name the link lacks matches no edge.
+    pub(crate) fn known_ent(&self, module: &str, symbol: &str) -> Option<Ent> {
+        let it = &self.inner.core.it;
+        Some(Ent {
+            m: it.get(module)?,
+            s: it.get(symbol)?,
+        })
+    }
+
     pub(crate) fn sid(&mut self, text: &str) -> Sid {
         self.inner.core.it.intern(text)
     }
 
     /// Raises once the link released its fact rows (`release_facts`): a resolution or a row
-    /// query then would answer from nothing.
+    /// query then would answer from nothing. Raises on a frozen link too: a resolution interns
+    /// names, and the rules read a link whose strings do not grow (D253).
     pub(crate) fn rows(&self) -> PyResult<()> {
+        if self.inner.freeze_id().is_some() {
+            return Err(PyValueError::new_err(
+                "the link is frozen for the rules; resolutions and row queries ended with the pack phase",
+            ));
+        }
         if self.inner.core.facts.released {
             return Err(PyValueError::new_err(
                 "the link released its fact rows when the pack phase ended",
@@ -207,27 +416,210 @@ impl Link {
 
     /// Drops the rows of the query kinds not in `kept`, the kinds the packs declare: right after
     /// the link, only packs read them. False when the rows could not be dropped.
-    fn release_kinds(&mut self, kept: Vec<String>) -> bool {
-        self.inner.release_kinds(&kept)
+    fn release_kinds(&mut self, kept: Vec<String>) -> PyResult<bool> {
+        self.inner
+            .release_kinds(&kept)
+            .map_err(PyValueError::new_err)
+    }
+
+    /// Ends the writes: the last pack output is applied, and the rules read the link from now
+    /// on. An edge, a refinement or a symbol fact written after it is an error (D253).
+    fn freeze(&mut self) {
+        self.inner.freeze();
+    }
+
+    fn emit_changes<'py>(
+        &mut self,
+        py: Python<'py>,
+        base: Base,
+        load: Bound<'_, PyAny>,
+    ) -> PyResult<Vec<(u32, Bound<'py, PyBytes>)>> {
+        if self.inner.freeze_id().is_none() {
+            return Err(PyValueError::new_err("rule changes need a frozen link"));
+        }
+        let mut journal = Journal::default();
+        journal
+            .produce(
+                &self.inner,
+                &base,
+                &crate::page_loader(Some(&load)),
+                self.threads,
+            )
+            .map_err(PyValueError::new_err)?;
+        let pages = crate::numbered_bytes(py, &journal.pages);
+        journal.pages.clear();
+        self.contributions = Some((base, journal));
+        Ok(pages)
+    }
+
+    #[getter]
+    fn frozen(&self) -> bool {
+        self.inner.freeze_id().is_some()
     }
 
     /// Drops the records' fact rows once the pack phase ends (D23): rules read edges, symbols
     /// and scopes, never rows. Resolutions and row queries raise after it. False when the rows
     /// could not be dropped because another holder shares them.
-    fn release_facts(&mut self) -> bool {
+    fn release_facts(&mut self) -> PyResult<bool> {
+        if self.sparse() {
+            self.inner
+                .core
+                .facts
+                .fetched()
+                .map_err(PyValueError::new_err)?;
+            self.inner.finish_consumers();
+        }
+        let released = self.inner.release_facts().map_err(PyValueError::new_err)?;
         self.import_names = None;
-        self.inner.release_facts()
+        self.calls.clear();
+        if let Some(source) = self.discovery_source.take()
+            && let Some(reader) = source.reader
+        {
+            reader.close();
+        }
+        Ok(released)
     }
 
     /// Writes what each analyzed file's edges read from other files and every repo file's
     /// interface to `path` (`Link::write_traces`), when the link was built with `trace`.
-    fn write_traces(&mut self, path: &str) -> PyResult<()> {
+    fn write_traces(&self, path: &str) -> PyResult<()> {
         self.inner
-            .write_traces(std::path::Path::new(path))
+            .write_traces(Path::new(path))
             .map_err(PyValueError::new_err)
     }
 
-    /// Every edge: core edges, then pack edges.
+    fn sparse_db_opens(&self) -> usize {
+        self.discovery_source
+            .as_ref()
+            .and_then(|source| source.reader.as_ref())
+            .map_or(0, |reader| reader.opens())
+    }
+
+    fn discovery_batch(&self) -> usize {
+        self.discovery_batch
+    }
+    fn sparse_consumers(&self) -> bool {
+        self.sparse()
+    }
+    fn consumer_reads(&self) -> (usize, usize, usize, usize, usize) {
+        if self.sparse() {
+            let (reads, bytes) = self.inner.core.facts.consumer_reads();
+            return (0, 0, 0, reads.saturating_sub(self.before_pack), bytes);
+        }
+        let (files, bytes) = self.inner.core.facts.demands();
+        // Whole attachment reads uncompressed fact bodies. Report the same byte
+        // count before and after decoding so a fallback stays visible.
+        (
+            self.attached.0,
+            self.attached.1,
+            self.attached.1,
+            files,
+            bytes,
+        )
+    }
+
+    fn late_seed(&self) -> Vec<String> {
+        self.inner.late_seed.clone()
+    }
+
+    fn seed_late(&mut self, paths: std::collections::BTreeSet<String>) -> PyResult<usize> {
+        let request = &self
+            .pending
+            .as_ref()
+            .ok_or_else(|| PyValueError::new_err("no selected link"))?
+            .0;
+        let facts = &self.inner.core.facts;
+        let Some((ids, it)) = facts.late_batch(&paths) else {
+            return Ok(0);
+        };
+        let batch = selected(request, &ids.iter().copied().collect());
+        let pool = self.pool()?;
+        let (_, mut data, stats) = pool
+            .install(|| load_into(&batch, Some(it)))
+            .map_err(PyValueError::new_err)?;
+        if !stats.drifted.is_empty()
+            || data.files.len() != ids.len()
+            || stats.keys.len() != ids.len()
+        {
+            return Err(PyValueError::new_err("unstable late facts"));
+        }
+        data.release_reader();
+        for ((&i, file), key) in ids.iter().zip(data.files).zip(stats.keys) {
+            facts.seed_late(i, file).map_err(PyValueError::new_err)?;
+            self.keys[i] = key;
+        }
+        Ok(ids.len())
+    }
+
+    fn fetched(&self) -> Vec<String> {
+        self.inner.fetched.clone()
+    }
+
+    fn selected_ops(&self) -> usize {
+        self.inner.selected_ops
+    }
+    fn trace_sorts(&self) -> usize {
+        self.inner.core.rec.trace_sorts
+    }
+
+    fn link_counts(&self) -> (usize, usize, usize) {
+        (
+            self.inner.fact_files,
+            self.inner.fact_reads,
+            self.inner.producer_names,
+        )
+    }
+
+    fn names_resolved(&self) -> usize {
+        self.inner.core.names_resolved
+    }
+
+    /// Test-only comparison before either graph is consumed by a pack.
+    fn graph_differences(&self, other: &Self) -> Vec<String> {
+        let mut differences = Vec::new();
+        macro_rules! compare {
+            ($($table:ident),*) => { $(if self.$table()!=other.$table(){ differences.push(stringify!($table).to_string()); })* };
+        }
+        compare!(
+            paths,
+            scopes,
+            module_index,
+            symbols,
+            reference_definitions,
+            registry_calls,
+            limit_sites,
+            item_wrappers,
+            hand_outs,
+            outside_bases
+        );
+        let (a, b) = (&self.inner, &other.inner);
+        if a.used != b.used {
+            differences.push("used".to_string());
+        }
+        if !a.same_rows(b) {
+            differences.push("edges".to_string());
+        }
+        for ((key, left), (_, right)) in a.state_tables().into_iter().zip(b.state_tables()) {
+            if left != right {
+                differences.push(key.to_string());
+            }
+        }
+        // A write may only become visible in a future generation.
+        // Compare the effects themselves as well as today's graph.
+        let effect = |link: &CoreLink, owner: usize| {
+            let scope = &link.scopes[owner];
+            let path = &link.core.facts.files[scope.file as usize].path;
+            link.work[owner].as_ref().map(|work| {
+                hoglint_facts::link::answer::output_digest(&link.core.it, path, scope.module, work)
+            })
+        };
+        if a.work.len() != b.work.len() || (0..a.work.len()).any(|i| effect(a, i) != effect(b, i)) {
+            differences.push("producer_effects".into());
+        }
+        differences
+    }
+
+    /// Core edges followed by pack edges.
     fn edge_count(&self) -> usize {
         self.inner.edges.len()
     }
@@ -318,6 +710,19 @@ impl Link {
             .iter()
             .map(|f| f.path.to_string())
             .collect()
+    }
+
+    /// Only positions may cross process boundaries. Native records and
+    /// status are bound by the caller against this snapshot.
+    fn scope_plan(&self) -> ScopePlan {
+        let plan = self.inner.layout();
+        (
+            self.inner.layout_hit(),
+            plan.winners.clone(),
+            plan.names.clone(),
+            plan.duplicates.clone(),
+            plan.tests.clone(),
+        )
     }
 
     /// The file id of each analyzed file's scope, in scope order.
@@ -446,6 +851,21 @@ impl Link {
     /// Each record's status in fact order, None for a record with no status: what `raw`
     /// gives for "status", for every record in one call.
     fn statuses(&self) -> Vec<Option<String>> {
+        if let Some((exceptions, _)) = &self.headers {
+            return self
+                .inner
+                .core
+                .facts
+                .files
+                .iter()
+                .map(|f| {
+                    exceptions
+                        .get(f.path.as_ref())
+                        .cloned()
+                        .unwrap_or_else(|| Some("ok".into()))
+                })
+                .collect();
+        }
         self.inner
             .core
             .facts
@@ -490,7 +910,9 @@ impl Link {
         )>,
     > {
         self.rows()?;
-        let module = self.sid(module);
+        let Some(module) = self.inner.core.it.get(module) else {
+            return Ok(None);
+        };
         let Some(id) = self.inner.core.table(module) else {
             return Ok(None);
         };
@@ -670,6 +1092,7 @@ impl Link {
         details: Vec<Option<String>>,
         attrs: Vec<Vec<(String, String)>>,
     ) -> PyResult<Option<ConflictRow>> {
+        self.writable("a refinement")?;
         let ids = ids_from(ids)?;
         if shapes.len() != ids.len() || details.len() != ids.len() || attrs.len() != ids.len() {
             return Err(PyValueError::new_err(
@@ -690,6 +1113,134 @@ impl Link {
             batch.add(id, shape, detail, pairs);
         }
         Ok(self.apply(producer, batch))
+    }
+
+    #[pyo3(signature=(files, models, base=None, previous=None))]
+    fn use_sites(
+        &mut self,
+        files: Vec<u32>,
+        models: Vec<Pair>,
+        base: Option<Base>,
+        previous: Option<&[u8]>,
+    ) -> PyResult<UseSites> {
+        self.rows()?;
+        let (tree, parent, dirty, _) = base.unwrap_or_default();
+        let current: std::collections::BTreeSet<_> = models.into_iter().collect();
+        let targets = current
+            .iter()
+            .map(|(m, s)| self.ent(m, s))
+            .collect::<Vec<_>>();
+        let rows = self.inner.model_sites(&targets);
+        let mut stale = dirty
+            .iter()
+            .filter_map(|p| self.file_of.get(p).copied())
+            .collect::<std::collections::HashSet<_>>();
+        let mut saved = std::collections::BTreeMap::new();
+        if !parent.is_empty()
+            && let Some(data) = previous
+            && let Ok((old, targets, values)) = serde_json::from_slice::<SiteImage>(data)
+            && old == parent
+        {
+            // The producer delta covers changed references. A newly
+            // promoted or demoted model also changes clean callers.
+            let delta = current
+                .symmetric_difference(&targets)
+                .map(|(m, s)| self.ent(m, s))
+                .collect::<Vec<_>>();
+            stale.extend(self.inner.model_sites(&delta).into_keys());
+            saved = values;
+        }
+        let mut reused = 0;
+        let mut hits = std::collections::BTreeMap::new();
+        let mut digests = Vec::new();
+        for file in files {
+            let Some(ids) = rows.get(&file) else { continue };
+            let path = self.inner.core.facts.files[file as usize].path.as_ref();
+            // A preceding pack can contribute attrs independently of
+            // the writer. Never save or reuse the digest in that case.
+            let plain = !ids
+                .iter()
+                .any(|id| self.inner.edges.refined.contains_key(id));
+            let digest = if plain
+                && !stale.contains(&file)
+                && let Some(d) = saved.remove(path)
+            {
+                reused += 1;
+                d
+            } else {
+                self.inner.site_digest(ids)
+            };
+            if plain && !tree.is_empty() {
+                hits.insert(path.to_owned(), digest.clone());
+            }
+            digests.push((file, digest));
+        }
+        let cached = if tree.is_empty() {
+            Vec::new()
+        } else {
+            serde_json::to_vec(&(tree, current, hits)).map_err(crate::invalid)?
+        };
+        Ok(UseSites {
+            cached,
+            reused,
+            rows,
+            digests,
+        })
+    }
+
+    /// Group successful judgments by file, stripping the current handles.
+    fn use_values(&self, staged: &Staged) -> PyResult<FxHashMap<u32, String>> {
+        let r = &staged.refinements;
+        let it = &self.inner.core.it;
+        let mut out: FxHashMap<u32, Vec<_>> = FxHashMap::default();
+        for (i, &id) in r.ids.iter().enumerate() {
+            let row = (
+                it.s(r.shapes[i].unwrap()),
+                it.s(r.details[i].unwrap()),
+                r.attrs[i]
+                    .iter()
+                    .map(|&(k, v)| (it.s(k), it.s(v)))
+                    .collect::<Vec<_>>(),
+            );
+            out.entry(self.inner.file_key(id)).or_default().push(row);
+        }
+        out.into_iter()
+            .map(|(k, v)| {
+                serde_json::to_string(&v)
+                    .map(|s| (k, s))
+                    .map_err(crate::invalid)
+            })
+            .collect()
+    }
+
+    /// Rebind in discovery order before applying one atomic refinement batch.
+    fn stage_uses(&mut self, sites: &UseSites, values: Vec<(u32, String)>) -> PyResult<Staged> {
+        self.writable("a refinement")?;
+        let mut refinements = Refinements::default();
+        for (file, value) in values {
+            let rows = sites
+                .rows
+                .get(&file)
+                .ok_or_else(|| PyKeyError::new_err(file))?;
+            let saved: Vec<ShapeRow> = serde_json::from_str(&value).map_err(crate::invalid)?;
+            if saved.len() != rows.len() {
+                return Err(PyValueError::new_err("different model site count"));
+            }
+            for (&id, (shape, detail, pairs)) in rows.iter().zip(saved) {
+                if id as usize >= self.inner.edges.len() {
+                    return Err(PyKeyError::new_err(id));
+                }
+                let attrs = pairs
+                    .iter()
+                    .map(|(k, v)| (self.sid(k), self.sid(v)))
+                    .collect();
+                refinements.add(id, Some(self.sid(&shape)), Some(self.sid(&detail)), attrs);
+            }
+        }
+        Ok(Staged {
+            refinements,
+            failed: Vec::new(),
+        })
     }
 
     /// Judges the `django.uses@1` refinements of the analyzed files `files` (file ids, in the
@@ -766,14 +1317,20 @@ impl Link {
 
     /// Applies the refinements a link producer judged, as `refine` does. `staged` is empty
     /// afterwards.
-    fn refine_staged(&mut self, producer: &str, staged: &mut Staged) -> Option<ConflictRow> {
+    fn refine_staged(
+        &mut self,
+        producer: &str,
+        staged: &mut Staged,
+    ) -> PyResult<Option<ConflictRow>> {
+        self.writable("a staged refinement")?;
         let batch = std::mem::take(&mut staged.refinements);
-        self.apply(producer, batch)
+        Ok(self.apply(producer, batch))
     }
 
     /// Records the facts packs wrote for some symbols: each symbol's (key, value) pairs replace
     /// whatever was written for it before, as `NativeSymbols.update` does.
-    fn add_symbol_facts(&mut self, facts: Vec<(String, Vec<(String, String)>)>) {
+    fn add_symbol_facts(&mut self, facts: Vec<(String, Vec<(String, String)>)>) -> PyResult<()> {
+        self.writable("a symbol fact")?;
         for (name, pairs) in facts {
             let name = self.sid(&name);
             let pairs = pairs
@@ -782,6 +1339,7 @@ impl Link {
                 .collect();
             self.inner.symbols.added.insert(name, pairs);
         }
+        Ok(())
     }
 
     /// Edge kinds in the order their first edge appears: core kinds, then pack kinds.
@@ -800,7 +1358,11 @@ impl Link {
     /// graph order.
     fn class_facts(&mut self, kind: &str, owner_attr: &str) -> Vec<ClassFact> {
         match self.inner.kind_sid(kind) {
-            Some(kind) => self.inner.class_facts(kind, owner_attr),
+            Some(kind) => {
+                // The pack phase builds the index by kind it reads; the freeze built it already.
+                self.inner.pack_ids_of_kind(kind);
+                self.inner.class_facts(kind, owner_attr)
+            }
             None => Vec::new(),
         }
     }
@@ -819,15 +1381,73 @@ impl Link {
         out
     }
 
+    fn install_inputs(
+        &mut self,
+        py: Python<'_>,
+        headers: Option<&[u8]>,
+    ) -> PyResult<(usize, usize)> {
+        self.writable("installing consumer inputs")?;
+        let pool = self.pool()?;
+        py.detach(|| {
+            pool.install(|| {
+                let (request, trace) = self.pending.take().ok_or("already attached")?;
+                let stats = if let Some(data) = headers
+                    && !trace
+                    && request.db.is_some()
+                {
+                    self.attach_metadata(&request, data)?;
+                    self.discovery_source = Some(request);
+                    (self.inner.fact_reads, 0)
+                } else {
+                    let strings = self.inner.consumer_interner();
+                    let (it, files, whole) = load_into(&request, Some(strings))?;
+                    self.attached = (files.files.len(), whole.body_bytes);
+                    if !whole.drifted.is_empty()
+                        || self
+                            .keys
+                            .iter()
+                            .enumerate()
+                            .any(|(i, k)| k.is_some() && whole.keys.get(i) != Some(k))
+                    {
+                        return Err("changed consumer inputs".to_string());
+                    }
+                    self.keys = whole.keys;
+                    self.inner.attach_inputs(it, files, trace)?;
+                    (whole.hits, whole.extracted)
+                };
+                Ok(stats)
+            })
+        })
+        .map_err(PyValueError::new_err)
+    }
     /// The number of core edges: pack edges come after them.
     fn core_count(&self) -> usize {
-        self.inner.edges.rows.len()
+        self.inner.edges.core_len()
+    }
+
+    /// Every edge's provenance address in words, with the hex digest of its unrefined row, by
+    /// id (D254): a core edge is ("core", pass, path, ordinal), a pack edge (pack, step, item,
+    /// ordinal).
+    fn addressed_edges(&self) -> Vec<((String, String, String, u32), String)> {
+        self.inner
+            .addressed_edges()
+            .into_iter()
+            .map(|(text, digest)| (text, hex(&digest)))
+            .collect()
+    }
+
+    /// (edges, edges whose address an earlier edge has, a digest of every address with its
+    /// row's digest, in address order).
+    fn address_summary(&self) -> (usize, usize, String) {
+        self.inner.address_summary()
     }
 
     /// Adds pack edges after every edge the link holds (D22), one list per field with a value
     /// per edge: kinds, producers, paths, modules, scopes, lines, columns, surfaces, targets
     /// ((module, symbol) pairs), resolutions, context bits, via pairs, uses, shapes, shape
-    /// details, attrs. Returns the first new edge id.
+    /// details, attrs. `pack` names the pack of the step that made them and `items` the
+    /// (item, edges) runs of its items, in order (D254); with no runs they belong to no item.
+    /// Returns the first new edge id.
     #[expect(
         clippy::too_many_arguments,
         reason = "one column per edge field, as Python passes them"
@@ -845,7 +1465,10 @@ impl Link {
         uses: Vec<String>,
         shapes: Vec<(String, String)>,
         attrs: Vec<Vec<(String, String)>>,
+        pack: &str,
+        items: Vec<(String, u32)>,
     ) -> PyResult<usize> {
+        self.writable("an edge")?;
         let count = kinds.len();
         let lengths = [
             producers.len(),
@@ -861,6 +1484,11 @@ impl Link {
         ];
         if lengths.iter().any(|&length| length != count) {
             return Err(PyValueError::new_err("one value per edge in every field"));
+        }
+        if !items.is_empty() && items.iter().map(|&(_, n)| n as usize).sum::<usize>() != count {
+            return Err(PyValueError::new_err(
+                "the item runs do not cover the edges",
+            ));
         }
         let first = self.inner.edges.len();
         let mut rows = Vec::with_capacity(count);
@@ -896,7 +1524,11 @@ impl Link {
             };
             rows.push(row);
         }
-        self.inner.add_pack(rows);
+        let pack = self.sid(pack);
+        let items: Vec<(Sid, u32)> = items.iter().map(|(item, n)| (self.sid(item), *n)).collect();
+        self.inner
+            .add_pack(rows, pack, &items)
+            .map_err(PyValueError::new_err)?;
         Ok(first)
     }
 
@@ -1007,10 +1639,23 @@ pub(crate) fn link_jsonl(
         keys,
         drifted: Vec::new(),
         import_names: None,
+        calls: FxHashMap::default(),
         patterns: Vec::new(),
         matched: Vec::new(),
         threads,
+        contributions: None,
+        pending: None,
+        headers: None,
+        limits: None,
+        view_delta: None,
+        before_pack: 0,
+        discovery_source: None,
+        discovery_batch: 0,
+        attached: (0, 0),
+        queries: crate::answers::discovery::Directory::default(),
         refined: RefinedFields::default(),
+        installed: None,
+        focus_symbols: None,
     })
 }
 
@@ -1032,29 +1677,8 @@ fn strings(spec: &serde_json::Value, key: &str) -> Vec<String> {
         .collect()
 }
 
-/// Links a snapshot given as blobs: (path, blob oid, read from the working tree) in discovery
-/// order, then third-party files as (record path, file). Facts come from the fact database `db`
-/// (a SQLite file, one per facts id) or are extracted in process. `extract` is the extractor's options as JSON: `first_party`,
-/// kinds, `watch_callees`, `watch_prefixes`, `watch_keys`, `watch_hooks`, `lite_kinds`. Returns the link and (cache
-/// hits, files extracted).
-#[pyfunction]
-#[pyo3(signature = (repo, blobs, external, extract, config, db=None, threads=0))]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the keyword arguments of the Python entry point"
-)]
-pub(crate) fn link_blobs(
-    py: Python<'_>,
-    repo: &str,
-    blobs: Vec<(String, String, bool)>,
-    external: Vec<(String, String)>,
-    extract: &str,
-    config: &str,
-    db: Option<String>,
-    threads: usize,
-) -> PyResult<(Link, (usize, usize))> {
-    let config: LinkConfig = LinkConfig::from_json(config)
-        .map_err(|e| PyValueError::new_err(format!("link config: {e}")))?;
+/// The extractor's full and lite configs from its options as JSON (`link_blobs`).
+fn extract_configs(extract: &str) -> PyResult<(ExtractConfig, ExtractConfig)> {
     let spec: serde_json::Value = serde_json::from_str(extract)
         .map_err(|e| PyValueError::new_err(format!("extract options: {e}")))?;
     let watch = Watch {
@@ -1065,13 +1689,251 @@ pub(crate) fn link_blobs(
         aliased: strings(&spec, "watch_aliased"),
         mentions: strings(&spec, "watch_mentions"),
     };
-    let (full, lite) = configs(
+    configs(
         strings(&spec, "first_party"),
         &strings(&spec, "kinds"),
         watch,
         &strings(&spec, "lite_kinds"),
     )
-    .map_err(PyValueError::new_err)?;
+    .map_err(PyValueError::new_err)
+}
+
+/// A file's path and the digest of each name other files can read of it.
+type FileInterface = (
+    String,
+    Vec<(String, String)>,
+    Vec<String>,
+    std::collections::BTreeSet<String>,
+);
+
+/// The interface of each blob (`trace::interface`): what other files can read of it, a digest
+/// per name, from its facts alone. Blobs are (path, blob oid, read from the working tree), facts
+/// come from the fact database `db` or are extracted, as `link_blobs` reads them. For the
+/// predictor, which compares a changed file's interface with its base's.
+#[pyfunction]
+#[pyo3(signature = (repo, blobs, extract, db=None))]
+pub(crate) fn blob_interfaces(
+    py: Python<'_>,
+    repo: &str,
+    blobs: Vec<(String, String, bool)>,
+    extract: &str,
+    db: Option<String>,
+) -> PyResult<Vec<FileInterface>> {
+    let (full, lite) = extract_configs(extract)?;
+    let request = BlobRequest {
+        repo: repo.into(),
+        blobs: blobs
+            .into_iter()
+            .map(|(path, oid, from_disk)| Blob {
+                path,
+                oid,
+                from_disk,
+            })
+            .collect(),
+        external: Vec::new(),
+        full,
+        lite,
+        db: db.map(Into::into),
+        reader: None,
+        recover: true,
+    };
+    py.detach(move || -> Result<Vec<FileInterface>, String> {
+        let (it, facts, _) = load(&request)?;
+        facts
+            .files
+            .iter()
+            .enumerate()
+            .map(|(file, record)| {
+                let digests = detailed_interface(&it, &facts, file)?
+                    .into_iter()
+                    .map(|(name, digest)| (name, format!("{digest:016x}")))
+                    .collect();
+                Ok((
+                    record.path.to_string(),
+                    digests,
+                    hoglint_facts::link::trace::scan_names(&it, record),
+                    record
+                        .imports
+                        .iter()
+                        .filter_map(|row| {
+                            row.target
+                                .filter(|_| row.level == 0)
+                                .map(|id| it.s(id).to_owned())
+                        })
+                        .collect(),
+                ))
+            })
+            .collect()
+    })
+    .map_err(PyValueError::new_err)
+}
+
+/// Keep discovery order while loading only the selected source bodies.
+fn selected(request: &BlobRequest, wanted: &FxHashSet<usize>) -> BlobRequest {
+    let offset = request.blobs.len();
+    BlobRequest {
+        repo: request.repo.clone(),
+        blobs: request
+            .blobs
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| wanted.contains(i))
+            .map(|(_, b)| b.clone())
+            .collect(),
+        external: request
+            .external
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| wanted.contains(&(offset + i)))
+            .map(|(_, b)| b.clone())
+            .collect(),
+        full: request.full.clone(),
+        lite: request.lite.clone(),
+        db: request.db.clone(),
+        reader: request.reader.clone(),
+        recover: request.recover,
+    }
+}
+
+/// A missing lookup requests its backing record, including failed
+/// lookups. Defer whole-pack inputs until producers finish.
+fn selected_link(
+    config: &LinkConfig,
+    request: &BlobRequest,
+    stored: &HashMap<String, Vec<u8>>,
+    hints: &FxHashSet<u32>,
+    used: &hoglint_facts::link::used::Index,
+    late: Option<&[u8]>,
+    selection: Option<&hoglint_facts::link::Selection>,
+) -> Result<(CoreLink, BlobStats), String> {
+    let paths = request
+        .blobs
+        .iter()
+        .map(|b| b.path.as_str())
+        .chain(request.external.iter().map(|(p, _)| p.as_str()))
+        .collect::<Vec<_>>();
+    let analyzed: FxHashSet<_> = config.analyzed.iter().map(String::as_str).collect();
+    let wanted: FxHashSet<_> = paths
+        .iter()
+        .enumerate()
+        .filter(|(_, path)| {
+            hints.contains(&hoglint_facts::link::demand::fingerprint(path))
+                || analyzed.contains(**path)
+                    && selection.map_or_else(
+                        || !stored.contains_key(**path),
+                        |s| s.dirty.contains(**path),
+                    )
+        })
+        .map(|(i, _)| i)
+        .collect();
+    let subset = selected(request, &wanted);
+    let (it, facts, local) = load_into(&subset, None)?;
+    let mut ids: Vec<_> = wanted.into_iter().collect();
+    ids.sort_unstable();
+    if !local.drifted.is_empty() || ids.len() != local.keys.len() {
+        return Err("unstable producer inputs".into());
+    }
+    let keys = std::sync::Arc::new(std::sync::Mutex::new(
+        ids.into_iter().zip(local.keys).collect::<HashMap<_, _>>(),
+    ));
+    let facts = facts.sparse(&paths)?;
+    let asked = keys.clone();
+    let source = request.clone();
+    let fetch = std::sync::Arc::new(move |i: usize, it: Interner| {
+        let mut one = BlobRequest {
+            repo: source.repo.clone(),
+            blobs: Vec::new(),
+            external: Vec::new(),
+            full: source.full.clone(),
+            lite: source.lite.clone(),
+            db: source.db.clone(),
+            reader: source.reader.clone(),
+            recover: source.recover,
+        };
+        let path = if let Some(blob) = source.blobs.get(i) {
+            one.blobs.push(blob.clone());
+            &blob.path
+        } else {
+            let record = &source.external[i - source.blobs.len()];
+            one.external.push(record.clone());
+            &record.0
+        };
+        let (_, mut data, mut local) = load_into(&one, Some(it))?;
+        if !local.drifted.is_empty()
+            || local.keys.len() != 1
+            || data.files.len() != 1
+            || data.files[0].path.as_ref() != path
+        {
+            return Err("unstable foreign input".into());
+        }
+        asked
+            .lock()
+            .expect("input keys")
+            .insert(i, local.keys.remove(0));
+        data.release_reader();
+        Ok(data)
+    });
+    let mut link = CoreLink::build_with(
+        config,
+        it,
+        facts,
+        stored,
+        used,
+        Some(fetch),
+        late,
+        selection,
+    )?;
+    link.fact_reads = keys.lock().expect("input keys").len();
+    link.fact_files = link.fact_reads;
+    let mut stats = BlobStats::default();
+    stats.keys.resize(paths.len(), None);
+    for (&i, k) in keys.lock().expect("input keys").iter() {
+        stats.keys[i].clone_from(k);
+    }
+    Ok((link, stats))
+}
+
+/// Links a snapshot given as blobs: (path, blob oid, read from the working tree) in discovery
+/// order, then third-party files as (record path, file). Facts come from the fact database `db`
+/// (a SQLite file, one per facts id) or are extracted in process. `extract` is the extractor's options as JSON: `first_party`,
+/// kinds, `watch_callees`, `watch_prefixes`, `watch_keys`, `watch_hooks`, `lite_kinds`. `recover`
+/// is the shell's fact source: true extracts an entry the database cannot give again from git or
+/// disk, false serves recorded facts only and fails a miss with its path. Returns the link and
+/// (cache hits, files extracted).
+#[pyfunction]
+#[pyo3(signature = (repo, blobs, external, extract, config, db=None, threads=0, recover=true, stored=None, used=None, seeds=None, prefetch=None,late=None,dirty=None,questions=None,layout=None))]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the keyword arguments of the Python entry point"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the Python adapter transfers owned inputs into the selected pool"
+)]
+pub(crate) fn link_blobs(
+    py: Python<'_>,
+    repo: &str,
+    blobs: Vec<(String, String, bool)>,
+    external: Vec<(String, String)>,
+    extract: &str,
+    config: &str,
+    db: Option<String>,
+    threads: usize,
+    recover: bool,
+    stored: Option<HashMap<String, Vec<u8>>>,
+    used: Option<Vec<u8>>,
+    seeds: Option<HashMap<String, Vec<u8>>>,
+    prefetch: Option<Vec<String>>,
+    late: Option<Vec<u8>>,
+    dirty: Option<std::collections::BTreeSet<String>>,
+    questions: Option<hoglint_facts::link::answer::Questions>,
+    layout: Option<Vec<u8>>,
+) -> PyResult<(Link, (usize, usize))> {
+    let config: LinkConfig = LinkConfig::from_json(config)
+        .map_err(|e| PyValueError::new_err(format!("link config: {e}")))?;
+    let pool =
+        crate::shared_pool(threads).map_err(|e| PyValueError::new_err(format!("threads: {e}")))?;
+    let (full, lite) = extract_configs(extract)?;
     let request = BlobRequest {
         repo: repo.into(),
         blobs: blobs
@@ -1089,22 +1951,66 @@ pub(crate) fn link_blobs(
         full,
         lite,
         db: db.map(Into::into),
+        reader: stored.as_ref().map(|_| std::sync::Arc::default()),
+        recover,
     };
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(threads)
-        .build()
-        .map_err(|e| PyValueError::new_err(format!("threads: {e}")))?;
+    let pending = stored.as_ref().map(|_| (request.clone(), config.trace));
     let (inner, stats, keys, drifted) = py
         .detach(move || {
             pool.install(|| -> Result<Loaded, String> {
-                let started = std::time::Instant::now();
-                let (it, facts, stats) = load(&request)?;
-                let read = started.elapsed().as_secs_f64();
-                let mut link = CoreLink::build(&config, it, facts)?;
-                link.timings.stages.insert(0, ("facts", read));
-                for (at, stage) in stats.stages.iter().enumerate() {
-                    link.timings.stages.insert(at + 1, *stage);
-                }
+                let (link, stats) = if let Some(mut stored) = stored {
+                    let layout = if let Some(bytes) = layout {
+                        let mut packed = HashMap::from([("layout".to_string(), bytes)]);
+                        crate::answers::unpack(&mut packed)?;
+                        Some(std::sync::Arc::new(
+                            serde_json::from_slice(&packed["layout"]).map_err(|e| e.to_string())?,
+                        ))
+                    } else {
+                        None
+                    };
+                    let selection = dirty.map(|dirty| hoglint_facts::link::Selection {
+                        layout,
+                        dirty,
+                        questions: questions.unwrap_or_default(),
+                    });
+                    if selection.is_none() {
+                        crate::answers::unpack(&mut stored)?;
+                    }
+                    let mut seeds = seeds.unwrap_or_default();
+                    crate::answers::unpack(&mut seeds)?;
+                    let mut hints = FxHashSet::default();
+                    hints.extend(
+                        prefetch
+                            .unwrap_or_default()
+                            .iter()
+                            .map(|path| hoglint_facts::link::demand::fingerprint(path)),
+                    );
+                    for data in seeds.values() {
+                        hints.extend(hoglint_facts::link::answer::seed(data)?);
+                    }
+                    let index = serde_json::from_slice(used.as_deref().unwrap_or(b"{}"))
+                        .map_err(|e| e.to_string())?;
+                    let (link, stats) = selected_link(
+                        &config,
+                        &request,
+                        &stored,
+                        &hints,
+                        &index,
+                        late.as_deref(),
+                        selection.as_ref(),
+                    )?;
+                    (link, stats)
+                } else {
+                    let started = std::time::Instant::now();
+                    let (it, facts, stats) = load(&request)?;
+                    let read = started.elapsed().as_secs_f64();
+                    let mut link = CoreLink::build(&config, it, facts)?;
+                    link.timings.stages.insert(0, ("facts", read));
+                    for (at, stage) in stats.stages.iter().enumerate() {
+                        link.timings.stages.insert(at + 1, *stage);
+                    }
+                    (link, stats)
+                };
                 Ok((
                     link,
                     (stats.hits, stats.extracted),
@@ -1113,7 +2019,7 @@ pub(crate) fn link_blobs(
                 ))
             })
         })
-        .map_err(PyValueError::new_err)?;
+        .map_err(|e: String| PyValueError::new_err(e))?;
     let file_of = inner
         .core
         .facts
@@ -1129,10 +2035,23 @@ pub(crate) fn link_blobs(
             keys,
             drifted,
             import_names: None,
+            calls: FxHashMap::default(),
             patterns: Vec::new(),
             matched: Vec::new(),
             threads,
+            contributions: None,
+            pending,
+            headers: None,
+            limits: None,
+            view_delta: None,
+            before_pack: 0,
+            discovery_source: None,
+            discovery_batch: 0,
+            attached: (0, 0),
+            queries: crate::answers::discovery::Directory::default(),
             refined: RefinedFields::default(),
+            installed: None,
+            focus_symbols: None,
         },
         stats,
     ))

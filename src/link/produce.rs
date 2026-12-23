@@ -2,6 +2,7 @@
 //! edges. hoglint/core/catalog.py names the edge kinds and fact kinds of each.
 
 use super::LinkConfig;
+use super::answer::{Journal, UNREAD_CAUSES, Write, pass};
 use super::facts::{
     Argument, Assign, COPY_CALLEES, CallRow, ComputedRow, Def, DefKind, FactSet, FileFacts, Import,
     LoadForm, LookupPiece, Op, Piece, StrRow, V, value as value_tree,
@@ -78,11 +79,14 @@ const UNREAD_LOADERS: [&str; 6] = [
 ];
 
 /// One core edge. Strings are interned; `via` and `attrs` are ranges into the store's arenas.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EdgeRow {
     pub kind: u8,
     pub res: Res,
     pub ctx: u8,
+    /// The producer pass that pushed it (`answer::PASSES`). With its file and its place among
+    /// that file's rows of the pass, it is the row's address (`address.rs`, D254).
+    pub pass: u8,
     pub scope: i32,
     pub file: u32,
     /// Index of the file's scope in `Link::scopes`.
@@ -135,7 +139,11 @@ pub struct PackRow {
 /// Every edge of a snapshot: core rows (ids `0..rows.len()`), then pack rows.
 #[derive(Default)]
 pub struct EdgeStore {
+    pub(crate) candidates: Option<Box<super::answer::candidates::Table>>,
     pub rows: Vec<EdgeRow>,
+    /// Keep target postings in emission order. Only core references are
+    /// eligible for use judgments, independent of later pack refinements.
+    pub references: FxHashMap<Ent, Vec<u32>>,
     pub pack: Vec<PackRow>,
     pub via: Vec<Ent>,
     pub attrs: Vec<(Sid, Sid)>,
@@ -146,15 +154,77 @@ pub struct EdgeStore {
     /// The interned name and producer of each core kind code (`KIND_NAMES`).
     pub kind_names: Vec<Sid>,
     pub producers: Vec<Sid>,
+    /// The pack rows by the pack and the item of the step that made them, in runs: each run
+    /// starts at a pack row and holds until the next one (`address.rs`, D254).
+    pub pack_runs: Vec<PackRun>,
+    pub(super) by_item: std::sync::OnceLock<Arc<super::address::PackIndex>>,
 }
 
-fn range<T>(items: &[T], at: (u32, u32)) -> &[T] {
+/// Pack rows from `start` on, up to the next run, were made by an item of a step of a pack.
+/// The step is each row's producer; an empty item is the step's output outside its items.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PackRun {
+    pub start: u32,
+    pub pack: Sid,
+    pub item: Sid,
+}
+
+/// The `at.1` items of `items` from `at.0`: a span a row keeps as (start, length).
+pub(super) fn range<T>(items: &[T], at: (u32, u32)) -> &[T] {
     &items[at.0 as usize..(at.0 + at.1) as usize]
 }
 
 impl EdgeStore {
+    pub fn core_len(&self) -> usize {
+        self.candidates
+            .as_ref()
+            .map_or_else(|| self.rows.len(), |t| t.len())
+    }
+    /// A core edge's row, with the via and attr stores its spans index: the stored candidates'
+    /// when the store reads them, else its own.
+    fn core_parts(&self, id: u32) -> (&EdgeRow, &[Ent], &[(Sid, Sid)]) {
+        match &self.candidates {
+            Some(table) => table.parts(id),
+            None => (
+                &self.rows[id as usize],
+                self.via.as_slice(),
+                self.attrs.as_slice(),
+            ),
+        }
+    }
+    pub(crate) fn core_row(&self, id: u32) -> &EdgeRow {
+        self.core_parts(id).0
+    }
+    pub(crate) fn core_owner(&self, id: u32) -> u32 {
+        self.candidates
+            .as_ref()
+            .map_or_else(|| self.rows[id as usize].owner, |t| t.owner(id))
+    }
+    pub(crate) fn core_file(&self, id: u32) -> u32 {
+        self.candidates
+            .as_ref()
+            .map_or_else(|| self.rows[id as usize].file, |t| t.file(id))
+    }
+    fn core_kind(&self, id: u32) -> u8 {
+        self.candidates
+            .as_ref()
+            .map_or_else(|| self.rows[id as usize].kind, |t| t.kind(id))
+    }
+
+    pub(super) fn append_core(&mut self, row: EdgeRow) {
+        if row.kind == REFERENCE
+            && let Some(target) = row.target
+        {
+            self.references
+                .entry(target)
+                .or_default()
+                .push(self.rows.len() as u32);
+        }
+        self.rows.push(row);
+    }
+
     pub fn len(&self) -> usize {
-        self.rows.len() + self.pack.len()
+        self.core_len() + self.pack.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -162,10 +232,10 @@ impl EdgeStore {
     }
 
     /// The pack row of edge `id`, or None for a core edge.
-    pub fn pack_row(&self, id: u32) -> Option<&PackRow> {
+    pub fn local_pack(&self, id: u32) -> Option<&PackRow> {
         (id as usize)
-            .checked_sub(self.rows.len())
-            .map(|at| &self.pack[at])
+            .checked_sub(self.core_len())
+            .and_then(|at| self.pack.get(at))
     }
 
     pub fn via_of(&self, row: &EdgeRow) -> &[Ent] {
@@ -178,11 +248,20 @@ impl EdgeStore {
     }
 
     /// The attrs edge `id` was made with.
+    pub(crate) fn may_have_attr(&self, id: u32, key: Sid) -> bool {
+        id as usize >= self.core_len()
+            || self
+                .candidates
+                .as_ref()
+                .is_none_or(|t| t.may_have_attr(id, key))
+    }
+
     pub fn own_attrs(&self, id: u32) -> &[(Sid, Sid)] {
-        match self.pack_row(id) {
-            Some(pack) => range(&self.attrs, pack.attrs),
-            None => self.attrs_of(&self.rows[id as usize]),
+        if let Some(pack) = self.local_pack(id) {
+            return range(&self.attrs, pack.attrs);
         }
+        let (row, _, attrs) = self.core_parts(id);
+        range(attrs, row.attrs)
     }
 
     /// Every attr of edge `id`: its own, then those refinements added.
@@ -197,7 +276,7 @@ impl EdgeStore {
     /// (shape, shape detail) of edge `id`, refinements included.
     pub fn shape_of(&self, id: u32) -> (Sid, Sid) {
         let own = self
-            .pack_row(id)
+            .local_pack(id)
             .map_or((EMPTY, EMPTY), |pack| (pack.shape, pack.shape_detail));
         self.refined
             .get(&id)
@@ -205,32 +284,32 @@ impl EdgeStore {
     }
 
     pub fn kind_of(&self, id: u32) -> Sid {
-        match self.pack_row(id) {
+        match self.local_pack(id) {
             Some(pack) => pack.kind,
-            None => self.kind_names[self.rows[id as usize].kind as usize],
+            None => self.kind_names[self.core_kind(id) as usize],
         }
     }
 
     pub fn producer_of(&self, id: u32) -> Sid {
-        match self.pack_row(id) {
+        match self.local_pack(id) {
             Some(pack) => pack.producer,
-            None => self.producers[self.rows[id as usize].kind as usize],
+            None => self.producers[self.core_kind(id) as usize],
         }
     }
 
     pub fn surface_of(&self, id: u32) -> Sid {
-        self.pack_row(id)
-            .map_or_else(|| self.rows[id as usize].surface, |pack| pack.surface)
+        self.local_pack(id)
+            .map_or_else(|| self.core_row(id).surface, |pack| pack.surface)
     }
 
     pub fn res_of(&self, id: u32) -> Res {
-        self.pack_row(id)
-            .map_or_else(|| self.rows[id as usize].res, |pack| pack.res)
+        self.local_pack(id)
+            .map_or_else(|| self.core_row(id).res, |pack| pack.res)
     }
 
     pub fn ctx_of(&self, id: u32) -> u8 {
-        self.pack_row(id)
-            .map_or_else(|| self.rows[id as usize].ctx, |pack| pack.ctx)
+        self.local_pack(id)
+            .map_or_else(|| self.core_row(id).ctx, |pack| pack.ctx)
     }
 
     /// The context bits a rule filters edge `id` on: an edge with none counts as prod, as
@@ -249,22 +328,23 @@ impl EdgeStore {
     }
 
     pub fn use_of(&self, id: u32) -> Sid {
-        self.pack_row(id)
-            .map_or_else(|| self.rows[id as usize].use_, |pack| pack.use_)
+        self.local_pack(id)
+            .map_or_else(|| self.core_row(id).use_, |pack| pack.use_)
     }
 
     pub fn via_of_id(&self, id: u32) -> &[Ent] {
-        match self.pack_row(id) {
-            Some(pack) => range(&self.via, pack.via),
-            None => self.via_of(&self.rows[id as usize]),
+        if let Some(pack) = self.local_pack(id) {
+            return range(&self.via, pack.via);
         }
+        let (row, via, _) = self.core_parts(id);
+        range(via, row.via)
     }
 
     /// Every target of edge `id`.
     pub fn targets_of(&self, id: u32) -> &[Ent] {
-        match self.pack_row(id) {
+        match self.local_pack(id) {
             Some(pack) => range(&self.targets, pack.targets),
-            None => self.rows[id as usize].target.as_slice(),
+            None => self.core_row(id).target.as_slice(),
         }
     }
 
@@ -286,7 +366,11 @@ impl EdgeStore {
         attrs: &[(Sid, Sid)],
     ) {
         let own_shape = self.shape_of(id);
-        let own: Vec<(Sid, Sid)> = self.own_attrs(id).to_vec();
+        let own = if attrs.iter().all(|&(key, _)| !self.may_have_attr(id, key)) {
+            Vec::new()
+        } else {
+            self.own_attrs(id).to_vec()
+        };
         let found = self.refined.entry(id).or_insert_with(|| Refinement {
             shape: own_shape.0,
             shape_detail: own_shape.1,
@@ -310,6 +394,7 @@ impl EdgeStore {
 /// the first one's place and replaces its facts, as a Python dict does.
 #[derive(Default)]
 pub struct Symbols {
+    pub(super) by_file: FxHashMap<u32, Vec<usize>>,
     pub order: Vec<(Sid, u8, u32)>,
     pub at: FxHashMap<Sid, usize>,
     /// The facts packs wrote, as (key, value) pairs per symbol: they replace the symbol's facts
@@ -323,10 +408,19 @@ impl Symbols {
         self.at.contains_key(&name) || self.added.contains_key(&name)
     }
 
-    fn set(&mut self, name: Sid, kind: u8, file: u32) {
+    pub(super) fn set(&mut self, name: Sid, kind: u8, file: u32) {
         if let Some(&i) = self.at.get(&name) {
+            let prior = self.order[i].2;
+            if prior != file {
+                self.by_file
+                    .get_mut(&prior)
+                    .expect("symbol file")
+                    .retain(|&slot| slot != i);
+                self.by_file.entry(file).or_default().push(i);
+            }
             self.order[i] = (name, kind, file);
         } else {
+            self.by_file.entry(file).or_default().push(self.order.len());
             self.at.insert(name, self.order.len());
             self.order.push((name, kind, file));
         }
@@ -829,7 +923,7 @@ const LIMIT_12_WHAT: &str = "the decorator stack is trusted to register the item
 
 /// A site where a written limit of the reading applies (the walker's `%limit-N:WHAT` escape
 /// rows, t30, Nov 24): the reading knowingly does not follow it, and the run lists it.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct LimitSite {
     pub path: String,
     pub line: u32,
@@ -1545,6 +1639,14 @@ pub(super) struct MapChains(Vec<Vec<ChainUse>>);
 
 impl MapChains {
     fn build(facts: &FactSet, scopes: &[Scope], it: &Interner) -> Option<Self> {
+        // A selected link already narrows each question to candidate paths.
+        // Scanning all scopes here would fetch unrelated deferred records.
+        if scopes
+            .iter()
+            .any(|scope| facts.files[scope.file as usize].missing.is_some())
+        {
+            return None;
+        }
         let mut names: Vec<_> = scopes
             .iter()
             .flat_map(|scope| &facts.files[scope.file as usize].calls)
@@ -1568,13 +1670,94 @@ impl MapChains {
     }
 }
 
+/// Merge changed writers with just the predecessors that contribute
+/// state in this pass. A clean writer with only rows never runs here.
+pub(super) struct Schedule([Vec<usize>; super::answer::PASSES.len()]);
+
+impl Schedule {
+    pub(super) fn new(clean: &[Option<super::answer::FileWork>]) -> Self {
+        let mut order = Self(Default::default());
+        for (owner, slot) in clean.iter().enumerate() {
+            if let Some(writer) = slot {
+                for segment in &writer.segments {
+                    if !segment.ops.is_empty() {
+                        order.0[segment.pass as usize].push(owner);
+                    }
+                }
+            } else {
+                for (p, ids) in order.0.iter_mut().enumerate() {
+                    if p != pass::READ_CLASSES as usize {
+                        ids.push(owner);
+                    }
+                }
+            }
+        }
+        order
+    }
+
+    fn owners(&self, pass: u8, count: usize) -> impl Iterator<Item = usize> + '_ {
+        let chosen = &self.0[pass as usize];
+        (0..count).chain(chosen.iter().copied())
+    }
+}
+
+/// A local lookup can consult just the scope without indexing any
+/// facts. Require the backing file even for an unsuccessful lookup.
+pub(super) struct ProducerScopes<'a> {
+    pub rows: &'a mut [Scope],
+    pub facts: &'a FactSet,
+    pub fetched: Vec<std::sync::OnceLock<Box<Scope>>>,
+}
+
+impl ProducerScopes<'_> {
+    fn prepare(&self, i: usize) -> bool {
+        let scope = &self.rows[i];
+        let file = &self.facts.files[scope.file as usize];
+        file.require();
+        let Some(source) = &file.missing else {
+            return false;
+        };
+        self.fetched[i].get_or_init(|| {
+            Box::new(Scope::from_rows(
+                &mut source.decoder(),
+                scope.file,
+                scope.module,
+                scope.is_package,
+                scope.base_ctx,
+                file,
+            ))
+        });
+        true
+    }
+}
+impl std::ops::Index<usize> for ProducerScopes<'_> {
+    type Output = Scope;
+    fn index(&self, i: usize) -> &Scope {
+        if self.prepare(i) {
+            self.fetched[i].get().expect("prepared scope")
+        } else {
+            &self.rows[i]
+        }
+    }
+}
+impl std::ops::IndexMut<usize> for ProducerScopes<'_> {
+    fn index_mut(&mut self, i: usize) -> &mut Scope {
+        if self.prepare(i) {
+            self.fetched[i].get_mut().expect("prepared scope")
+        } else {
+            &mut self.rows[i]
+        }
+    }
+}
+
 /// Builds the core edges of every analyzed file, producer by producer.
 pub struct Producers<'p> {
+    pub observing: &'p std::sync::atomic::AtomicUsize,
     pub core: &'p mut Core,
     /// The fact rows `core` reads, borrowed for as long as the producers run, so a memo can hold
     /// rows (`file_touches`).
     pub facts: &'p FactSet,
-    pub scopes: &'p mut [Scope],
+    pub(super) scopes: ProducerScopes<'p>,
     pub settings: &'p Producing,
     /// `config.first_party` or, when empty, every repo top-level module.
     pub first_party: &'p FxHashSet<Sid>,
@@ -1638,6 +1821,8 @@ pub struct Producers<'p> {
     pub limit_sites: Vec<LimitSite>,
     /// (item file, wrapper file) of each first-party wrapper limit 12 trusts (`decorated_item`).
     pub item_wrappers: Vec<(String, String)>,
+    /// The pass producing now (`answer::pass`): every row it pushes carries it.
+    pub pass: u8,
     /// Why a name the reading cannot read is unread, when a binding says it, by (module, key):
     /// "bound" (bound more than once) or "rebound" (bound again by a form it cannot read).
     pub unread_causes: FxHashMap<(Sid, Sid), &'static str>,
@@ -1679,6 +1864,20 @@ pub struct Producers<'p> {
     pub patched_builtins: FxHashSet<String>,
     /// Whether some first-party file defines `monkeypatch` (`monkeypatch_defined`), once read.
     pub monkeypatch: Option<bool>,
+    pub journal: Journal,
+    pub by_path: &'p FxHashMap<&'p str, usize>,
+    pub dirty: &'p [usize],
+    pub used: &'p super::used::Index,
+    pub(super) schedule: &'p Schedule,
+    pub clean: &'p [Option<super::answer::FileWork>],
+}
+
+/// The index of an unread cause in `answer::UNREAD_CAUSES`.
+fn unread_code(cause: &str) -> u8 {
+    UNREAD_CAUSES
+        .iter()
+        .position(|known| *known == cause)
+        .expect("a cause the link spells") as u8
 }
 
 /// A value a `!` row names, as the reading file resolves it (`Producers::values`).
@@ -1776,10 +1975,11 @@ impl<'p> Producers<'p> {
         let via_len = self.edges.via.len() as u32 - via_start;
         let attr_start = self.edges.attrs.len() as u32;
         self.edges.attrs.extend_from_slice(attrs);
-        self.edges.rows.push(EdgeRow {
+        self.edges.append_core(EdgeRow {
             kind,
             res: resolved.res,
             ctx,
+            pass: self.pass,
             scope,
             file: self.scopes[owner].file,
             owner: owner as u32,
@@ -1799,36 +1999,124 @@ impl<'p> Producers<'p> {
     /// `pkgutil.iter_importer_modules`: one such site anywhere makes every such read the change
     /// of its package it would otherwise be.
     fn void_iter_reads(&mut self) {
-        let owners = self.scopes.len();
-        for (owner, scope, line, change, target) in std::mem::take(&mut self.iter_reads) {
+        self.pass = pass::VOID_ITER_READS;
+        let owners = self.scopes.rows.len();
+        let reads = std::mem::take(&mut self.iter_reads);
+        let mut next = 0;
+        for owner in self.schedule.owners(
+            pass::VOID_ITER_READS,
+            if self.clean.is_empty() { owners } else { 0 },
+        ) {
+            if self.clean.get(owner).is_some_and(Option::is_some) {
+                self.replay(owner, pass::VOID_ITER_READS);
+                continue;
+            }
+            while next < reads.len() && reads[next].0 == owner {
+                let (_, scope, line, change, target) = reads[next].clone();
+                next += 1;
+                let start = self.edges.rows.len();
+                self.journal.begin(owner, pass::VOID_ITER_READS);
+                self.void_iter_read(owner, scope, line, &change, target);
+                self.journal.end();
+                self.take_rows(owner, pass::VOID_ITER_READS, start);
+            }
+        }
+        debug_assert_eq!(next, reads.len());
+    }
+
+    /// One `pkgutil.iter_modules` read of `void_iter_reads`.
+    fn void_iter_read(
+        &mut self,
+        owner: usize,
+        scope: i32,
+        line: u32,
+        change: &str,
+        target: Option<String>,
+    ) {
+        let owners = self.scopes.rows.len();
+        {
             // Condition 5 across files and scopes (round 11, family 5): a loop target bound at
             // module level (`?iter=NAME`) is used only in its own file, and nothing hands its
             // module out.
             let module = self.scopes[owner].module;
+            self.observing
+                .store(owner + 1, std::sync::atomic::Ordering::Relaxed);
+            self.core.rec.enter(owner, owners);
+            for flag in ["^path", "^hooks"] {
+                let flag = self.core.it.intern(flag);
+                self.core.rec.read(Kind::Flag, flag, EMPTY);
+            }
             let shared = target.is_some_and(|name| {
                 self.module_touched(module) || self.name_used_elsewhere(owner, &name, true)
             });
             if !(self.path_changed || self.hooks_touched || shared) {
-                continue;
+                self.core.rec.leave();
+                self.observing
+                    .store(0, std::sync::atomic::Ordering::Relaxed);
+                return;
             }
-            self.core.rec.enter(owner, owners);
-            self.module_change(owner, scope, line, &change);
+            self.module_change(owner, scope, line, change);
             self.core.rec.leave();
+            self.observing
+                .store(0, std::sync::atomic::Ordering::Relaxed);
         }
+    }
+
+    fn used_candidates(&self, module: Sid, name: &str) -> Vec<usize> {
+        super::used::candidates(
+            self.used,
+            self.core.it.s(module),
+            name,
+            self.scopes.rows.len(),
+            self.by_path,
+            self.dirty,
+        )
     }
 
     /// Whether some other first-party file names `name` of `owner`'s module (round 11, family
     /// 5): a from-import of it, a star import of the module when `star` says a star import may
     /// bind it, or a dotted chain through a module alias that reaches it (`ev._mi`,
     /// `pkg.ev._mi`): a reference, an alias use, a `!` or `@` row, an assignment's target.
+    ///
+    /// The answer runs against the import direction, so it is recorded as `used` reads: the name,
+    /// and `*` when a star import counts.
     fn name_used_elsewhere(&mut self, owner: usize, name: &str, star: bool) -> bool {
         let module = self.scopes[owner].module;
-        let facts = self.core.facts.clone();
         let star = star.then_some(self.settings.k.star);
         let wanted = self.core.it.intern(name);
+        self.core.rec.read(Kind::Used, module, wanted);
+        if let Some(star) = star {
+            self.core.rec.read(Kind::Used, module, star);
+        } else {
+            // With star disabled, row.name == star also matches plain module imports.
+            self.core.rec.read(Kind::Used, module, EMPTY);
+        }
+        // A cold reverse lookup scans even certified negatives. Seed from
+        // its completed posting instead of remembering the scan.
+        let active = self.observing.swap(
+            super::demand::reverse_reader(owner),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        let found = self.search_users(owner, name, module, star, wanted);
+        self.observing
+            .store(active, std::sync::atomic::Ordering::Relaxed);
+        found
+    }
+
+    fn search_users(
+        &mut self,
+        owner: usize,
+        name: &str,
+        module: Sid,
+        star: Option<Sid>,
+        wanted: Sid,
+    ) -> bool {
         let full = format!("{}.{name}", self.core.it.s(module));
         let dotted = format!(".{name}");
-        for other in 0..self.scopes.len() {
+
+        let facts = self.core.facts.clone();
+        let candidates = self.used_candidates(module, name);
+        for other in candidates {
             if other == owner {
                 continue;
             }
@@ -1886,38 +2174,186 @@ impl<'p> Producers<'p> {
         false
     }
 
-    /// Runs one producer for every analyzed file, each file's reads going to its own trace.
-    fn each(&mut self, produce: fn(&mut Self, usize)) {
-        let owners = self.scopes.len();
-        for owner in 0..owners {
+    /// Attribute each pass to its file so later readers can find its writes.
+    fn each(&mut self, pass: u8, produce: fn(&mut Self, usize)) {
+        self.pass = pass;
+        let owners = self.scopes.rows.len();
+        for owner in self
+            .schedule
+            .owners(pass, if self.clean.is_empty() { owners } else { 0 })
+        {
+            if self.clean.get(owner).is_some_and(Option::is_some) {
+                self.replay(owner, pass);
+                continue;
+            }
+            let start = self.edges.rows.len();
+            self.observing
+                .store(owner + 1, std::sync::atomic::Ordering::Relaxed);
             self.core.rec.enter(owner, owners);
+            self.journal.begin(owner, pass);
             produce(self, owner);
+            self.journal.end();
             self.core.rec.leave();
+            self.observing
+                .store(0, std::sync::atomic::Ordering::Relaxed);
+            self.take_rows(owner, pass, start);
         }
     }
 
+    /// Keeps the edges `owner` pushed in `pass` since row `start` in its journal.
+    fn take_rows(&mut self, owner: usize, pass: u8, start: usize) {
+        if !self.journal.on || start == self.edges.rows.len() {
+            return;
+        }
+        let edges = &self.edges;
+        let rows = &edges.rows[start..];
+        debug_assert!(rows.iter().all(|row| row.owner as usize == owner));
+        debug_assert!(rows.iter().all(|row| row.pass == pass));
+        self.journal
+            .work(owner)
+            .take_rows(pass, rows, &edges.via, &edges.attrs);
+    }
+
+    /// A clean file's writes of one pass in the base run, applied as the file made them.
+    fn replay(&mut self, owner: usize, pass: u8) {
+        let Some(segment) = self.clean[owner]
+            .as_ref()
+            .and_then(|work| work.segment(pass))
+        else {
+            return;
+        };
+        for op in &segment.ops {
+            self.apply(owner, op);
+        }
+    }
+
+    /// One write of the base run, made again: the same change to the same state, and a memo's
+    /// reads kept, so a dirty file that hits the memo reads what the first reader read.
+    fn apply(&mut self, owner: usize, op: &Write) {
+        match op {
+            Write::ReadClass(m, c) => {
+                self.read_classes.insert((*m, *c));
+            }
+            Write::Defined(m, k) => {
+                self.defined.insert((*m, *k));
+            }
+            Write::Sequence(m, k, items) => {
+                self.sequences.insert((*m, *k), items.clone());
+            }
+            Write::UnreadCause(m, k, cause) => {
+                self.unread_causes
+                    .insert((*m, *k), UNREAD_CAUSES[*cause as usize]);
+            }
+            Write::Bound(m, k) => {
+                self.bound.insert((*m, *k));
+            }
+            Write::PathList(m, k) => {
+                self.path_lists.insert((*m, *k));
+            }
+            Write::Rebound(m, k) => {
+                self.rebound_imports.insert((*m, *k));
+            }
+            Write::Declared(ent, items, reads) => {
+                self.core.rec.adopt(Memo::Bound(*ent, true), reads);
+                self.declared.insert((ent.m, ent.s), items.clone());
+            }
+            Write::Attribute(ent, items, reads) => {
+                self.core.rec.adopt(Memo::Bound(*ent, false), reads);
+                self.attributes.insert((ent.m, ent.s), items.clone());
+            }
+            Write::Registrable(ent, found, reads) => {
+                self.core.rec.adopt(Memo::Registrable(*ent), reads);
+                self.registrable.insert(*ent, *found);
+            }
+            Write::ComputedRead(a, b) => {
+                self.computed_reads.insert((*a, *b));
+            }
+            Write::ComputedLoad(module, words) => {
+                self.computed_loads.push((*module, words.clone()));
+            }
+            Write::RegistryCall(call) => self.registry_calls.push(call.clone()),
+            Write::MemberLoaders(loader, members) => {
+                (self
+                    .member_loaders
+                    .entry(self.core.it.s(*loader).to_owned())
+                    .or_default())
+                .extend(members.iter().cloned());
+            }
+            // The named detail read includes the item's line. A change
+            // reruns the writer, including when a wrapper is involved.
+            Write::LimitSite(site) | Write::ItemSite(_, site) => {
+                self.limit_sites.push(site.clone());
+            }
+            Write::ItemWrapper(item, wrapper) => {
+                self.item_wrappers.push((item.clone(), wrapper.clone()));
+            }
+            Write::Foreign(m, name) => {
+                self.foreign.entry(*m).or_default().insert(*name);
+            }
+            Write::ClassStore(class, attribute) => {
+                self.class_stores
+                    .entry(*class)
+                    .or_default()
+                    .insert(*attribute);
+            }
+            Write::TouchedClass(class) => {
+                self.touched_classes.insert(*class);
+            }
+            Write::TouchedModule(module) => {
+                self.touched_modules.insert(*module);
+            }
+            Write::Handed(class, scope, line, callee, _) => {
+                self.handed
+                    .push((*class, owner, *scope, *line, callee.clone()));
+            }
+            Write::BasedClass(class) => {
+                self.based_classes.insert(*class);
+            }
+            Write::Poisoned(module) => {
+                self.poisoned_modules.insert(*module);
+            }
+            Write::PoisonAll => self.poison_all = true,
+            Write::PathChanged => self.path_changed = true,
+            Write::HooksTouched => self.hooks_touched = true,
+            Write::PatchedBuiltin(name) => {
+                self.patched_builtins.insert(name.clone());
+            }
+            Write::Symbol(name, kind) => {
+                let file = self.scopes.rows[owner].file;
+                self.symbols.set(*name, *kind, file);
+            }
+            Write::HandOut(module, found) => {
+                self.hand_outs.insert(*module, found.clone());
+            }
+        }
+    }
+
+    /// Runs every producer pass in order.
     pub fn run(&mut self) {
-        self.each(Self::imports);
-        self.each(Self::references);
+        self.each(pass::IMPORTS, Self::imports);
+        self.each(pass::REFERENCES, Self::references);
         self.read_classes();
-        self.each(Self::stores);
-        self.each(Self::values);
+        for owner in self.schedule.owners(pass::READ_CLASSES, 0) {
+            self.replay(owner, pass::READ_CLASSES);
+        }
+        self.each(pass::STORES, Self::stores);
+        self.each(pass::VALUES, Self::values);
         self.void_iter_reads();
-        self.each(Self::sequences);
+        self.each(pass::SEQUENCES, Self::sequences);
         self.file_touches = FileTouches::default();
         let read = std::mem::take(&mut self.declared);
         let attributes = std::mem::take(&mut self.attributes);
         for (key, items) in read.into_iter().chain(attributes) {
             self.sequences.entry(key).or_default().extend(items);
         }
-        self.each(Self::declarations);
-        self.each(Self::strings);
-        self.each(Self::dynamic_imports);
+        self.each(pass::DECLARATIONS, Self::declarations);
+        self.each(pass::STRINGS, Self::strings);
+        self.each(pass::DYNAMIC_IMPORTS, Self::dynamic_imports);
         self.map_chains.take();
-        self.each(Self::registry_calls);
-        self.each(Self::limit_sites);
-        self.each(Self::unparsed);
-        self.core.rec.finish();
+        self.each(pass::REGISTRY_CALLS, Self::registry_calls);
+        self.each(pass::LIMIT_SITES, Self::limit_sites);
+        self.each(pass::UNPARSED, Self::unparsed);
+        self.core.rec.stop();
     }
 
     /// (surface, hit, loaded module) of `from source import name`.
@@ -2111,8 +2547,14 @@ impl<'p> Producers<'p> {
                 class = format!("{class}.{part}");
                 classes.push(class.clone());
             }
+            let owner = row.owner as usize;
             for class in classes {
                 let class = self.core.it.intern(&class);
+                self.core
+                    .rec
+                    .write_to(owner, Kind::ReadClass, target.m, class);
+                self.journal
+                    .push_to(owner, pass::READ_CLASSES, Write::ReadClass(target.m, class));
                 self.read_classes.insert((target.m, class));
             }
         }
@@ -2212,8 +2654,11 @@ impl<'p> Producers<'p> {
             return None;
         }
         let class = file.qualnames[scope as usize];
-        if !all_classes && !self.read_classes.contains(&(file.module, class)) {
-            return None;
+        if !all_classes {
+            self.core.rec.note(Kind::ReadClass, file.module, class);
+            if !self.read_classes.contains(&(file.module, class)) {
+                return None;
+            }
         }
         let key = format!("{}.{}", self.core.it.s(class), self.core.it.s(name));
         Some(self.core.it.intern(&key))
@@ -2311,6 +2756,9 @@ impl<'p> Producers<'p> {
             return true;
         };
         let class = self.core.it.get(class);
+        self.core
+            .rec
+            .note(Kind::ReadClass, module, class.unwrap_or(EMPTY));
         class.is_some_and(|class| self.read_classes.contains(&(module, class)))
     }
 
@@ -2483,6 +2931,7 @@ impl<'p> Producers<'p> {
             let Some((name, relied)) = text.split_once('?') else {
                 continue;
             };
+            self.core.rec.read(Kind::Stored, module, EMPTY);
             let stored = self.foreign.get(&module);
             let mut rebound = module_touched
                 || relied.split(',').any(|dep| {
@@ -2804,6 +3253,7 @@ impl<'p> Producers<'p> {
         let Some((owner, idx)) = self.def_of(class.m, class.s, HitKind::Class) else {
             return false;
         };
+        self.core.rec.read(Kind::ClassStored, class.m, class.s);
         if self.class_stores.contains_key(&class)
             || self.touched(class)
             || self.module_touched(class.m)
@@ -3090,9 +3540,13 @@ impl<'p> Producers<'p> {
             let origin = core.origin(hit);
             match core.kind(hit) {
                 HitKind::Module => {
+                    core.rec.write(Kind::Stored, origin.m, attribute);
+                    self.journal.push(Write::Foreign(origin.m, attribute));
                     self.foreign.entry(origin.m).or_default().insert(attribute);
                 }
                 HitKind::Class => {
+                    core.rec.write(Kind::ClassStored, origin.m, origin.s);
+                    self.journal.push(Write::ClassStore(origin, attribute));
                     self.class_stores
                         .entry(origin)
                         .or_default()
@@ -3140,6 +3594,8 @@ impl<'p> Producers<'p> {
             }
         }
         for class in classes {
+            self.core.rec.write(Kind::ClassStored, class.m, class.s);
+            self.journal.push(Write::ClassStore(class, attribute));
             self.class_stores
                 .entry(class)
                 .or_default()
@@ -3172,18 +3628,34 @@ impl<'p> Producers<'p> {
             // The import system (commit 3): a `__path__` change or a hook touched anywhere voids
             // every `pkgutil.iter_modules` read (`iter_reads`).
             match text {
-                "^path" => {
-                    self.path_changed = true;
-                    continue;
-                }
-                "^hooks" => {
-                    self.hooks_touched = true;
+                "^path" | "^hooks" => {
+                    let path = text == "^path";
+                    if self.core.rec.on {
+                        let flag = self.core.it.intern(if path { "^path" } else { "^hooks" });
+                        self.core.rec.write(Kind::Flag, flag, EMPTY);
+                    }
+                    if path {
+                        self.journal.push(Write::PathChanged);
+                        self.path_changed = true;
+                    } else {
+                        self.journal.push(Write::HooksTouched);
+                        self.hooks_touched = true;
+                    }
                     continue;
                 }
                 _ => {}
             }
             if let Some(name) = text.strip_prefix("^builtin:") {
-                self.patched_builtins.insert(name.to_string());
+                let name = name.to_string();
+                if self.core.rec.on {
+                    let flag = self.core.it.intern("^builtin");
+                    let named = self.core.it.intern(&name);
+                    self.core.rec.write(Kind::Flag, flag, named);
+                }
+                if self.journal.on {
+                    self.journal.push(Write::PatchedBuiltin(name.clone()));
+                }
+                self.patched_builtins.insert(name);
                 continue;
             }
             if let Some(change) = text.strip_prefix('+') {
@@ -3243,6 +3715,10 @@ impl<'p> Producers<'p> {
             // value is evidence about the file's records.
             if marker == "#base" {
                 if let Held::Class(class, _) = held {
+                    self.core.rec.write(Kind::Touched, class.m, class.s);
+                    self.core.rec.write(Kind::Based, class.m, class.s);
+                    self.journal.push(Write::TouchedClass(class));
+                    self.journal.push(Write::BasedClass(class));
                     self.touched_classes.insert(class);
                     self.based_classes.insert(class);
                 }
@@ -3251,20 +3727,37 @@ impl<'p> Producers<'p> {
             match (held, marker.as_str()) {
                 (Held::Class(class, _), callee) if callee.starts_with('@') => {
                     let callee = callee[1..].to_string();
+                    self.core.rec.write(Kind::Touched, class.m, class.s);
+                    if self.journal.on {
+                        // A local import can change what touched() resolves at the
+                        // same call site without changing any module binding.
+                        let target = self.record_callee(owner, escape.scope, escape.line, &callee);
+                        let op =
+                            Write::Handed(class, escape.scope, escape.line, callee.clone(), target);
+                        self.journal.push(op);
+                    }
                     self.handed
                         .push((class, owner, escape.scope, escape.line, callee));
                 }
                 (Held::Class(_, _), "#default") => {}
                 (Held::Class(class, through), _) => {
+                    self.core.rec.write(Kind::Touched, class.m, class.s);
+                    self.journal.push(Write::TouchedClass(class));
                     self.touched_classes.insert(class);
                     if through {
+                        self.core.rec.write(Kind::TouchedModule, class.m, EMPTY);
+                        self.journal.push(Write::TouchedModule(class.m));
                         self.touched_modules.insert(class.m);
                     }
                 }
                 (Held::Def(def, true), _) => {
+                    self.core.rec.write(Kind::TouchedModule, def.m, EMPTY);
+                    self.journal.push(Write::TouchedModule(def.m));
                     self.touched_modules.insert(def.m);
                 }
                 (Held::Module(module), _) => {
+                    self.core.rec.write(Kind::TouchedModule, module, EMPTY);
+                    self.journal.push(Write::TouchedModule(module));
                     self.touched_modules.insert(module);
                 }
                 _ => {}
@@ -3300,8 +3793,13 @@ impl<'p> Producers<'p> {
         let Some((module, name)) = change.rsplit_once(':') else {
             return;
         };
+        // A change that may reach every module is one whole-tree condition, not a write into
+        // each module (`^every`).
+        let mut every = module.is_empty();
         let modules: Vec<Sid> = if module.is_empty() {
-            (self.scopes.iter()).map(|scope| scope.module).collect()
+            (self.scopes.rows.iter())
+                .map(|scope| scope.module)
+                .collect()
         } else if module == "." {
             vec![self.scopes[owner].module]
         } else if let Some(chain) = module.strip_prefix('@') {
@@ -3315,7 +3813,12 @@ impl<'p> Producers<'p> {
                 Some(hit) => vec![core.origin(hit).m],
                 // A library's function: no first-party module.
                 None if core.is_external(head) => return,
-                None => (self.scopes.iter()).map(|scope| scope.module).collect(),
+                None => {
+                    every = true;
+                    (self.scopes.rows.iter())
+                        .map(|scope| scope.module)
+                        .collect()
+                }
             }
         } else {
             let module = self.core.it.intern(module);
@@ -3325,19 +3828,41 @@ impl<'p> Producers<'p> {
             vec![module]
         };
         if module.is_empty() && name == "*" {
+            let flag = self.core.it.intern("^poison-all");
+            self.core.rec.write(Kind::Flag, flag, EMPTY);
+            self.journal.push(Write::PoisonAll);
             self.poison_all = true;
         }
         let name_sid = self.core.it.intern(name);
+        if every && self.core.rec.on {
+            let flag = self.core.it.intern("^every");
+            self.core.rec.read(Kind::Flag, flag, EMPTY);
+            self.core.rec.write(Kind::Flag, flag, name_sid);
+        }
         for module in modules {
+            if !every {
+                self.core.rec.write(Kind::Stored, module, name_sid);
+            }
+            self.journal.push(Write::Foreign(module, name_sid));
             self.foreign.entry(module).or_default().insert(name_sid);
             if name == "*" {
+                if !every && self.core.rec.on {
+                    let flag = format!("^poison:{}", self.core.it.s(module));
+                    let flag = self.core.it.intern(&flag);
+                    self.core.rec.write(Kind::Flag, flag, EMPTY);
+                }
+                self.journal.push(Write::Poisoned(module));
                 self.poisoned_modules.insert(module);
             } else if self.def_of(module, name_sid, HitKind::Class).is_some() {
                 let class = Ent {
                     m: module,
                     s: name_sid,
                 };
+                if !every {
+                    self.core.rec.write(Kind::ClassStored, class.m, class.s);
+                }
                 let star = self.core.it.intern("*");
+                self.journal.push(Write::ClassStore(class, star));
                 self.class_stores.entry(class).or_default().insert(star);
             }
         }
@@ -3361,6 +3886,7 @@ impl<'p> Producers<'p> {
                 m: module,
                 s: self.core.it.intern(&class),
             };
+            self.core.rec.read(Kind::Based, class.m, class.s);
             if !(self.based_classes.contains(&class)
                 || self.holder_runs_code(class, Some(owner), 0))
             {
@@ -3425,6 +3951,10 @@ impl<'p> Producers<'p> {
     /// Whether some first-party file defines `monkeypatch`: a def or a class of that name in any
     /// scope, or a module-level binding of it (a fixture or a plugin's name).
     fn monkeypatch_defined(&mut self) -> bool {
+        if self.core.rec.on {
+            let flag = self.core.it.intern("^monkeypatch");
+            self.core.rec.read(Kind::Flag, flag, EMPTY);
+        }
         if let Some(defined) = self.monkeypatch {
             return defined;
         }
@@ -3454,6 +3984,7 @@ impl<'p> Producers<'p> {
     /// Whether some file uses the class where no entry accounts for it (`values`): a `!` row
     /// that names it, or an argument of a record constructor whose callee builds no record.
     fn touched(&mut self, class: Ent) -> bool {
+        self.core.rec.read(Kind::Touched, class.m, class.s);
         if self.touched_classes.contains(&class) {
             return true;
         }
@@ -3483,6 +4014,7 @@ impl<'p> Producers<'p> {
     /// Whether some first-party file uses a value that may be `module` where no entry accounts
     /// for it (`touched_modules`): the module itself or a package of it.
     fn module_touched(&self, module: Sid) -> bool {
+        self.core.rec.note(Kind::TouchedModule, module, EMPTY);
         (self.touched_modules.iter()).any(|touched| self.within(*touched, module))
     }
 
@@ -3566,6 +4098,7 @@ impl<'p> Producers<'p> {
         let Some((owner, idx)) = self.def_of(class.m, class.s, HitKind::Class) else {
             return false;
         };
+        self.core.rec.read(Kind::ClassStored, class.m, class.s);
         if self.class_stores.contains_key(&class)
             || self.touched(class)
             || self.module_poisoned(class.m)
@@ -3638,6 +4171,8 @@ impl<'p> Producers<'p> {
 
     /// Whether some file stores into `name` of `module` (`foreign`, `*` any name).
     fn stored_into(&self, module: Sid, name: &str) -> bool {
+        let key = self.core.it.get(name).unwrap_or(EMPTY);
+        self.core.rec.note(Kind::Stored, module, key);
         self.foreign.get(&module).is_some_and(|names| {
             names
                 .iter()
@@ -3742,6 +4277,14 @@ impl<'p> Producers<'p> {
     /// reading does not read, `Other` (as `=name`).
     fn foreign_rebinds(&mut self, owner: usize, out: &mut Touches) {
         let module = self.scopes[owner].module;
+        self.core.rec.read(Kind::Stored, module, EMPTY);
+        let classes: Vec<Sid> = (out.keys())
+            .filter_map(|key| self.core.it.s(*key).rsplit_once('.'))
+            .map(|(class, _)| self.core.it.get(class).unwrap_or(EMPTY))
+            .collect();
+        for class in classes {
+            self.core.rec.read(Kind::ClassStored, module, class);
+        }
         let it = &self.core.it;
         let any = |names: &FxHashSet<Sid>, name: &str| {
             names
@@ -4127,9 +4670,11 @@ impl<'p> Producers<'p> {
                 continue;
             }
             let class = scope.qualnames[node.s as usize];
+            self.core.rec.read(Kind::ReadClass, module, class);
             if self.read_classes.contains(&(module, class)) {
                 let key = format!("{}.{}", self.core.it.s(class), self.core.it.s(node.n));
                 let key = self.core.it.intern(&key);
+                self.journal.push(Write::Defined(module, key));
                 self.defined.insert((module, key));
             }
         }
@@ -4142,6 +4687,11 @@ impl<'p> Producers<'p> {
             let lazy = (record.defs.iter())
                 .any(|def| def.s == -1 && self.core.it.s(def.n) == "__getattr__");
             if lazy {
+                if self.journal.on {
+                    self.journal
+                        .push(Write::Sequence(module, attribute, vec![None]));
+                }
+                self.journal.push(Write::UnreadCause(module, attribute, 0));
                 self.sequences.insert((module, attribute), vec![None]);
                 self.unread_causes.insert((module, attribute), "lazy");
             } else {
@@ -4153,7 +4703,8 @@ impl<'p> Producers<'p> {
         let mut keys: Vec<Sid> = (touches.keys.keys().copied())
             .filter(|&key| self.stored_key(module, key))
             .collect();
-        keys.sort_unstable();
+        // Intern ids also depend on unrelated files earlier in the snapshot.
+        keys.sort_unstable_by_key(|&key| self.core.it.s(key));
         for key in keys {
             let Some((name, rows)) = touches.get(key) else {
                 continue;
@@ -4166,16 +4717,24 @@ impl<'p> Producers<'p> {
             let mut seen = FxHashSet::default();
             seen.insert(Ent { m: module, s: key });
             let items = self.name_items(owner, module, name, rows, reading, &mut text, &mut seen);
+            self.journal.push(Write::Bound(module, key));
             self.bound.insert((module, key));
             if items.contains(&None)
                 && let Some(cause) = unread_cause(rows)
             {
+                self.journal
+                    .push(Write::UnreadCause(module, key, unread_code(cause)));
                 self.unread_causes.insert((module, key), cause);
             }
             if key == name && self.holds_paths(name, rows) {
+                self.journal.push(Write::PathList(module, key));
                 self.path_lists.insert((module, key));
             }
             if !items.is_empty() {
+                if self.journal.on {
+                    self.journal
+                        .push(Write::Sequence(module, key, items.clone()));
+                }
                 self.sequences.insert((module, key), items);
             }
         }
@@ -4214,6 +4773,12 @@ impl<'p> Producers<'p> {
             {
                 continue;
             }
+            if self.journal.on {
+                self.journal.push(Write::Sequence(module, name, vec![None]));
+            }
+            self.journal.push(Write::UnreadCause(module, name, 2));
+            self.journal.push(Write::Rebound(module, name));
+            self.journal.push(Write::Bound(module, name));
             self.sequences.insert((module, name), vec![None]);
             self.unread_causes.insert((module, name), "rebound");
             self.rebound_imports.insert((module, name));
@@ -4253,6 +4818,10 @@ impl<'p> Producers<'p> {
         let (_, resolved) = self.lookup_value(owner, &V::Chain(attribute), -1, u32::MAX);
         let elsewhere = resolved.target.is_some_and(|target| target.m != module);
         if matches!(resolved.res, Res::Resolved) && elsewhere {
+            if self.journal.on {
+                self.journal
+                    .push(Write::Sequence(module, attribute, vec![None]));
+            }
             self.sequences.insert((module, attribute), vec![None]);
         }
     }
@@ -4470,12 +5039,16 @@ impl<'p> Producers<'p> {
         if ent.s == EMPTY {
             return false;
         }
+        // An earlier asker can take this producer's place as the memo writer.
+        self.core.rec.read(Kind::Memo, ent.m, ent.s);
         if let Some(&known) = self.registrable.get(&ent) {
+            self.core.rec.replay(Memo::Registrable(ent));
             return known;
         }
         if depth > MAX_REGISTRABLE_DEPTH {
             return true;
         }
+        let start = self.core.rec.mark();
         // A cycle of names reads as registrable until the walk says otherwise: never a miss.
         self.registrable.insert(ent, true);
         let found = match self.core.binding_of(ent.m, ent.s) {
@@ -4492,6 +5065,12 @@ impl<'p> Producers<'p> {
             _ => true,
         };
         self.registrable.insert(ent, found);
+        self.core.rec.remember(Memo::Registrable(ent), start);
+        self.core.rec.write(Kind::Memo, ent.m, ent.s);
+        if self.journal.on {
+            let reads = self.core.rec.memo_reads(Memo::Registrable(ent));
+            self.journal.push(Write::Registrable(ent, found, reads));
+        }
         found
     }
 
@@ -4660,19 +5239,34 @@ impl<'p> Producers<'p> {
             Reading::Declaration => &self.declared,
             Reading::List => &self.attributes,
         };
+        let memo = Memo::Bound(target, matches!(reading, Reading::Declaration));
+        self.core.rec.read(Kind::Memo, target.m, target.s);
         if stored.contains_key(&key) {
             // The reader's item depends on the binding as much as the first reader's did, and a
-            // file's trace never depends on which file asked first.
+            // file's trace never depends on which file asked first: it takes the first
+            // reader's reads too.
             self.core.rec.read(Kind::Alias, target.m, target.s);
+            self.core.rec.replay(memo);
             return true;
         }
         if !seen.insert(target) {
             return true;
         }
-        let Some(items) = self.binding_items(target, reading, seen) else {
+        let start = self.core.rec.mark();
+        let found = self.binding_items(target, reading, seen);
+        self.core.rec.remember(memo, start);
+        let Some(items) = found else {
             return false;
         };
         if !items.is_empty() {
+            self.core.rec.write(Kind::Memo, target.m, target.s);
+            if self.journal.on {
+                let reads = self.core.rec.memo_reads(memo);
+                self.journal.push(match reading {
+                    Reading::Declaration => Write::Declared(target, items.clone(), reads),
+                    Reading::List => Write::Attribute(target, items.clone(), reads),
+                });
+            }
             match reading {
                 Reading::Declaration => self.declared.insert(key, items),
                 Reading::List => self.attributes.insert(key, items),
@@ -4698,6 +5292,10 @@ impl<'p> Producers<'p> {
         if !record.ok() {
             return Some(vec![None]);
         }
+        // A store through an alias, loader or escaped holder can affect
+        // this name without naming it. Keep a file-wide dependency for
+        // this scan until touches has its own per-name summary.
+        self.core.rec.read(Kind::Alias, target.m, EMPTY);
         let touches = self.file_touches(owner, record);
         let (name, rows) = touches.get(target.s)?;
         let mut text = AssignText::new(self.core.facts.clone(), file as usize);
@@ -4981,6 +5579,7 @@ impl<'p> Producers<'p> {
             // `getattr(alias, NAME)`, `vars(alias)`). What it hands out cannot be told there.
             let attrs = core.it.s(row.attrs);
             if attrs.starts_with(".__") {
+                self.journal.push(Write::ComputedRead(scope.module, module));
                 self.computed_reads.insert((scope.module, module));
             }
             // `importlib.reload(alias)` reloads the module the alias names: a read of it.
@@ -4990,6 +5589,7 @@ impl<'p> Producers<'p> {
                 .count();
             let handed = attrs.is_empty() && row.count as usize > reloads;
             if handed || attrs.starts_with(".?") {
+                self.journal.push(Write::ComputedRead(scope.module, module));
                 self.computed_reads.insert((scope.module, module));
             }
             if attrs.is_empty() || attrs.starts_with(".?") {
@@ -6389,6 +6989,7 @@ impl<'p> Producers<'p> {
                 .contexts(&mut self.scopes[owner], node.f, enclosing);
             let nested = self.scopes[owner].in_function[idx];
             let full = self.core.it.join(module, qualname);
+            self.journal.push(Write::Symbol(full, node.kind as u8));
             self.symbols.set(full, node.kind as u8, file as u32);
             if !nested {
                 let resolved = Resolved {
@@ -6578,6 +7179,10 @@ impl<'p> Producers<'p> {
         };
         let mut found = handed.hand_out(self.core, &self.scopes[owner], &used);
         self.expose_aliases(owner, &handed, &used, &mut found);
+        if self.journal.on {
+            let op = Write::HandOut(self.scopes[owner].module, found.clone());
+            self.journal.push(op);
+        }
         self.hand_outs.insert(self.scopes[owner].module, found);
     }
 
@@ -7688,6 +8293,10 @@ impl<'p> Producers<'p> {
             };
             // A loader whose own load the link reads as its registries' files (D221) loads one of
             // them whatever name it gets; a literal still names a registry, or one of the files.
+            if self.core.rec.on {
+                let loader_key = self.core.it.intern(&loader);
+                self.core.rec.read(Kind::Loader, loader_key, EMPTY);
+            }
             let members = self.member_loaders.get(&loader);
             let declared = if literal {
                 (modules.iter()).any(|module| names_registry_file(module, &name))
@@ -7699,13 +8308,17 @@ impl<'p> Producers<'p> {
             if declared {
                 continue;
             }
-            self.registry_calls.push(RegistryCall {
+            let call = RegistryCall {
                 path: path.to_string(),
                 line: row.line,
                 loader,
                 name,
                 literal,
-            });
+            };
+            if self.journal.on {
+                self.journal.push(Write::RegistryCall(call.clone()));
+            }
+            self.registry_calls.push(call);
         }
     }
 
@@ -7718,6 +8331,10 @@ impl<'p> Producers<'p> {
     /// once in a module nothing replaces, and no name of the stack stored into the item's module
     /// from another file. Then the item is a limit 12 site, with its resolved stack, and each
     /// first-party wrapper's file is watched with it (`item_wrappers`). Else it is unread.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the reading of one decorated item, with its journal writes beside each write"
+    )]
     fn decorated_item(&mut self, target: Ent) -> bool {
         let found = (self.def_of(target.m, target.s, HitKind::Def))
             .or_else(|| self.def_of(target.m, target.s, HitKind::Class));
@@ -7804,15 +8421,23 @@ impl<'p> Producers<'p> {
         }
         let path = file.path.to_string();
         let item = self.core.it.s(target.s).to_string();
-        self.limit_sites.push(LimitSite {
+        let site = LimitSite {
             path: path.clone(),
             line: def.l,
             limit: "limit-12".to_string(),
             scope: item,
             operation: stack.join(" over "),
             what: LIMIT_12_WHAT.to_string(),
-        });
+        };
+        if self.journal.on {
+            self.journal.push(Write::ItemSite(target, site.clone()));
+        }
+        self.limit_sites.push(site);
         for wrapper in wrappers {
+            if self.journal.on {
+                self.journal
+                    .push(Write::ItemWrapper(path.clone(), wrapper.clone()));
+            }
             self.item_wrappers.push((path.clone(), wrapper));
         }
         true
@@ -7838,14 +8463,18 @@ impl<'p> Producers<'p> {
             };
             let mut parts = rest.splitn(3, '\t');
             let (scope, operation, what) = (parts.next(), parts.next(), parts.next());
-            self.limit_sites.push(LimitSite {
+            let site = LimitSite {
                 path: file.path.to_string(),
                 line: escape.line,
                 limit: limit.to_string(),
                 scope: scope.unwrap_or_default().to_string(),
                 operation: operation.unwrap_or_default().to_string(),
                 what: what.unwrap_or_default().to_string(),
-            });
+            };
+            if self.journal.on {
+                self.journal.push(Write::LimitSite(site.clone()));
+            }
+            self.limit_sites.push(site);
         }
     }
 
@@ -8016,13 +8645,27 @@ impl<'p> Producers<'p> {
         if texts.is_empty() {
             return None;
         }
+        if self.core.rec.on {
+            let loader_key = self.core.it.intern(&loader);
+            self.core.rec.write(Kind::Loader, loader_key, EMPTY);
+        }
+        if self.journal.on {
+            let mut members: Vec<String> = seen.iter().cloned().collect();
+            members.sort_unstable();
+            let loader_key = self.core.it.intern(&loader);
+            self.journal.push(Write::MemberLoaders(loader_key, members));
+        }
         (self.member_loaders.entry(loader).or_default()).extend(seen);
         Some((texts, "registry"))
     }
 
     /// The modules of the snapshot's own files a registry's glob matches, in file order; None
     /// for a glob that does not compile.
-    fn registry_members(&self, glob: &str) -> Option<Vec<String>> {
+    fn registry_members(&mut self, glob: &str) -> Option<Vec<String>> {
+        if self.core.rec.on {
+            let read = self.core.it.intern(glob);
+            self.core.rec.read(Kind::Glob, read, EMPTY);
+        }
         let glob = Glob::new(glob).ok()?;
         let index = &self.core.index;
         let mut members = Vec::new();
@@ -8039,7 +8682,11 @@ impl<'p> Producers<'p> {
 
     /// Whether a module of the snapshot's own files has `head`, at least one more character, and
     /// `end`, and is no member: a name a loader builds as `head + piece + end` may load it.
-    fn module_outside(&self, head: &str, end: &str, members: &[String]) -> bool {
+    fn module_outside(&mut self, head: &str, end: &str, members: &[String]) -> bool {
+        if self.core.rec.on {
+            let read = self.core.it.intern(&format!("{head}*{end}"));
+            self.core.rec.read(Kind::Outside, read, EMPTY);
+        }
         let members: FxHashSet<&str> = members.iter().map(String::as_str).collect();
         let index = &self.core.index;
         (index.module_of_file.iter().zip(&index.site))
@@ -8218,8 +8865,18 @@ impl<'p> Producers<'p> {
         if self.module_touched(module) {
             return true;
         }
-        self.map_chains
-            .get_or_init(|| MapChains::build(self.facts, self.scopes, &self.core.it));
+        self.map_chains.get_or_init(|| {
+            // Like search_users, the index is a reverse scan. Its inputs are
+            // covered by Used postings, not a demand for every owner's facts.
+            let previous = self.observing.swap(
+                super::demand::reverse_reader(owner),
+                std::sync::atomic::Ordering::Relaxed,
+            );
+            let index = MapChains::build(self.facts, self.scopes.rows, &self.core.it);
+            self.observing
+                .store(previous, std::sync::atomic::Ordering::Relaxed);
+            index
+        });
         self.name_used_elsewhere(owner, &name, star)
     }
 
@@ -8320,7 +8977,7 @@ impl<'p> Producers<'p> {
             entry.1 = entry.1.min(row.line);
         }
         let mut keys: Vec<(i32, Sid)> = uses.keys().copied().collect();
-        keys.sort_unstable();
+        keys.sort_unstable_by_key(|&(scope, chain)| (scope, self.core.it.s(chain)));
         for (scope, chain) in keys {
             let (count, line) = uses[&(scope, chain)];
             let core = &mut *self.core;
@@ -8404,6 +9061,10 @@ impl<'p> Producers<'p> {
             words = format!("{words}, over {}", self.core.it.s(load.sequence));
         }
         let module = self.scopes[owner].module;
+        if self.journal.on {
+            self.journal
+                .push(Write::ComputedLoad(module, words.clone()));
+        }
         self.computed_loads.push((module, words));
     }
 

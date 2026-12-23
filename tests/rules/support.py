@@ -113,11 +113,11 @@ class GraphBuilder:
         return EntityId(LANGUAGE_PYTHON, module, name)
 
 
-def native_graph(graph: Graph) -> NativeGraph:
+def native_graph(graph: Graph, trace: bool = False) -> NativeGraph:
     """A hand-built graph loaded into a native link, which the native evaluator judges: an empty
     file per module, the graph's symbols and edges as a pack writes them, its hand-outs and failed
     producers. A module whose path sits under a directory its name does not hold (`src/`) makes
-    that directory a source root."""
+    that directory a source root. `trace` links it with the reads `Link.write_traces` writes."""
     if isinstance(graph, NativeGraph):
         return graph
     records = {path: FileFacts(path).record for path in graph.modules.values()}
@@ -127,11 +127,11 @@ def native_graph(graph: Graph) -> NativeGraph:
             if path.endswith("/" + named):
                 roots.add(path.removesuffix("/" + named))
     first_party = tuple(sorted({module.split(".")[0] for module in graph.modules}))
-    linked = Linked(records, CoreConfig(source_roots=tuple(sorted(roots)), first_party=first_party))
+    linked = Linked(records, CoreConfig(source_roots=tuple(sorted(roots)), first_party=first_party), trace)
     sink = linked.sink()
     if graph.symbols:
         sink.add_symbols(graph.symbols)
-    sink.add_edges("test@1", graph.edges)
+    sink.add_edges("test@1", graph.edges, "test")
     native = linked.graph
     native.hand_outs.update(graph.hand_outs)
     native.failed_producers.update(graph.failed_producers)

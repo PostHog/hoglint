@@ -7,15 +7,18 @@ from collections.abc import Mapping
 from typing import Any
 
 from hoglint.core.config import CoreConfig
-from hoglint.ledger.cache import TRACE_ENV, RunStores
+from hoglint.ledger.cache import TRACE_ENV
 from hoglint.project_python import ProjectPython
 
 # The trace switch is declared with the run's stores; its name stays importable here.
 __all__ = ["TRACE_ENV", "link_config"]
 
 
-def link_config(config: CoreConfig, analyzed: tuple[str, ...], external: Mapping[str, str]) -> dict[str, Any]:
-    """The JSON the link takes. Builtins are the project's: a name its Python has resolves there."""
+def link_config(
+    config: CoreConfig, analyzed: tuple[str, ...], external: Mapping[str, str], trace: bool = False
+) -> dict[str, Any]:
+    """The JSON the link takes. Builtins come from the project's Python; `trace` is the run's trace
+    switch (`RunStores.trace_on`), which the shell reads."""
     return {
         "source_roots": list(config.source_roots),
         "first_party": list(config.first_party),
@@ -45,5 +48,5 @@ def link_config(config: CoreConfig, analyzed: tuple[str, ...], external: Mapping
         "builtins": list(ProjectPython.current().builtins),
         "external": sorted(external.items()),
         "analyzed": list(analyzed),
-        "trace": RunStores.current().trace_on(),
+        "trace": trace,
     }

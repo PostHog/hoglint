@@ -8,10 +8,13 @@ Usage: bin/prove [--jobs N] [--work DIR] [--keep] [--skip-local]
 
 Always: the build, the model repository in the native engine, pytest with the native engine required,
 cargo test, clippy, cargo fmt, ruff check and format, ty against its baseline, determinism (three
-hash seeds times one and four threads) and the store modes on the model repository.
+hash seeds times one and four threads), the store modes on the model repository, and the staged
+checks on it: the quick-check oracle, partial equals cold, and a hand-off past the bound equals cold
+(`prove/staged.py`).
 
   --real SNAPSHOT  a snapshot of the monorepo (repeatable), copied and read with its own root config
-                   and preset: the head dumped
+                   and preset: the head dumped, and partial equals cold (a first run of the hook,
+                   then hand-offs from its root against the hook with the stores off)
   --base REV       with --real: REV exported and built into its own target directory, dumped on
                    each snapshot, and every table compared with the head's; the moved rows are
                    written to the log directory
@@ -25,6 +28,7 @@ hash seeds times one and four threads) and the store modes on the model reposito
                    that still holds fact sections (D144)
 
 Environment (no default names a machine):
+  PATH                       must hold a `uv`: pytest's engine-hash tests install with it
   HOGLINT_PROVE_PYTHON       the Python for real-size runs and the replay (or --real-python); the
                              monorepo's preset needs a Python that has the monorepo's packages
   HOGLINT_PROVE_BASE_TARGET  the target directory to build the base in (or --base-target)
@@ -47,7 +51,7 @@ from hoglint.native.replay import laid_files
 
 from prove.base import Check, Context, Outcome
 from prove.local import LOCAL_CHECKS, Build
-from prove.real import BaseBuild, Engine, RealSize, ReplayRun, Snapshot
+from prove.real import BaseBuild, Engine, RealPartial, RealSize, ReplayRun, Snapshot
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -116,6 +120,7 @@ class ProveCommand:
         for index, path in enumerate(args.real, start=1):
             snapshot = Snapshot(Path(path).resolve(), f"{index}-{Path(path).name}", lays)
             checks.append(RealSize(snapshot, python, head, base))
+            checks.append(RealPartial(snapshot, python, head))
         if args.replay:
             stored = Path(args.replay_counts).resolve() if args.replay_counts else None
             checks.extend(

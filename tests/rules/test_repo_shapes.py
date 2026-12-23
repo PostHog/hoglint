@@ -9,15 +9,16 @@ import pytest
 
 from core.support import Repo
 from hoglint.model import Context, Graph, Resolution
-from hoglint.rules.engine import Engine, RunResult
+from hoglint.rules.engine import RunResult
 from hoglint.source import GraphSource
 
+from rules.engines import engine_of
 from rules.support import GraphBuilder, native_graph, shape_config
 
 
 def run_shape(tmp_path: Path, name: str, graph: Graph, files: dict[str, str] | None = None) -> RunResult:
     config = shape_config(tmp_path, name, files)
-    return Engine(config, native_graph(graph), tmp_path).evaluate()
+    return engine_of(config, native_graph(graph), tmp_path).evaluate()
 
 
 def found(result: RunResult, rule: str) -> list[tuple[str, ...]]:

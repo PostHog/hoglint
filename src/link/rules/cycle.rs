@@ -2,6 +2,7 @@
 //! order, with what its message names. Python finds the strongly connected parts
 //! (hoglint/rules/graphs.py `strongly_connected`).
 
+use super::conflicts::Met;
 use super::env::Env;
 use super::value::{Truth, Value, render};
 use super::{Judgment, Named, RuleKind, Rules, evaluate_ref};
@@ -23,18 +24,14 @@ pub struct PairRow {
 }
 
 impl Rules {
-    /// What a cycle rule makes of every candidate destination, in rule order: unresolved ones,
-    /// ones whose selection is unknown, and the ones whose two groups are known and differ, with
-    /// the groups.
-    pub fn pairs(&self, link: &mut Link, index: usize) -> Result<Vec<PairRow>, String> {
-        let (rule_id, rule) = self.rule_as(index, "cycle", |kind| match kind {
-            RuleKind::Cycle(found) => Some(found),
-            _ => None,
-        })?;
+    pub(super) fn pair_inputs(
+        &self,
+        cx: super::env::Cx<'_>,
+        rule: &super::Cycle,
+        ids: &[u32],
+    ) -> Vec<PairRow> {
         let (edges, (src_group, dst_group)) = (&rule.edges, rule.group);
-        self.read_sources(link, edges);
-        let ids = Self::candidates(link, edges);
-        let rows = self.over_candidates(link, &ids, |cx, id, dsts, out| {
+        self.over_candidates(cx, ids, |cx, id, dsts, out| {
             let src = cx.src_endpoint(id);
             cx.dst_endpoints(id, edges.role, dsts);
             self.touch_sources(cx, edges, id, src, dsts.is_empty());
@@ -75,6 +72,30 @@ impl Rules {
                     named: None,
                 });
             }
+        })
+    }
+    pub fn pairs_from(
+        &self,
+        link: &Link,
+        met: &Met,
+        index: usize,
+        prepared: Option<&mut super::Prepared>,
+    ) -> Result<Vec<PairRow>, String> {
+        let (rule_id, rule) = self.rule_as(index, "cycle", |kind| match kind {
+            RuleKind::Cycle(found) => Some(found),
+            _ => None,
+        })?;
+        let edges = &rule.edges;
+        let cx = self.cx(link, met)?;
+        let saved = if let Some(p) = prepared {
+            p.check_made_by(self.id)?;
+            p.relations.as_mut().and_then(|r| r.cycles.remove(&index))
+        } else {
+            None
+        };
+        let rows = saved.unwrap_or_else(|| {
+            self.read_sources(cx, edges);
+            self.pair_inputs(cx, rule, &self.candidates(link, edges))
         });
         let mut rows = Self::in_rule_order(link, rule_id, edges, rows, |row| row.edge)?;
         // The finding of a pair takes its identity, owner and subjects from its first row.
@@ -87,7 +108,7 @@ impl Rules {
             {
                 continue;
             }
-            let env = self.env_at(link, edges.role, row.edge, row.target);
+            let env = Self::env_at(cx, edges.role, row.edge, row.target);
             let identity = match row.pair {
                 Some(_) => Vec::new(),
                 None => rule.identity.of(row.judgment, &env),
@@ -102,6 +123,7 @@ impl Rules {
     pub fn cycle_identities(
         &self,
         link: &Link,
+        met: &Met,
         index: usize,
         steps: &[(u32, u32)],
     ) -> Result<Vec<Vec<String>>, String> {
@@ -109,10 +131,20 @@ impl Rules {
             RuleKind::Cycle(found) => Some(found),
             _ => None,
         })?;
+        let cx = self.cx(link, met)?;
+        let mut dsts = Vec::with_capacity(2);
+        for &(edge, target) in steps {
+            super::known_edge(link, edge)?;
+            dsts.clear();
+            cx.dst_endpoints(edge, rule.edges.role, &mut dsts);
+            if target as usize >= dsts.len() {
+                return Err(format!("no destination {target} of edge {edge}"));
+            }
+        }
         Ok(steps
             .iter()
             .map(|&(edge, target)| {
-                let env = self.env_at(link, rule.edges.role, edge, target);
+                let env = Self::env_at(cx, rule.edges.role, edge, target);
                 rule.identity.columns(&env)
             })
             .collect())

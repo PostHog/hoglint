@@ -3,13 +3,12 @@ by the native engine."""
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from core.support import SITE, Repo, assign_row, class_def, func_def, import_row
 from hoglint.core.config import CoreConfig
 from hoglint.model import Graph
 from hoglint.packs.django.config import DatabaseRouting, DjangoPackConfig, ModelLabelArgs
 from hoglint.packs.django.pack import DjangoPack
+from hoglint.plugins import PackServices
 
 FIRST_PARTY = ("shop", "billing", "proj")
 
@@ -92,5 +91,10 @@ class FactRepo(Repo):
         )
         # The settings modules are path modules, as the pack's `path_modules` hook names them in a run.
         linked = self.link(CoreConfig(first_party=FIRST_PARTY, path_modules=config.settings_modules))
-        DjangoPack.run(linked.reader(), config, linked.sink(), Path("."))
+        files = (
+            {}
+            if routing is None or not routing.path.is_file()
+            else {routing.path.as_posix(): routing.path.read_bytes()}
+        )
+        DjangoPack.run(linked.reader(), config, linked.sink(), PackServices(files))
         return linked.graph

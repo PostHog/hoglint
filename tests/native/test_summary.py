@@ -15,7 +15,7 @@ from hoglint.ledger.scan import ScanSummary
 from hoglint.model import FindingStatus, Graph
 from hoglint.native.rules import Worded
 from hoglint.native.source import NativeGraphSource, batch_mode
-from hoglint.rules.engine import Engine
+from rules.engines import engine_of
 from rules.test_attribution import DYNAMIC_CONFIG, LOADER, SECOND_LOADER
 from rules.test_compare import git_in, write_files
 
@@ -48,7 +48,7 @@ def summary(repo: Path, work: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str
 
     with monkeypatch.context() as patched:
         patched.setattr(Worded, "get", worded)
-        result = Engine(config, graph, repo).evaluate(rewrite_ledger=True)
+        result = engine_of(config, graph, repo).evaluate(rewrite_ledger=True)
         made = ScanSummary.from_run(result, graph, ENVELOPE, roots=(repo,)).to_json()
     assert {finding.status for finding in result.findings()} == {FindingStatus.ACCEPTED}
     assert set(result.levels["isolated"].failing) == {"billing", "core"}

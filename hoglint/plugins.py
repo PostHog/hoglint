@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from hoglint.core.records import RecordBodies
     from hoglint.core.sites import FileScope, Lookup
     from hoglint.core.symbols import Tables
+    from hoglint.ledger.cache import RunStores
     from hoglint.native.build import TracedModuleIndex
     from hoglint.native.queries import Words
 
@@ -142,17 +143,40 @@ class PackReader(Protocol):
     def subclasses(self, qualified: str) -> list[EntityId]: ...
 
 
+@dataclass(frozen=True, slots=True)
+class SymbolView:
+    """What a pack's symbol hooks read of one link (`Pack`): the pack's reader of it, outside any
+    pack step, so no memo notes a read, and `trace`, what the link's resolver reads to answer
+    questions (`Link.resolution_trace`): per question, each (kind, module, name) it looked up,
+    found or not."""
+
+    reader: PackReader
+    link: Any
+
+    def trace(self, questions: Sequence[tuple[str, str, Any]]) -> list[list[tuple[str, str, str]]]:
+        """Each question is (kind, module, arguments), as `Link.resolution_trace` takes it."""
+        return self.link.resolution_trace(list(questions))
+
+
 class PackSink(Protocol):
     """Where a pack puts what it makes. Each call carries one producer's batch."""
 
-    def add_edges(self, producer: str, edges: Sequence[Edge]) -> None: ...
+    def add_edges(self, producer: str, edges: Sequence[Edge], pack: str, items: Sequence[tuple[str, int]] = ()) -> None:
+        """`pack` is the pack whose step made the edges and `items` the (item, edges) runs of
+        the step's items, in order: both are part of an edge's address (D254)."""
 
     def refine(self, producer: str, kinds: frozenset[str], refinements: Refinements) -> None:
         """Applies the batch, or none of it when it sets a field another producer set apart:
         then `producer` fails for `kinds`."""
         ...
 
-    def add_symbols(self, facts: Mapping[str, Mapping[str, str]]) -> None: ...
+    def refine_staged(self, producer: str, kinds: frozenset[str], staged: Any) -> None:
+        """Applies refinements a link producer judged, as `refine` does."""
+        ...
+
+    def add_symbols(self, facts: Mapping[str, Mapping[str, str]], pack: str = "") -> None:
+        """`pack` is the pack whose step wrote the facts, "" when core adds them."""
+        ...
 
     def fail(self, producer: str, failure: ProducerFailure) -> None: ...
 
@@ -195,16 +219,137 @@ class Refinements:
     def row(self, at: int) -> Refinement:
         return Refinement(self.handles[at], self.shapes[at], self.details[at], self.attrs[at])
 
-    @staticmethod
-    def of(items: Iterable[Any]) -> Refinements:
-        """The `Refinement`s and `Refinements` among `items`, in order, as one batch."""
-        out = Refinements()
-        for item in items:
-            if isinstance(item, Refinement):
-                out.add(item.handle, item.shape, item.shape_detail, item.attrs)
-            elif isinstance(item, Refinements):
-                out.extend(item)
-        return out
+
+@dataclass(frozen=True, slots=True)
+class Failed:
+    """A failure a step records while it still returns its output: the step's producer fails
+    for the failure's kinds, and the step's edges still count."""
+
+    failure: ProducerFailure
+
+
+@dataclass(frozen=True, slots=True)
+class SymbolFacts:
+    """Symbol facts a step writes, by symbol name."""
+
+    facts: Mapping[str, Mapping[str, str]]
+
+
+@dataclass(frozen=True, slots=True)
+class StagedRefinements:
+    """Refinements a link producer judged, held in the link that judged
+    them until applied there once: their strings are that link's, and applying them empties
+    them, so no Python object is made per refined edge. They apply as the step's producer, for
+    the step's kinds."""
+
+    staged: Any
+
+
+# What a step records besides its edges and refinements, in the order it records them.
+Note = Failed | SymbolFacts | StagedRefinements
+
+
+@dataclass(frozen=True, slots=True)
+class StepOutput:
+    """What one producer step made, as a value. `apply` is the one way it reaches a sink: its
+    notes in order, then its edges as one batch, then its refinements as another, so a batch
+    the link refuses fails the producer after its edges count. A step that failed whole has a
+    `failure`, and no edges or refinements: one that raised or whose dependency failed has no
+    notes either, and one whose note raised as it applied keeps the notes applied before it."""
+
+    producer: str
+    kinds: frozenset[str]
+    # The pack whose step made it: part of each edge's address (D254).
+    pack: str
+    notes: tuple[Note, ...] = ()
+    edges: Sequence[Edge] = ()
+    refinements: Refinements = field(default_factory=Refinements)
+    failure: ProducerFailure | None = None
+    # The (item, edges) runs of `edges`, in order: an edge's item is part of its address (D254).
+    items: tuple[tuple[str, int], ...] = ()
+
+    def apply_note(self, note: Note, sink: PackSink) -> None:
+        match note:
+            case Failed():
+                sink.fail(self.producer, note.failure)
+            case SymbolFacts():
+                sink.add_symbols(note.facts, self.pack)
+            case StagedRefinements():
+                sink.refine_staged(self.producer, self.kinds, note.staged)
+            case _:
+                raise TypeError(f"{self.producer} made a note no sink applies: {type(note).__name__}")
+
+    def apply_batches(self, sink: PackSink) -> None:
+        """The edges as one batch, then the refinements as another."""
+        if self.edges:
+            sink.add_edges(self.producer, self.edges, self.pack, self.items)
+        if self.refinements:
+            sink.refine(self.producer, self.kinds, self.refinements)
+
+    def apply(self, sink: PackSink) -> None:
+        for note in self.notes:
+            self.apply_note(note, sink)
+        if self.failure is not None:
+            sink.fail(self.producer, self.failure)
+            return
+        self.apply_batches(sink)
+
+
+@dataclass(slots=True)
+class PackOutput:
+    """A pack's step outputs in the order they reached the sink. Folded onto a fresh link of the
+    same snapshot, they give the graph of the run; staged refinements are the one part bound to
+    the link that judged them."""
+
+    steps: list[StepOutput] = field(default_factory=list)
+
+    def apply(self, sink: PackSink) -> None:
+        for step in self.steps:
+            step.apply(sink)
+
+
+class PackStore(Protocol):
+    """A cache a pack keeps between runs, one blob per name, which the shell opens and owns
+    (`hoglint.source.DirectoryPackStore`). It is a cache (D28): `read` gives None for a miss,
+    an OSError from `read` or `write` goes to `fail`, and the pack goes on without it."""
+
+    def read(self, name: str) -> bytes | None: ...
+
+    def write(self, name: str, data: bytes) -> None: ...
+
+    def fail(self, what: str, error: OSError) -> None: ...
+
+
+class MemoryPackStore:
+    """A pack store that keeps its blobs for one process: tests, and runs with no cache."""
+
+    def __init__(self) -> None:
+        self.blobs: dict[str, bytes] = {}
+
+    def read(self, name: str) -> bytes | None:
+        return self.blobs.get(name)
+
+    def write(self, name: str, data: bytes) -> None:
+        self.blobs[name] = data
+
+    def fail(self, what: str, error: OSError) -> None:
+        """Memory raises no OSError, so nothing reaches here."""
+
+
+@dataclass(frozen=True, slots=True)
+class PackServices:
+    """What a pack reads besides the snapshot: the bytes of its policy files, by the path its
+    section names, and its store between runs. Both come from the shell before the pack runs."""
+
+    files: Mapping[str, bytes]
+    store: PackStore = field(default_factory=MemoryPackStore)
+
+    def policy(self, path: str) -> bytes:
+        """The bytes of one policy file; a path the section does not name is missing."""
+        found = self.files.get(path)
+        if found is None:
+            raise FileNotFoundError(f"{path}: the pack holds no policy file there")
+        return found
 
 
 class Pack(Protocol):
@@ -216,8 +361,8 @@ class Pack(Protocol):
     `[discovery] external` packages (see `Framework` in ledger/envelope.py).
 
     A pack reads no file but the policy files its `policy_file_keys` name (the section keys that
-    hold a path). `produce` gets a root of its own that holds exactly those files, and the
-    section it gets names each one relative to that root, so a read of any other file fails.
+    hold a path). `produce` gets their bytes in `services` (`PackServices`), by the path the
+    section it gets names, and reads nothing from disk.
 
     A pack whose row in one module can move when another module changes, with no trace of that
     read, declares `whole_modules(section) -> tuple[str, ...]`: the module names and fnmatch globs
@@ -231,7 +376,30 @@ class Pack(Protocol):
     A pack that writes a symbol fact on every run from the whole tree, where the fact can sit in
     another file than what it was read from, declares `whole_symbol_kinds(section) ->
     tuple[str, ...]`: the `kind` facts of those symbols. The predictor compares every symbol of
-    such a kind in both trees."""
+    such a kind in both trees.
+
+    A quick check runs no pack, so it reads the symbol facts a first run wrote. A pack that writes
+    symbol facts tells it which commits may move one with three hooks, each given a `SymbolView`
+    of a link (hoglint/focused/symbols.py):
+    - `symbol_context(section, view) -> Any`: on a first run, the JSON data its digests read;
+    - `symbol_reads(section, view, paths) -> dict[str, list[list[str]]]`: per file of `paths`
+      (every file when None), the (module, token) pairs that answering the file's own part of the
+      facts reads in other modules' bindings;
+    - `symbol_inputs(section, view, context, wanted, paths) -> dict[str, dict[str, str]]`: per
+      file of `paths` (every file it reads in when None), a digest of each part of what the facts
+      read in the file, where `wanted` maps a module to the tokens any file's reads name in it. A
+      file the facts read nothing in has none.
+    Equal digests for a commit's files must mean equal facts: the quick check sends a commit
+    whose digests differ to a first run. Such a pack also declares `symbol_fields:
+    frozenset[str]`, the fact keys its digests cover. A fact a served rule reads that a pack writes
+    with no hooks, or that its `symbol_fields` leave out, can move with any file: the quick check
+    then sends every commit that changes a file to a first run.
+
+    A pack whose refinements set attributes on core edges of its `refined_kinds` declares
+    `refined_attributes: frozenset[str]`. A quick check runs no pack, so those edges read the
+    attributes as absent there. A rule that reads one is still judged, and a row of it that blocks
+    goes to the full check; a rule that selects by any other attribute of the pack's vocabulary
+    waits for the push (hoglint/focused/evaluate.py)."""
 
     name: str  # the config section it owns, named after the pack
     allowed_keys: frozenset[str]
@@ -241,7 +409,9 @@ class Pack(Protocol):
     # pack's fields, such as a settings key, and so get another answer, not an unknown.
     refined_kinds: frozenset[str]
 
-    def produce(self, section: Mapping[str, Any], reader: PackReader, sink: PackSink, root: Path) -> None: ...
+    def produce(
+        self, section: Mapping[str, Any], reader: PackReader, sink: PackSink, services: PackServices
+    ) -> None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -284,11 +454,11 @@ class Provider(Protocol):
 class CoverageAdapter(Protocol):
     """Answers whether an outside input list (for example a build tool's task inputs) watches a
     path. It declares `inputs` as a provider does; to ask whether the snapshot holds a file it
-    does not read, it calls `PLUGIN_ROOTS.holds`. In a run it may ask that only about a path its
+    does not read, it calls `RunFiles.holds`. In a run it may ask that only about a path its
     `inputs`, a source pattern or another declared input covers, so the answer is in the run's
-    key; any other question fails the run. An adapter may also have `open_run(options, run_root)`,
-    which the rule calls in place of `open` with the run's root, so the adapter can answer from an
-    answer stored under `PLUGIN_ROOTS.key` before `PLUGIN_ROOTS.of` writes the files it reads.
+    key; any other question fails the run. An adapter may also have `open_run(options, files)`,
+    which the shell calls in place of `open` with the run's files (`RunFiles`), so the adapter can
+    answer from an answer stored under `plugin_key` before `plugin_root` writes the files it reads.
 
     `narrowed` answers a level's `claimed_by`: the file that narrows the inputs which decide for
     the files in `directory` ("" for the repo root), or None where they watch every file or no
@@ -314,13 +484,13 @@ def importable(plugin: object) -> None:
         ProjectPython.current().make_importable(distributions)
 
 
-def open_coverage(adapter: CoverageAdapter, options: Mapping[str, Any], repo: Path) -> Any:
-    """The adapter's handle for a run whose root is `repo`, through `open_run` when it has one."""
+def open_coverage(adapter: CoverageAdapter, options: Mapping[str, Any], files: RunFiles) -> Any:
+    """The adapter's handle for a run of `files`, through `open_run` when it has one."""
     importable(adapter)
     open_run = getattr(adapter, "open_run", None)
     if open_run is not None:
-        return open_run(options, repo)
-    return adapter.open(options, PLUGIN_ROOTS.of(repo, adapter, options))
+        return open_run(options, files)
+    return adapter.open(options, plugin_root(files, adapter, options))
 
 
 class TreePath:
@@ -342,8 +512,18 @@ def declared_inputs(plugin: object, options: Mapping[str, Any]) -> tuple[str, ..
     return tuple(inputs(options)) if inputs is not None else ()
 
 
-class TreeRoot(Protocol):
-    """The files of one git tree, for a run of that tree (see `PluginRoots`)."""
+class RunFiles(Protocol):
+    """The files of one run's snapshot, as its plugins and rules read them: a git tree, or the
+    working tree as git sees it (D40). Each plugin gets a directory of its own that holds exactly
+    the files it declares (`plugin_root`); a question about a file no plugin reads, such as whether
+    it exists, is answered from the snapshot's list of files (`holds`). The run owns it: nothing
+    looks a snapshot up by its directory. `root` is the directory that stands for the snapshot,
+    which a message may name. `stores` are the run's stores, which a plugin's answer store reads."""
+
+    stores: RunStores
+
+    @property
+    def root(self) -> Path: ...
 
     def plugin_root(self, patterns: tuple[str, ...]) -> Path: ...
 
@@ -351,54 +531,58 @@ class TreeRoot(Protocol):
 
     def holds(self, path: str) -> bool: ...
 
+    def file(self, path: str) -> Path | None: ...
 
-class PluginRoots:
-    """Which roots stand for a snapshot: a git tree, or the working tree as git sees it (D40).
+    def logical(self, text: str) -> str:
+        """`text` with the run's scratch directories named by the snapshot's own paths."""
+        ...
 
-    A run's root is an empty directory filed here; each plugin it opens gets a directory of its
-    own that holds exactly the files the plugin declares, written from the snapshot. A question
-    about a file that no plugin reads, such as whether it exists, goes to `holds`, which answers
-    from the snapshot's list of files. A root not filed here is a directory a plugin reads as it
-    is; whether it holds a path is still answered from git's list of its working tree."""
 
-    def __init__(self) -> None:
-        self.trees: dict[Path, TreeRoot] = {}
+class DirectoryFiles:
+    """A directory read as it is, for a run that stands for no snapshot (a test, `explain` of a
+    directory): every plugin reads the directory itself, and whether it holds a path is answered
+    from git's list of its working tree."""
 
-    def add(self, root: Path, tree: TreeRoot) -> None:
-        self.trees[root.resolve()] = tree
+    def __init__(self, root: Path, stores: RunStores | None = None) -> None:
+        from hoglint.ledger.cache import RunStores  # noqa: PLC0415 - the cache module imports this one
 
-    def tree(self, root: Path) -> TreeRoot | None:
-        return self.trees.get(root.resolve())
+        self.directory = root
+        self.stores = stores or RunStores.of_environment()
 
-    def of(self, root: Path, plugin: object, options: Mapping[str, Any]) -> Path:
-        """The root `plugin` reads under `options`."""
-        tree = self.tree(root)
-        return root if tree is None else tree.plugin_root(declared_inputs(plugin, options))
+    @property
+    def root(self) -> Path:
+        return self.directory
 
-    def key(self, root: Path, plugin: object, options: Mapping[str, Any]) -> str:
-        """A digest of the blob ids of what `plugin` reads under `options`, so an answer that
-        depends only on those files can be stored under it; empty for a root that stands for no
-        snapshot, or when the bytes of one of the files are not in a blob."""
-        tree = self.tree(root)
-        return "" if tree is None else tree.inputs_key(declared_inputs(plugin, options))
+    def plugin_root(self, patterns: tuple[str, ...]) -> Path:
+        return self.directory
 
-    def file(self, root: Path, path: str) -> Path | None:
-        """Where the snapshot behind `root` holds the file `path`, written into a directory of its
-        own; None when it holds no such file. An absolute path is a file of its own policy root
-        (`PolicyFiles.anchored`), read as it is."""
-        tree = self.tree(root)
-        if tree is not None and not Path(path).is_absolute():
-            root = tree.plugin_root((path,))
-        found = root / path
+    def inputs_key(self, patterns: tuple[str, ...]) -> str:
+        """No blob ids name a directory's files, so no answer is stored under a key of them."""
+        return ""
+
+    def holds(self, path: str) -> bool:
+        return WorktreeListing.of(self.directory).holds(path)
+
+    def file(self, path: str) -> Path | None:
+        """An absolute path is a file of its own policy root (`PolicyFiles.anchored`), read as it is."""
+        found = self.directory / path
         return found if found.is_file() else None
 
-    def holds(self, root: Path, path: str) -> bool:
-        """Whether the snapshot behind `root` holds `path`, a file or a directory."""
-        tree = self.tree(root)
-        return WorktreeListing.of(root).holds(path) if tree is None else tree.holds(path)
+    def logical(self, text: str) -> str:
+        """The directory is the snapshot itself, so its paths are already the snapshot's."""
+        return text
 
 
-PLUGIN_ROOTS = PluginRoots()
+def plugin_root(files: RunFiles, plugin: object, options: Mapping[str, Any]) -> Path:
+    """The directory `plugin` reads under `options`: exactly the files it declares."""
+    return files.plugin_root(declared_inputs(plugin, options))
+
+
+def plugin_key(files: RunFiles, plugin: object, options: Mapping[str, Any]) -> str:
+    """A digest of the blob ids of what `plugin` reads under `options`, so an answer that depends
+    only on those files can be stored under it; empty when the bytes of one of them are not in a
+    blob, or the files stand for no snapshot."""
+    return files.inputs_key(declared_inputs(plugin, options))
 
 
 class Registry:

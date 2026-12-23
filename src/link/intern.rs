@@ -11,6 +11,7 @@ pub const EMPTY: Sid = 0;
 const NO_SID: Sid = Sid::MAX;
 
 pub struct Interner {
+    shared: Option<Arc<Shared>>,
     /// Every string's text, back to back, in id order.
     text: String,
     /// Where each string ends in `text`; it starts where the string before it ends.
@@ -28,7 +29,7 @@ impl Default for Interner {
     }
 }
 
-fn hash_of(text: &str) -> u64 {
+pub fn hash_of(text: &str) -> u64 {
     let mut hasher = FxHasher::default();
     text.hash(&mut hasher);
     hasher.finish()
@@ -37,6 +38,7 @@ fn hash_of(text: &str) -> u64 {
 impl Interner {
     pub fn new() -> Self {
         let mut interner = Interner {
+            shared: None,
             text: String::new(),
             ends: Vec::new(),
             newest: FxHashMap::default(),
@@ -49,7 +51,10 @@ impl Interner {
     }
 
     /// The id of `text` among the strings with hash `hash`.
-    fn find(&self, hash: u64, text: &str) -> Option<Sid> {
+    pub fn find(&self, hash: u64, text: &str) -> Option<Sid> {
+        if let Some(shared) = &self.shared {
+            return shared.lookup(hash, text, false);
+        }
         let mut at = self.newest.get(&hash).copied().unwrap_or(NO_SID);
         while at != NO_SID {
             if self.s(at) == text {
@@ -62,6 +67,9 @@ impl Interner {
 
     pub fn intern(&mut self, text: &str) -> Sid {
         let hash = hash_of(text);
+        if let Some(shared) = &self.shared {
+            return shared.lookup(hash, text, true).expect("intern");
+        }
         if let Some(id) = self.find(hash, text) {
             return id;
         }
@@ -79,6 +87,15 @@ impl Interner {
 
     pub fn s(&self, id: Sid) -> &str {
         let at = id as usize;
+        if let Some(shared) = &self.shared {
+            if at < shared.base.len() {
+                return shared.base.s(id);
+            }
+            return shared
+                .slot(at - shared.base.len())
+                .get()
+                .expect("assigned id");
+        }
         let start = if at == 0 {
             0
         } else {
@@ -103,11 +120,14 @@ impl Interner {
     }
 
     pub fn len(&self) -> usize {
-        self.ends.len()
+        self.shared.as_ref().map_or_else(
+            || self.ends.len(),
+            |s| s.base.len() + s.index.lock().expect("string index").len(),
+        )
     }
 
     pub fn is_empty(&self) -> bool {
-        self.ends.len() <= 1
+        self.len() <= 1
     }
 
     /// `a + "." + b`, as Python's `".".join([a, b])`: an empty `a` still gets its dot.
@@ -167,5 +187,84 @@ impl Interner {
     pub fn last(&mut self, id: Sid) -> Sid {
         let parts = self.segs(id);
         parts[parts.len() - 1]
+    }
+}
+
+/// The producer and an on-demand decoder must agree on every Sid. Existing
+/// borrowed strings stay valid while a lookup adds new ones. Only the small
+/// suffix added during production needs shared storage.
+type Chunk = std::sync::OnceLock<Box<[std::sync::OnceLock<Arc<str>>]>>;
+pub(super) struct Shared {
+    base: Interner,
+    index: std::sync::Mutex<FxHashMap<Arc<str>, Sid>>,
+    chunks: [Chunk; 32],
+}
+
+impl Shared {
+    fn slot(&self, offset: usize) -> &std::sync::OnceLock<Arc<str>> {
+        let n = offset + 64;
+        let bit = n.ilog2();
+        let size = 1usize << bit;
+        &self.chunks[bit as usize - 6]
+            .get_or_init(|| (0..size).map(|_| std::sync::OnceLock::new()).collect())[n - size]
+    }
+
+    fn lookup(&self, hash: u64, text: &str, insert: bool) -> Option<Sid> {
+        if let Some(id) = self.base.find(hash, text) {
+            return Some(id);
+        }
+        let mut ids = self.index.lock().expect("string index");
+        if let Some(&id) = ids.get(text) {
+            return Some(id);
+        }
+        if !insert {
+            return None;
+        }
+        let offset = ids.len();
+        let id = (self.base.len() + offset) as Sid;
+        let value: Arc<str> = text.into();
+        self.slot(offset).set(value.clone()).expect("fresh id");
+        ids.insert(value, id);
+        Some(id)
+    }
+}
+
+impl Interner {
+    pub(super) fn share(&mut self) -> std::sync::Weak<Shared> {
+        let shared = Arc::new(Shared {
+            base: std::mem::take(self),
+            index: std::sync::Mutex::default(),
+            chunks: std::array::from_fn(|_| std::sync::OnceLock::new()),
+        });
+        let handle = Arc::downgrade(&shared);
+        self.shared = Some(shared);
+        handle
+    }
+
+    pub(super) fn decoder(handle: &std::sync::Weak<Shared>) -> Self {
+        Self {
+            shared: Some(handle.upgrade().expect("active producer")),
+            ..Self::new()
+        }
+    }
+
+    pub(super) fn finish_shared(&mut self) {
+        if let Some(shared) = self.shared.take() {
+            let shared = Arc::try_unwrap(shared).ok().expect("no live decoder");
+            let count = shared.index.lock().expect("string index").len();
+            let mut base = shared.base;
+            let mut left = count;
+            for chunk in shared
+                .chunks
+                .into_iter()
+                .filter_map(std::sync::OnceLock::into_inner)
+            {
+                for cell in chunk.into_vec().into_iter().take(left) {
+                    base.intern(&cell.into_inner().expect("assigned id"));
+                    left -= 1;
+                }
+            }
+            *self = base;
+        }
     }
 }

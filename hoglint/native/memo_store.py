@@ -9,7 +9,7 @@ databases go whole.
 A step's state is a manifest (part -> digest) and its parts (hoglint/core/memo.py):
 - `keys`: one row per stored manifest: the step key (step and policy), the digest of the
   manifest's bytes, the day a run last read it (`used`), its size with the parts first written
-  with it, and when a run last wrote or read it (`touched`), which orders a step's states.
+  with it, and when it last became newest or advanced its read day (`touched`).
 - `blobs`: the manifest's bytes under the same id. Its ids are never given out twice
   (`AUTOINCREMENT`), not even after the newest row was lost, so a key whose manifest is gone
   leads nowhere and a new state never meets an old key's id.
@@ -40,12 +40,14 @@ from typing import Any, ClassVar
 from hoglint.core.memo import Written, decode_body, encode_body
 from hoglint.ledger.cache import MEMO, MEMO_STORE, RunStores
 from hoglint.ledger.envelope import ENGINE_NATIVE, EngineId, EngineSources
-from hoglint.native import bridge
+from hoglint.native import answer_store, bridge
 from hoglint.native.factdb import EPOCH, FactDatabase, is_corrupt
 
 CRATE = bridge.CRATE
 PACKAGE = CRATE / "hoglint"
 LAYOUT = 5
+# How long a connection waits for another's lock, and how long the store's setup keeps trying.
+BUSY_TIMEOUT = 10
 # States of a step past the newest few are not read again and go.
 STATES_KEPT = 4
 SCHEMA = (
@@ -78,8 +80,13 @@ class MemoDatabase(FactDatabase):
         conn.executemany("INSERT OR IGNORE INTO doomed VALUES (?)", [(entry_id,) for entry_id in ids])
         conn.execute("DELETE FROM blobs WHERE id IN (SELECT id FROM doomed)")
         conn.execute("DELETE FROM keys WHERE id IN (SELECT id FROM doomed)")
+        # Only the evicted states can release a part. Use both posting
+        # indexes so expiring one step never walks every other step.
+        conn.execute(
+            "DELETE FROM parts WHERE digest IN (SELECT part FROM refs WHERE state IN (SELECT id FROM doomed))"
+            " AND NOT EXISTS (SELECT 1 FROM refs r WHERE r.part = parts.digest AND r.state NOT IN (SELECT id FROM doomed))"
+        )
         conn.execute("DELETE FROM refs WHERE state IN (SELECT id FROM doomed)")
-        conn.execute("DELETE FROM parts WHERE digest NOT IN (SELECT part FROM refs)")
 
 
 class MemoStore:
@@ -87,7 +94,7 @@ class MemoStore:
 
     def __init__(self, root: Path, engine: str, stores: RunStores | None = None) -> None:
         self.database = MemoDatabase(root / MEMO, engine, LAYOUT)
-        self.stores = stores or RunStores.current()
+        self.stores = stores or RunStores.of_environment()
         self.conn: sqlite3.Connection | None = None
         self.broken = False
 
@@ -118,12 +125,18 @@ class MemoStore:
             return self.conn
         try:
             self.database.directory.mkdir(parents=True, exist_ok=True)
-            conn = sqlite3.connect(self.database.path, timeout=10, isolation_level=None)
+            conn = sqlite3.connect(self.database.path, timeout=BUSY_TIMEOUT, isolation_level=None)
             self.conn = conn
-            conn.execute("PRAGMA journal_mode = WAL")
-            conn.execute("PRAGMA synchronous = NORMAL")
-            if conn.execute("PRAGMA user_version").fetchone()[0] != LAYOUT:
-                self.set_up(conn)
+
+            def set_up_store() -> None:
+                conn.execute("PRAGMA journal_mode = WAL")
+                conn.execute("PRAGMA synchronous = NORMAL")
+                if conn.execute("PRAGMA user_version").fetchone()[0] != LAYOUT:
+                    self.set_up(conn)
+
+            # Two checks that open a new store at once both switch it to WAL; SQLite can turn one
+            # down at once, which would cost that check every pack item.
+            answer_store.set_up(set_up_store, BUSY_TIMEOUT)
         except (OSError, sqlite3.Error) as error:
             self.fail(error)
             return None
@@ -205,8 +218,13 @@ class MemoStore:
                     self.insert(conn, step, now, day)
                 elif step.used is not None:
                     conn.execute(
-                        "UPDATE keys SET touched = ?, used = ? WHERE step = ? AND digest = ?",
-                        (now, day, step.step, step.used),
+                        # Fresh hits need neither a new age nor a promotion.
+                        # Check the ordering under the write lock because
+                        # a concurrent run can have published since our read.
+                        "UPDATE keys SET touched = ?, used = ? WHERE step = ? AND digest = ?"
+                        " AND (used != ? OR id != (SELECT id FROM keys WHERE step = ?"
+                        " ORDER BY touched DESC, id DESC LIMIT 1))",
+                        (now, day, step.step, step.used, day, step.step),
                     )
             conn.execute("COMMIT")
         except sqlite3.Error as error:

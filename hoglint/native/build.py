@@ -17,9 +17,11 @@ from hoglint.constants import context_sets
 from hoglint.core.config import CoreConfig
 from hoglint.core.memo import NULL_TRACER, FileKeysMap, Traced, TracedMap, TracedQuery, Tracer
 from hoglint.core.modules import FirstParty
+from hoglint.core.postings import Scopes
 from hoglint.core.records import RecordBodies
 from hoglint.core.sites import MODULE_SCOPE, FileScope, Lookup
 from hoglint.core.symbols import Hit, ModuleTable, Tables, module_assigns
+from hoglint.core.work import count, load_field
 from hoglint.model import Context, EntityId, Site
 from hoglint.native.graph import EdgeMaker
 
@@ -48,6 +50,7 @@ class NativeRecord(dict[str, Any]):
         dict.__setitem__(self, "path", path)
 
     def load(self, key: str) -> Any:
+        load_field(self.file)
         text = self.link.raw(self.file, key)
         value = orjson.loads(text) if text is not None else ABSENT
         dict.__setitem__(self, key, value)
@@ -435,19 +438,71 @@ class NativeBuild:
         entities = Entities(maker)
         self.resolver = NativeResolver(link, entities)
         self.classes = NativeClassIndex(link, entities, self.store, paths)
-        self.files: list[FileScope] = [
-            NativeFileScope(scope, paths[file], module, is_package, self.store.records[paths[file]], bits)
-            for scope, (file, module, is_package, bits) in enumerate(link.scopes())
+        plan = link.scope_plan()
+        self.files = Scopes(
+            (
+                NativeFileScope(scope, paths[file], module, is_package, self.store.records[paths[file]], bits)
+                for scope, (file, module, is_package, bits) in enumerate(link.scopes())
+            ),
+            plan,
+        )
+        self.scope_of = self.files.paths
+        excluded = [
+            s for s in self.files if not self.first_party.contains(s.module) or dict.get(s.record, "status") != "ok"
         ]
-        self.scope_of = {scope.path: scope for scope in self.files}
+        self.import_owners: dict[tuple[str, ...], list[str]] = {}
+        self.excluded = [s.path for s in excluded]
+        self.party = self.files.without(excluded)
+        hit = bool(plan and plan[0])
+        count("scope_index_hit", int(hit))
+        count(
+            "scope_index_rows",
+            0 if hit else len(self.files),
+        )
+
         self.content_keys: dict[str, str | None] = dict(zip(paths, link.blob_keys(), strict=True))
         self.context = NativeContext(link, entities, self.scope_of, self.content_keys)
         self.bodies_cache: dict[str, RecordBodies] = {}
+
+    def party_files(self, roots: tuple[str, ...] | None) -> Scopes:
+        if roots is None:
+            return self.party
+        return self.party.subset(roots)
+
+    def dependencies(self, queries: list[tuple[str, str]]) -> list[list[str]]:
+        requests = []
+        imports: dict[int, list[str]] = {}
+        for i, (kind, key) in enumerate(queries):
+            if kind == "importing":
+                (names,) = orjson.loads(key)
+                paths = self.import_owners.get(tuple(names))
+                if paths is None:
+                    paths = sorted({self.paths[file] for file, _ in self.link.import_rows_named(names)})
+                imports[i] = paths + ["\0import/" + name for name in names]
+            elif kind in ("table", "resolve-dotted"):
+                requests.append((kind, key, None))
+            elif kind in ("value-lookup", "chain-lookup"):
+                path, content, value, at, line = orjson.loads(key)
+                scope = self.context.scope_at(path, content)
+                requests.append((kind, scope.module, (scope.scope, value, at, line)))
+            else:
+                module, argument, *_ = orjson.loads(key)
+                requests.append((kind, module, argument))
+        found = iter(self.link.resolution_sources(requests) if requests else [])
+        return [imports[i] if i in imports else next(found) for i in range(len(queries))]
 
     def trace_with(self, tracer: Tracer) -> None:
         """Notes what packs read of this build on `tracer`, the run's pack memo's: the files by
         id and content key, and each query the build answers."""
         tracer.files = FileKeysMap(self.paths, self.content_keys)
+        if tracer.subscriptions:
+            tracer.dependencies = self.dependencies
+            if self.link.sparse_consumers():
+                tracer.prefetch = self.link.prefetch_queries
+            tracer.files.import_spellings = self.link.import_spellings
+            tracer.files.modules = self.index.module_of
+            tracer.files.heads = sorted(self.index.repo_heads)
+            tracer.files.excluded = self.excluded
         for record in self.store.records.values():
             record.tracer = tracer
         reads = [*self.index.reads, self.tables.table_read]
@@ -479,6 +534,8 @@ class NativeBuild:
             dict.clear(record)
         self.store.records.clear()
         self.tables.cache.clear()
+        self.import_owners.clear()
+        self.party.clear()
         self.files.clear()
         self.scope_of.clear()
         self.content_keys.clear()

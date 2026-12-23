@@ -14,7 +14,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import StrEnum
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from hoglint.config.model import Config, CoverSpec, RuleSpec
@@ -37,6 +36,7 @@ from hoglint.model import (
 
 if TYPE_CHECKING:
     from hoglint.native.labels import NativeLabeler
+    from hoglint.rule_inputs import RuleInputs
     from hoglint.rules.entities import CoveragePrimitive, EdgeInventory, EntityRule
     from hoglint.rules.exports import ExportPrimitive
     from hoglint.rules.graphs import CyclePrimitive, CycleRow, Found, ReachPrimitive
@@ -180,21 +180,19 @@ class RuleContext:
     """Shared state of one evaluation: config, graph, labels and the runs so far. The native
     evaluator judges (`NativeRuleContext`); a rule words what it gives."""
 
-    def __init__(self, config: Config, graph: Graph, labeler: NativeLabeler, repo_root: Path | None = None) -> None:
+    def __init__(self, config: Config, graph: Graph, labeler: NativeLabeler, inputs: RuleInputs) -> None:
         self.config = config
         self.graph = graph
         self.labeler = labeler
-        self.repo_root = repo_root
+        self.inputs = inputs
         self.index = labeler.index
         self.results: dict[str, RuleRun] = {}
 
+    def record_rule_reads(self) -> None:
+        """Record demand through the last level if the backend tracks file loads."""
+
     def find_conflicts(self) -> None:
         """Records every label the config sets two ways on this graph, before any rule runs."""
-        raise NotImplementedError
-
-    def met_conflicts(self) -> None:
-        """Records the labels set two ways that the run met so far: those met only where
-        something reads them."""
         raise NotImplementedError
 
     # What the native evaluator answers (`NativeRuleContext`): a rule asks its context, and words
@@ -316,6 +314,15 @@ def context_class(index: GraphIndex) -> type[RuleContext]:
     """The rule context for an index: the native graph's, whose evaluator judges every rule. A
     graph that is not linked natively has none: rules run in the native evaluator only."""
     found = getattr(index, "context_class", None)
+    if found is None:
+        raise EngineError("rules run in the native evaluator only: link the graph natively first")
+    return found
+
+
+def scoped_context_class(index: GraphIndex) -> Any:
+    """The rule context of a run over part of the graph (`EngineScope`): the native graph's,
+    whose evaluator labels and judges only the scope's modules."""
+    found = getattr(index, "scoped_context_class", None)
     if found is None:
         raise EngineError("rules run in the native evaluator only: link the graph natively first")
     return found

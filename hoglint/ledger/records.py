@@ -13,8 +13,11 @@ from __future__ import annotations
 import datetime
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
+from hashlib import sha256
 from pathlib import Path
 from typing import Any, Final
+
+import orjson
 
 from hoglint.ledger.equality import EqualityResult, LineDiff
 from hoglint.ledger.file import LineKey, parse_key, render_key
@@ -22,6 +25,7 @@ from hoglint.model import Edge, Finding, FindingStatus, IncompleteCause, Incompl
 from hoglint.rules.base import IncompleteItem
 from hoglint.rules.exceptions import ExceptionReport, ExceptionsFile
 from hoglint.rules.levels import Block
+from hoglint.rules.rule_store import RuleImage
 
 
 def touches(touched: set[str], paths: Iterable[str], subjects: Iterable[str]) -> bool:
@@ -151,6 +155,99 @@ WITNESS_FIELDS = 6
 STATUS_VALUES = frozenset(status.value for status in FindingStatus)
 
 
+class FindingIndex:
+    """Ordered ordinals in the corresponding complete findings section.
+
+    Only matching sites need decoding. A nonempty path at line zero
+    still counts as a place for a new file, but never as accepted debt.
+    """
+
+    def __init__(self) -> None:
+        self.new: dict[int, LineKey] = {}
+        self.sites: dict[str, list[tuple[int, int]]] = {}
+        self.debt: dict[str, list[tuple[int, int]]] = {}
+        self.unplaced: dict[str, list[int]] = {}
+        self.paths: list[Any] = []
+        self.accepted = 0
+        self.decoded: dict[int, FindingRecord] = {}
+        self.chunks: list[bytes] = []
+
+    def bind(
+        self,
+        image: RuleImage,
+        witness_stamp: bytes,
+        start: int,
+        rule: str,
+        identities: list[tuple[str, ...]],
+        statuses: list[FindingStatus],
+        witnesses: list[Any],
+        shown: list[Any],
+        subjects: list[Any],
+    ) -> None:
+        """Address the posting list by its source columns, never a tree hint.
+        Rule-local offsets survive insertions in earlier rules."""
+        if not statuses:
+            return
+        stamp = sha256(witness_stamp + orjson.dumps((identities, statuses, shown, subjects))).digest()
+        data = image.read()
+        if data and data[:32] == stamp:
+            new, sites, debt, unplaced, accepted, paths = orjson.loads(data[32:])
+        else:
+            local = FindingIndex()
+            local.add(0, rule, identities, statuses, witnesses, shown, subjects)
+            new = list(local.new)
+            sites, debt, unplaced, accepted = local.sites, local.debt, local.unplaced, local.accepted
+            by_identity: dict[tuple[str, ...], set[str]] = {}
+            for identity, places in zip(identities, witnesses, strict=True):
+                by_identity.setdefault(identity, set()).update(place[1] for place in places)
+            paths = [[rule, key, sorted(files)] for key, files in by_identity.items()]
+            image.publish(stamp + orjson.dumps((new, sites, debt, unplaced, accepted, paths)))
+        self.paths.extend(paths)
+        self.accepted += accepted
+        self.new.update((start + i, (rule, identities[i])) for i in new)
+        for module, ats in unplaced.items():
+            self.unplaced.setdefault(module, []).extend(start + i for i in ats)
+        for target, source in ((self.sites, sites), (self.debt, debt)):
+            for path, rows in source.items():
+                target.setdefault(path, []).extend((line, start + i) for line, i in rows)
+
+    def add(
+        self,
+        start: int,
+        rule: str,
+        identities: list[tuple[str, ...]],
+        statuses: list[FindingStatus],
+        witnesses: list[Any],
+        shown: list[Any],
+        subjects: list[Any],
+    ) -> None:
+        for i, status in enumerate(statuses):
+            at = start + i
+            if status is FindingStatus.ACCEPTED:
+                self.accepted += 1
+                for _, path, line, *_ in witnesses[i]:
+                    if path and line > 0:
+                        self.debt.setdefault(path, []).append((line, at))
+            elif status is FindingStatus.NEW:
+                self.new[at] = (rule, identities[i])
+                placed = False
+                for witness in witnesses[i]:
+                    if witness[1]:
+                        self.sites.setdefault(witness[1], []).append((witness[2], at))
+                        placed = True
+                if shown[i] and shown[i][1]:
+                    self.sites.setdefault(shown[i][1], []).append((shown[i][2], at))
+                    placed = True
+                if not placed:
+                    for module in subjects[i]:
+                        self.unplaced.setdefault(module, []).append(at)
+
+    def record(self, rows: list[Any], at: int) -> FindingRecord:
+        if at not in self.decoded:
+            self.decoded[at] = FindingRecord.from_json(rows[at])
+        return self.decoded[at]
+
+
 class StoredFindings:
     """The findings section as it is stored: one row per finding in `FindingRecord.to_json`'s
     form, a list or a tuple. A row becomes a `FindingRecord` when a reader asks for it, so a
@@ -176,6 +273,8 @@ class StoredFindings:
     SHOWN_LINE: Final = 2
 
     def __init__(self, rows: list[Any] | None = None) -> None:
+        self.index: FindingIndex | None = None
+        self.head_paths: dict[LineKey, set[str]] | None = None
         self.rows: list[Any] = rows if rows is not None else []
 
     @staticmethod
@@ -286,6 +385,8 @@ class StoredFindings:
 
     def witness_paths(self, rules: frozenset[str]) -> dict[LineKey, set[str]]:
         """The files of the witnesses of each line of `rules`: where the code that makes it sits."""
+        if self.head_paths is not None:
+            return {k: v for k, v in self.head_paths.items() if k[0] in rules}
         out: dict[LineKey, set[str]] = {}
         for row in self.rows:
             if row[self.RULE] in rules:

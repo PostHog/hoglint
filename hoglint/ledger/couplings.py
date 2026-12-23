@@ -21,7 +21,7 @@ from hoglint.config.model import RuleSpec
 from hoglint.ledger.envelope import EngineError
 from hoglint.ledger.file import LineKey
 from hoglint.model import Edge, Graph
-from hoglint.native.bridge import engine_errors
+from hoglint.native.graph import NativeGraph
 from hoglint.native.labels import NativeLabeler
 from hoglint.rules.base import EdgeRule, rule_kinds
 from hoglint.rules.engine import RunResult, primitive_of
@@ -54,7 +54,11 @@ class CouplingScan:
     def counts(self) -> dict[Coupling, int]:
         if not self.scope:
             return {}
-        edges = [edge for edge in self.graph.edges if self.touches(edge)]
+        if isinstance(self.graph, NativeGraph):
+            ids = self.graph.link.scoped_edges(sorted(self.scope))
+            edges = self.graph.core.get(ids)
+        else:
+            edges = [edge for edge in self.graph.edges if self.touches(edge)]
         out: Counter[Coupling] = Counter()
         for at, spec in enumerate(self.result.config.rules.values()):
             if not spec.ledger:
@@ -86,8 +90,8 @@ class CouplingScan:
         """The values of `columns` per destination of each edge rule `at` sees; None for an edge it
         does not see."""
         paths = [column.split(".") for column in columns]
-        with engine_errors():
-            return self.evaluator().edge_values(at, [edge.handle for edge in edges], paths)
+        labeler = self.native_labeler()
+        return labeler.ask(labeler.answers().edge_values, at, [edge.handle for edge in edges], paths)
 
     def pair(self, modules: tuple[str, ...], group: str) -> tuple[str | None, ...]:
         """The groups of a source and a destination module; None for a group that is not known."""
@@ -118,12 +122,13 @@ class CouplingScan:
             out.append([(spec.id, src, str(target), edge.kind, value) for target in reported for value in columns])
         return out
 
-    def evaluator(self) -> Any:
-        """The run's native evaluator, which judges which edges a rule sees and their columns."""
+    def native_labeler(self) -> NativeLabeler:
+        """The run's labeler, whose native evaluator judges which edges a rule sees and their
+        columns."""
         labeler = self.result.labeler
         if not isinstance(labeler, NativeLabeler) or labeler.context is None:
             raise EngineError("the couplings scan needs a run of the native evaluator")
-        return labeler.answers()
+        return labeler
 
     @staticmethod
     def couplings(rule: str, edge: Edge, values: Iterable[tuple[str, ...]]) -> list[Coupling]:

@@ -45,7 +45,7 @@ def watched(repo: Path, work: Path) -> tuple[dict[str, Any], Commands]:
     commands = Commands(repo, work)
     out = io.StringIO()
     try:
-        with stub_site(), contextlib.redirect_stdout(out), commands.stores.as_current():
+        with stub_site(), contextlib.redirect_stdout(out):
             assert commands.watched(None, None, None) == 0
     finally:
         commands.snapshots.close()
@@ -722,7 +722,7 @@ def test_watched_is_the_required_paths_the_zones_the_entries_and_the_packages_ab
     (tmp_path / "parts").mkdir()
     commands = Commands(repo, tmp_path / "parts")
     try:
-        with stub_site(), commands.stores.as_current():
+        with stub_site():
             run = commands.runner.run(repo)
     finally:
         commands.snapshots.close()
@@ -744,6 +744,8 @@ def test_a_failed_producer_makes_the_answer_incomplete(tmp_path: Path, monkeypat
     def fail(self: AppSetupImports) -> list:
         raise RuntimeError("planted")
 
+    # A previous watched run can satisfy the setup fold without calling the planted producer.
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.setattr(AppSetupImports, "produce", fail)
     repo = tmp_path / "repo"
     copy_tree(repo)
@@ -820,7 +822,7 @@ def test_a_failed_key_claim_has_no_input_list_to_add_to(tmp_path: Path) -> None:
     commands = Commands(repo, tmp_path / "run")
     out = io.StringIO()
     try:
-        with stub_site(), contextlib.redirect_stdout(out), commands.stores.as_current():
+        with stub_site(), contextlib.redirect_stdout(out):
             assert commands.check(False, False, False) == 1
     finally:
         commands.snapshots.close()

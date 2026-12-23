@@ -3,10 +3,9 @@ are judged in the link (native_uses.py)."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-
 from hoglint.core.harness import FileItems, failure_edge
 from hoglint.core.memo import NOTHING, ItemOutput
+from hoglint.core.reader import CallSites
 from hoglint.core.records import str_literal
 from hoglint.core.sites import FileScope
 from hoglint.model import NO_LITERAL, Edge, Resolution
@@ -97,17 +96,17 @@ class GetModelItems(FileItems):
     """`django.get-model` as one item per file: its `get_model` calls, read for the files that
     run in one query."""
 
-    def __init__(self, producer: GetModelProducer, files: list[FileScope]) -> None:
-        super().__init__(producer.reader, files, producer.failure)
-        self.producer = producer
-        self.calls: dict[str, list[list]] = {}
+    sparse_claims = True
 
-    def prepare(self, keys: Sequence[str]) -> None:
-        found = self.reader.calls_named(self.scopes(keys), "calls", (GET_MODEL,))
-        self.calls = {scope.path: rows for scope, rows in found}
+    def __init__(self, producer: GetModelProducer, files: list[FileScope]) -> None:
+        # Enumerate before reuse, so a first call adds a key and deleting
+        # the last call retracts it without storing every negative file.
+        self.calls = CallSites(producer.reader, files, (GET_MODEL,))
+        super().__init__(producer.reader, self.calls.files, producer.failure)
+        self.producer = producer
 
     def file_item(self, scope: FileScope) -> ItemOutput:
-        rows = self.calls.get(scope.path)
+        rows = self.calls.at(scope)
         if not rows:
             return NOTHING
 

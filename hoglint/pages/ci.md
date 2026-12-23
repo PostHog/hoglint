@@ -22,9 +22,18 @@ What it prints, with `--format github` (the default and, for now, the only forma
 
 The advice under an advisory row is the rule's `ways` in the policy, the same text `hoglint explain <rule>` prints. A preset that wants other words for its advisory rows in CI changes the rule's `ways`.
 
-When the JSON file holds no object of format 1 (hoglint could not run, or the step's timeout killed it), the summary shows the first line of stderr, and there is no annotation.
+When the JSON file holds no object of format 1 or 4 (hoglint could not run, or the step's timeout killed it), the summary shows the first line of stderr, and there is no annotation.
 
 Exit code: always 0. The checker's own exit decides the CI step, so the step exits with the code it kept. When the report cannot read its input or the diff, it says so in one line and still exits 0.
+
+## Checking without persistent state
+
+On a cache miss, `compare` computes both sides without recording change answers.
+The same applies to `scan` and checks of the working tree. Only eligible staged checks record.
+Use a fresh job-local directory for `XDG_CACHE_HOME` and discard it at job exit.
+Set `HOGLINT_NO_ANSWER_CACHE=1` and `HOGLINT_PACK_MEMO=off` to skip recording change answers and pack items.
+Facts and summaries can still be written inside the temporary directory.
+Keep that directory out of cache uploads so no store survives the job.
 
 ## `hoglint ci facts`
 

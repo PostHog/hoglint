@@ -7,23 +7,34 @@ every edge kind it may emit goes incomplete in the rules that read it.
 
 from __future__ import annotations
 
-import shutil
-import tempfile
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from hoglint.config import Config
 from hoglint.config.model import snapshot_path
+from hoglint.core.analysis import FactSource
 from hoglint.facts import FACT_KINDS, FactNeeds
-from hoglint.ledger.cache import RunStores
+from hoglint.ledger.cache import PACKS_STORE, RunStores
 from hoglint.ledger.envelope import ConfigInputs
-from hoglint.ledger.listing import Listing, TreeListing, WorktreeListing
+from hoglint.ledger.listing import Listing, Listings
+from hoglint.ledger.scan import write_atomic
 from hoglint.model import Graph
-from hoglint.plugins import REGISTRY, Pack, PackReader, PackSink, ProducerFailure
+from hoglint.plugins import (
+    REGISTRY,
+    MemoryPackStore,
+    Pack,
+    PackReader,
+    PackServices,
+    PackSink,
+    PackStore,
+    ProducerFailure,
+)
 
 if TYPE_CHECKING:
     from hoglint.core.config import CoreConfig
+    from hoglint.native.changes import Capture
 
 
 def active_packs(config: Config) -> list[tuple[Pack, Mapping[str, Any]]]:
@@ -36,63 +47,129 @@ def active_packs(config: Config) -> list[tuple[Pack, Mapping[str, Any]]]:
     return out
 
 
-class PackRoot:
-    """A directory of one pack's own: it holds exactly the policy files the pack's
-    `policy_file_keys` name, and the pack's section names those copies. A path under the code
-    root is written from the run's snapshot (`listing`), as every other input of the run is; an
-    absolute path, which `PolicyFiles.anchored` makes for a policy root of its own, is copied as
-    it is. A pack that reads any other file finds nothing there, so it fails instead of reading
-    the working tree."""
+@dataclass(frozen=True, slots=True)
+class PolicyFile:
+    """A policy file a pack's section names: its bytes, or the error that reading them raised,
+    raised again where the pack would have read the file."""
 
-    def __init__(self, pack: Pack, section: Mapping[str, Any], listing: Listing, directory: Path) -> None:
-        self.pack = pack
+    value: str
+    data: bytes = b""
+    error: Exception | None = None
+
+
+def policy_file_keys(pack: Pack, section: Mapping[str, Any]) -> list[str]:
+    """The keys of `section` that name one of the pack's policy files, in the pack's order."""
+    return [key for key in getattr(pack, "policy_file_keys", ()) if isinstance(section.get(key), str) and section[key]]
+
+
+def read_policy_files(pack: Pack, section: Mapping[str, Any], listing: Listing) -> dict[str, PolicyFile]:
+    """The bytes of each policy file the pack's section names, read once before any pack runs. A
+    path under the code root is read from the run's snapshot (`listing`), as every other input of
+    the run is; an absolute path, which `PolicyFiles.anchored` makes for a policy root of its own,
+    is read as it is. A file the snapshot does not hold or cannot read is an error the pack fails on."""
+    keys = policy_file_keys(pack, section)
+    relative = [snapshot_path(section[key]) for key in keys if not Path(section[key]).is_absolute()]
+    try:
+        known = listing.read(relative)
+    except Exception as error:  # noqa: BLE001 - the pack fails on it, as on any unreadable policy file
+        return {key: PolicyFile(section[key], error=error) for key in keys}
+    out = {}
+    for key in keys:
+        value = section[key]
+        try:
+            out[key] = PolicyFile(value, read_policy_file(value, listing, known))
+        except OSError as error:
+            out[key] = PolicyFile(value, error=error)
+    return out
+
+
+def read_policy_file(value: str, listing: Listing, known: Mapping[str, bytes]) -> bytes:
+    if Path(value).is_absolute():
+        return Path(value).read_bytes()
+    path = snapshot_path(value)
+    data = known.get(path) if path in listing.modes else None
+    on_disk = listing.disk_file(path) if path in listing.modes and data is None else None
+    if on_disk is not None:
+        try:
+            data = (listing.repo / on_disk).read_bytes()
+        except OSError:
+            data = None
+    if data is None:
+        raise FileNotFoundError(f"{value}: the snapshot holds no file there that hoglint can read")
+    return data
+
+
+def read_pack_policies(packs: list[tuple[Pack, Mapping[str, Any]]], listing: Listing) -> PackPolicies:
+    return {pack.name: read_policy_files(pack, section, listing) for pack, section in packs}
+
+
+# Each active pack's policy files by key, by pack name.
+PackPolicies = Mapping[str, Mapping[str, PolicyFile]]
+
+
+class PackFiles:
+    """One pack's policy files as it reads them: exactly the files its `policy_file_keys` name,
+    from the bytes read before the packs ran (`PolicyFile`), each under a path of its own that
+    the section names instead. A pack that asks for any other file finds nothing."""
+
+    def __init__(self, section: Mapping[str, Any], files: Mapping[str, PolicyFile]) -> None:
         self.section = section
-        self.listing = listing
-        self.directory = directory
+        self.files = files
 
-    def copy(self, key: str, value: str, known: Mapping[str, bytes]) -> Path:
-        """Writes the policy file `value` names under the directory; returns the copy's path
-        relative to it. `known` holds the bytes of the pack's policy files read from blobs."""
-        if Path(value).is_absolute():
-            copy = Path(key) / Path(value).name
-            (self.directory / key).mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(value, self.directory / copy)
-            return copy
-        path = snapshot_path(value)
-        if path not in self.listing.modes or self.listing.write(self.directory / key, [path], known):
-            raise FileNotFoundError(f"{value}: the snapshot holds no file there that hoglint can read")
-        return Path(key) / path
-
-    def section_of_copies(self) -> dict[str, Any]:
-        """The section with each policy file key naming the file's copy, relative to the directory."""
+    def section_and_bytes(self) -> tuple[dict[str, Any], dict[str, bytes]]:
+        """The section with each policy file key naming the file's own path, and the bytes by
+        that path. A file that could not be read raises its stored error."""
         out = dict(self.section)
-        named: dict[str, str] = {}
-        for key in getattr(self.pack, "policy_file_keys", ()):
-            value = self.section.get(key)
-            if isinstance(value, str) and value:
-                named[key] = value
-        relative = [snapshot_path(value) for value in named.values() if not Path(value).is_absolute()]
-        known = self.listing.read(relative)
-        for key, value in named.items():
-            out[key] = self.copy(key, value, known).as_posix()
-        return out
+        data: dict[str, bytes] = {}
+        for key, file in self.files.items():
+            if file.error is not None:
+                raise file.error
+            inside = Path(file.value).name if Path(file.value).is_absolute() else snapshot_path(file.value)
+            path = (Path(key) / inside).as_posix()
+            data[path] = file.data
+            out[key] = path
+        return out, data
+
+
+class DirectoryPackStore:
+    """The packs' store (`PackStore`) as files of one directory under the cache root. A missing
+    file is a miss; an OSError fails the run's packs store once (`RunStores.fail`)."""
+
+    def __init__(self, root: Path, stores: RunStores) -> None:
+        self.root = root
+        self.stores = stores
+
+    def read(self, name: str) -> bytes | None:
+        try:
+            return (self.root / name).read_bytes()
+        except FileNotFoundError:
+            return None
+
+    def write(self, name: str, data: bytes) -> None:
+        write_atomic(self.root / name, data)
+
+    def fail(self, what: str, error: OSError) -> None:
+        self.stores.fail(PACKS_STORE.name, error, what)
 
 
 def run_packs(
-    packs: list[tuple[Pack, Mapping[str, Any]]], reader: PackReader, sink: PackSink, listing: Listing
+    packs: list[tuple[Pack, Mapping[str, Any]]],
+    reader: PackReader,
+    sink: PackSink,
+    policies: PackPolicies,
+    store: PackStore | None = None,
 ) -> None:
-    """Each active pack in order, into one sink, each reading through a root of its own (see
-    `PackRoot`); `listing` is the run's snapshot, which the policy's relative paths name. A pack
-    that raises, or whose policy file is missing, is a failed producer."""
+    """Each active pack in order, into one sink, each with its own policy files as `policies`
+    has them (`PackFiles`) and the shell's pack store. A pack that raises, or whose policy file
+    is missing, is a failed producer."""
+    store = store if store is not None else MemoryPackStore()
     for pack, section in packs:
-        with tempfile.TemporaryDirectory(prefix=f"pack-{pack.name}-") as scratch:
-            directory = Path(scratch)
-            try:
-                own = PackRoot(pack, section, listing, directory).section_of_copies()
-                pack.produce(own, reader, sink, directory)
-            except Exception as error:  # noqa: BLE001 - a failed pack makes its rules incomplete, never clean
-                reason = f"{type(error).__name__}: {error}"
-                sink.fail(pack.name, ProducerFailure(reason, frozenset(pack.edge_kinds | pack.refined_kinds)))
+        try:
+            own, files = PackFiles(section, policies[pack.name]).section_and_bytes()
+            pack.produce(own, reader, sink, PackServices(files, store))
+        except Exception as error:  # noqa: BLE001 - a failed pack makes its rules incomplete, never clean
+            reason = f"{type(error).__name__}: {error}"
+            sink.fail(pack.name, ProducerFailure(reason, frozenset(pack.edge_kinds | pack.refined_kinds)))
 
 
 class GraphSource:
@@ -100,20 +177,28 @@ class GraphSource:
     builds it (`hoglint.native.source.NativeGraphSource`).
 
     `tree` names a git tree whose blobs are the code, read by id with no checkout. `stores` are
-    the run's stores (`RunStores.current` by default)."""
+    the run's stores (the environment's by default). `facts` is the fact source the core reads
+    through: by default one that repairs a cache miss from git or disk (`FactSource`)."""
 
-    def __init__(self, work_dir: Path, stores: RunStores | None = None) -> None:
+    def __init__(
+        self,
+        work_dir: Path,
+        stores: RunStores | None = None,
+        listings: Listings | None = None,
+        facts: FactSource | None = None,
+    ) -> None:
         self.work_dir = work_dir
-        self.stores = stores or RunStores.current()
+        self.stores = stores or RunStores.of_environment()
+        self.listings = listings or Listings()
+        self.facts = facts or FactSource.repairing()
         self.cache: dict[tuple[str, str], Graph] = {}
         # The same graphs by what their core reads (`core_key`): `build_core` reuses one, as the
         # packs a full build runs add edges and symbol facts but no core symbol or module.
         self.cores: dict[tuple[str, CoreConfig, FactNeeds], Graph] = {}
 
-    @staticmethod
-    def listing_of(code_root: Path, tree: str = "") -> Listing:
+    def listing_of(self, code_root: Path, tree: str = "") -> Listing:
         """The snapshot a build reads: the git tree, or the working tree as git sees it (D40)."""
-        return TreeListing.of(code_root, tree) if tree else WorktreeListing.of(code_root)
+        return self.listings.of(code_root, tree)
 
     @staticmethod
     def key(code_root: Path, config: Config, staged: bool, tree: str = "") -> tuple[str, str]:
@@ -122,12 +207,34 @@ class GraphSource:
         snapshot = f":tree={tree}" if tree else ":staged" if staged else ""
         return f"{code_root}{snapshot}", ConfigInputs.of(config).key()
 
-    def build(self, code_root: Path, config: Config, staged: bool = False, tree: str = "") -> Graph:
+    def build(
+        self,
+        code_root: Path,
+        config: Config,
+        staged: bool = False,
+        tree: str = "",
+        policies: PackPolicies | None = None,
+        capture: Capture | None = None,
+    ) -> Graph:
+        """`policies` are the packs' policy files as the run read them (`RunInputs`); without
+        them they are read here from the snapshot. A `capture` records the link into the change
+        store (`NativeAnalysis`), so a build with one is never served from this source's cache."""
         key = self.key(code_root, config, staged, tree)
-        if key not in self.cache:
-            self.cache[key] = self.build_fresh(code_root, config, staged, tree)
+        if capture is not None or key not in self.cache:
+            if policies is None:
+                policies = read_pack_policies(active_packs(config), self.listing_of(code_root, tree))
+            self.cache[key] = self.build_fresh(code_root, config, policies, staged, tree, capture)
             self.cores[self.core_key(code_root, config, staged, tree)] = self.cache[key]
         return self.cache[key]
+
+    def holds(self, code_root: Path, config: Config, staged: bool = False, tree: str = "") -> bool:
+        """Whether `build` serves this snapshot and config from the cache, with no capture."""
+        return self.key(code_root, config, staged, tree) in self.cache
+
+    def release(self) -> None:
+        """Lets go of every graph this source built, so the source keeps none of them alive."""
+        self.cache.clear()
+        self.cores.clear()
 
     def core_key(
         self, code_root: Path, config: Config, staged: bool = False, tree: str = ""
@@ -159,7 +266,15 @@ class GraphSource:
             needs = needs | wanted
         return needs
 
-    def build_fresh(self, code_root: Path, config: Config, staged: bool, tree: str = "") -> Graph:
+    def build_fresh(
+        self,
+        code_root: Path,
+        config: Config,
+        policies: PackPolicies,
+        staged: bool,
+        tree: str = "",
+        capture: Capture | None = None,
+    ) -> Graph:
         """The graph of one snapshot: `NativeGraphSource` links it in Rust."""
         raise NotImplementedError
 

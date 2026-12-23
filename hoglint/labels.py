@@ -10,12 +10,11 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 from hoglint.config.model import ProviderSpec
 from hoglint.model import Context
-from hoglint.plugins import PLUGIN_ROOTS, REGISTRY, Provided, importable
+from hoglint.plugins import REGISTRY, Provided, RunFiles, importable, plugin_root
 from hoglint.selectors import State, Value
 
 HANDOUT_ZONES = "handout_zones"
@@ -46,26 +45,27 @@ class Candidate:
 class ProviderRunner:
     """Fills provider-owned fields per path. A provider that fails is reported, never silent."""
 
-    def __init__(self, specs: Iterable[ProviderSpec], repo_root: Path | None) -> None:
+    def __init__(self, specs: Iterable[ProviderSpec], files: RunFiles | None) -> None:
         self.specs = list(specs)
-        self.repo_root = repo_root
+        self.files = files
         self.failures: dict[str, str] = {}
         self.handles: dict[str, Any] = {}
         for spec in self.specs:
             try:
                 self.handles[spec.name] = self.open(spec)
             except Exception as error:  # noqa: BLE001 - a provider never crashes the run; its fields read as unknown
-                self.failures[spec.name] = f"{type(error).__name__}: {error}"
+                text = f"{type(error).__name__}: {error}"
+                self.failures[spec.name] = files.logical(text) if files is not None else text
         self.failed_fields = {name for spec in self.specs if spec.name in self.failures for name in spec.sets}
 
     def open(self, spec: ProviderSpec) -> Any:
         """In a run of a git tree the provider reads a root that holds only the files it declares."""
-        if self.repo_root is None:
+        if self.files is None:
             raise FileNotFoundError("no repo root to read provider files from")
         provider = REGISTRY.providers[spec.use]
         options = dict(spec.options)
         importable(provider)
-        return provider.open(options, PLUGIN_ROOTS.of(self.repo_root, provider, options))
+        return provider.open(options, plugin_root(self.files, provider, options))
 
     def values(self, path: str) -> dict[str, Candidate]:
         out: dict[str, Candidate] = {}

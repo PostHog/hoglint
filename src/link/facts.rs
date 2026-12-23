@@ -1,12 +1,14 @@
 //! Schema-v3 record lines decoded into what the link reads. The line text stays, so callers can
 //! hand any fact list to Python exactly as the extractor wrote it.
 
+use super::intern::Shared;
 use super::intern::{Interner, Sid};
 use rayon::prelude::*;
 use serde_json::Value as J;
 use serde_json::value::RawValue;
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::sync::{Arc, OnceLock, Weak};
 
 /// A value tree (`src/value.rs`), reduced to the forms resolution reads.
 #[derive(Debug, Clone)]
@@ -312,7 +314,90 @@ pub struct TagRow {
 /// link reads imports, defs, assigns, refs, strs and calls; packs' candidate queries read uses,
 /// callees, names and tags, so no pack decodes whole records to select candidates.
 pub struct FileFacts {
+    pub(super) demand: super::demand::Demand,
     pub path: Box<str>,
+    pub(super) rows: FactRows,
+    pub(super) missing: Option<Box<Pending>>,
+}
+
+pub type Fetch = Arc<dyn Fn(usize, Interner) -> Result<FactSet, String> + Send + Sync>;
+
+#[derive(Default)]
+pub(super) struct Pending {
+    consumer: OnceLock<Weak<Shared>>,
+    seed: OnceLock<Box<FactRows>>,
+    source: OnceLock<(usize, Weak<Shared>, Fetch)>,
+    pub(super) result: OnceLock<Result<Box<FactSet>, String>>,
+}
+
+impl Pending {
+    pub(super) fn decoder(&self) -> Interner {
+        Interner::decoder(
+            self.consumer
+                .get()
+                .unwrap_or(&self.source.get().expect("installed reader").1),
+        )
+    }
+
+    fn load(&self) -> Result<&FactSet, String> {
+        let (index, _, fetch) = self.source.get().expect("installed reader");
+        self.result
+            .get_or_init(|| fetch(*index, self.decoder()).map(Box::new))
+            .as_deref()
+            .map_err(Clone::clone)
+    }
+
+    fn release_rows(&mut self) {
+        if let Some(rows) = self.seed.get_mut() {
+            rows.release();
+        }
+        if let Some(Ok(facts)) = self.result.get_mut() {
+            facts.release_rows();
+        }
+    }
+}
+
+impl FactRows {
+    fn release(&mut self) {
+        self.imports = Vec::new();
+        self.defs = Vec::new();
+        self.assigns = Vec::new();
+        self.refs = Vec::new();
+        self.strs = Vec::new();
+        self.calls = Vec::new();
+        self.uses = Vec::new();
+        self.callees = Vec::new();
+        self.names = Vec::new();
+        self.tags = Vec::new();
+        self.branches = Vec::new();
+    }
+}
+
+/// A lookup must see the record before it can cache a negative answer.
+/// An I/O failure poisons the trial and is checked before any output escapes.
+impl std::ops::Deref for FileFacts {
+    type Target = FactRows;
+    fn deref(&self) -> &FactRows {
+        self.require();
+        if let Some(rows) = self.missing.as_ref().and_then(|lazy| lazy.seed.get()) {
+            return rows;
+        }
+        if let Some(source) = &self.missing
+            && let Ok(facts) = source.load()
+        {
+            return &facts.files[0].rows;
+        }
+        &self.rows
+    }
+}
+impl std::ops::DerefMut for FileFacts {
+    fn deref_mut(&mut self) -> &mut FactRows {
+        assert!(self.missing.is_none());
+        &mut self.rows
+    }
+}
+#[derive(Default)]
+pub struct FactRows {
     pub status: Box<str>,
     /// Why a record that is not `ok` has no facts, in words; empty when the status says it all.
     pub error: Box<str>,
@@ -340,6 +425,24 @@ pub struct FileFacts {
 }
 
 impl FileFacts {
+    pub fn pending(&self) -> bool {
+        self.missing.is_some()
+    }
+    pub fn status_field(&self) -> Option<String> {
+        self.keys
+            .iter()
+            .any(|(name, _)| &**name == "status")
+            .then(|| self.status.to_string())
+    }
+    pub(super) fn require(&self) {
+        self.demand.note();
+        if let Some(source) = &self.missing
+            && source.seed.get().is_none()
+        {
+            let _ = source.load();
+        }
+    }
+
     pub fn ok(&self) -> bool {
         &*self.status == "ok"
     }
@@ -349,6 +452,13 @@ impl FileFacts {
 /// link itself reads it only for a registry's declaration (`Producers::declaration_rows`), and no
 /// reader holds the whole snapshot's text.
 pub trait RecordText: Send + Sync {
+    /// Let go of open readers when packs finish. Later raw requests
+    /// can reopen them without retaining a connection per graph.
+    fn release_reader(&mut self) {}
+    fn demands(&self) -> (usize, usize) {
+        (0, 0)
+    }
+
     fn record(&self, file: usize) -> Result<Vec<u8>, String>;
 
     /// Bytes `range` of one record's JSON text. A source that can read part of a record in
@@ -406,6 +516,148 @@ pub const CONSTRUCTORS: [&str; 10] = [
 
 pub const QUERY_KINDS: [&str; 7] = ["refs", "strs", "calls", "uses", "callees", "names", "tags"];
 
+struct SelectedText {
+    dense: Vec<Option<usize>>,
+    source: Box<dyn RecordText>,
+}
+impl RecordText for SelectedText {
+    fn demands(&self) -> (usize, usize) {
+        self.source.demands()
+    }
+    fn release_reader(&mut self) {
+        self.source.release_reader();
+    }
+
+    fn record(&self, file: usize) -> Result<Vec<u8>, String> {
+        match self.dense[file] {
+            Some(id) => self.source.record(id),
+            None => Err("missing record".into()),
+        }
+    }
+    fn slice(&self, file: usize, range: Range<usize>) -> Result<Vec<u8>, String> {
+        match self.dense[file] {
+            Some(id) => self.source.slice(id, range),
+            None => Err("missing record".into()),
+        }
+    }
+}
+
+impl FactSet {
+    /// Preserve the file numbers every row and scope uses. The text
+    /// source still numbers just the records actually loaded.
+    pub fn sparse(self, paths: &[&str]) -> Result<Self, String> {
+        let mut records = self.files.into_iter().enumerate().peekable();
+        let mut dense = Vec::with_capacity(paths.len());
+        let mut files = Vec::with_capacity(paths.len());
+        for &path in paths {
+            if let Some((id, record)) = records.next_if(|(_, r)| &*r.path == path) {
+                dense.push(Some(id));
+                files.push(record);
+            } else {
+                dense.push(None);
+                files.push(FileFacts {
+                    path: path.into(),
+                    demand: super::demand::Demand::default(),
+                    missing: Some(Box::default()),
+                    rows: FactRows::default(),
+                });
+            }
+        }
+        if records.next().is_some() {
+            return Err("unexpected sparse fact order".into());
+        }
+        Ok(Self::deferred(
+            files,
+            Box::new(SelectedText {
+                dense,
+                source: self.source,
+            }),
+        ))
+    }
+    pub(super) fn install(&self, it: &mut Interner, fetch: Fetch) {
+        let handle = it.share();
+        for (i, file) in self.files.iter().enumerate() {
+            if let Some(lazy) = &file.missing {
+                assert!(lazy.source.set((i, handle.clone(), fetch.clone())).is_ok());
+            }
+        }
+    }
+
+    /// Only parsed fields are seeded. A subsequent raw request still
+    /// opens the original record, preserving its own byte ranges.
+    pub fn late_batch(
+        &self,
+        paths: &std::collections::BTreeSet<String>,
+    ) -> Option<(Vec<usize>, Interner)> {
+        let ids: Vec<_> = self
+            .files
+            .iter()
+            .enumerate()
+            .filter_map(|(i, f)| {
+                let lazy = f.missing.as_ref()?;
+                (lazy.seed.get().is_none()
+                    && lazy.result.get().is_none()
+                    && paths.contains(f.path.as_ref()))
+                .then_some(i)
+            })
+            .collect();
+        let it = self.files[*ids.first()?].missing.as_ref()?.decoder();
+        Some((ids, it))
+    }
+
+    pub fn seed_late(&self, i: usize, file: FileFacts) -> Result<(), String> {
+        let target = &self.files[i];
+        if file.path != target.path {
+            return Err("wrong late path".into());
+        }
+        target
+            .missing
+            .as_ref()
+            .ok_or("already loaded")?
+            .seed
+            .set(Box::new(file.rows))
+            .map_err(|_| "already seeded".to_owned())
+    }
+    pub(super) fn resume(&self, it: &mut Interner) {
+        let consumer = it.share();
+        for f in &self.files {
+            if let Some(lazy) = &f.missing {
+                assert!(lazy.consumer.set(consumer.clone()).is_ok());
+            }
+        }
+    }
+
+    pub fn consumer_reads(&self) -> (usize, usize) {
+        let (_, mut bytes) = self.source.demands();
+        let mut files = 0;
+        for f in &self.files {
+            if let Some(lazy) = &f.missing {
+                if let Some(Ok(set)) = lazy.result.get() {
+                    files += 1;
+                    bytes += set.source.demands().1;
+                } else if lazy.seed.get().is_some() {
+                    files += 1;
+                }
+            }
+        }
+        (files, bytes)
+    }
+
+    pub fn fetched(&self) -> Result<Vec<String>, String> {
+        self.files
+            .iter()
+            .filter_map(|f| {
+                let found = f.missing.as_ref()?.result.get()?;
+                Some(
+                    found
+                        .as_ref()
+                        .map(|_| f.path.to_string())
+                        .map_err(Clone::clone),
+                )
+            })
+            .collect()
+    }
+}
 impl FactSet {
     pub fn new(text: Vec<u8>, files: Vec<FileFacts>) -> FactSet {
         let lines = files.iter().map(|f| f.line.clone()).collect();
@@ -427,14 +679,22 @@ impl FactSet {
         }
     }
 
-    /// Drops the rows of the query kinds (`QUERY_KINDS`) not in `kept`: after the core
-    /// producers, only packs read them, and a pack reads only the kinds it declares.
+    pub fn demands(&self) -> (usize, usize) {
+        self.source.demands()
+    }
+    pub fn release_reader(&mut self) {
+        self.source.release_reader();
+    }
+    /// After core production, keep only the query kinds packs declare.
     pub fn release_kinds(&mut self, kept: &[String]) {
         for kind in QUERY_KINDS {
             if kept.iter().any(|name| name == kind) || self.dropped.contains(&kind) {
                 continue;
             }
             for file in &mut self.files {
+                if file.pending() {
+                    continue;
+                }
                 match kind {
                     "refs" => file.refs = Vec::new(),
                     "strs" => file.strs = Vec::new(),
@@ -449,33 +709,37 @@ impl FactSet {
         }
     }
 
-    /// Drops every record's rows. Paths, status, key ranges and the JSON text stay, so `raw`
-    /// and `has_rows` still answer; whatever reads rows must check `released` first.
+    /// Drops every record's rows, also those a deferred record read. Paths, status, key ranges
+    /// and the JSON text stay, so `raw` and `has_rows` still answer; whatever reads rows must
+    /// check `released` first.
     pub fn release_rows(&mut self) {
+        self.source.release_reader();
         for file in &mut self.files {
-            file.imports = Vec::new();
-            file.defs = Vec::new();
-            file.assigns = Vec::new();
-            file.refs = Vec::new();
-            file.strs = Vec::new();
-            file.calls = Vec::new();
-            file.uses = Vec::new();
-            file.callees = Vec::new();
-            file.names = Vec::new();
-            file.tags = Vec::new();
-            file.branches = Vec::new();
+            if let Some(deferred) = &mut file.missing {
+                deferred.release_rows();
+                continue;
+            }
+            file.rows.release();
         }
         self.released = true;
     }
 
     /// The JSON text of one record.
     pub fn record(&self, file: usize) -> Result<Vec<u8>, String> {
+        self.files[file].require();
+        if let Some(source) = &self.files[file].missing {
+            return source.load()?.record(0);
+        }
         self.source.record(file)
     }
 
     /// The JSON text of one top-level key of a record, as the extractor wrote it.
     pub fn raw(&self, file: usize, key: &str) -> Result<Option<Vec<u8>>, String> {
         let facts = &self.files[file];
+        if let Some(source) = &facts.missing {
+            facts.require();
+            return source.load()?.raw(0, key);
+        }
         let Some((_, range)) = facts.keys.iter().find(|(name, _)| &**name == key) else {
             return Ok(None);
         };
@@ -1086,24 +1350,28 @@ fn convert(it: &mut Interner, parsed: Parsed, line: Range<usize>) -> FileFacts {
         .collect();
     FileFacts {
         path: parsed.path.into(),
-        status: parsed.status.into(),
-        error: parsed.error.into(),
-        imports,
-        defs,
-        assigns,
-        refs,
-        strs,
-        calls,
-        uses,
-        callees,
-        names,
-        tags,
-        listed,
-        escapes,
-        computed,
-        branches,
-        line,
-        keys: parsed.keys,
+        demand: super::demand::Demand::default(),
+        missing: None,
+        rows: FactRows {
+            status: parsed.status.into(),
+            error: parsed.error.into(),
+            imports,
+            defs,
+            assigns,
+            refs,
+            strs,
+            calls,
+            uses,
+            callees,
+            names,
+            tags,
+            listed,
+            escapes,
+            computed,
+            branches,
+            line,
+            keys: parsed.keys,
+        },
     }
 }
 
@@ -1182,4 +1450,72 @@ pub fn decode_lines(it: &mut Interner, text: Vec<u8>) -> Result<FactSet, DecodeE
         }
     }
     Ok(FactSet::new(text, files))
+}
+
+#[test]
+fn sparse_fetch_failure_stays_visible_and_does_not_read_neighbors() {
+    let mut it = Interner::new();
+    let facts = FactSet::new(Vec::new(), Vec::new())
+        .sparse(&["first.py", "other.py"])
+        .expect("sparse input");
+    facts.install(
+        &mut it,
+        Arc::new(|index, _| {
+            assert_eq!(index, 0);
+            Err("unavailable record".to_owned())
+        }),
+    );
+    assert!(facts.fetched().expect("unread").is_empty());
+    facts.files[0].require();
+    assert_eq!(
+        facts.fetched().expect_err("missing record"),
+        "unavailable record"
+    );
+    assert!(
+        facts.files[1]
+            .missing
+            .as_ref()
+            .expect("deferred neighbor")
+            .result
+            .get()
+            .is_none()
+    );
+}
+
+#[test]
+fn a_deferred_record_lets_its_rows_go_and_keeps_its_text() {
+    const RECORD: &str =
+        r#"{"path":"late.py","status":"ok","imports":[[-1,1,0,0,"os",0,null,null]],"tags":[]}"#;
+    let mut it = Interner::new();
+    let mut facts = FactSet::new(Vec::new(), Vec::new())
+        .sparse(&["read.py", "seeded.py", "unread.py"])
+        .expect("sparse input");
+    facts.install(
+        &mut it,
+        Arc::new(|index, mut it| {
+            assert_eq!(index, 0);
+            decode_lines(&mut it, RECORD.into()).map_err(|e| e.0)
+        }),
+    );
+    let seeded = decode_record(&mut Interner::new(), RECORD.as_bytes(), 0, "seeded.py");
+    facts
+        .seed_late(1, seeded.expect("decoded"))
+        .expect("seeded");
+    assert_eq!(facts.files[0].imports.len(), 1);
+    assert_eq!(facts.files[1].imports.len(), 1);
+
+    facts.release_rows();
+
+    for file in &facts.files[..2] {
+        assert_eq!(file.imports.capacity(), 0, "{}", file.path);
+        assert!(file.ok());
+    }
+    assert!(facts.has_rows(0, "imports"));
+    assert!(!facts.has_rows(0, "tags"));
+    assert_eq!(facts.record(0), Ok(RECORD.into()));
+    assert_eq!(
+        facts.raw(0, "imports"),
+        Ok(Some(br#"[[-1,1,0,0,"os",0,null,null]]"#.to_vec()))
+    );
+    assert_eq!(facts.fetched(), Ok(vec!["read.py".to_owned()]));
 }

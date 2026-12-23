@@ -392,9 +392,6 @@ class TreeListing(Listing):
     is listed at most once per process; a lock makes a thread that asks for a tree another thread
     is listing wait for that listing. Submodules are no files."""
 
-    taken: ClassVar[dict[tuple[Path, str], TreeListing]] = {}
-    listing: ClassVar[threading.Lock] = threading.Lock()
-
     @staticmethod
     def parse(output: str) -> dict[str, tuple[str, str]]:
         """path -> (mode, blob oid)."""
@@ -427,20 +424,37 @@ class TreeListing(Listing):
 
     @staticmethod
     def of(repo: Path, tree: str) -> TreeListing:
+        return TreeListing.ls_tree(repo, tree)
+
+    @staticmethod
+    def ls_tree(repo: Path, tree: str) -> TreeListing:
+        """`git ls-tree` of one tree, read every time; a run reads each tree once (`Listings`)."""
+        entries = TreeListing.parse(git(repo, "ls-tree", "-r", "-z", tree))
+        modes = {path: mode for path, (mode, _) in entries.items()}
+        blobs = {path: oid for path, (mode, oid) in entries.items() if mode != LINK_MODE}
+        links = {path: oid for path, (mode, oid) in entries.items() if mode == LINK_MODE}
+        return TreeListing(repo, modes, blobs, links)
+
+
+class Listings:
+    """The tree listings one run reads, by repo and tree id: each tree is listed once per run,
+    and the run owns the memo, so nothing outlives it."""
+
+    def __init__(self) -> None:
+        self.trees: dict[tuple[Path, str], TreeListing] = {}
+        self.lock = threading.Lock()
+
+    def tree(self, repo: Path, tree: str) -> TreeListing:
         key = (repo.resolve(), tree)
-        found = TreeListing.taken.get(key)
-        if found is not None:
+        with self.lock:
+            found = self.trees.get(key)
+            if found is None:
+                found = self.trees[key] = TreeListing.ls_tree(repo, tree)
             return found
-        with TreeListing.listing:
-            found = TreeListing.taken.get(key)
-            if found is not None:
-                return found
-            entries = TreeListing.parse(git(repo, "ls-tree", "-r", "-z", tree))
-            modes = {path: mode for path, (mode, _) in entries.items()}
-            blobs = {path: oid for path, (mode, oid) in entries.items() if mode != LINK_MODE}
-            links = {path: oid for path, (mode, oid) in entries.items() if mode == LINK_MODE}
-            found = TreeListing.taken[key] = TreeListing(repo, modes, blobs, links)
-            return found
+
+    def of(self, repo: Path, tree: str = "") -> Listing:
+        """The snapshot a build reads: the git tree, or the working tree as git sees it (D40)."""
+        return self.tree(repo, tree) if tree else WorktreeListing.of(repo)
 
 
 @dataclass(frozen=True, slots=True)

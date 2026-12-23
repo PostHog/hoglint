@@ -155,7 +155,7 @@ def test_explain_prints_the_labels_the_evaluator_holds(explained: tuple[Commands
             assert places[at] != no_place, f"{module}: the evaluator holds no {name}"
             kind, items = typed[places[at]]
             held[name] = held_words(kind, items, config.zones.chain(items[0]) if kind == "zone" else ())
-        zones = evaluator.handout_zones(module)
+        zones, _ = evaluator.handout_zones(module)
         if HANDOUT_ZONES in shown or zones != ("none", []):
             held[HANDOUT_ZONES] = held_words(*zones)
         if registry_places[at] != no_place:
@@ -207,7 +207,7 @@ class Explained:
         if spec.offered is None:
             return False
         if (at, edge.handle) not in self.offers:
-            found = self.evaluator.edge_offers(at, edge.handle)
+            found, _ = self.evaluator.edge_offers(at, edge.handle)
             self.offers[(at, edge.handle)] = {target: kept for target, _, kept, _ in found}
         kept = self.offers[(at, edge.handle)].get(place)
         # A destination with no row before the filter (a use judged at its import) has no offer.
@@ -216,7 +216,8 @@ class Explained:
     def shape_verdicts(self, at: int, spec: RuleSpec, edge: Edge) -> list[str]:
         """A use-shape rule's verdict at each destination, from the shape it reads there."""
         columns = [["edge", "shape"], ["edge", "label"], ["edge", "use"]]
-        found = self.evaluator.edge_values(at, [edge.handle], columns)[0]
+        values, _ = self.evaluator.edge_values(at, [edge.handle], columns)
+        found = values[0]
         return [use_shape_verdict(spec, *values) for values in found]
 
     def predicates(self, spec: RuleSpec, truths: dict[str, str]) -> str:
@@ -230,7 +231,7 @@ class Explained:
         return self.truths.join("or", parts) if parts else "true"
 
     def judge(self, at: int, spec: RuleSpec, edge: Edge) -> None:
-        found = self.evaluator.explain_edge(at, edge.handle)
+        found, _ = self.evaluator.explain_edge(at, edge.handle)
         if found is None:
             return
         mode = primitive_of(spec).MODE
@@ -303,7 +304,8 @@ def test_a_judged_finding_is_named_by_what_edge_values_reads_at_its_edge(explain
             continue
         columns = [path.split(".") for path in spec.identity]
         for edge in finding.witnesses:
-            read = evaluator.edge_values(index[finding.rule], [edge.handle], columns)[0] or []
+            values, _ = evaluator.edge_values(index[finding.rule], [edge.handle], columns)
+            read = values[0] or []
             checked += 1
             if list(finding.identity) not in [list(values) for values in read]:
                 differ.append(f"{finding.rule} {finding.identity}: edge_values reads {read} at {edge.site.module}")
@@ -314,7 +316,7 @@ def test_a_judged_finding_is_named_by_what_edge_values_reads_at_its_edge(explain
 def explained_as(evaluator: Any, at: int, edge: Edge, key: str) -> set[str]:
     """The truths `explain edge:` prints for selector `key` of rule `at` on `edge`, over its
     destinations; true for a selector the rule does not have."""
-    found = evaluator.explain_edge(at, edge.handle)
+    found, _ = evaluator.explain_edge(at, edge.handle)
     assert found is not None, f"rule {at} does not see the edge {edge.site.module} {edge.surface}"
     return {dict(truths).get(key, "true") for _, _, truths in found}
 

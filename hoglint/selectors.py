@@ -18,6 +18,10 @@ import difflib
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from hoglint.config.model import RuleSpec
 
 
 class SelectorError(ValueError):
@@ -535,13 +539,26 @@ def render(node: Node, root: str = "") -> str:
     return f"{operand_text(node.left, root)} {node.op} {operand_text(node.right, root)}"
 
 
+def operands(leaf: Compare | Bare) -> list[Operand]:
+    """What a leaf reads: a bare leaf's operand, or a comparison's two sides."""
+    return [leaf.operand] if isinstance(leaf, Bare) else [leaf.left, leaf.right]
+
+
 def refs(node: Node) -> list[Ref]:
     """Every field a selector reads, in order."""
     out: list[Ref] = []
     for leaf in leaves(node):
-        operands = [leaf.operand] if isinstance(leaf, Bare) else [leaf.left, leaf.right]
-        out.extend(operand for operand in operands if isinstance(operand, Ref))
+        out.extend(operand for operand in operands(leaf) if isinstance(operand, Ref))
     return out
+
+
+def selector_operands(spec: RuleSpec) -> Iterator[tuple[Compare | Bare, list[Operand]]]:
+    """Each leaf of a rule's selectors with its operands, selector by selector, in order."""
+    for selector in (spec.from_, spec.select, spec.deny, spec.allow, spec.require, spec.unless):
+        if selector is None:
+            continue
+        for leaf in leaves(selector.node):
+            yield leaf, operands(leaf)
 
 
 # ── a selection, split ────────────────────────────────────────────

@@ -57,7 +57,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from hoglint.core.harness import FileItems, each_item, failure_edge
-from hoglint.core.memo import ItemOutput, Output, PerFileRead
+from hoglint.core.memo import ItemOutput, ItemRun, Output, PerFileRead
+from hoglint.core.postings import indexed
+from hoglint.core.reader import CallSites
 from hoglint.core.records import str_literal
 from hoglint.core.sites import FileScope, Lookup
 from hoglint.core.symbols import Hit
@@ -173,17 +175,37 @@ def label_argument(args: list, kws: list, declared: tuple[str | int, ...]) -> ob
     return None
 
 
-def connect_helpers(reader: PackReader, signals: SignalValues, files: list[FileScope]) -> tuple[str, ...]:
-    """Module-level functions that hand one of their parameters on to `<signal>.connect(...)`,
-    sorted. A method is left out, and so is a function named `connect`: every `.connect` call
-    would name it. A `connect` of anything but a signal (a database driver's) makes no helper."""
-    found: set[str] = set()
-    for scope, rows in reader.calls_named(files, "calls", (CONNECT,)):
-        for at_scope, _, line, _, _, callee, args, kws, *_ in rows:
+class HelperItems(FileItems):
+    """Discover members from current calls and trace resolution per caller.
+    A helper may be the first file to name a signal or a later asker.
+    """
+
+    def __init__(self, reader: PackReader, signals: SignalValues, files: list[FileScope]) -> None:
+        self.calls = CallSites(reader, files, (CONNECT,))
+        super().__init__(reader, self.calls.files)
+        self.signals = signals
+        self.found: set[str] = set()
+
+    def file_item(self, scope: FileScope) -> ItemOutput:
+        found = set()
+        for at_scope, _, line, _, _, callee, args, kws, *_ in self.calls.at(scope):
             hook = handing_hook(scope, at_scope, args, kws)
-            if hook and signals.connected_signal(scope, callee, at_scope, line) is not None:
+            if hook and self.signals.connected_signal(scope, callee, at_scope, line) is not None:
                 found.add(hook)
-    return tuple(sorted(found))
+        return ItemOutput([], sorted(found))
+
+    def take(self, key: str, data: Any) -> None:
+        self.found.update(data)
+
+
+def connect_helpers(reader: PackReader, signals: SignalValues, files: list[FileScope]) -> tuple[str, ...]:
+    items = HelperItems(reader, signals, files)
+    memo = reader.memo
+    step = memo.step("django.connect-helpers@1") if memo else None
+    ItemRun(items, step).outputs()
+    if memo:
+        memo.end_step(step)
+    return tuple(sorted(items.found))
 
 
 class InstallsProducer:
@@ -324,7 +346,7 @@ class InstallsProducer:
         """Hooks bound or applied under another name, by origin: `import` edges that bind a hook,
         and `decorate` edges that apply one."""
         out: dict[str, Aliases] = defaultdict(Aliases)
-        paths = {scope.path for scope in files}
+        paths = indexed(files).keys()
         targets = [entity for hook in sorted(self.hooks) for entity in entities_named(hook)]
         for edge in self.reader.edges_to("import", targets):
             bound = edge.attr("binds")
@@ -631,6 +653,8 @@ class InstallsItems(FileItems):
 
     ALIASES = "django.installs.aliases"
     HELPERS = "django.installs.helpers"
+
+    sparse_claims = True
 
     def __init__(self, producer: InstallsProducer, signals: SignalValues, files: list[FileScope]) -> None:
         helpers = connect_helpers(producer.reader, signals, files)

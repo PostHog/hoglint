@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import os
 import sys
+import json
 import hashlib
 import tempfile
 from collections.abc import Iterator, Mapping
@@ -50,8 +51,15 @@ PACKS = "packs"
 ANSWERS = "answers"
 EXTRACTORS = "extractors"
 ENGINES = "engines"
-# The locks of `hoglint hook warm`, one empty file per merge base and engine. The prune never
-# walks it: a lock it unlinked while a warm holds it would let the next warm lock a new file.
+# The quick check's index (hoglint/focused/index.py) and the locks of its first runs.
+FOCUSED = "focused"
+# The change store (hoglint/native/answer_store.py), one SQLite file with its WAL.
+CHANGES = "changes"
+CHANGE_STORE = Path(CHANGES) / "v1.sqlite"
+# The locks of `hoglint hook warm`, one file per merge base and engine, per head and engine and
+# per head scan slot, and this machine's records of head scan times (`hoglint/hook.py`). The
+# prune never walks it: a lock it unlinked while a warm holds it would let the next warm lock a
+# new file.
 WARM_LOCKS = "warm"
 OFF_SWITCH = "HOGLINT_NO_ANSWER_CACHE"
 # Set to 1, the link records what each file's edges read from other files (`Link.write_traces`).
@@ -73,6 +81,10 @@ def cache_root() -> Path:
     return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "hoglint"
 
 
+def change_store() -> Path:
+    return cache_root() / CHANGE_STORE
+
+
 def write_atomic(path: Path, content: bytes) -> None:
     """Writes through a temporary file in the same directory, so a reader never sees half a file."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -80,6 +92,11 @@ def write_atomic(path: Path, content: bytes) -> None:
     with os.fdopen(handle, "wb") as out:
         out.write(content)
     Path(temporary).replace(path)
+
+
+def digest_of(value: object) -> str:
+    """The sha256 of `value` as canonical JSON: sorted keys, no spaces, `str` for any other type."""
+    return hashlib.sha256(json.dumps(value, separators=(",", ":"), sort_keys=True, default=str).encode()).hexdigest()
 
 
 def answer_key(*parts: str | bytes, chars: int | None = None) -> str:
@@ -118,7 +135,7 @@ class Store:
 
 @dataclass(frozen=True)
 class Recording:
-    """A switch that makes a run record what it did; it stores nothing a later run reuses."""
+    """A switch that makes a run record work, including observations for later predictions."""
 
     name: str
     switch: str
@@ -141,7 +158,7 @@ class StoreList:
         return {store.switch: store.off for store in self.stores if store.switch and not store.shared}
 
     def switches(self) -> tuple[str, ...]:
-        """Every switch that turns a store or a recording on or off."""
+        """Every switch controlling storage, reuse or recording."""
         names = [store.switch for store in self.stores if store.switch]
         names += [recording.switch for recording in self.recordings]
         return tuple(dict.fromkeys(names))
@@ -183,6 +200,9 @@ STORES = StoreList(
     (
         FACT_STORE,
         MEMO_STORE,
+        Store("changes", CHANGES, shared=True, warning=CACHE_WARNING, pruner=OWN_PRUNE, switch=OFF_SWITCH, off="1"),
+        # One SQLite file with its WAL, which the index prunes itself (`FocusedIndex.build`).
+        Store("focused", FOCUSED, shared=False, warning=CACHE_WARNING, pruner=OWN_PRUNE, switch=OFF_SWITCH, off="1"),
         SUMMARY_STORE,
         INPUTS_STORE,
         PACKS_STORE,
@@ -190,6 +210,8 @@ STORES = StoreList(
         SITE_PACKAGES_ANSWERS,
         TURBO_ANSWERS,
         PARSED,
+        # The rule answers of a recorded run (`RuleImages`), one file per entry.
+        Store("rule-answers", f"{ANSWERS}/rules", shared=False, warning=CACHE_WARNING, switch=OFF_SWITCH, off="1"),
         POLICY_HINTS,
     ),
     (

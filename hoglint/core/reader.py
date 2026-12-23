@@ -6,17 +6,22 @@ answer comes from that file alone, else the question and its answer.
 
 from __future__ import annotations
 
+import fnmatch
+from bisect import bisect_left
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
-from hoglint.core.memo import NULL_TRACER, PackMemo, TracedQuery, digest, edge_form, key_of
+from hoglint.core.memo import NULL_TRACER, PackMemo, TracedQuery, digest, edge_form, key_of, parts_of
+from hoglint.core.postings import Scopes, matching
 from hoglint.core.records import RecordBodies
 from hoglint.core.sites import FileScope
 from hoglint.core.symbols import Tables
+from hoglint.core.work import visit_scopes
 from hoglint.model import Edge, EntityId
 from hoglint.native.build import NativeBuild, TracedModuleIndex
 from hoglint.native.queries import NativePackQueries
-from hoglint.plugins import AttributeUse, EdgeBatch
+from hoglint.plugins import AttributeUse, EdgeBatch, PackReader
 
 if TYPE_CHECKING:
     from hoglint.native.queries import Words
@@ -45,6 +50,8 @@ class BuildReader:
     def __init__(self, build: NativeBuild, queries: NativePackQueries, memo: PackMemo | None = None) -> None:
         self.build = build
         self.queries = queries
+        if isinstance(queries, NativePackQueries):
+            queries.memo = memo
         self.scopes = build.files
         self.record_paths = list(build.store.records)
         self.index: TracedModuleIndex = build.index
@@ -64,6 +71,27 @@ class BuildReader:
         self.subclasses_read = TracedQuery(tracer, "subclasses", queries.subclasses, entity_names, plain=True)
         for read in (self.record_read, self.listing, self.importing_read, self.subclasses_read):
             read.answer_reads()
+
+        self.children = TracedQuery(tracer, "direct-files", self.directory, plain=True)
+        self.matching_modules = TracedQuery(tracer, "matching-modules", self.matches, plain=True)
+        self.children.answer_reads()
+        self.matching_modules.answer_reads()
+
+    @cached_property
+    def ordered_paths(self) -> list[str]:
+        return sorted(self.record_paths)
+
+    def directory(self, folder: str) -> list[str]:
+        prefix = folder + "/" if folder else ""
+        paths = self.ordered_paths
+        lo = bisect_left(paths, prefix)
+        hi = bisect_left(paths, folder + "0") if folder else len(paths)
+        return [p for p in paths[lo:hi] if "/" not in p[len(prefix) :]]
+
+    def matches(self, pattern: str) -> list[str]:
+        # Record the ordered matching set including the empty answer.
+        # Paths of its members are separate module lookups.
+        return sorted(m for m in dict.keys(self.index.path_of) if fnmatch.fnmatchcase(m, pattern))
 
     def listing_answer(self, which: str) -> object:
         if which == "files":
@@ -106,8 +134,28 @@ class BuildReader:
             tracer.note(f"edges-to@{tracer.step_name}", key_of(kind, targets_key(targets)), found, edge_forms)
         return found
 
+    def track_batch(self) -> None:
+        """A claim fold subscribes to one batch. Keep its verified order
+        for binding the positions in the saved result."""
+        self.batch: list[Edge] = []
+        step = self.tracer.step_name
+
+        def spelled(key: str) -> object:
+            kind, names = parts_of(key)
+            self.batch = self.queries.edges_spelled(kind, names)
+            return edge_forms(self.batch)
+
+        def inside(key: str) -> object:
+            kind, paths = parts_of(key)
+            self.batch = self.queries.edges_in(kind, [self.scopes.paths[p] for p in paths])
+            return edge_forms(self.batch)
+
+        self.tracer.answer_with(f"edges-spelled@{step}", spelled)
+        self.tracer.answer_with(f"edges-in@{step}", inside)
+
     def edges_spelled(self, kind: str, names: Collection[str]) -> list[Edge]:
         found = self.queries.edges_spelled(kind, names)
+        self.batch = found
         tracer = self.tracer
         if tracer.frames:
             tracer.note(f"edges-spelled@{tracer.step_name}", key_of(kind, sorted(names)), found, edge_forms)
@@ -116,9 +164,10 @@ class BuildReader:
     def edges_in(self, kind: str, scopes: Iterable[FileScope]) -> list[Edge]:
         scopes = list(scopes)
         found = self.queries.edges_in(kind, scopes)
+        self.batch = found
         tracer = self.tracer
         if tracer.frames:
-            key = key_of(kind, sorted(scope.path for scope in scopes))
+            key = key_of(kind, [scope.path for scope in scopes])
             tracer.note(f"edges-in@{tracer.step_name}", key, found, edge_forms)
         return found
 
@@ -133,8 +182,11 @@ class BuildReader:
     def calls_named(
         self, scopes: Iterable[FileScope], kind: str, names: Collection[str]
     ) -> Iterator[tuple[FileScope, list[list]]]:
+        if isinstance(scopes, Scopes) and not self.tracer.keeps():
+            return self.queries.calls_named(scopes, kind, names)
         scopes = list(scopes)
-        if self.tracer.frames:
+        if self.tracer.keeps():
+            visit_scopes(len(scopes))
             for scope in scopes:
                 self.note_file(scope)
         return self.queries.calls_named(scopes, kind, names)
@@ -155,7 +207,10 @@ class BuildReader:
     def uses_to(
         self, scopes: Iterable[FileScope], targets: Collection[EntityId]
     ) -> Iterator[tuple[FileScope, list[AttributeUse]]]:
+        if isinstance(scopes, Scopes) and not self.tracer.keeps():
+            return self.queries.uses_to(scopes, targets)
         scopes = list(scopes)
+        visit_scopes(len(scopes))
         found = dict(self.queries.uses_to(scopes, targets))
         # No one answers `uses-to` again, and outside an item or memo entry no one keeps the read.
         if self.tracer.keeps():
@@ -178,3 +233,24 @@ class BuildReader:
 
     def subclasses(self, qualified: str) -> list[EntityId]:
         return self.subclasses_read(qualified)
+
+
+class CallSites:
+    """Discover current positions eagerly and open arguments only for selected callers."""
+
+    def __init__(self, reader: PackReader, files: list[FileScope], names: Collection[str]) -> None:
+        self.reader = reader
+        self.names = names
+        self.positions: dict[str, list[int]] = {}
+        if isinstance(reader, BuildReader) and isinstance(files, Scopes):
+            for file, pos in reader.queries.link.call_positions("calls", sorted(names)):
+                scope = files.by_file.get(file)
+                if scope is not None:
+                    self.positions.setdefault(scope.path, []).append(pos)
+        else:
+            for scope, rows in reader.calls_named(files, "calls", names):
+                self.positions[scope.path] = list(range(len(rows)))
+        self.files = matching(files, self.positions, paths=True)
+
+    def at(self, scope: FileScope) -> list[list]:
+        return next((rows for _, rows in self.reader.calls_named([scope], "calls", self.names)), [])

@@ -1,6 +1,6 @@
 # Hoglint research and studies
 
-> The index of the earlier research, studies, spikes and second opinions behind Hoglint's design, Nov 3 to Nov 11, 2026.
+> The index of the earlier research, studies, spikes and second opinions behind Hoglint's design, Nov 3 to Nov 11, 2026, and the quick check's prototype design of Dec 19.
 > Each file says at its top whether later work replaced it. The current design is in `docs/design/`; the decisions in order are in `docs/history/`.
 
 These are the real documents, cleaned for a public repo.
@@ -99,6 +99,12 @@ Read them in this order.
 | File | One line |
 |---|---|
 | `test-impact-prior-art.md` | What published test selectors and one 2026 study say about deciding which tests a change affects, and what follows for a linter that holds the graph |
+
+## The quick check (Dec 19 to 20)
+
+| File | One line |
+|---|---|
+| `focused-design.md` | The prototype design of the commit hook's quick check: the index per repository, the first run, a check step by step, which rules it serves or defers, stale entries, the patch, and the changes made while it was built (D267 to D274) |
 
 ## A note on rule counts
 

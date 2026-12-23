@@ -60,14 +60,24 @@ def base(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
         yield repo
 
 
+@pytest.fixture(autouse=True)
+def full_hook(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests judge the full hook. With the answer stores off, `check --index --lines` runs
+    the full check (hoglint/focused/check.py), never the quick check against an index."""
+    monkeypatch.setenv("HOGLINT_NO_ANSWER_CACHE", "1")
+
+
 @pytest.fixture
-def repo(base: Path, tmp_path: Path) -> Iterator[Path]:
-    """A copy of the base repo, with the module's cache and the stub site-packages."""
+def repo(base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """A copy of the base repo, with the module's cache and the stub site-packages. The patches go
+    through the test's own `monkeypatch`: with a second patcher, a test that patches `which` again
+    would put this fixture's stand-in back after this fixture's undo, for every later test of the
+    process."""
     copy = tmp_path / "repo"
     shutil.copytree(base, copy, symlinks=True)
-    with pytest.MonkeyPatch.context() as patch, stub_site():
-        patch.setenv("XDG_CACHE_HOME", str(base.parent / "cache"))
-        patch.setattr(cli.shutil, "which", lambda name: "/usr/bin/hoglint")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(base.parent / "cache"))
+    monkeypatch.setattr(cli.shutil, "which", lambda name: "/usr/bin/hoglint")
+    with stub_site():
         yield copy
 
 

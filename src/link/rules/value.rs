@@ -4,7 +4,7 @@
 use crate::link::scope::CONTEXT_NAMES;
 use std::borrow::Cow;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Truth {
     False,
     True,
@@ -62,14 +62,14 @@ pub fn any_of(parts: impl IntoIterator<Item = Truth>) -> Truth {
 }
 
 /// A zone and its ancestors, nearest first.
-#[derive(Debug)]
+#[derive(Hash, Debug)]
 pub struct Zone {
     pub name: String,
     pub chain: Vec<String>,
 }
 
 /// One resolved operand (`selectors.Value`).
-#[derive(Clone, Debug)]
+#[derive(Clone, Hash, Debug)]
 pub enum Value<'a> {
     Unknown,
     None,

@@ -58,6 +58,7 @@ pub struct Handed {
 /// hand-out edge and no literal constant (`unknown`), and the names with a leading `_` it lists
 /// and defines (`listed_private`), handed out as public defs are, and the first-party assignments
 /// of no literal constant that its handed-out names resolve to (`unknown_values`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HandOut {
     pub handed: FxHashSet<Sid>,
     pub kept: FxHashSet<Sid>,

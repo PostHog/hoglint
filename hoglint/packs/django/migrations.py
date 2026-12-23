@@ -14,7 +14,7 @@ import sys
 import hashlib
 from collections import defaultdict
 from dataclasses import dataclass, field
-from functools import cache, cached_property
+from functools import cached_property
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 
@@ -22,13 +22,13 @@ import orjson
 
 from hoglint.core import records as records_module
 from hoglint.core.harness import PRODUCER_ERROR, failure_text
+from hoglint.core.reader import BuildReader
 from hoglint.core.records import NO_CONST, RecordBodies, const_of, is_const, str_literal, value_text
-from hoglint.ledger.cache import PACKS_STORE, RunStores
-from hoglint.ledger.scan import write_atomic
 from hoglint.model import LANGUAGE_PYTHON, NO_LITERAL, Context, Edge, EntityId, Resolution, Site
-from hoglint.packs.django.apps import AppRegistry
+from hoglint.native.queries import Words
+from hoglint.packs.django.apps import AppRegistry, SettingsValues
 from hoglint.packs.django.config import DatabaseRouting, DjangoPackConfig
-from hoglint.plugins import PackReader
+from hoglint.plugins import MemoryPackStore, PackReader, PackServices, PackStore
 
 Key = tuple[str, str]
 FIRST = "__first__"
@@ -51,6 +51,8 @@ class MigrationDecl:
 
 Summary = dict[str, Any]
 SUMMARY_KINDS = ("assigns", "defs")
+# The call of a dependency that a setting names, by the end of its written name.
+SWAPPABLE = "swappable_dependency"
 KEY_LISTS = ("dependencies", "run_before", "replaces")
 
 
@@ -127,13 +129,12 @@ class MigrationSummary:
         if len(texts) == 2 and texts[0] is not None and texts[1] is not None:
             return ["key", texts[0], texts[1]]
         callee = elt.get("call")
-        if isinstance(callee, str) and callee.endswith("swappable_dependency") and elt.get("args"):
+        if isinstance(callee, str) and callee.endswith(SWAPPABLE) and elt.get("args"):
             node = elt["args"][0]
             return ["setting", node, referenced(node, self.constants, {}), value_text(elt)]
         return ["unresolved", value_text(elt)]
 
 
-@cache
 def summary_code() -> str:
     """The id of the code that writes summaries: a summary from other code is never read."""
     digest = hashlib.blake2b(digest_size=8)
@@ -144,32 +145,36 @@ def summary_code() -> str:
 
 
 class SummaryCache:
-    """Migration summaries by the digest of their file's facts, in one file under the cache root
+    """Migration summaries by the digest of their file's facts, in one blob of the packs' store
     per summary code: the source of this module and of the record readers, and the interpreter.
-    The file loads on the first lookup. It is a cache (D28): a missing file or an entry of the
-    wrong shape is a miss, and an I/O error warns once, after which the pack goes on without it."""
+    The blob loads on the first lookup. It is a cache (D28): a missing blob or an entry of the
+    wrong shape is a miss, and an I/O error goes to the store once, after which the pack goes on
+    without it."""
 
     MAX_ENTRIES = 50_000
 
-    def __init__(self, root: Path) -> None:
-        self.root = root
+    def __init__(self, store: PackStore, code: str) -> None:
+        self.store = store
+        self.name = f"migrations-{code}.json"
         self.used: dict[str, Summary] = {}
         self.added = False
         self.broken = False
 
     def fail(self, what: str, error: OSError) -> None:
         self.broken = True
-        RunStores.current().fail(PACKS_STORE.name, error, what)
+        self.store.fail(what, error)
 
     @cached_property
     def stored(self) -> dict[str, Summary]:
         try:
-            loaded = orjson.loads((self.root / f"migrations-{summary_code()}.json").read_bytes())
-        except FileNotFoundError:
-            return {}
+            data = self.store.read(self.name)
         except OSError as error:
             self.fail("reading migration summaries", error)
             return {}
+        if data is None:
+            return {}
+        try:
+            loaded = orjson.loads(data)
         except orjson.JSONDecodeError:
             return {}
         return loaded if isinstance(loaded, dict) else {}
@@ -196,9 +201,13 @@ class SummaryCache:
                 break
             entries.setdefault(digest, summary)
         try:
-            write_atomic(self.root / f"migrations-{summary_code()}.json", orjson.dumps(entries))
+            self.store.write(self.name, orjson.dumps(entries))
         except OSError as error:
             self.fail("writing migration summaries", error)
+
+
+# Read once at import, before any run: a pack reads no file while it runs.
+SUMMARY_CODE = summary_code()
 
 
 class MigrationParser:
@@ -396,15 +405,14 @@ class AliasProjection:
 
     ROUTING = "django.routing"
 
-    def __init__(self, repo_root: Path, routing: DatabaseRouting | None) -> None:
+    def __init__(self, services: PackServices, routing: DatabaseRouting | None) -> None:
         self.routing = routing
         self.route: dict[str, str] = {}
         if routing is None:
             return
-        path = routing.path if routing.path.is_absolute() else repo_root / routing.path
-        import yaml  # noqa: PLC0415 - only a configured route needs the parser
+        import yaml  # noqa: PLC0415
 
-        routes = (yaml.safe_load(path.read_text()) or {}).get("routes", [])
+        routes = (yaml.safe_load(services.policy(routing.path.as_posix()).decode()) or {}).get("routes", [])
         self.route = {r["app_label"]: r["database"] for r in routes}
 
     def aliases(self, app: str) -> frozenset[str]:
@@ -429,6 +437,8 @@ class MigrationReader:
         self.cache = cache
         self.parser = MigrationParser(apps, config)
         self.by_directory: dict[str, list[str]] = {}
+        if isinstance(reader, BuildReader):
+            return
         for path in sorted(reader.paths):
             directory, _, name = path.rpartition("/")
             if name.endswith(".py") and name[0] not in "_~":
@@ -436,7 +446,11 @@ class MigrationReader:
 
     def files(self, package_module: str) -> list[str]:
         """`<package>/*.py` whose stem does not start with _ or ~ (iterdir of the package)."""
-        return self.by_directory.get(self.reader.index.path_of[package_module].rpartition("/")[0], [])
+        folder = self.reader.index.path_of[package_module].rpartition("/")[0]
+        paths = (
+            self.reader.children(folder) if isinstance(self.reader, BuildReader) else self.by_directory.get(folder, [])
+        )
+        return [path for path in paths if path.endswith(".py") and path.rpartition("/")[2][0] not in "_~"]
 
     def summary(self, path: str) -> Summary:
         record = self.reader.record(path)
@@ -478,6 +492,31 @@ class MigrationReader:
         graph.build()
         aliases = {app: projection.aliases(app) for app in {a for a, _ in graph.nodes} | migrated | unmigrated}
         return MigrationGraph(decls, graph, aliases)
+
+
+class AskedSettings(AppRegistry):
+    """An app registry with no app and no setting that notes each setting asked of it. It answers
+    none, so every form of an `or` is asked."""
+
+    def __init__(self, reader: PackReader) -> None:
+        super().__init__([], SettingsValues(), [], reader.tracer)
+        self.names: set[str] = set()
+
+    def setting(self, name: str) -> str | None:
+        self.names.add(name)
+        return None
+
+
+def settings_named(reader: PackReader, config: DjangoPackConfig) -> set[str]:
+    """The settings that the swappable dependencies of the migrations name: what `MigrationEdges`
+    rest on in the settings modules (hoglint/packs/django/symbol_inputs.py)."""
+    asked = AskedSettings(reader)
+    migrations = MigrationReader(reader, asked, config, SummaryCache(MemoryPackStore(), SUMMARY_CODE))
+    words = Words.ending((SWAPPABLE,))
+    for scope in reader.files:
+        if ".migrations." in scope.module and reader.may_mention(scope, ("callees",), words):
+            migrations.parse("", scope.path)
+    return asked.names
 
 
 MIGRATION_PRODUCER = "django.migrations@1"

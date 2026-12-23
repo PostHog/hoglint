@@ -66,7 +66,7 @@ from typing import Any
 from hoglint.config.schema import FOLDING_VIEWS
 from hoglint.core.modules import longest_prefix
 from hoglint.ledger.envelope import ConfigInputs
-from hoglint.ledger.inputs import InputPatterns, RunInputs
+from hoglint.ledger.inputs import InputPatterns, RunPatterns
 from hoglint.native.normal import FIELDS
 from hoglint.native.parity import read_rows
 from hoglint.rules.engine import primitive_of, run_level_rules
@@ -109,18 +109,27 @@ class TraceConfig:
     whole: tuple[str, ...] = ()
     whole_kinds: tuple[str, ...] = ()
     run_level: tuple[str, ...] = ()
+    # Every path pattern a run reads (`RunPatterns.patterns`), the ledger file, and whether the
+    # config names its first-party heads (else an added top-level package changes the facts).
+    inputs: tuple[str, ...] = ()
+    ledger: str = ""
+    first_party: bool = True
 
     @staticmethod
     def of(config: Any) -> TraceConfig:
         folded = [spec.id for spec in config.rules.values() if primitive_of(spec).FOLDS or spec.view in FOLDING_VIEWS]
         policy = ConfigInputs.of(config).predicted_policy()
+        patterns = RunPatterns(config)
         return TraceConfig(
-            side=RunInputs.of(config).side(),
+            side=patterns.side(),
             policy=policy,
             folded=tuple(sorted(folded)),
             whole=TraceConfig.pack_hook(config, "whole_modules"),
             whole_kinds=TraceConfig.pack_hook(config, "whole_symbol_kinds"),
             run_level=run_level_rules(config),
+            inputs=patterns.patterns.patterns,
+            ledger=config.ledger.file,
+            first_party=bool(ConfigInputs.of(config).core.first_party),
         )
 
     @staticmethod
@@ -136,20 +145,28 @@ class TraceConfig:
                 out.extend(found(section))
         return tuple(sorted(set(out)))
 
-    def write(self, out: Path) -> None:
-        data = {
+    def to_json(self) -> dict[str, Any]:
+        return {
             "side": list(self.side),
             "policy": list(self.policy),
             "folded": list(self.folded),
             "whole": list(self.whole),
             "whole_kinds": list(self.whole_kinds),
             "run_level": list(self.run_level),
+            "inputs": list(self.inputs),
+            "ledger": self.ledger,
+            "first_party": self.first_party,
         }
-        (out / TRACE_CONFIG).write_text(json.dumps(data))
+
+    def write(self, out: Path) -> None:
+        (out / TRACE_CONFIG).write_text(json.dumps(self.to_json()))
 
     @staticmethod
     def read(out: Path) -> TraceConfig:
-        data = json.loads((out / TRACE_CONFIG).read_text())
+        return TraceConfig.of_json(json.loads((out / TRACE_CONFIG).read_text()))
+
+    @staticmethod
+    def of_json(data: dict[str, Any]) -> TraceConfig:
         return TraceConfig(
             side=tuple(data["side"]),
             policy=tuple(data["policy"]),
@@ -157,6 +174,9 @@ class TraceConfig:
             whole=tuple(data.get("whole", ())),
             whole_kinds=tuple(data.get("whole_kinds", ())),
             run_level=tuple(data.get("run_level", ())),
+            inputs=tuple(data.get("inputs", ())),
+            ledger=str(data.get("ledger", "")),
+            first_party=bool(data.get("first_party", True)),
         )
 
     def in_whole(self, module: str) -> bool:
@@ -185,6 +205,8 @@ class TraceDump:
     def __init__(self, path: Path, interfaces_of: set[str] | None = None, traces: bool = True) -> None:
         self.kinds: list[str] = []
         self.traces: dict[str, tuple[str, list[Read]]] = {}
+        # What each analyzed file wrote into cross-file state (`trace::Kind::cross_file`).
+        self.writes: dict[str, list[Read]] = {}
         self.interfaces: dict[str, tuple[str, dict[str, str]]] = {}
         self.modules: dict[str, str] = {}
         # What each export module hands out by import, as a row rule rows read through `dst.exported`.
@@ -198,6 +220,9 @@ class TraceDump:
                 self.modules[file] = module
                 if traces:
                     self.traces[file] = (module, [Read(m, n, mask) for m, n, mask in reads])
+            elif row[0] == "writes":
+                if traces:
+                    self.writes[row[1]] = [Read(m, n, mask) for m, n, mask in row[3]]
             elif row[0] == "handout":
                 self.hand_outs[row[1]] = row[2:]
             elif row[0] == "interface":

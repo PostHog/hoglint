@@ -3,6 +3,7 @@
 //! and the modules or the locations an entity selection keeps.
 //! Whether an outside input covers each path stays with the coverage adapter, a Python plugin.
 
+mod refresh;
 use super::env::{Cx, Endpoint, EntityEnv, Env, Role, Symbol};
 use super::labels::Field;
 use super::pass::Ends;
@@ -119,7 +120,7 @@ impl Cover {
 /// "unread-core-items" for one in a list no group owns that a registration point registers,
 /// "computed-load" for a module a registration point names by a value the link cannot read
 /// exactly (the surface is that place, in words).
-#[derive(Default)]
+#[derive(Default, PartialEq, Eq)]
 pub struct Required {
     pub paths: Vec<(String, u32, Option<String>)>,
     pub incomplete: Vec<(&'static str, u32, Option<String>, String)>,
@@ -133,6 +134,7 @@ pub type CoverInputs = Vec<Option<Vec<u32>>>;
 /// A destination of an edge that an edge cover goes on with, past its selection: kept or unknown,
 /// or with `: items`, dropped at a source the selection keeps, where a list may still register
 /// what it holds.
+#[derive(Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct Kept {
     pub id: u32,
     pub target: u32,
@@ -143,7 +145,7 @@ pub struct Kept {
 }
 
 /// The destinations of the edge `ends` reads that edge cover `cover` goes on with (`Kept`).
-pub fn kept_at<'a>(cover: &Cover, ends: &mut Ends<'a, '_>, out: &mut Vec<Kept>) {
+pub(crate) fn kept_at<'a>(cover: &Cover, ends: &mut Ends<'a, '_>, out: &mut Vec<Kept>) {
     let Cover::Edges {
         by_edge,
         rest,
@@ -209,11 +211,26 @@ pub fn kept_at<'a>(cover: &Cover, ends: &mut Ends<'a, '_>, out: &mut Vec<Kept>) 
 
 /// What the covers need, over the inputs Python gathered (`CoverInputs`) and the destinations
 /// the shared pass kept for each edge cover (`Kept`), in the cover's order.
+pub(crate) fn required(
+    cx: Cx,
+    covers: &[Cover],
+    inputs: &CoverInputs,
+    kept: &[Vec<Kept>],
+) -> Required {
+    required_with_contributions(cx, covers, inputs, kept, None)
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "one ordered pass whose steps share local state; a split is a redesign"
 )]
-pub fn required(cx: Cx, covers: &[Cover], inputs: &CoverInputs, kept: &[Vec<Kept>]) -> Required {
+pub(super) fn required_with_contributions(
+    cx: Cx,
+    covers: &[Cover],
+    inputs: &CoverInputs,
+    kept: &[Vec<Kept>],
+    mut contributions: Option<&mut Contributions>,
+) -> Required {
     let mut out = Required::default();
     let mut found: FxHashMap<String, (u32, Option<String>)> = FxHashMap::default();
     let mut dsts: Vec<Endpoint> = Vec::with_capacity(2);
@@ -354,16 +371,31 @@ pub fn required(cx: Cx, covers: &[Cover], inputs: &CoverInputs, kept: &[Vec<Kept
                 location,
                 registered,
             } => {
-                let mut kept: Vec<Truth> = Vec::with_capacity(cx.rules.modules.len());
-                for (place, &module) in cx.rules.modules.iter().enumerate() {
-                    let env = EntityEnv::of(cx, Some((module, place as u32)), None, None);
-                    let truth = class_truth(selection, &env, cx.rules.touch);
-                    if truth == Truth::Unknown {
-                        let name = Some(cx.text(module).to_string());
+                let cached = contributions.as_mut().and_then(|c| c.selection.take());
+                let kept = if let Some(mut rows) = cached {
+                    let mut values = vec![Truth::False; cx.rules.modules.len()];
+                    rows.sort_unstable_by_key(|r| r.0);
+                    for (at, value) in rows {
+                        values[at as usize] = value;
+                    }
+                    values
+                } else {
+                    cx.rules
+                        .modules
+                        .iter()
+                        .enumerate()
+                        .map(|(place, &module)| {
+                            let env = EntityEnv::of(cx, Some((module, place as u32)), None, None);
+                            class_truth(selection, &env, cx.rules.touch)
+                        })
+                        .collect()
+                };
+                for (i, t) in kept.iter().enumerate() {
+                    if *t == Truth::Unknown {
+                        let name = Some(cx.text(cx.rules.modules[i]).to_string());
                         out.incomplete
                             .push(("unknown-selection", at, name, String::new()));
                     }
-                    kept.push(truth);
                 }
                 let mut directories = FxHashMap::default();
                 for (place, &module) in cx.rules.modules.iter().enumerate() {
@@ -389,6 +421,20 @@ pub fn required(cx: Cx, covers: &[Cover], inputs: &CoverInputs, kept: &[Vec<Kept
                 }
             }
         }
+        if let Some(rows) = contributions.as_mut() {
+            let start = rows.paths.len();
+            rows.paths
+                .extend(found.drain().map(|(path, (at, name))| (path, at, name)));
+            rows.paths[start..].sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        }
+    }
+    if let Some(rows) = contributions {
+        rows.paths.extend(
+            locations
+                .into_iter()
+                .map(|(path, at, name)| (path, at, Some(name))),
+        );
+        return out;
     }
     for (path, at, name) in locations {
         found.entry(path).or_insert((at, Some(name)));
@@ -469,7 +515,7 @@ fn computed_loads(cx: Cx, rest: &Staged, at: u32, out: &mut Required) {
 fn registered_attribute(cx: Cx, place: u32) -> Option<Sid> {
     let registry = cx.rules.labels.registry_of[place as usize]?;
     let attribute = &cx.rules.labels.registries[registry as usize].attribute;
-    cx.link.core.it.get(attribute)
+    cx.it().get(attribute)
 }
 
 /// What a registration point registers at one destination of an edge (`registered`).
@@ -511,7 +557,7 @@ fn registered(cx: Cx, id: u32, src: &Endpoint, dst: &Endpoint) -> Registered {
             None => Registered::Nothing,
         },
         Symbol::None => match (src.module, dst.module) {
-            (Some(reader), Some(module)) if cx.link.computed_reads.contains(&(reader, module)) => {
+            (Some(reader), Some(module)) if cx.link.covers(3, (reader, module)) => {
                 let text = cx.text(module).to_string();
                 Registered::Unread(text.clone(), format!("{text}.?"))
             }
@@ -541,10 +587,10 @@ fn rebound_surface(cx: Cx, id: u32) -> Option<(Sid, Sid)> {
         else {
             continue;
         };
-        let Some(name) = cx.link.core.it.get(name) else {
+        let Some(name) = cx.it().get(name) else {
             continue;
         };
-        if cx.link.rebound_imports.contains(&(module, name)) {
+        if cx.link.covers(2, (module, name)) {
             return Some((module, name));
         }
     }
@@ -569,14 +615,14 @@ fn passed_list(cx: Cx, id: u32, list: (Sid, Sid)) -> Registered {
         else {
             continue;
         };
-        if let Some(name) = cx.link.core.it.get(name)
+        if let Some(name) = cx.it().get(name)
             && cx.link.sequences.contains_key(&(module, name))
         {
             return Registered::List((module, name));
         }
     }
     let iterated = cx.text(cx.link.edges.use_of(id)) == "iterate";
-    if iterated && !cx.link.bound.contains(&list) {
+    if iterated && !cx.link.covers(1, list) {
         let named = format!("{}.{}", cx.text(list.0), cx.text(list.1));
         return Registered::Unread(cx.text(list.0).to_string(), named);
     }
@@ -587,7 +633,7 @@ fn passed_list(cx: Cx, id: u32, list: (Sid, Sid)) -> Registered {
 /// (`Class.ATTR`; nested, `Outer.Inner.ATTR`) when the link holds one, else the name. An
 /// attribute read off an instance (`Class().ATTR`) is unread.
 fn read_list(cx: Cx, id: u32, name: (Sid, Sid)) -> Registered {
-    let chain = cx.attr(id, cx.link.core.it.get("chain"));
+    let chain = cx.attr(id, cx.it().get("chain"));
     let (instance, path) = match chain.strip_prefix("()") {
         Some(path) => (true, path),
         None => (false, chain),
@@ -601,9 +647,8 @@ fn read_list(cx: Cx, id: u32, name: (Sid, Sid)) -> Registered {
         let attribute = rest.split(['.', '(', '[']).next().unwrap_or_default();
         let called = rest[attribute.len()..].starts_with("()");
         let key = format!("{}.{attribute}", cx.text(name.1));
-        let known = cx.link.core.it.get(&key).is_some_and(|key| {
-            cx.link.sequences.contains_key(&(name.0, key))
-                || cx.link.defined.contains(&(name.0, key))
+        let known = cx.it().get(&key).is_some_and(|key| {
+            cx.link.sequences.contains_key(&(name.0, key)) || cx.link.covers(0, (name.0, key))
         });
         if known && !called {
             let named = format!("{}.{}{chain}", cx.text(name.0), cx.text(name.1));
@@ -619,7 +664,7 @@ fn read_list(cx: Cx, id: u32, name: (Sid, Sid)) -> Registered {
             break;
         }
         key = format!("{key}.{plain}");
-        if let Some(sid) = cx.link.core.it.get(&key)
+        if let Some(sid) = cx.it().get(&key)
             && cx.link.sequences.contains_key(&(name.0, sid))
         {
             found = Some(sid);
@@ -640,7 +685,7 @@ fn read_list(cx: Cx, id: u32, name: (Sid, Sid)) -> Registered {
 /// attribute the code reads right after (`.WORKFLOWS`), else unread. A path in any other place
 /// (a list of locations, say) registers nothing an item cover reads.
 fn loaded_list(cx: Cx, id: u32, module: Sid) -> Registered {
-    let up = cx.attr(id, cx.link.core.it.get("up"));
+    let up = cx.attr(id, cx.it().get("up"));
     let mut steps = up.split(' ');
     let loaded = steps
         .next()
@@ -654,7 +699,7 @@ fn loaded_list(cx: Cx, id: u32, module: Sid) -> Registered {
         .map(|step| step.split(['.', '(', '[']).next().unwrap_or_default())
         .filter(|name| !name.is_empty());
     let text = cx.text(module).to_string();
-    match attribute.and_then(|name| cx.link.core.it.get(name)) {
+    match attribute.and_then(|name| cx.it().get(name)) {
         Some(name) => Registered::List((module, name)),
         None => match attribute {
             Some(name) => Registered::Unread(text.clone(), format!("{text}.{name}")),
@@ -824,7 +869,7 @@ fn kept_directory(
     directories: &mut FxHashMap<Sid, Truth>,
     name: &str,
 ) -> Option<String> {
-    let sid = cx.link.core.it.get(name)?;
+    let sid = cx.it().get(name)?;
     if let Some(&at) = cx.rules.module_at.get(&sid) {
         if kept[at as usize] != Truth::True {
             return None;
@@ -861,7 +906,7 @@ fn unplaced(
 }
 
 /// The edges an edge cover reads, in order: kind by kind, or every edge.
-pub fn cover_edges(link: &mut Link, cover: &Cover) -> Vec<u32> {
+pub fn cover_edges(link: &Link, cover: &Cover) -> Vec<u32> {
     let Cover::Edges { kinds, .. } = cover else {
         return Vec::new();
     };
@@ -875,4 +920,13 @@ pub fn cover_edges(link: &mut Link, cover: &Cover) -> Vec<u32> {
             out
         }
     }
+}
+
+// Preserve competing covers independently. Locations are a second
+// priority class even if declared first. Stable sort keeps the earliest
+// contributor at each priority, while reasons keep their input order.
+#[derive(Default)]
+pub(super) struct Contributions {
+    selection: Option<Vec<(u32, Truth)>>,
+    paths: Vec<(String, u32, Option<String>)>,
 }

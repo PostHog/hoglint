@@ -18,7 +18,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from hoglint.ledger.envelope import EngineError
 from hoglint.ledger.equality import LineDiff
@@ -33,14 +33,14 @@ from hoglint.ledger.file import (
     render_key,
     shrunk_lines,
 )
-from hoglint.ledger.listing import SOURCE_SUFFIXES, TreeListing, git_bytes
+from hoglint.ledger.listing import DELETED_MODE, SOURCE_SUFFIXES, SUBMODULE_MODE, TreeListing, git_bytes
 from hoglint.ledger.obligations import Attribution
-from hoglint.ledger.records import FindingRecord, IncompleteRecord, StoredFindings
+from hoglint.ledger.records import FindingIndex, FindingRecord, IncompleteRecord, StoredFindings
 from hoglint.ledger.removals import RemovalHit, RemovalResult
 from hoglint.ledger.scan import ScanSummary
 from hoglint.model import FindingStatus, IncompleteCause, IncompleteKind
 from hoglint.native.labels import ModuleOwners
-from hoglint.output import LINE_REPORT_FORMAT
+from hoglint.output import LINE_REPORT_FORMAT, LINE_SCOPE_FORMAT
 from hoglint.report import (
     PAGE,
     Attributed,
@@ -174,6 +174,22 @@ def places_of(finding: FindingRecord) -> list[tuple[str, int]]:
     return out
 
 
+def first_place(places: list[tuple[str, int]]) -> str:
+    if not places:
+        return ""
+    path, line = places[0]
+    return f"{path}:{line}" if line else path
+
+
+def named_targets(finding: FindingRecord) -> list[str]:
+    """The names an unresolved finding reads besides its source: its identity and its witnesses'
+    surfaces. Its subjects hold no destination module, so the module of a file the link lacks is
+    named only here, as the last part of an unknown's key names it."""
+    if not finding.unknown or len(finding.subjects) > 1:
+        return []
+    return [*finding.identity, *(witness.surface for witness in finding.witnesses)]
+
+
 def staged_config_error(
     problems: list[str], headline: str = STAGED_CONFIG, ways: tuple[tuple[str, str], ...] = STAGED_CONFIG_WAYS
 ) -> str:
@@ -256,6 +272,8 @@ class StagedLines:
     renamed_from: set[str] = field(default_factory=set)
     paths: set[str] = field(default_factory=set)
     pairs: list[tuple[str, str]] = field(default_factory=list)
+    # HEAD's blob of each path HEAD holds as a file, from the records' old side (`files`).
+    head_blobs: dict[str, str] = field(default_factory=dict)
 
     @staticmethod
     def files(repo: Path, head_tree: str, tree: str) -> StagedLines:
@@ -263,7 +281,7 @@ class StagedLines:
         with no lines; with no HEAD tree, every file of `tree` is new. Plumbing reads no porcelain
         diff config, and `-z` keeps every path as git stores it."""
         if not head_tree:
-            paths = set(TreeListing.of(repo, tree).paths)
+            paths = set(TreeListing.ls_tree(repo, tree).paths)
             return StagedLines(new_files=set(paths), paths=paths)
         staged = StagedLines()
         staged.read_records(git_bytes(repo, "diff-tree", "-r", "-M", "-z", "--raw", head_tree, tree).split(b"\0"))
@@ -293,12 +311,16 @@ class StagedLines:
         (old, new) pair is listed once per patch section git prints for it."""
         at = 0
         while at < len(fields) and fields[at].startswith(b":"):
-            status = fields[at].split(b" ")[-1][:1].decode()
+            meta = fields[at].split(b" ")
+            status = meta[-1][:1].decode()
             old = new = os.fsdecode(fields[at + 1])
             at += 2
             if status in "RC":
                 new = os.fsdecode(fields[at])
                 at += 1
+            # The old side is HEAD's entry at `old`: none for an add, and a gitlink is no file.
+            if meta[0][1:].decode() not in (DELETED_MODE, SUBMODULE_MODE):
+                self.head_blobs[old] = meta[2].decode()
             if status == "A":
                 self.new_files.add(new)
             elif status == "D":
@@ -385,6 +407,22 @@ class StagedLines:
             return any(self.on_line(path, line) for path, line in places)
         return self.module_is_new(finding.subjects, paths)
 
+    def positions(self, sites: dict[str, list[tuple[int, int]]]) -> set[int]:
+        return {
+            at
+            for path in self.new_files | self.added.keys()
+            for line, at in sites.get(path, ())
+            if self.on_line(path, line)
+        }
+
+    def selected(self, index: FindingIndex, modules: dict[str, str]) -> set[int]:
+        ats = self.positions(index.sites)
+        if self.new_files:
+            for module, rows in index.unplaced.items():
+                if modules.get(module, "") in self.new_files:
+                    ats.update(rows)
+        return ats
+
     def needs_head(self, summary: ScanSummary, ledger: str) -> bool:
         """Whether a line-scope run of `summary` needs HEAD's summary to decide what blocks: an
         unknown the commit owns, which only HEAD's obligations call new or inherited; a new finding
@@ -393,7 +431,11 @@ class StagedLines:
         else HEAD decides does not block, so a run without it says less and judges the same."""
         if ledger in self.paths or summary.stale_findings():
             return True
-        if any(
+        index = summary.findings.index
+        if index is not None:
+            if self.selected(index, summary.modules):
+                return True
+        elif any(
             self.owns_finding(finding, summary.modules) for finding in summary.findings.with_status(FindingStatus.NEW)
         ):
             return True
@@ -418,15 +460,54 @@ class StaleSplit:
     other: frozenset[LineKey]
 
 
+class StaleReads(Protocol):
+    """The stale inputs a run may have read (the quick check's index). `paths` gives the stale
+    files that `names` (modules or dotted names) read; `line` whether a ledger line's count read
+    one. A row the commit owns that read one warns instead of blocking (`LineReport.doubts`)."""
+
+    def paths(self, names: Iterable[str]) -> list[str]: ...
+
+    def line(self, key: LineKey) -> bool: ...
+
+
+class HeadCounts(Protocol):
+    """Where HEAD's counts of the stale ledger lines come from: a run of HEAD's tree (`HeadRun`),
+    or the quick check's index. `count` is None where the source does not know a line's count.
+    `moved` keeps the lines whose rows sit at HEAD in a file the commit renames away
+    (`renamed_from`): their code moved, and the commit fixed nothing."""
+
+    def count(self, key: LineKey) -> int | None: ...
+
+    def moved(self, keys: frozenset[LineKey], renamed_from: set[str]) -> frozenset[LineKey]: ...
+
+
+@dataclass(frozen=True, slots=True)
+class HeadRun:
+    """HEAD's counts from HEAD's scan under the run's policy, and its witnesses' files."""
+
+    summary: ScanSummary
+
+    def count(self, key: LineKey) -> int | None:
+        return self.summary.lines.get(key, 0)
+
+    def moved(self, keys: frozenset[LineKey], renamed_from: set[str]) -> frozenset[LineKey]:
+        if not keys or not renamed_from:
+            return frozenset()
+        paths = self.summary.findings.witness_paths(frozenset(rule for rule, _ in keys))
+        return frozenset(key for key in keys if paths.get(key, set()) & renamed_from)
+
+
 @dataclass(frozen=True, slots=True)
 class LineFindings:
     """The new findings of a line-scope run: those the commit owns, which block; those off the
     staged lines that a ledger line the commit drops covered (`uncovered`), which block as one
-    problem; and the rest (`outside`), which only count."""
+    problem; and the rest (`outside`), which only count. `doubted` holds the ones the commit owns
+    that read a stale input: they warn and do not block."""
 
     blocking: list[FindingRecord]
-    uncovered: list[FindingRecord]
-    outside: list[FindingRecord]
+    uncovered: list[LineKey]
+    outside: list[LineKey]
+    doubted: list[FindingRecord] = field(default_factory=list)
 
 
 class LineReport(CheckReport):
@@ -454,14 +535,45 @@ class LineReport(CheckReport):
         head_scan: Callable[[], ScanSummary | None],
         changes: StagedPolicy,
         head_skipped: bool = False,
+        heads: Callable[[], HeadCounts | None] | None = None,
+        stale_reads: StaleReads | None = None,
     ) -> None:
         super().__init__(summary, owners, today, policy, view, None, attributed, grown, moved, removals)
         self.show_all = True
         self.staged = staged
         self.head_scan = head_scan
+        # Where HEAD's counts of the stale lines come from, asked only when a line is stale: by
+        # default HEAD's scan.
+        self.heads = heads if heads is not None else self.head_run
+        # The stale inputs the run may have read; None when it read none. What they leave in
+        # doubt warns (`doubts`), in the order the report's parts are read.
+        self.stale_reads = stale_reads
+        self.doubts: list[dict[str, Any]] = []
         self.changes = changes
         self.head_skipped = head_skipped
         self.hook_file = view.hook_file
+        self.focus_json = view.focus
+        self.index = summary.findings.index
+
+    @cached_property
+    def owned_rows(self) -> set[int]:
+        return self.staged.selected(self.index, self.summary.modules) if self.index else set()
+
+    def new_count(self) -> int:
+        if self.index is None:
+            return super().new_count()
+        return len(self.findings.blocking) + len(self.findings.outside) + len(self.findings.uncovered)
+
+    def moved_findings(self) -> list[FindingRecord]:
+        if self.index is None:
+            return super().moved_findings()
+        if not self.moved:
+            return []
+        return [
+            self.index.record(self.summary.findings.rows, i)
+            for i, k in self.index.new.items()
+            if k in self.moved and k[0] not in self.summary.advisory
+        ]
 
     # ── scope ──
 
@@ -485,37 +597,89 @@ class LineReport(CheckReport):
             return None
         return self.head_scan()
 
+    def head_run(self) -> HeadCounts | None:
+        head = self.head
+        return HeadRun(head) if head is not None else None
+
+    def doubt(self, kind: str, rule: str, place: str, stale: list[str], what: str = "") -> None:
+        self.doubts.append({"kind": kind, "rule": rule, "place": place, "stale": stale, "what": what})
+
+    def stale_paths(self, names: Iterable[str]) -> list[str]:
+        """The stale files that `names` read; none when the run read nothing stale."""
+        if self.stale_reads is None:
+            return []
+        return self.stale_reads.paths(names)
+
+    def doubted_line(self, key: LineKey) -> bool:
+        """Whether the count of a dropped line read a stale input, so the line warns and does not
+        block."""
+        if self.stale_reads is None or not self.stale_reads.line(key):
+            return False
+        self.doubt("stale-count", key[0], "", [], render_key(key))
+        return True
+
+    def doubted_finding(self, finding: FindingRecord) -> bool:
+        """Whether a finding the commit owns read a stale input, so it warns and does not block."""
+        stale = self.stale_paths([*finding.subjects, *named_targets(finding)])
+        if not stale:
+            return False
+        self.doubt("finding", finding.rule, first_place(places_of(finding)), stale, " ".join(finding.identity))
+        return True
+
     @cached_property
     def stale_split(self) -> StaleSplit:
-        """A stale ledger line is the commit's when HEAD's scan, under the run's policy, counts more
-        of the line than the run does: the commit fixed the finding. A line whose code at HEAD sits
-        in a file the commit renames is a move: it asks for `--write-ledger`, and CI judges it.
-        HEAD's scan is read only when a line is stale; with no HEAD, the commit caused none."""
+        """A stale ledger line is the commit's when HEAD counts more of the line than the run does,
+        under the run's policy: the commit fixed the finding. A line whose code at HEAD sits in a
+        file the commit renames is a move: it asks for `--write-ledger`, and CI judges it. HEAD's
+        counts are read only when a line is stale; with no HEAD, the commit caused none."""
         stale = frozenset(diff.key for diff in self.summary.stale_findings())
-        if not stale or self.head is None:
+        if not stale:
             return StaleSplit(frozenset(), frozenset(), stale)
-        head = self.head
-        paths = head.findings.witness_paths(frozenset(rule for rule, _ in stale))
-        dropped = frozenset(key for key in stale if head.lines.get(key, 0) > self.summary.lines.get(key, 0))
-        moved = frozenset(key for key in dropped if paths.get(key, set()) & self.staged.renamed_from)
-        return StaleSplit(dropped - moved, moved, stale - dropped)
+        heads = self.heads()
+        if heads is None:
+            return StaleSplit(frozenset(), frozenset(), stale)
+        dropped: set[LineKey] = set()
+        for key in stale:
+            head = heads.count(key)
+            if head is not None and head > self.summary.lines.get(key, 0):
+                dropped.add(key)
+        moved = heads.moved(frozenset(dropped), self.staged.renamed_from)
+        caused = frozenset(key for key in sorted(dropped - moved) if not self.doubted_line(key))
+        return StaleSplit(caused, moved, stale - caused - moved)
 
     # ── rows and problems ──
 
     @cached_property
     def findings(self) -> LineFindings:
         """The new findings, split by what the commit owns (`LineFindings`)."""
+        owned: list[FindingRecord] = []
+        uncovered: list[LineKey] = []
+        outside: list[LineKey] = []
+        if self.index is not None:
+            for i, key in self.index.new.items():
+                if key[0] in self.summary.advisory or key in self.moved:
+                    continue
+                if i in self.owned_rows:
+                    owned.append(self.index.record(self.summary.findings.rows, i))
+                elif key in self.changes.dropped:
+                    uncovered.append(key)
+                else:
+                    outside.append(key)
+        else:
+            for finding in self.violations():
+                if self.owns(finding):
+                    owned.append(finding)
+                elif finding.key in self.changes.dropped:
+                    uncovered.append(finding.key)
+                else:
+                    outside.append(finding.key)
+        if self.stale_reads is None:
+            return LineFindings(owned, uncovered, outside)
         blocking: list[FindingRecord] = []
-        uncovered: list[FindingRecord] = []
-        outside: list[FindingRecord] = []
-        for finding in self.violations():
-            if self.owns(finding):
-                blocking.append(finding)
-            elif finding.key in self.changes.dropped:
-                uncovered.append(finding)
-            else:
-                outside.append(finding)
-        return LineFindings(blocking, uncovered, outside)
+        doubted: list[FindingRecord] = []
+        for finding in owned:
+            (doubted if self.doubted_finding(finding) else blocking).append(finding)
+        return LineFindings(blocking, uncovered, outside, doubted)
 
     @cached_property
     def unknowns_split(self) -> tuple[list[tuple[IncompleteRecord, str]], list[tuple[IncompleteRecord, str]]]:
@@ -523,7 +687,14 @@ class LineReport(CheckReport):
         owned: list[tuple[IncompleteRecord, str]] = []
         others: list[tuple[IncompleteRecord, str]] = []
         for item, cause in self.blocking_unknowns():
-            (owned if self.owns_unknown(item) else others).append((item, cause))
+            if not self.owns_unknown(item):
+                others.append((item, cause))
+                continue
+            stale = self.stale_paths([*item.subjects, item.key.rpartition("|")[2]])
+            if stale:
+                self.doubt("unknown", item.rule, item.place(), stale, item.key)
+                continue
+            owned.append((item, cause))
         return owned, others
 
     @cached_property
@@ -571,7 +742,7 @@ class LineReport(CheckReport):
         uncovered = self.findings.uncovered
         if not uncovered:
             return []
-        keys = sorted({finding.key for finding in uncovered})
+        keys = sorted(set(uncovered))
         ledger = self.policy.ledger
         lines = f"{plural(len(keys), 'line')} of {plural(len(uncovered), 'finding')}"
         rows = []
@@ -639,6 +810,12 @@ class LineReport(CheckReport):
 
     @cached_property
     def staged_advisories(self) -> list[FindingRecord]:
+        if self.index is not None:
+            return [
+                self.index.record(self.summary.findings.rows, i)
+                for i in sorted(self.owned_rows)
+                if self.index.new[i][0] in self.summary.advisory
+            ]
         return self.new_rows[1].on_lines(self.staged.on_line, self.module_is_new)
 
     @cached_property
@@ -689,7 +866,13 @@ class LineReport(CheckReport):
         place; one row per ledger line and place."""
         rows: dict[tuple[str, int, str], FindingRecord] = {}
         on_line = self.staged.on_line
-        for finding in self.summary.findings.placed(FindingStatus.ACCEPTED, on_line):
+        index = self.index
+        selected = (
+            self.summary.findings.placed(FindingStatus.ACCEPTED, on_line)
+            if index is None
+            else [index.record(self.summary.findings.rows, i) for i in sorted(self.staged.positions(index.debt))]
+        )
+        for finding in selected:
             places = sorted(place for place in self.places(finding) if place[1] > 0 and on_line(*place))
             if places:
                 path, line = places[0]
@@ -732,7 +915,7 @@ class LineReport(CheckReport):
             out += [self.recorded_advice(), *self.debt_rows(recorded)]
         return out
 
-    def only_moves(self, outside: list[FindingRecord], others: list[Problem]) -> bool:
+    def only_moves(self, outside: list[LineKey], others: list[Problem]) -> bool:
         """Whether all that CI judges off the staged lines is findings that moved: the ledger records
         their old place, and `check --write-ledger` records the new one."""
         if outside or not others:
@@ -740,7 +923,7 @@ class LineReport(CheckReport):
         moves_only = {problem.kind for problem in others} <= {"ledger-moved", "ledger-stale"}
         return moves_only and not self.stale_split.other
 
-    def may_have_caused(self, outside: list[FindingRecord]) -> bool:
+    def may_have_caused(self, outside: list[LineKey]) -> bool:
         """Whether a row off the staged lines is new against HEAD: an unknown the attribution
         against HEAD names as new, or a finding HEAD's scan counts less of. HEAD's scan is read
         only when there is such a finding."""
@@ -750,7 +933,7 @@ class LineReport(CheckReport):
         if not outside or self.head is None:
             return False
         head = self.head
-        return any(head.lines.get(f.key, 0) < self.summary.lines.get(f.key, 0) for f in outside)
+        return any(head.lines.get(key, 0) < self.summary.lines.get(key, 0) for key in outside)
 
     @cached_property
     def outside_line(self) -> list[str]:
@@ -815,7 +998,7 @@ class LineReport(CheckReport):
     # ── JSON ──
 
     def blocks(self, finding: FindingRecord) -> bool:
-        return self.owns(finding)
+        return self.owns(finding) and finding not in self.findings.doubted
 
     def staged_of(self, finding: FindingRecord) -> bool | None:
         return self.owns(finding)
@@ -847,7 +1030,12 @@ class LineReport(CheckReport):
 
     def counts(self) -> tuple[int, int, int]:
         """`CheckReport.counts`, where an unknown no baseline labels is not counted as old."""
-        advisory, old_unknowns, accepted = super().counts()
+        if self.index is None:
+            advisory, old_unknowns, accepted = super().counts()
+        else:
+            advisory = sum(key[0] in self.summary.advisory for key in self.index.new.values())
+            old_unknowns = len(self.summary.incomplete) - len(self.blocking_unknowns())
+            accepted = self.index.accepted
         unattributed = sum(1 for cause in self.causes() if cause == Attribution.UNATTRIBUTED.value)
         return advisory, old_unknowns - unattributed if self.head_skipped else old_unknowns, accepted
 
@@ -859,14 +1047,14 @@ class LineReport(CheckReport):
         findings = self.findings
         owned, others = self.problems_split
         staged_counts = Counter(finding.rule for finding in findings.blocking)
-        outside_counts = Counter(finding.rule for finding in [*findings.uncovered, *findings.outside])
+        outside_counts = Counter(key[0] for key in [*findings.uncovered, *findings.outside])
         by_rule = {
             rule: {"staged": staged_counts[rule], "outside": outside_counts[rule]}
             for rule in sorted({*staged_counts, *outside_counts})
         }
         text = self.outside_line
         changes = self.changes
-        return {
+        out: dict[str, Any] = {
             "outside": {
                 "findings": len(findings.outside),
                 "problems": len(others),
@@ -881,6 +1069,9 @@ class LineReport(CheckReport):
                 "exceptions": {"added": len(changes.exceptions_added), "removed": changes.exceptions_removed},
             },
         }
+        if self.focus_json is not None:
+            out["focus"] = dict(self.focus_json)
+        return out
 
     def lines_json(self) -> dict[str, Any] | None:
         """What the line scope adds: the counts of what blocks and of what CI judges, the new
@@ -913,6 +1104,9 @@ class LineReport(CheckReport):
             ],
             "exception_notice": self.exception_notice(),
         }
+
+    def to_json(self) -> dict[str, Any]:
+        return {**super().to_json(), "format": LINE_SCOPE_FORMAT}
 
     def hook_json(self) -> dict[str, Any]:
         """Sort selected rows before projecting them. Discarded fields can break ties.

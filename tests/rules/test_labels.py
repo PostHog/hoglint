@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import gc
+import weakref
 from pathlib import Path
 
 import pytest
@@ -10,8 +12,9 @@ from hoglint.config.model import Config
 from hoglint.labels import ProviderRunner, render
 from hoglint.model import Graph, Resolution
 from hoglint.native.labels import ModuleOwners, NativeLabeler
-from hoglint.rules.engine import Engine
+from hoglint.plugins import DirectoryFiles
 
+from rules.engines import engine_of
 from rules.support import GraphBuilder, config_from, native_graph, shape_config
 
 CONFIG = """
@@ -77,7 +80,7 @@ CODEOWNERS = """
 def labels_of(config: Config, graph: Graph, root: Path) -> NativeLabeler:
     """The labels of a hand-built graph, read from the native evaluator once it has labelled
     every module."""
-    engine = Engine(config, native_graph(graph), root)
+    engine = engine_of(config, native_graph(graph), root)
     engine.rule_context().find_conflicts()
     return engine.labeler
 
@@ -163,8 +166,29 @@ def test_owners_are_read_on_the_modules_path_with_no_link(
         "posthog.egress.client": "posthog/egress/client.py",
         "tools.script": "tools/script.py",
     }
-    found = ModuleOwners(config, modules, ProviderRunner(config.providers.values(), tmp_path))
+    found = ModuleOwners(config, modules, ProviderRunner(config.providers.values(), DirectoryFiles(tmp_path)))
     assert found.of_module(module) == owners
+
+
+def test_a_labeler_frees_its_graph_with_the_collector_off(tmp_path: Path) -> None:
+    # A native run turns the cyclic collector off (`batch_mode`), so only reference counting frees
+    # what a run drops.
+    config = config_from(tmp_path, CONFIG + '\n[roles]\nowner = "owners"\n', {"CODEOWNERS": CODEOWNERS})
+    team = "posthog.models.team.Team"
+    graph = native_graph(GraphBuilder().module("posthog.models.team").symbol(team).graph)
+    labeler = NativeLabeler(config, graph, ProviderRunner(config.providers.values(), DirectoryFiles(tmp_path)))
+    assert labeler.module_of_symbol(team) == "posthog.models.team"
+    assert labeler.facts.ancestors(team) == (frozenset(), True)
+    assert labeler.owners.of_module("posthog.models.team") == ("@team-fallback",)
+    kept = [weakref.ref(found) for found in (graph, labeler.index, labeler.facts, labeler.owners)]
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        del graph, labeler
+        assert [type(found()).__name__ for found in kept if found() is not None] == []
+    finally:
+        if enabled:
+            gc.enable()
 
 
 def test_symbol_labels_kinds_and_domains(labeler: NativeLabeler) -> None:
@@ -217,7 +241,7 @@ def test_conflicting_assignments_are_a_config_error(tmp_path: Path) -> None:
     config = config_from(tmp_path, text, {"CODEOWNERS": CODEOWNERS})
     graph = GraphBuilder().module("posthog.egress.client").graph
     with pytest.raises(ConfigError, match="field 'package' set differently"):
-        Engine(config, native_graph(graph), tmp_path).evaluate()
+        engine_of(config, native_graph(graph), tmp_path).evaluate()
 
 
 UNREAD_CONFLICTS = """
@@ -263,7 +287,7 @@ def test_symbol_conflicts_are_a_config_error_when_no_rule_reads_the_symbol(
         .graph
     )
     with pytest.raises(ConfigError, match=message):
-        Engine(config, native_graph(graph), tmp_path).evaluate()
+        engine_of(config, native_graph(graph), tmp_path).evaluate()
 
 
 def test_explain_names_each_source(labeler: NativeLabeler) -> None:
@@ -332,7 +356,7 @@ def test_the_posthog_preset_gives_every_first_party_file_a_package_or_unknown(
     )
 
     assert render(labels_of(config, graph, tmp_path).field_value(module, "package")) == package
-    run = Engine(config, native_graph(graph), tmp_path).evaluate().runs["public-surface"]
+    run = engine_of(config, native_graph(graph), tmp_path).evaluate().runs["public-surface"]
     # A folder no assignment claims is not clean: its edge into a product is incomplete, not passed.
     if package == "unknown":
         assert ([f.identity for f in run.findings], [item.key for item in run.incomplete]) == (
@@ -346,5 +370,5 @@ def test_the_posthog_preset_gives_every_first_party_file_a_package_or_unknown(
 def test_an_owner_field_on_symbols_gives_a_module_no_owners(tmp_path: Path) -> None:
     config = config_from(tmp_path, CONFIG + '\n[roles]\nowner = "silo"\n', {"CODEOWNERS": CODEOWNERS})
     modules = {"posthog.models.team": "posthog/models/team.py"}
-    found = ModuleOwners(config, modules, ProviderRunner(config.providers.values(), tmp_path))
+    found = ModuleOwners(config, modules, ProviderRunner(config.providers.values(), DirectoryFiles(tmp_path)))
     assert found.of_module("posthog.models.team") == ()

@@ -3,8 +3,9 @@
 #   [facts]   the extractor and the link code that writes and reads a fact cache entry. Its id
 #             keys the per-blob fact cache, so other link or Python changes never re-extract.
 #             A new link file is in [facts] until it is excluded here.
-#   [native]  [facts] plus the link and the binding: the whole Rust side. The loaded extractor
-#             and native module must report this id, or the run stops with "rebuild" (exit 2).
+#   [native]  [facts] plus the whole Rust side: every crate source (so each [facts] opt-out is
+#             back in here) and the binding. The loaded extractor and native module must report
+#             this id, or the run stops with "rebuild" (exit 2).
 #   [engine]  [native] plus the Python engine and its packs, and the protocol line. Its id keys run
 #             summaries (hoglint/ledger/envelope.py) and is what CI publishes them under.
 #
@@ -22,9 +23,16 @@
 
 [facts]
 src/**/*.rs
+!src/bin/hoglint-link.rs
+!src/link/address.rs
+!src/link/answer.rs
+!src/link/answer/**
+!src/link/demand.rs
+!src/link/used.rs
 !src/link/index.rs
 !src/link/instance.rs
 !src/link/mod.rs
+!src/link/packed.rs
 !src/link/packs/**
 !src/link/paths.rs
 !src/link/produce.rs
@@ -33,13 +41,15 @@ src/**/*.rs
 !src/link/rules/**
 !src/link/scope.rs
 !src/link/surface.rs
+!src/link/trace.rs
+!src/tests.rs
 Cargo.toml
 Cargo.lock
 build.rs
 rust-toolchain.toml
 
 [native]
-src/link/**
+src/**/*.rs
 binding/**
 
 [engine]

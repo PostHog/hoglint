@@ -6,14 +6,21 @@ from pathlib import Path
 
 import pytest
 
-from hoglint import cli
+from hoglint import cli, run_inputs
 
+from model_repo.recording import full_check_only
 from model_repo.test_hook_lines import (
     base as base,  # noqa: PLC0414
     hook,
     repo as repo,  # noqa: PLC0414
 )
 from model_repo.test_hook_output import git, write
+
+
+@pytest.fixture(autouse=True)
+def full_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests judge the full check's reuse of stored answers, never the quick check."""
+    full_check_only(monkeypatch)
 
 
 def test_hook_imports() -> None:
@@ -58,7 +65,9 @@ def test_live_check_reads_staged_policy_once(repo: Path, monkeypatch: pytest.Mon
         reads.append(path)
         return read(path)
 
+    # The command loads a policy root's config through `RunLoads`; a load past it counts too.
     monkeypatch.setattr(cli, "load_config", load)
+    monkeypatch.setattr(run_inputs, "load_config", load)
     monkeypatch.setattr(cli.LedgerFile, "read", staticmethod(read_once))
     assert hook(repo)[0] == 0
     assert (len(loads), len(reads)) == (1, 1)
@@ -78,7 +87,7 @@ def test_changed_target_behind_unchanged_source_link(repo: Path, tmp_path: Path)
         head = snapshots.tree_of("HEAD")
         diff = cli.StagedLines.files(repo, head, tree)
         assert diff.paths == {"target.txt"}
-        patterns = cli.RunInputs.of(cli.load_config(repo)).patterns
+        patterns = cli.RunLoads().patterns(cli.load_config(repo)).patterns
         digests = cli.InputDigests(tmp_path)
         before = digests.of(repo, head, patterns)
         cached = cli.InputDigests(tmp_path)
@@ -115,7 +124,7 @@ def test_quiet_hook_needs_no_complete_listing(repo: Path, tmp_path: Path, monkey
     write(repo, "quiet.txt", "text")
     git(repo, "add", "-A")
     output = tmp_path / "quiet.json"
-    monkeypatch.setattr(cli.TreeListing, "of", lambda *args: pytest.fail("asked for every file"))
+    monkeypatch.setattr(cli.TreeListing, "ls_tree", lambda *args: pytest.fail("asked for every file"))
     assert hook(repo, "--json-out", str(output))[0] == 0
 
 
@@ -172,7 +181,7 @@ def test_staged_reuse_matches_full_reads(repo: Path, tmp_path: Path, change: str
         reused = commands.check_head(config, ledger, tree, staged, paths)
         assert reused == commands.head_ledger(config)
         assert (reused is ledger) == (change in {"none", "text", "rename"})
-        patterns = cli.RunInputs.of(config).patterns
+        patterns = cli.RunLoads().patterns(config).patterns
         digest = commands.engine.inputs(repo, head, config)
         inherited = commands.engine.digests.inherit(head, tree, patterns, staged.paths)
         if inherited:
@@ -259,14 +268,14 @@ def test_narrow_policy_matches_full_read(
             ledger.symlink_to("target.txt")
         git(repo, "add", "-A")
         tree = snapshots.write_tree()
-        complete = cli.TreeListing.of
+        complete = cli.TreeListing.ls_tree
         reads = []
 
         def track(repo, tree):
             reads.append(tree)
             return complete(repo, tree)
 
-        monkeypatch.setattr(cli.TreeListing, "of", staticmethod(track))
+        monkeypatch.setattr(cli.TreeListing, "ls_tree", staticmethod(track))
 
         def read(narrow: bool):
             root, paths = snapshots.policy_of(tree, narrow=narrow)
@@ -290,7 +299,9 @@ def test_narrow_policy_matches_full_read(
 def test_narrow_owners_delegate_unrequested_modules(repo: Path) -> None:
     preset = repo / "tools/hoglint/presets/posthog.toml"
     preset.write_text(preset.read_text() + '\n[[assign]]\nmatch = "other.py"\nset = { owners = ["@other"] }\n')
-    owners = cli.ReadTimeOwners(cli.load_config(repo), {"first": "first.py", "other": "other.py"}, repo)
+    owners = cli.ReadTimeOwners(
+        cli.load_config(repo), {"first": "first.py", "other": "other.py"}, cli.DirectoryFiles(repo)
+    )
     narrowed = owners.for_modules({"first"})
     assert set(narrowed.modules) == {"first"}
     assert owners.of_module("other") == ("@other",)
