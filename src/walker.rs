@@ -59,6 +59,20 @@ fn is_type_checking_test(test: &Expr) -> bool {
     }
 }
 
+/// `__name__ == "__main__"`, in either order.
+fn is_main_test(test: &Expr) -> bool {
+    let Expr::Compare(compare) = test else {
+        return false;
+    };
+    let ([ast::CmpOp::Eq], [left, right]) = (&*compare.ops, &*compare.operands) else {
+        return false;
+    };
+    let name = |expr: &Expr| matches!(expr, Expr::Name(n) if n.id.as_str() == "__name__");
+    let main =
+        |expr: &Expr| matches!(expr, Expr::StringLiteral(s) if s.value.to_str() == "__main__");
+    (name(left) && main(right)) || (main(left) && name(right))
+}
+
 fn name_id(expr: &Expr) -> &str {
     match expr {
         Expr::Name(n) => n.id.as_str(),
@@ -284,12 +298,32 @@ const HOOKS: [&str; 3] = ["meta_path", "path_hooks", "path_importer_cache"];
 
 /// The limit rows (`emit_limit`) the import-system rule writes through its row lists: a row that
 /// starts with `%` is a limit site, not a value row.
-const HANDED_ON: &str =
-    "handed on in a function body: what the recipient does with it is not followed";
 const FRAME_REACHED: &str =
     "a change made through the frame, module or referrers it returns is not seen";
 const MODULES_REMOVED: &str = "a removal or restoration of a `sys.modules` entry is not read";
 const PATH_CHANGED: &str = "the reading keeps the repository layout whatever `sys.path` holds";
+
+/// A body that importing the file does not run by itself, where limit 9 reads a module value
+/// handed on as a limit site and not as a change of any module.
+#[derive(Clone, Copy)]
+enum HandedIn {
+    Function,
+    MainBlock,
+}
+
+impl HandedIn {
+    /// What the reading does not follow, for the limit site.
+    fn what(self) -> &'static str {
+        match self {
+            Self::Function => {
+                "handed on in a function body: what the recipient does with it is not followed"
+            }
+            Self::MainBlock => {
+                "handed on in an `if __name__ == \"__main__\":` block: what the recipient does with it is not followed"
+            }
+        }
+    }
+}
 
 /// The methods that change a list in place (limit 11's `sys.path` sites).
 const PATH_CHANGERS: [&str; 10] = [
@@ -463,13 +497,15 @@ const ENTRY_POINTS: [&str; 26] = [
     "safeimport",
 ];
 
-/// Where a node sits: its scope, the def whose header holds it (-1 = none), and the flags of
-/// the enclosing statements.
+/// Where a node sits: its scope, the def whose header holds it (-1 = none), the flags of the
+/// enclosing statements, and whether it is inside the body of `if __name__ == "__main__":`. That
+/// last one is for limit 9 alone (`HandedIn`), so no row carries it.
 #[derive(Clone, Copy)]
 struct At {
     scope: i64,
     header: i64,
     flags: u32,
+    main_block: bool,
 }
 
 impl At {
@@ -730,6 +766,7 @@ impl<'a, 'w> Walker<'a, 'w> {
             scope: -1,
             header: -1,
             flags: 0,
+            main_block: false,
         };
         self.body(suite, module);
         self.out
@@ -1855,6 +1892,7 @@ impl<'a, 'w> Walker<'a, 'w> {
             scope: -1,
             header: -1,
             flags,
+            main_block: at.main_block,
         };
         if !(keeps && module_builtin && operand && self.wants(Kind::Assigns)) {
             let pos = self.lines.pos(target.range.start());
@@ -2001,10 +2039,9 @@ impl<'a, 'w> Walker<'a, 'w> {
         }
         self.child(Frame::Terminal("if-test"), test, at);
         let type_checking = is_type_checking_test(test);
-        self.body(
-            body,
-            Self::inner(at, if type_checking { TYPE_ONLY } else { IF }),
-        );
+        let mut body_at = Self::inner(at, if type_checking { TYPE_ONLY } else { IF });
+        body_at.main_block |= is_main_test(test) && !self.binds_main_name();
+        self.body(body, body_at);
         let else_at = Self::inner(at, if type_checking { TC_ELSE } else { IF });
         let Some(first) = rest.first() else {
             return;
@@ -2013,6 +2050,12 @@ impl<'a, 'w> Walker<'a, 'w> {
             Some(t) => self.visit_if(t, &first.body, first.range.start(), &rest[1..], else_at),
             None => self.body(&first.body, else_at),
         }
+    }
+
+    /// Whether the file binds `__name__` itself, in any scope and by any form: a test of it then
+    /// says nothing about how the file runs.
+    fn binds_main_name(&self) -> bool {
+        self.binds_name("__name__") || self.bound.contains_key("__name__")
     }
 
     /// Decorators, bases, class keywords, annotations, defaults and type params belong to the
@@ -2057,6 +2100,7 @@ impl<'a, 'w> Walker<'a, 'w> {
             scope: idx as i64,
             header: -1,
             flags: at.flags | flag,
+            main_block: at.main_block,
         };
         self.body(node.body(), body_at);
     }
@@ -2300,6 +2344,7 @@ impl<'a, 'w> Walker<'a, 'w> {
             scope: -1,
             header: -1,
             flags: 0,
+            main_block: false,
         };
         self.out.escapes.push(Tag {
             site: module.site(pos),
@@ -4274,6 +4319,16 @@ impl<'a, 'w> Walker<'a, 'w> {
         self.object_rows(protected.object, used, at)
     }
 
+    /// The body around `at` that importing the file does not run, when there is one (limit 9). A
+    /// class body or a header inside the main block does not run on import either. Any other
+    /// class body counts as import-time code.
+    fn handed_in(&self, at: At) -> Option<HandedIn> {
+        if at.scope >= 0 && !self.defs.is_class(at.scope) {
+            return Some(HandedIn::Function);
+        }
+        at.main_block.then_some(HandedIn::MainBlock)
+    }
+
     /// The rows a use of a protected object writes (t30's brief and rulings A and C): none for a
     /// read; of shared import machinery, a change or a handoff is every first-party name; of
     /// `sys`, a change of an import-system attribute (the hooks, `modules`, an unknown name) or a
@@ -4286,12 +4341,12 @@ impl<'a, 'w> Walker<'a, 'w> {
     fn object_rows(&self, object: Object, used: Use<'a>, at: At) -> Vec<String> {
         let any = || vec!["^hooks".to_string(), "+:*".to_string()];
         // Limit 9's round 9b sentence, widened to `sys` and `builtins` (round 11, droppable, the
-        // owner's call): handed on in a function body, the module is not followed; a visible
-        // change of it still is.
-        let function = at.scope >= 0 && !self.defs.is_class(at.scope);
+        // owner's call): handed on in a function body or in the main block, the module is not
+        // followed; a visible change of it still is.
+        let handed_in = self.handed_in(at);
         match (object, used) {
             (_, Use::Read | Use::Inner) => Vec::new(),
-            (Object::Sys | Object::Builtins, Use::Handed) if function => {
+            (Object::Sys | Object::Builtins, Use::Handed) if let Some(body) = handed_in => {
                 let name = if object == Object::Sys {
                     "sys"
                 } else {
@@ -4299,7 +4354,8 @@ impl<'a, 'w> Walker<'a, 'w> {
                 };
                 let operation = self.handoff_operation(name);
                 vec![format!(
-                    "%limit-9\t{operation}\tthe module `{name}` {HANDED_ON}"
+                    "%limit-9\t{operation}\tthe module `{name}` {}",
+                    body.what()
                 )]
             }
             (Object::Machinery, _) => any(),
@@ -5182,8 +5238,8 @@ impl<'a, 'w> Walker<'a, 'w> {
     /// each first-party module it may be (`!+MODULE:NAME`; an empty module is any, `*` any
     /// member). A name bound to it keeps it (`computed`). Any other use hands it on: at module
     /// level, in a class body or a header, every read that may depend on the module is unread
-    /// (`!+MODULE:*`); in a function body the reading does not follow the handoff (limit 9's
-    /// sentence, waiting on the owner), and the file's own records fail closed (`!*`).
+    /// (`!+MODULE:*`); in a function body or the main block (`handed_in`) the reading does not
+    /// follow the handoff (limit 9's sentence), and the file's own records fail closed (`!*`).
     fn follow(&mut self, tracked: Tracked, at: At, pos: (i64, i64)) {
         self.follow_at(tracked, at, pos, self.stack.len() - 1);
     }
@@ -5271,7 +5327,6 @@ impl<'a, 'w> Walker<'a, 'w> {
         let frames = &self.path[..self.stack[index].1];
         let parent = index.checked_sub(1).map(|i| self.stack[i].0);
         let module = tracked.module.clone().unwrap_or_default();
-        let function = at.scope >= 0 && !self.defs.is_class(at.scope);
         let changed = |member: &Member| match member {
             Member::Name(name) => format!("+{module}:{name}"),
             _ => format!("+{module}:*"),
@@ -5283,6 +5338,7 @@ impl<'a, 'w> Walker<'a, 'w> {
             return;
         }
         let used = self.module_use(frames, parent, &member, method);
+        let handed_in = self.handed_in(at);
         if modules && tracked.module.is_none() && !matches!(used, ModuleUse::Read) {
             return self.emit_value_row(at, pos, "+:*".to_string());
         }
@@ -5301,14 +5357,16 @@ impl<'a, 'w> Walker<'a, 'w> {
                 let row = changed(&changed_member);
                 self.emit_value_row(at, pos, row);
             }
-            ModuleUse::Handed if function => {
+            // A module a literal or a name proves is no computed value: outside a function only
+            // a change counts.
+            ModuleUse::Handed
+                if tracked.module.is_some() && !matches!(handed_in, Some(HandedIn::Function)) => {}
+            ModuleUse::Handed if let Some(body) = handed_in => {
                 let operation = self.handoff_operation("a computed module");
-                let what = format!("a module value computed from a name, {HANDED_ON}");
+                let what = format!("a module value computed from a name, {}", body.what());
                 self.emit_limit(at, pos, 9, &operation, &what);
                 self.emit_value_row(at, pos, "*".to_string());
             }
-            // A module a literal or a name proves is no computed value: only a change counts.
-            ModuleUse::Handed if tracked.module.is_some() => {}
             ModuleUse::Handed => self.emit_value_row(at, pos, "+:*".to_string()),
         }
     }

@@ -202,6 +202,15 @@ class TestCiReport:
         problems = section(summary, "**Problems that block**", "**From this PR: blocks**")
         assert "base scan failed (blocks): the base engine hoglint==0.3.3 did not install" in problems
 
+    def test_the_line_that_leaves_every_module_unread_leads_the_problems(self) -> None:
+        data = json.loads(fixture("compare.json"))
+        text = "posthog/api/module_files.py:3: hoglint cannot tell which modules this line changes."
+        data["check"]["unread_modules"] = {"path": PROBE, "line": 3, "others": 0, "text": text}
+        summary = report(json.dumps(data), "", status=2, base=BASE).summary()
+        problems = section(summary, "**Problems that block**", "**From this PR: blocks**")
+        assert next(line for line in problems.splitlines() if line and not line.startswith("`")) == text
+        assert summary.count(text) == 1
+
     def test_a_row_off_the_changed_lines_still_blocks(self) -> None:
         summary = report(fixture("compare.json"), "", status=2, base=BASE).summary()
         others = summary.split("\n**Not on lines this PR changes**\n")[1]

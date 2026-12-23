@@ -193,6 +193,16 @@ def limit_sites(graph: Graph) -> list[LimitSite]:
     return [LimitSite(*site) for site in link.limit_sites()]
 
 
+def poison_origins(graph: Graph) -> list[tuple[str, int]]:
+    """(path, line) of each line whose change may reach every name of every module
+    (`poison_origins` of the native link): with one, no module's names are read."""
+    link = getattr(graph, "link", None)
+    if link is None:
+        raise EngineError("rules run in the native evaluator only: link the graph natively first")
+    found: list[tuple[str, int]] = link.poison_origins()
+    return found
+
+
 def item_wrappers(graph: Graph) -> list[tuple[str, str]]:
     """(item file, wrapper file) of each first-party wrapper limit 12 trusts on a decorated item
     (`item_wrappers` of the native link)."""
@@ -295,6 +305,8 @@ class RunResult:
     ledger: LedgerFile | None = None
     # Where a written limit of the watched reading applies: listed, never blocking.
     limits: list[LimitSite] = field(default_factory=list)
+    # Each line that leaves the names of every module unread, as (path, line), sorted.
+    poison_origins: list[tuple[str, int]] = field(default_factory=list)
     # (item file, wrapper file) of each first-party wrapper limit 12 trusts: watched with the item.
     wrappers: list[tuple[str, str]] = field(default_factory=list)
 
@@ -581,6 +593,7 @@ class Engine:
         if self.scope is not None:
             return self.evaluate_scoped(ctx, result, ledger, exceptions)
         result.limits = limit_sites(self.graph)
+        result.poison_origins = poison_origins(self.graph)
         result.wrappers = item_wrappers(self.graph)
         if self.inputs.images is not None and self.inputs.delta is not None:
             result.images = self.inputs.images
@@ -629,6 +642,8 @@ class Engine:
         assert self.scope is not None
         lines = self.scope.lines
         result.limits = [site for site in limit_sites(self.graph) if self.placed(site.path)]
+        # Not only the placed ones: a line in any file leaves the names this run reads unread.
+        result.poison_origins = poison_origins(self.graph)
         result.wrappers = [pair for pair in item_wrappers(self.graph) if self.placed(pair[0])]
         if exceptions is not None:
             result.exceptions = apply_exceptions(result.runs, exceptions)

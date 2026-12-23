@@ -588,6 +588,7 @@ impl Link {
             reference_definitions,
             registry_calls,
             limit_sites,
+            poison_origins,
             item_wrappers,
             hand_outs,
             outside_bases
@@ -1025,6 +1026,12 @@ impl Link {
                 (path, site.line, limit, scope, operation, site.what.clone())
             })
             .collect()
+    }
+
+    /// (path, line) of each line whose change may reach every name of every module, sorted, once
+    /// each (the link's `poison_origins`).
+    fn poison_origins(&self) -> Vec<(String, u32)> {
+        self.inner.poison_origins.clone()
     }
 
     /// (the file of a decorated item, the file of a first-party wrapper limit 12 trusts on it),

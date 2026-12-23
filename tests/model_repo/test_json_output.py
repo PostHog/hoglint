@@ -90,6 +90,8 @@ CHECK_KEYS = {
     "notes",
     "lines",
 }
+# Keys a report holds only when there is something to say.
+CHECK_KEYS_AT_TIMES = {"unread_modules"}
 COMPARE_KEYS = {
     "format",
     "command",
@@ -442,7 +444,7 @@ def check_blocking(data: dict[str, Any]) -> None:
 
 
 def check_check(data: dict[str, Any]) -> None:
-    assert set(data) == CHECK_KEYS, sorted(data)
+    assert set(data) - CHECK_KEYS_AT_TIMES == CHECK_KEYS, sorted(data)
     assert data["format"] == (FORMAT if data["lines"] is None else LINE_SCOPE_FORMAT)
     assert data["command"] == "check"
     assert data["verdict"] == VERDICTS[data["exit_code"]]
@@ -533,7 +535,7 @@ def test_the_page_names_every_key_of_the_contract() -> None:
         | QUERY_KEYS
         | QUERY_GROUP_KEYS
     )
-    keys |= SECTIONS | STATUSES | set(VERDICTS.values()) | SAFETIES | PROBLEM_KINDS
+    keys |= CHECK_KEYS_AT_TIMES | SECTIONS | STATUSES | set(VERDICTS.values()) | SAFETIES | PROBLEM_KINDS
     missing = sorted(key for key in keys if f"`{key}`" not in page)
     assert missing == []
 

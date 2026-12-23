@@ -2516,11 +2516,13 @@ class Commands:
         policy = Policy.of(head.config, CONFIG_FILE)
         attributed = Attributed(report.labels, "the base")
         rerun = f"hoglint compare --base {ref}" + (f" --head {head_rev}" if head_rev else "")
-        head_view = dataclasses.replace(view, rerun=rerun)
+        head_view = dataclasses.replace(view, rerun=rerun, origin=False)
         code = report.exit_code(scans.head.failed(), scans.head.blocks())
         if report.base_note:
             sys.stderr.write(f"{report.base_note}\n")
         check = CheckReport(scans.head, owners, today, policy, head_view, attributed=attributed, moved=report.moved)
+        origin = check.unread_modules()
+        report.origin = origin["text"] if origin is not None else ""
 
         def text() -> str:
             return (report.render_all() if view.all else report.render(code, head_view.rerun)) + check.render()

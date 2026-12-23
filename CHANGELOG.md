@@ -25,6 +25,15 @@ holds at most 2 GB.
 **The first check after upgrading extracts facts again.** Changes to the fact reader
 give the cache a new key. Later checks reuse those records across edits.
 
+**A script's main block no longer leaves other files unread.** Code under
+`if __name__ == "__main__":` that passes on a module it computes, such as a walk over
+`sys.modules.values()`, is listed for a person's review, as the same code in a function is. Before,
+one such line could block a change with hundreds of unknowns in files it did not touch.
+
+**When one line leaves every module unread, the report names it.** `check`, `compare` and the CI
+summary print the file and line once, under the verdict. The JSON of `check` has it as
+`unread_modules`, a new key that is there only in that case. No exit code changes.
+
 ## 0.3.13
 
 **The background warm also stores the pushed commit's summary.** After the merge base,

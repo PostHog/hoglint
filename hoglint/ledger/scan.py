@@ -92,7 +92,7 @@ SUMMARY_SECTIONS: dict[str, tuple[str, ...]] = {
         "offered",
         "ledger",
     ),
-    "incompletes": ("incomplete", "advisory_incomplete"),
+    "incompletes": ("incomplete", "advisory_incomplete", "poison_origins"),
     "findings": ("findings", "lines", "labels", "equality", "exceptions", "modules"),
     "couplings": ("triples", "couplings", "witnesses"),
     "levels": ("levels", "level_failures", "level_claims", "claim_errors", "limits"),
@@ -319,6 +319,7 @@ def fill_from_result(
         IncompleteRecord.of(item, fingerprint(item.edge), portable) for item in result.advisory_incomplete()
     ]
     summary.limits = list(result.limits)
+    summary.poison_origins = list(result.poison_origins)
     summary.equality = result.equality
     summary.advisory = frozenset(rule for rule in config.rules if result.advisory(rule))
     summary.offered = frozenset(rule.id for rule in config.rules.values() if rule.offered)
@@ -339,6 +340,10 @@ class ScanSummary:
     incomplete: list[IncompleteRecord] = field(default_factory=list)
     # the unknowns of advisory rules: shown, never blocking, never attributed
     advisory_incomplete: list[IncompleteRecord] = field(default_factory=list)
+    # The lines that leave the names of every module unread, as (path, line): what the unknowns can
+    # come from. No obligation holds one, so a line that moves makes no unknown new. Empty in a
+    # summary of an older engine.
+    poison_origins: list[tuple[str, int]] = field(default_factory=list)
     triples: set[Triple] = field(default_factory=set)
     with_triples: bool = False
     scope: frozenset[str] = frozenset()
@@ -492,6 +497,7 @@ class ScanSummary:
             "findings": self.findings.to_json(),
             "incomplete": [item.to_json() for item in self.incomplete],
             "advisory_incomplete": [item.to_json() for item in self.advisory_incomplete],
+            "poison_origins": [list(origin) for origin in self.poison_origins],
             "triples": sorted(list(triple) for triple in self.triples),
             "with_triples": self.with_triples,
             "scope": sorted(self.scope),
@@ -544,6 +550,7 @@ class ScanSummary:
             findings=StoredFindings.loaded(data.get("findings", [])),
             incomplete=[IncompleteRecord.from_json(item) for item in data.get("incomplete", [])],
             advisory_incomplete=[IncompleteRecord.from_json(item) for item in data.get("advisory_incomplete", [])],
+            poison_origins=[(str(path), int(line)) for path, line in data.get("poison_origins", [])],
             triples={(a, b, c, d) for a, b, c, d in data.get("triples", [])},
             with_triples=bool(data.get("with_triples", False)),
             scope=frozenset(data.get("scope", [])),

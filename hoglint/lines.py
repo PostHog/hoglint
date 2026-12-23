@@ -972,7 +972,7 @@ class LineReport(CheckReport):
         an exception the commit adds, the debt on changed lines and the count of what CI judges."""
         blocking = self.findings.blocking
         owned, _ = self.problems_split
-        out = [self.headline_line()]
+        out = [self.headline_line(), *self.origin_line()]
         if self.only_hoglint_failed() and not blocking:
             out.append("")
         elif blocking or owned:

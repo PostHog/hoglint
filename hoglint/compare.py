@@ -255,6 +255,9 @@ class CompareReport:
     # Sites where a written limit of the watched reading applies at the head and not at the base
     # (`new_limit_sites`): a person's review, never a failure.
     new_limits: list[LimitSite] = field(default_factory=list)
+    # The head's line that leaves every module unread, as the head check words it
+    # (`CheckReport.unread_modules`); empty for none.
+    origin: str = ""
     # What the removal records and clean packages say of the change (hoglint/ledger/removals.py),
     # and the command that writes the records it owes.
     removals: RemovalResult = field(default_factory=RemovalResult)
@@ -454,6 +457,8 @@ class CompareReport:
         """The comparison as CI's reader needs it: the verdict, what fails, what a person reviews,
         and one line of counts. Each section shows its first rows; `render_all` shows them all."""
         out: list[str] = [self.verdict(code)]
+        if self.origin:
+            out.append(self.origin)
         if self.base_note:
             out.append(self.base_note)
         if self.base_failure:
@@ -490,7 +495,7 @@ class CompareReport:
         return "\n".join(out) + "\n\n"
 
     def render_all(self) -> str:
-        out: list[str] = [self.base_note] if self.base_note else []
+        out: list[str] = [line for line in (self.origin, self.base_note) if line]
         sections = self.sections()
 
         def section(key: str) -> None:

@@ -505,6 +505,9 @@ pub struct Link {
     /// Each site where a written limit of the reading applies, by path and line, once each
     /// (produce.rs `limit_sites`).
     pub limit_sites: Vec<LimitSite>,
+    /// Each line that causes a change that may reach every name of every module, so no module's
+    /// names are read, by path and line, once each (produce.rs `poison_origins`).
+    pub poison_origins: Vec<(String, u32)>,
     /// (the file of a decorated item, the file of a first-party wrapper limit 12 trusts on it),
     /// once each (produce.rs `item_wrappers`).
     pub item_wrappers: Vec<(String, String)>,
@@ -596,6 +599,7 @@ struct Produced {
     computed_loads: Vec<(Sid, String)>,
     registry_calls: Vec<RegistryCall>,
     limit_sites: Vec<LimitSite>,
+    poison_origins: Vec<(usize, u32)>,
     item_wrappers: Vec<(String, String)>,
     unread_causes: FxHashMap<(Sid, Sid), &'static str>,
     rebound_imports: FxHashSet<(Sid, Sid)>,
@@ -616,6 +620,7 @@ impl Produced {
             computed_loads: take(&mut producers.computed_loads),
             registry_calls: take(&mut producers.registry_calls),
             limit_sites: take(&mut producers.limit_sites),
+            poison_origins: take(&mut producers.poison_origins),
             item_wrappers: take(&mut producers.item_wrappers),
             unread_causes: take(&mut producers.unread_causes),
             rebound_imports: take(&mut producers.rebound_imports),
@@ -844,6 +849,7 @@ impl Link {
             touching: FxHashSet::default(),
             poisoned_modules: FxHashSet::default(),
             poison_all: false,
+            poison_origins: Vec::new(),
             patched_builtins: FxHashSet::default(),
             monkeypatch: None,
             journal: answer::Journal::new(record, scope_of_file.len()),
@@ -863,6 +869,7 @@ impl Link {
             computed_loads,
             mut registry_calls,
             mut limit_sites,
+            poison_origins,
             mut item_wrappers,
             unread_causes,
             rebound_imports,
@@ -895,6 +902,15 @@ impl Link {
         registry_calls.sort();
         limit_sites.sort();
         limit_sites.dedup();
+        let mut poison_origins: Vec<(String, u32)> = poison_origins
+            .into_iter()
+            .map(|(owner, line)| {
+                let file = scopes[owner].file as usize;
+                (core.facts.files[file].path.to_string(), line)
+            })
+            .collect();
+        poison_origins.sort();
+        poison_origins.dedup();
         item_wrappers.sort();
         item_wrappers.dedup();
         let producer_names = core.names_resolved;
@@ -1000,6 +1016,7 @@ impl Link {
             computed_loads,
             registry_calls,
             limit_sites,
+            poison_origins,
             item_wrappers,
             unread_causes,
             rebound_imports,

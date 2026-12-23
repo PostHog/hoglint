@@ -1856,9 +1856,11 @@ pub struct Producers<'p> {
     pub hooks_touched: bool,
     pub iter_reads: Vec<(usize, i32, u32, String, Option<String>)>,
     /// The modules a change through a module value may have rebound any name of
-    /// (`module_change`), and whether that is every module.
+    /// (`module_change`), whether that is every module, and the lines that cause it, as (owner,
+    /// line).
     pub poisoned_modules: FxHashSet<Sid>,
     pub poison_all: bool,
+    pub poison_origins: Vec<(usize, u32)>,
     /// The builtins some first-party file stores, deletes or patches (`^builtin:NAME`, ruling C;
     /// `*` any): a proof that trusts the original of one is void (`builtin_patched`).
     pub patched_builtins: FxHashSet<String>,
@@ -2055,7 +2057,7 @@ impl<'p> Producers<'p> {
                     .store(0, std::sync::atomic::Ordering::Relaxed);
                 return;
             }
-            self.module_change(owner, scope, line, change);
+            self.module_change(owner, scope, line, change, true);
             self.core.rec.leave();
             self.observing
                 .store(0, std::sync::atomic::Ordering::Relaxed);
@@ -2312,7 +2314,10 @@ impl<'p> Producers<'p> {
             Write::Poisoned(module) => {
                 self.poisoned_modules.insert(*module);
             }
-            Write::PoisonAll => self.poison_all = true,
+            Write::PoisonAll(origin) => {
+                self.poison_all = true;
+                self.poison_origins.extend(origin.map(|line| (owner, line)));
+            }
             Write::PathChanged => self.path_changed = true,
             Write::HooksTouched => self.hooks_touched = true,
             Write::PatchedBuiltin(name) => {
@@ -3666,7 +3671,7 @@ impl<'p> Producers<'p> {
                     continue;
                 }
                 let change = change.to_string();
-                self.module_change(owner, escape.scope, escape.line, &change);
+                self.module_change(owner, escape.scope, escape.line, &change, false);
                 continue;
             }
             let (text, marker) = match text.find(['@', '#', '%']) {
@@ -3770,8 +3775,16 @@ impl<'p> Producers<'p> {
     /// another file, in each first-party module the value may be: the module a literal names
     /// (`.` the file's own, `@chain` the module of what the chain names here), else every module.
     /// `*` is every name: every read that may depend on the module is unread (`module_poisoned`).
-    /// A class NAME such a module defines is stored into too.
-    fn module_change(&mut self, owner: usize, scope: i32, line: u32, change: &str) {
+    /// A class NAME such a module defines is stored into too. `conditional`: the change counts
+    /// only because of a change elsewhere (`void_iter_reads`).
+    fn module_change(
+        &mut self,
+        owner: usize,
+        scope: i32,
+        line: u32,
+        change: &str,
+        conditional: bool,
+    ) {
         // A key resolved through names bound once (`?=NAMES`, round 11, family 6): the proof
         // consults every binding, so a store into one of them from any file makes it any key.
         let (change, names) = match change.split_once("?=") {
@@ -3830,8 +3843,12 @@ impl<'p> Producers<'p> {
         if module.is_empty() && name == "*" {
             let flag = self.core.it.intern("^poison-all");
             self.core.rec.write(Kind::Flag, flag, EMPTY);
-            self.journal.push(Write::PoisonAll);
+            // A conditional change that only an earlier poison makes any module's is no cause.
+            let follows = self.poison_all && (conditional || rebound);
+            let origin = (!follows).then_some(line);
+            self.journal.push(Write::PoisonAll(origin));
             self.poison_all = true;
+            self.poison_origins.extend(origin.map(|line| (owner, line)));
         }
         let name_sid = self.core.it.intern(name);
         if every && self.core.rec.on {
